@@ -1,10 +1,46 @@
-# zencodec [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zencodec/ci.yml?branch=main&style=flat-square)](https://github.com/imazen/zencodec/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zencodec?style=flat-square)](https://crates.io/crates/zencodec) [![lib.rs](https://img.shields.io/crates/v/zencodec?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zencodec) [![docs.rs](https://img.shields.io/docsrs/zencodec?style=flat-square)](https://docs.rs/zencodec) [![license](https://img.shields.io/crates/l/zencodec?style=flat-square)](https://github.com/imazen/zencodec#license)
+# zencodec [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zencodec/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zencodec/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zencodec?style=flat-square)](https://crates.io/crates/zencodec) [![lib.rs](https://img.shields.io/crates/v/zencodec?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zencodec) [![docs.rs](https://img.shields.io/docsrs/zencodec?style=flat-square)](https://docs.rs/zencodec) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/crates/l/zencodec?style=flat-square)](#license)
 
 zencodec is the shared trait crate that defines the common API for all zen\* image codecs.
 
 zencodec contains no pixel encoding or decoding logic — that lives in the individual codec crates. It does include shared metadata parsing needed for nearly every image format: pixel-descriptor derivation from CICP/ICC metadata (with identification delegated to `zenpixels::icc`, covering 163 RGB + 18 grayscale web-corpus profiles), EXIF orientation extraction, ISO 21496-1 gain map parsing and serialization, and format detection via magic bytes. `no_std` compatible (requires `alloc`), `forbid(unsafe_code)`.
 
-Import as `zencodec` — use `zencodec::encode`, `zencodec::decode`, etc.
+Import as `zencodec` — `zencodec::encode`, `zencodec::decode`, and the shared
+types (metadata, limits, format detection, color emission) at the root.
+
+## Quick start
+
+```toml
+[dependencies]
+zencodec = "0.1.25"
+```
+
+zencodec defines the traits; a concrete codec crate (here `zenjpeg`) supplies the
+pixels. The three-layer `Config → Job → Encoder/Decoder` shape is identical across
+every zen\* codec, so swapping `zenjpeg` for `zenwebp`, `zengif`, `zenavif`, …
+changes only the config type:
+
+```rust,ignore
+use std::borrow::Cow;
+use zenjpeg::{JpegEncoderConfig, JpegDecoderConfig};
+use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
+use zencodec::decode::{DecoderConfig, DecodeJob, Decode};
+
+// Encode. `with_generic_quality` is the codec-agnostic knob on a calibrated
+// 0.0..=100.0 scale (NOT 0.0..=1.0); higher is better. Read it back with
+// `generic_quality()` — `None` means the codec has no quality dial.
+let config = JpegEncoderConfig::new().with_generic_quality(85.0);
+// (assuming pixels: PixelSlice from your pipeline)
+let output = config.job().encoder()?.encode(pixels.as_slice())?;
+let jpeg_bytes = output.into_vec();
+
+// Decode
+let config = JpegDecoderConfig::new();
+let decoded = config.job().decoder(Cow::Borrowed(&jpeg_bytes), &[])?.decode()?;
+let pixels = decoded.into_buffer();
+```
+
+For untrusted input, attach a resource limit and a cancellation token to the
+**job** — see [Untrusted input](#untrusted-input-limits-cancellation-errors) below.
 
 ## Crates in the zen\* family
 
@@ -46,28 +82,6 @@ DynDecoderConfig → DynDecodeJob → DynDecoder / DynStreamingDecoder / DynAnim
 ```
 
 Blanket impls generate the dyn API automatically — codec authors implement the generic traits and get dyn dispatch for free.
-
-## Quick Example
-
-```rust,ignore
-use std::borrow::Cow;
-use zenjpeg::{JpegEncoderConfig, JpegDecoderConfig};
-use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
-use zencodec::decode::{DecoderConfig, DecodeJob, Decode};
-
-// Encode. `with_generic_quality` is the codec-agnostic knob on a calibrated
-// 0.0..=100.0 scale (NOT 0.0..=1.0); higher is better. Read it back with
-// `generic_quality()` — `None` means the codec has no quality dial.
-let config = JpegEncoderConfig::new().with_generic_quality(85.0);
-// (assuming pixels: PixelSlice from your pipeline)
-let output = config.job().encoder()?.encode(pixels.as_slice())?;
-let jpeg_bytes = output.into_vec();
-
-// Decode
-let config = JpegDecoderConfig::new();
-let decoded = config.job().decoder(Cow::Borrowed(&jpeg_bytes), &[])?.decode()?;
-let pixels = decoded.into_buffer();
-```
 
 ## Untrusted input: limits, cancellation, errors
 
@@ -306,7 +320,7 @@ let no_thumb = decoded_meta.filtered(&policy);
 
 To **stamp** rights in one line — `Metadata::none().with_copyright("© 2026 You")` builds (or merges into) the EXIF blob (ASCII); or build it directly with `Exif::new(TextEncoding::Ascii).set_copyright(…)` → `to_bytes()` — `Exif::new` requires the Exif 2.x-vs-3.0 field-type choice (type 129 is read by almost nothing, so it's never a silent default).
 
-Metadata retention, color emission, and orientation are the three *correctness* signals an encode has to get right; [docs/correctness-model.md](docs/correctness-model.md) describes how the framework resolves each one before the codec runs so a codec can't quietly clobber it. The [`zencodec-testkit`](zencodec-testkit) crate verifies a codec honors that contract — `check_metadata_no_leak` re-parses the embedded EXIF to prove a policy's drops actually happened, and `check_cross_path_pixel_equivalence` diffs every feeding mode.
+Metadata retention, color emission, and orientation are the three *correctness* signals an encode has to get right; [docs/correctness-model.md](https://github.com/imazen/zencodec/blob/main/docs/correctness-model.md) describes how the framework resolves each one before the codec runs so a codec can't quietly clobber it. The [`zencodec-testkit`](https://github.com/imazen/zencodec/tree/main/zencodec-testkit) crate verifies a codec honors that contract — `check_metadata_no_leak` re-parses the embedded EXIF to prove a policy's drops actually happened, and `check_cross_path_pixel_equivalence` diffs every feeding mode.
 
 ## Color Emission
 
@@ -320,7 +334,7 @@ let plan = resolve_color_emit(&source_color, &target_caps, ColorEmitPolicy::Bala
 // plan.icc:  IccDisposition — KeepSource | SynthesizeFrom(Cicp) | Drop
 ```
 
-`ColorEmitPolicy` picks the tradeoff: `Compatibility` (widest reader support), `Balanced` (default — CICP where it's a spec-mandated *safe sole carrier*, an ICC companion otherwise), `Compact` (smallest — prefer CICP, drop the ICC), `Verbatim` (carry the source's signals unchanged), or `Custom(ColorEmitFields)`. A target advertises its carriers via `EncodeCapabilities::{cicp_is_valid_carrier, cicp_safe_sole_carrier}`. The plan never emits a redundant `SynthesizeFrom(sRGB)`; a codec lowers a `SynthesizeFrom` through `zenpixels-convert`'s transfer-aware `synthesize_icc_for_cicp` (a bundled `const` profile, or — with its `cms-moxcms` feature — a generated one) so an HDR transfer is never mis-tagged with an SDR profile and color is never silently dropped. The names carry the emit direction so they can't be confused with the decode-side `SourceColor`. Design + rejected alternatives: [docs/color-emit-model.md](docs/color-emit-model.md).
+`ColorEmitPolicy` picks the tradeoff: `Compatibility` (widest reader support), `Balanced` (default — CICP where it's a spec-mandated *safe sole carrier*, an ICC companion otherwise), `Compact` (smallest — prefer CICP, drop the ICC), `Verbatim` (carry the source's signals unchanged), or `Custom(ColorEmitFields)`. A target advertises its carriers via `EncodeCapabilities::{cicp_is_valid_carrier, cicp_safe_sole_carrier}`. The plan never emits a redundant `SynthesizeFrom(sRGB)`; a codec lowers a `SynthesizeFrom` through `zenpixels-convert`'s transfer-aware `synthesize_icc_for_cicp` (a bundled `const` profile, or — with its `cms-moxcms` feature — a generated one) so an HDR transfer is never mis-tagged with an SDR profile and color is never silently dropped. The names carry the emit direction so they can't be confused with the decode-side `SourceColor`. Design + rejected alternatives: [docs/color-emit-model.md](https://github.com/imazen/zencodec/blob/main/docs/color-emit-model.md).
 
 ## What's in this crate
 
@@ -346,31 +360,31 @@ zencodec has no feature flags. The full API is always available.
 
 Rust 1.88+, 2024 edition.
 
+## License
+
+Licensed under either of [Apache-2.0](https://github.com/imazen/zencodec/blob/main/LICENSE-APACHE) or [MIT](https://github.com/imazen/zencodec/blob/main/LICENSE-MIT) at your option.
+
 ## Image tech I maintain
 
 | | |
 |:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · [zenrav1e] · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] ([jxl-encoder] · [zenjxl-decoder]) · [zentiff] · [zenbitmaps] · [heic] · [zenraw] · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · [zenblend] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · **zencodec** · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · **zencodec** · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
 
-<sub>* as of 2026</sub>
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
 
 ### General Rust awesomeness
 
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
 
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
-
-## License
-
-Apache-2.0 OR MIT
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -378,29 +392,29 @@ Apache-2.0 OR MIT
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zentiff]: https://github.com/imazen/zentiff
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic-decoder-rs
-[zenraw]: https://github.com/imazen/zenraw
+[heic]: https://github.com/imazen/heic
+[zentiff]: https://github.com/imazen/zentiff
 [zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[zenraw]: https://github.com/imazen/zenraw
 [ultrahdr]: https://github.com/imazen/ultrahdr
-[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
-[rav1d-safe]: https://github.com/imazen/rav1d-safe
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenrav1e]: https://github.com/imazen/zenrav1e
-[mozjpeg-rs]: https://github.com/imazen/mozjpeg-rs
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif-parse
 [zenavif-serialize]: https://github.com/imazen/zenavif-serialize
-[webpx]: https://github.com/imazen/webpx
 [zenflate]: https://github.com/imazen/zenflate
 [zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
 [zenresize]: https://github.com/imazen/zenresize
-[zenfilters]: https://github.com/imazen/zenfilters
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zensim]: https://github.com/imazen/zensim
-[fast-ssim2]: https://github.com/imazen/fast-ssim2
-[butteraugli]: https://github.com/imazen/butteraugli
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
@@ -409,18 +423,25 @@ Apache-2.0 OR MIT
 [zencodecs]: https://github.com/imazen/zencodecs
 [zenlayout]: https://github.com/imazen/zenlayout
 [zennode]: https://github.com/imazen/zennode
-[Imageflow]: https://github.com/imazen/imageflow
-[Imageflow Server]: https://github.com/imazen/imageflow-server
-[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
-[imageflow-node]: https://github.com/imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[ImageResizer]: https://github.com/imazen/resizer
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
 [whereat]: https://github.com/lilith/whereat
-[zenbench]: https://github.com/imazen/zenbench
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[codec-eval]: https://github.com/imazen/codec-eval
-[codec-corpus]: https://github.com/imazen/codec-corpus
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
