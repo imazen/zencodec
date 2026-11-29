@@ -2808,7 +2808,9 @@ fn dec_output<D: DecoderConfig>(cfg: &D, bytes: &[u8]) -> Result<DecodeOutput, S
 
 fn sample_transfer(color: &ColorSpace) -> Transfer {
     match color {
-        ColorSpace::Rgb { transfer, .. } | ColorSpace::Gray { transfer, .. } => *transfer,
+        ColorSpace::Rgb { transfer, .. }
+        | ColorSpace::RgbCustom { transfer, .. }
+        | ColorSpace::Gray { transfer, .. } => *transfer,
         ColorSpace::Icc { profile, .. } => Cicp::from_icc(profile)
             .and_then(|cicp| Transfer::from_cicp(cicp.transfer_characteristics))
             .or_else(|| zenpixels::icc::IccIdentification::from_icc(profile).map(|id| id.transfer))

@@ -309,7 +309,7 @@ impl RenderFrame for VideoRenderPlan {
             let (ew, eh) = pf
                 .cropped_plane_dimensions(win)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let comps = usize::from(pf.components);
+            let comps = usize::from(pf.components());
             let x0 = (win.x / u32::from(hx)) as usize * comps;
             let y0 = (win.y / u32::from(vy)) as usize;
             let plane = mapped
@@ -960,7 +960,7 @@ impl CaptureFrame for VideoCapturePlan {
             let (pw, ph) = pf
                 .cropped_plane_dimensions(vis)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let comps = usize::from(pf.components);
+            let comps = usize::from(pf.components());
             let width_samples = (pw as usize)
                 .checked_mul(comps)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
@@ -1033,7 +1033,7 @@ impl CaptureFrame for VideoCapturePlan {
                         pf,
                         ..
                     } => {
-                        let pw = (*width_samples / usize::from(pf.components)) as u32;
+                        let pw = (*width_samples / usize::from(pf.components())) as u32;
                         plane_views.push(
                             PlaneViewMut::new(
                                 buf.as_mut_slice(),
@@ -1053,7 +1053,7 @@ impl CaptureFrame for VideoCapturePlan {
                         pf,
                         ..
                     } => {
-                        let pw = (*width_samples / usize::from(pf.components)) as u32;
+                        let pw = (*width_samples / usize::from(pf.components())) as u32;
                         plane_views.push(
                             PlaneViewMut::new(
                                 bytemuck::cast_slice_mut(buf.as_mut_slice()),
@@ -1073,7 +1073,7 @@ impl CaptureFrame for VideoCapturePlan {
                         pf,
                         ..
                     } => {
-                        let pw = (*width_samples / usize::from(pf.components)) as u32;
+                        let pw = (*width_samples / usize::from(pf.components())) as u32;
                         plane_views.push(
                             PlaneViewMut::new(
                                 bytemuck::cast_slice_mut(buf.as_mut_slice()),
@@ -1215,9 +1215,17 @@ fn plane_encoding_to_zenpixels(enc: PlaneEncoding) -> Result<(SampleType, BitPac
             let packing = if shift == 0 && bits == total {
                 BitPacking::Full
             } else if shift == 0 {
-                BitPacking::Lsb { bits }
+                BitPacking::lsb(bits).ok_or_else(|| {
+                    box_err(MediaBridgeError::UnsupportedLayout(
+                        "zero code_bits not representable in BitPacking",
+                    ))
+                })?
             } else if shift + bits == total {
-                BitPacking::Msb { bits }
+                BitPacking::msb(bits).ok_or_else(|| {
+                    box_err(MediaBridgeError::UnsupportedLayout(
+                        "zero code_bits not representable in BitPacking",
+                    ))
+                })?
             } else {
                 return Err(box_err(MediaBridgeError::UnsupportedLayout(
                     "mid-word bit shift not representable in BitPacking",
@@ -1269,14 +1277,15 @@ fn build_media_planar_layout(
         }
         if is_chroma_role(role) {
             has_chroma = true;
+            let sub = pf.subsampling_divisors();
             if let Some(prev) = chroma_sub {
-                if prev != pf.subsampling {
+                if prev != sub {
                     return Err(box_err(MediaBridgeError::UnsupportedLayout(
                         "mixed chroma subsampling across planes",
                     )));
                 }
             } else {
-                chroma_sub = Some(pf.subsampling);
+                chroma_sub = Some(sub);
             }
         }
         let enc = plane_format_to_media_encoding(pf)?;

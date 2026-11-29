@@ -773,7 +773,7 @@ impl DecodedGainMap {
                 BitPacking::Lsb { bits }
                 | BitPacking::Msb { bits }
                 | BitPacking::Shifted { bits, .. },
-            ) if matches!(bits, 8 | 10 | 12 | 16) => bits,
+            ) if matches!(bits.get(), 8 | 10 | 12 | 16) => bits.get(),
             _ => return Err(GainMapIngestError::BitDepth),
         };
         metadata
