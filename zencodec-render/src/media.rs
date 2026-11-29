@@ -38,8 +38,8 @@ use zenpixels::{
 };
 use zenpixels_convert::{
     CaptureScratch, ColorServices, ConvertError, ConvertPolicy, DepthPolicy, PlanarCaptureOptions,
-    PlanarCapturePlan, PlanarCaptureSpec, PlanarReconstructionOptions, RangePolicy, RowPlan,
-    reconstruct_planar_f32, reconstruct_planar_into,
+    PlanarCapturePlan, PlanarCaptureSpec, PlanarConvertExt, PlanarReconstructionOptions,
+    RangePolicy, RowPlan,
 };
 
 /// Failure returned by [`VideoRenderPlan`] or [`VideoCapturePlan`].
@@ -496,7 +496,10 @@ impl RenderFrame for VideoRenderPlan {
 
         if direct_compatible {
             if !needs_halo_crop {
-                if reconstruct_planar_into(&planar, canvas, &self.reconstruction).is_ok() {
+                if planar
+                    .reconstruct_into(canvas, &self.reconstruction)
+                    .is_ok()
+                {
                     return Ok(());
                 }
             } else {
@@ -532,10 +535,13 @@ impl RenderFrame for VideoRenderPlan {
                         canvas.format(),
                     )
                     .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    reconstruct_planar_into(&planar, &mut view, &self.reconstruction).is_ok()
+                    planar
+                        .reconstruct_into(&mut view, &self.reconstruction)
+                        .is_ok()
                 } else {
                     let pb = fallback_buf.as_mut().expect("allocated above");
-                    reconstruct_planar_into(&planar, &mut pb.as_view_mut(), &self.reconstruction)
+                    planar
+                        .reconstruct_into(&mut pb.as_view_mut(), &self.reconstruction)
                         .is_ok()
                 };
                 if direct_ok {
@@ -579,7 +585,8 @@ impl RenderFrame for VideoRenderPlan {
             ),
             None => None,
         };
-        let f32_buf = reconstruct_planar_f32(&planar, &self.reconstruction)
+        let f32_buf = planar
+            .reconstruct_f32(&self.reconstruction)
             .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
 
         // Policy depth/range/gamut were already enforced above against `reconstructed_src_fmt`.
