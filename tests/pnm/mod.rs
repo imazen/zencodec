@@ -144,10 +144,10 @@ impl Encoder for PnmEnc {
         let w = pixels.width();
         let h = pixels.height();
 
-        let is_rgb = desc.layout.order == zenpixels::ChannelOrder::Rgb
-            && desc.layout.sample == zenpixels::SampleType::U8;
-        let is_gray = desc.layout.order == zenpixels::ChannelOrder::Gray
-            && desc.layout.sample == zenpixels::SampleType::U8;
+        let is_rgb = desc.layout().order() == zenpixels::ChannelOrder::Rgb
+            && desc.layout().sample() == zenpixels::SampleType::U8;
+        let is_gray = desc.layout().order() == zenpixels::ChannelOrder::Gray
+            && desc.layout().sample() == zenpixels::SampleType::U8;
 
         if !is_rgb && !is_gray {
             return Err(PnmError::InvalidData(format!(

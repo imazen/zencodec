@@ -506,7 +506,9 @@ mod tests {
             Some(AuthoritativeColor::Cicp(c)) => c
                 .to_color_space(zenpixels::AlphaMode::None)
                 .unwrap_or_else(|_| {
-                    crate::helpers::codec_spec(zenpixels::SampleLayout::RGB8).color
+                    crate::helpers::codec_spec(zenpixels::SampleLayout::RGB8)
+                        .color()
+                        .clone()
                 }),
             None => ColorSpace::SRGB,
         }
@@ -528,9 +530,14 @@ mod tests {
         let spec =
             crate::helpers::pixel_format_for_decoded_pixels(SampleLayout::RGB16, &source, None)
                 .unwrap();
-        assert_eq!(spec.color.white(), Some(DiffuseWhite::BT2408));
-        let plan = resolve_color_emit(&source, &spec.color, &caps_avif(), ColorEmitPolicy::Compact)
-            .unwrap();
+        assert_eq!(spec.color().white(), Some(DiffuseWhite::BT2408));
+        let plan = resolve_color_emit(
+            &source,
+            &spec.color(),
+            &caps_avif(),
+            ColorEmitPolicy::Compact,
+        )
+        .unwrap();
         assert_eq!(plan.cicp, Some(Cicp::new(9, 16, 0, true)));
         assert_eq!(plan.icc, IccDisposition::Drop);
     }
@@ -551,7 +558,8 @@ mod tests {
                     total_channels: 1,
                     alpha: AlphaMode::None,
                 },
-            ),
+            )
+            .unwrap(),
         )
         .unwrap();
         let dual = DualLayerHdrView::new(
@@ -568,10 +576,10 @@ mod tests {
             &enough::Unstoppable,
         )
         .unwrap();
-        assert_eq!(hdr.format().color.white(), Some(DiffuseWhite::BT2408));
+        assert_eq!(hdr.format().color().white(), Some(DiffuseWhite::BT2408));
         let plan = resolve_color_emit(
             &src_cicp(Cicp::SRGB),
-            &hdr.format().color,
+            &hdr.format().color(),
             &caps_avif(),
             ColorEmitPolicy::Compact,
         )

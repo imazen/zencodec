@@ -49,15 +49,18 @@ impl PackedImageOwner for Owner {
                 else {
                     panic!("expected a real RGB profile");
                 };
-                zenpixels::FormatCow::from_owned(PixelFormat::new(
-                    zenpixels::SampleLayout::RGB8,
-                    ColorSpace::Icc {
-                        profile: Arc::from(profile.as_ref()),
-                        color_channels: 3,
-                        alpha: zenpixels::AlphaMode::None,
-                        intent: zenpixels::RenderingIntent::RelativeColorimetric,
-                    },
-                ))
+                zenpixels::FormatCow::from_owned(
+                    PixelFormat::new(
+                        zenpixels::SampleLayout::RGB8,
+                        ColorSpace::Icc {
+                            profile: Arc::from(profile.as_ref()),
+                            color_channels: 3,
+                            alpha: zenpixels::AlphaMode::None,
+                            intent: zenpixels::RenderingIntent::RelativeColorimetric,
+                        },
+                    )
+                    .unwrap(),
+                )
             } else {
                 zenpixels::FormatCow::Borrowed(&zenpixels::formats::RGB8_SRGB)
             },

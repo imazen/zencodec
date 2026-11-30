@@ -259,10 +259,10 @@ impl Renderer {
     }
 
     fn resolve_target_format(&self, source: &PixelFormat) -> Result<PixelFormat, Cause> {
-        let alpha = self.request.required.color.alpha();
-        let layout = self.request.required.layout;
+        let alpha = self.request.required.color().alpha();
+        let layout = self.request.required.layout();
         let color = match &self.request.target {
-            ColorTarget::Current => source.color.clone().with_alpha(alpha),
+            ColorTarget::Current => source.color().clone().with_alpha(alpha),
             ColorTarget::Named(cicp) => {
                 if cicp.matrix_coefficients != 0 {
                     return Err(Box::new(At::wrap(ConvertError::UnsupportedRoute)));
@@ -274,7 +274,7 @@ impl Renderer {
                 } else {
                     SignalRange::Narrow
                 };
-                if layout.order.is_gray_family() {
+                if layout.order().is_gray_family() {
                     ColorSpace::Gray {
                         transfer,
                         alpha,
@@ -293,24 +293,15 @@ impl Renderer {
                     }
                 }
             }
-            ColorTarget::Icc(profile) => ColorSpace::Icc {
-                profile: profile.clone(),
-                color_channels: if layout.order.is_gray_family() {
-                    1
-                } else if layout.order.is_cmyk_family() {
-                    4
-                } else {
-                    3
-                },
+            ColorTarget::Icc(profile) => ColorSpace::from_icc(
+                profile.clone(),
                 alpha,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+                RenderingIntent::RelativeColorimetric,
+            )
+            .map_err(|_| Box::new(At::wrap(ConvertError::UnsupportedRoute)) as Cause)?,
         };
-        let format = PixelFormat::new(layout, color);
-        format
-            .validate()
-            .map_err(|_| Box::new(At::wrap(ConvertError::UnsupportedRoute)) as Cause)?;
-        Ok(format)
+        PixelFormat::new(layout, color)
+            .map_err(|_| Box::new(At::wrap(ConvertError::UnsupportedRoute)) as Cause)
     }
 
     fn apply(
@@ -369,7 +360,7 @@ impl Renderer {
         pulse: &dyn zencodec::Pulse,
     ) -> Result<Color, Cause> {
         let (width, rows) = (source.width(), source.height());
-        let bpp = target_format.layout.bytes_per_pixel();
+        let bpp = target_format.layout().bytes_per_pixel();
         let row_bytes = (width as usize)
             .checked_mul(bpp)
             .ok_or(StorageError::SizeOverflow)?;

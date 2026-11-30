@@ -50,9 +50,9 @@ impl EncodeJob for Job {
     }
     fn plan_encode(&self, declaration: &EncodeDeclaration) -> Result<EncodePlan, BoxedError> {
         event(&self.events, "plan");
-        if declaration.pixel_format.layout.order.is_rgb_family() {
+        if declaration.pixel_format.layout().order().is_rgb_family() {
             assert!(matches!(
-                declaration.pixel_format.color,
+                declaration.pixel_format.color(),
                 ColorSpace::Rgb {
                     primaries: zenpixels::Primaries::DisplayP3,
                     ..
@@ -152,9 +152,9 @@ impl Encoder for Enc {
             .check()
             .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
         event(&self.events, "start");
-        if declaration.pixel_format.layout.order.is_rgb_family() {
+        if declaration.pixel_format.layout().order().is_rgb_family() {
             assert!(matches!(
-                declaration.pixel_format.color,
+                declaration.pixel_format.color(),
                 ColorSpace::Rgb {
                     primaries: zenpixels::Primaries::DisplayP3,
                     ..
@@ -184,9 +184,9 @@ impl Encoder for Enc {
             .check()
             .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
         event(&self.events, "push");
-        if pixels.format().layout.order.is_rgb_family() {
+        if pixels.format().layout().order().is_rgb_family() {
             assert!(matches!(
-                pixels.format().color,
+                pixels.format().color(),
                 ColorSpace::Rgb {
                     primaries: zenpixels::Primaries::DisplayP3,
                     ..
@@ -291,7 +291,9 @@ impl Setup {
             events: Arc::default(),
             bytes: Arc::default(),
             description: Arc::new(Mutex::new(
-                Description::new(2, 2, PixelFormat::RGB8_SRGB).with_color(ColorSpace::DISPLAY_P3),
+                Description::new(2, 2, PixelFormat::RGB8_SRGB)
+                    .with_color(ColorSpace::DISPLAY_P3)
+                    .unwrap(),
             )),
         }
     }
@@ -662,9 +664,7 @@ fn registry_job_uses_the_shared_planned_driver_without_a_caller_bridge() {
         2,
         2,
         6,
-        zenpixels::FormatCow::from_owned(
-            PixelFormat::RGB8_SRGB.with_primaries(zenpixels::Primaries::DisplayP3),
-        ),
+        zenpixels::FormatCow::from_owned(PixelFormat::RGB8_DISPLAY_P3),
     )
     .unwrap();
     let mut output = Vec::new();
@@ -702,9 +702,7 @@ fn retained_raster_rows_reach_native_push_without_copying_or_padding_changes() {
                 2,
                 2,
                 9,
-                zenpixels::FormatCow::from_owned(
-                    PixelFormat::RGB8_SRGB.with_primaries(zenpixels::Primaries::DisplayP3),
-                ),
+                zenpixels::FormatCow::from_owned(PixelFormat::RGB8_DISPLAY_P3),
             )
             .unwrap();
             let expected = (0..2)

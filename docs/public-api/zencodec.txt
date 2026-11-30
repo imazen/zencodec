@@ -6,25 +6,25 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 3610 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 240 lines (240 hidden + 0 excluded-feature)
+# files: zencodec.txt 3723 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 248 lines (248 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                23
-#   pub types (struct/enum/trait/alias)       461
-#   pub consts/statics                        403
+#   pub modules                                24
+#   pub types (struct/enum/trait/alias)       479
+#   pub consts/statics                        421
 #   free functions                            119
-#   inherent methods                         1206
-#   struct fields                             589
-#   enum variants                             617
+#   inherent methods                         1249
+#   struct fields                             600
+#   enum variants                             628
 #   re-exports                                 27
-#   trait roster entries (type × trait)      1241
+#   trait roster entries (type × trait)      1289
 #   conditional trait impls (verbatim)         11
-#   auto-trait-complete types                 221
-#   auto-trait exceptions                      55
+#   auto-trait-complete types                 230
+#   auto-trait exceptions                      58
 #
 # per-module pub lines:
-#   (root)                         1093
+#   (root)                         1149
 #   advanced                        207
 #   animation                        11
 #   collection                      100
@@ -42,12 +42,13 @@
 #   output_patch                     15
 #   plane                            90
 #   prelude                         245
+#   resources                        25
 #   sample                           10
-#   source                           37
-#   storage                          38
+#   source                           56
+#   storage                          40
 #   time                             22
 
-## items (3251 lines)
+## items (3349 lines)
 
 pub mod zencodec
 pub use At
@@ -140,7 +141,7 @@ pub const fn advanced::EncodeDeclaration::new(u32, u32, zenpixels::color::PixelF
 pub fn advanced::EncodeDeclaration::validate_exact_depth(&self) -> core::result::Result<(), zenpixels::sample::exact::ExactDepthError>
 pub fn advanced::EncodeDeclaration::validate_format(&self) -> core::result::Result<(), whereat::at::At<zenpixels::color::ColorError>>
 pub const fn advanced::EncodeDeclaration::with_access(self, output_patch::OutputAccess) -> Self [also: (root)]
-pub fn advanced::EncodeDeclaration::with_color(self, zenpixels::color::ColorSpace) -> Self
+pub fn advanced::EncodeDeclaration::with_color(self, zenpixels::color::ColorSpace) -> core::result::Result<Self, whereat::at::At<zenpixels::color::ColorError>>
 pub const fn advanced::EncodeDeclaration::with_exact_depth(self, zenpixels::sample::exact::ExactDepth) -> Self [also: (root)]
 pub fn advanced::EncodeDeclaration::with_pixel_metadata(self, decode::RowMetadata) -> Self
 pub advanced::EncodePlan::carriers: core::option::Option<advanced::ColorCarriers>
@@ -937,7 +938,7 @@ pub encode::EncodeDeclaration::pixel_metadata: core::option::Option<decode::RowM
 pub encode::EncodeDeclaration::width: u32
 pub fn advanced::EncodeDeclaration::validate_exact_depth(&self) -> core::result::Result<(), zenpixels::sample::exact::ExactDepthError>
 pub fn advanced::EncodeDeclaration::validate_format(&self) -> core::result::Result<(), whereat::at::At<zenpixels::color::ColorError>>
-pub fn advanced::EncodeDeclaration::with_color(self, zenpixels::color::ColorSpace) -> Self
+pub fn advanced::EncodeDeclaration::with_color(self, zenpixels::color::ColorSpace) -> core::result::Result<Self, whereat::at::At<zenpixels::color::ColorError>>
 pub fn advanced::EncodeDeclaration::with_pixel_metadata(self, decode::RowMetadata) -> Self
 #[non_exhaustive] pub struct encode::EncodeOutput
 pub fn encode::EncodeOutput::data(&self) -> &[u8]
@@ -2532,6 +2533,22 @@ pub fn prelude::IncrementalDecode::take_details(&mut self) -> core::option::Opti
 pub type prelude::StreamingDecode::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn prelude::StreamingDecode::info(&self) -> &ImageInfo
 pub fn prelude::StreamingDecode::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::buffer::PixelView<'_>)>, Self::Error>
+pub mod resources
+pub fn resources::JobResources::check_stop(&self) -> core::result::Result<(), enough::reason::StopReason>
+pub const fn resources::JobResources::limits(&self) -> &ResourceLimits [also: (root)]
+pub fn resources::JobResources::new(ResourceLimits, storage::StorageBudget, how_far::pulse::SharedPulse) -> Self
+pub const fn resources::JobResources::pulse(&self) -> &how_far::pulse::SharedPulse [also: (root)]
+pub fn resources::JobResources::record_frames(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::record_input_bytes(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::record_output_bytes(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::record_pixels(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::recorded_frames(&self) -> u64
+pub fn resources::JobResources::recorded_input_bytes(&self) -> u64
+pub fn resources::JobResources::recorded_output_bytes(&self) -> u64
+pub fn resources::JobResources::recorded_pixels(&self) -> u64
+pub const fn resources::JobResources::storage(&self) -> &storage::StorageBudget [also: (root)]
+pub fn resources::JobResources::tighten_limits(&self, ResourceLimits) -> Self
+pub fn resources::JobResources::with_child_pulse(&self, how_far::pulse::SharedPulse) -> Self
 pub mod sample
 pub use sample::ChromaSiting
 pub use sample::ChromaSubsampling
@@ -2550,6 +2567,17 @@ pub source::AccessPattern::BoundedBacktrack::window_bytes: u64
 pub source::AccessPattern::RandomAccess
 pub source::AccessPattern::Sequential
 pub const fn source::AccessPattern::most_demanding(self, Self) -> Self
+#[non_exhaustive] pub enum source::Acquisition
+pub source::Acquisition::Borrowed
+pub source::Acquisition::ForwardStream
+pub source::Acquisition::Positional
+pub source::Acquisition::ReplayBuffered
+#[non_exhaustive] pub enum source::NativeBound<T>
+pub source::NativeBound::Exact(T)
+pub source::NativeBound::Unknown
+pub source::NativeBound::UpperBound(T)
+pub const fn source::NativeBound<T>::is_unknown(self) -> bool
+pub const fn source::NativeBound<T>::known(self) -> core::option::Option<T>
 #[non_exhaustive] pub enum source::SourceError
 pub source::SourceError::BeyondLimit
 pub source::SourceError::BeyondLimit::limit: u64
@@ -2563,9 +2591,27 @@ pub source::SourceError::UnexpectedEof
 pub source::SourceError::UnexpectedEof::len: u64
 pub source::SourceError::UnexpectedEof::offset: u64
 pub source::SourceError::UnexpectedEof::total: core::option::Option<u64>
+#[non_exhaustive] pub struct source::ByteOffer
+pub source::ByteOffer::len: usize
+pub source::ByteOffer::offset: u64
+pub source::ByteOffer::total_len: core::option::Option<u64>
+pub const fn source::ByteOffer::new(u64, usize, core::option::Option<u64>) -> Self
 pub struct source::ReadAtShim<S>(pub S)
 pub struct source::SliceReadAt<'a>
 pub const fn source::SliceReadAt<'a>::new(&'a [u8]) -> Self
+#[non_exhaustive] pub struct source::SourceAccess
+pub source::SourceAccess::access_pattern: source::AccessPattern
+pub source::SourceAccess::acquisition: source::Acquisition
+pub source::SourceAccess::immutable: bool
+pub source::SourceAccess::known_len: core::option::Option<u64>
+pub source::SourceAccess::supports_range_batch: bool
+pub const fn source::SourceAccess::borrowed(u64) -> Self
+pub const fn source::SourceAccess::forward_stream() -> Self
+pub const fn source::SourceAccess::positional(core::option::Option<u64>) -> Self
+pub const fn source::SourceAccess::satisfies(&self, source::AccessPattern) -> bool
+pub const fn source::SourceAccess::with_immutable(self, bool) -> Self
+pub const fn source::SourceAccess::with_known_len(self, core::option::Option<u64>) -> Self
+pub const fn source::SourceAccess::with_range_batch(self, bool) -> Self
 pub trait source::DynReadAt
 pub fn source::DynReadAt::as_slice(&self) -> core::option::Option<&[u8]>
 pub fn source::DynReadAt::is_empty(&mut self) -> core::result::Result<bool, encode::BoxedError>
@@ -2626,9 +2672,13 @@ pub fn storage::StorageBudget::max_bytes(&self) -> usize
 pub fn storage::StorageBudget::max_objects(&self) -> usize
 pub fn storage::StorageBudget::new(usize, usize) -> Self
 pub fn storage::StorageBudget::prepare_filled<T: core::marker::Copy>(&self, usize, T) -> core::result::Result<storage::PreparedStorage<T>, storage::StorageError>
+pub fn storage::StorageBudget::reserve_backing(&self, usize, core::num::nonzero::NonZeroUsize) -> core::result::Result<storage::StorageReservation, storage::StorageError>
 pub fn storage::StorageBudget::reserved_bytes(&self) -> usize
 pub fn storage::StorageBudget::reserved_objects(&self) -> usize
 pub fn storage::StorageBudget::words(&self, usize) -> core::result::Result<storage::OwnedStorage<u16>, storage::StorageError>
+pub struct storage::StorageReservation
+pub const fn storage::StorageReservation::reserved_bytes(&self) -> usize
+pub const fn storage::StorageReservation::reserved_objects(&self) -> usize
 pub mod time
 #[non_exhaustive] pub enum time::Rounding
 pub time::Rounding::Ceil
@@ -2691,6 +2741,7 @@ pub ColorEmitPolicy::Compatibility
 pub ColorEmitPolicy::Custom(ColorEmitFields)
 pub ColorEmitPolicy::Verbatim
 pub const fn ColorEmitPolicy::fields(&self) -> ColorEmitFields
+pub enum EncodedTransformRole
 #[non_exhaustive] pub enum ErrorCategory
 pub ErrorCategory::Image(ImageError)
 pub ErrorCategory::Internal(InternalKind)
@@ -2727,6 +2778,8 @@ pub IccRetention::DropIfCicpRepresentable
 pub IccRetention::DropIfCicpSafeSoleCarrier
 pub IccRetention::Keep
 pub IccRetention::KeepNonSrgb
+pub enum ImageDecodeRole
+pub enum ImageEncodeRole
 #[non_exhaustive] pub enum ImageError
 pub ImageError::Malformed
 pub ImageError::UnexpectedEof
@@ -2857,6 +2910,11 @@ pub const fn OrientationHint::bakes(self) -> bool
 #[non_exhaustive] pub enum PolicyKind
 pub PolicyKind::Decode
 pub PolicyKind::Encode
+#[non_exhaustive] pub enum RegistrationError
+pub RegistrationError::DuplicateId(RegistrationId)
+pub RegistrationError::EmptyKeys
+pub RegistrationError::InvalidId
+pub RegistrationError::UnsupportedKey
 #[non_exhaustive] pub enum RequestError
 pub RequestError::CmsRequired
 pub RequestError::Invalid(InvalidKind)
@@ -2942,6 +3000,7 @@ pub fn CodecSet::decode_job<'a>(&'a self, ImageFormat) -> core::result::Result<a
 pub fn CodecSet::decode_preferring_formats<'a>(&'a self, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
 pub fn CodecSet::decode_with_format<'a>(&'a self, ImageFormat, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
 pub fn CodecSet::decoder_for(&self, ImageFormat) -> core::option::Option<&dyn decode::DynDecoderConfig>
+pub fn CodecSet::decoders_for(&self, ImageFormat) -> impl core::iter::traits::iterator::Iterator<Item = &dyn decode::DynDecoderConfig> + '_
 pub fn CodecSet::detect(&self, &[u8]) -> core::option::Option<ImageFormat>
 pub fn CodecSet::encodable_formats(&self) -> impl core::iter::traits::iterator::Iterator<Item = ImageFormat> + '_
 pub fn CodecSet::encode(&self, ImageFormat, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
@@ -2949,16 +3008,20 @@ pub fn CodecSet::encode_job(&self, ImageFormat) -> core::result::Result<alloc::b
 pub fn CodecSet::encode_job_with(&self, ImageFormat, encode::Fidelity) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
 pub fn CodecSet::encode_with(&self, ImageFormat, encode::Fidelity, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::encoder_for(&self, ImageFormat) -> core::option::Option<&dyn encode::DynEncoderConfig>
+pub fn CodecSet::encoders_for(&self, ImageFormat) -> impl core::iter::traits::iterator::Iterator<Item = &dyn encode::DynEncoderConfig> + '_
 pub fn CodecSet::estimate_decode(&self, ImageFormat, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::estimate_decode_of(&self, &[u8], &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::estimate_encode(&self, ImageFormat, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::estimate_encode_of(&self, ImageFormat, zenpixels::buffer::PixelView<'_>, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
+pub fn CodecSet::factories<R: FactoryRole>(&self, &<R as FactoryRole>::Key) -> impl core::iter::traits::iterator::Iterator<Item = &NamedFactory<R>> + '_
+pub fn CodecSet::has_operation_defaults(&self) -> bool
 pub fn CodecSet::incremental_decoder(&self, &[zenpixels::color::PixelFormat]) -> alloc::boxed::Box<decode::DynIncrementalDecoder>
 pub fn CodecSet::new() -> Self
 pub fn CodecSet::probe<'a>(&'a self, &'a [u8]) -> core::result::Result<ImageInfo, CodecSetError>
 pub fn CodecSet::pulse(&self) -> &dyn how_far::pulse::Pulse
 pub fn CodecSet::push_decode<'a>(&'a self, &'a [u8], &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, CodecSetError>
 pub fn CodecSet::push_decode_from_source(&self, &mut dyn source::DynReadAt, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, CodecSetError>
+pub fn CodecSet::role_entries<R: FactoryRole>(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&<R as FactoryRole>::Key, &NamedFactory<R>)> + '_
 pub fn CodecSet::streaming_decoder<'a>(&'a self, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynStreamingDecoder + 'a)>, CodecSetError>
 pub fn CodecSet::transcode(&self, &[u8], ImageFormat, encode::Fidelity, MetadataPolicy, ColorEmitPolicy) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::with_decode_policy(self, decode::DecodePolicy) -> Self
@@ -2966,7 +3029,11 @@ pub fn CodecSet::with_decoder(self, impl decode::DecoderConfig + 'static) -> Sel
 pub fn CodecSet::with_encode_policy(self, encode::EncodePolicy) -> Self
 pub fn CodecSet::with_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
 pub fn CodecSet::with_limits(self, ResourceLimits) -> Self
+pub fn CodecSet::with_named_decoder<C>(self, RegistrationId, &'static str, C) -> core::result::Result<Self, RegistrationError> where C: decode::DecoderConfig + 'static
+pub fn CodecSet::with_named_encoder<C>(self, RegistrationId, &'static str, C) -> core::result::Result<Self, RegistrationError> where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
+pub fn CodecSet::with_named_send_encoder<C>(self, RegistrationId, &'static str, C) -> core::result::Result<Self, RegistrationError> where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
 pub fn CodecSet::with_pulse(self, how_far::pulse::SharedPulse) -> Self
+pub fn CodecSet::with_role<R: FactoryRole>(self, impl core::iter::traits::collect::IntoIterator<Item = <R as FactoryRole>::Key>, NamedFactory<R>) -> core::result::Result<Self, RegistrationError>
 pub fn CodecSet::with_send_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
 pub fn CodecSet::open_collection<'a, R: operation::OperationPolicy>(&self, ImageFormat, &'a mut dyn source::DynReadAt, collection::OpenRequest, R, how_far::pulse::SharedPulse) -> core::result::Result<operation::CheckedCollection<collection::Discovery<collection::ErasedCollection<'a>>, R>, whereat::at::At<operation::CollectionOperationError>>
 pub fn CodecSet::with_collection(self, impl collection::CollectionFactory + 'static) -> Self
@@ -3136,6 +3203,19 @@ pub fn ImageInfo::with_supplements(self, Supplements) -> Self
 pub fn ImageInfo::with_warning(self, alloc::string::String) -> Self
 pub fn ImageInfo::with_warnings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ImageInfo::with_xmp(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
+pub struct JobResources [also: resources]
+pub fn resources::JobResources::check_stop(&self) -> core::result::Result<(), enough::reason::StopReason>
+pub fn resources::JobResources::new(ResourceLimits, storage::StorageBudget, how_far::pulse::SharedPulse) -> Self
+pub fn resources::JobResources::record_frames(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::record_input_bytes(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::record_output_bytes(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::record_pixels(&self, u64) -> core::result::Result<u64, LimitExceeded>
+pub fn resources::JobResources::recorded_frames(&self) -> u64
+pub fn resources::JobResources::recorded_input_bytes(&self) -> u64
+pub fn resources::JobResources::recorded_output_bytes(&self) -> u64
+pub fn resources::JobResources::recorded_pixels(&self) -> u64
+pub fn resources::JobResources::tighten_limits(&self, ResourceLimits) -> Self
+pub fn resources::JobResources::with_child_pulse(&self, how_far::pulse::SharedPulse) -> Self
 #[non_exhaustive] pub struct Metadata
 pub Metadata::cicp: core::option::Option<zenpixels::cicp::Cicp>
 pub Metadata::content_light_level: core::option::Option<zenpixels::hdr::ContentLightLevel>
@@ -3174,6 +3254,12 @@ pub const fn MetadataFields::with_exif(self, exif::ExifPolicy) -> Self
 pub const fn MetadataFields::with_hdr(self, exif::Retention) -> Self
 pub const fn MetadataFields::with_icc(self, IccRetention) -> Self
 pub const fn MetadataFields::with_xmp(self, exif::Retention) -> Self
+pub struct NamedFactory<R: FactoryRole>
+pub NamedFactory::factory: alloc::rcs::arc::Arc<<R as FactoryRole>::Factory>
+pub NamedFactory::id: RegistrationId
+pub NamedFactory::revision: &'static str
+pub fn NamedFactory<R>::new(RegistrationId, &'static str, alloc::rcs::arc::Arc<<R as FactoryRole>::Factory>) -> Self
+pub fn NamedFactory<R>::try_new(&str, &'static str, alloc::rcs::arc::Arc<<R as FactoryRole>::Factory>) -> core::result::Result<Self, RegistrationError>
 #[non_exhaustive] pub struct OwnedAnimationFrame [also: decode]
 pub fn OwnedAnimationFrame::as_animation_frame(&self) -> AnimationFrame<'_>
 pub fn OwnedAnimationFrame::duration(&self) -> animation::FrameDuration
@@ -3194,6 +3280,9 @@ pub Rect::height: u32
 pub Rect::width: u32
 pub Rect::x: u32
 pub Rect::y: u32
+pub struct RegistrationId(_)
+pub fn RegistrationId::as_str(&self) -> &str
+pub fn RegistrationId::new(&str) -> core::result::Result<Self, RegistrationError>
 pub struct Resolution
 pub Resolution::unit: ResolutionUnit
 pub Resolution::x: f64
@@ -3295,13 +3384,23 @@ pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'stat
 pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)::find_cause<T: core::error::Error + 'static>(&self) -> core::option::Option<&T>
 pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)::limit_exceeded(&self) -> core::option::Option<&LimitExceeded>
 pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
+pub trait EncodedTransformFactory: core::marker::Send + core::marker::Sync
+pub fn EncodedTransformFactory::describe(&self) -> &'static str
+pub fn EncodedTransformFactory::transform_bytes(&self, &[u8], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<alloc::vec::Vec<u8>, encode::BoxedError>
+pub trait FactoryRole: core::marker::Send + core::marker::Sync + 'static
+pub type FactoryRole::Factory: ?core::marker::Sized + core::marker::Send + core::marker::Sync + 'static
+pub type FactoryRole::Key: core::clone::Clone + core::cmp::Eq + core::marker::Send + core::marker::Sync + 'static
+pub trait ImageEncodeFactory: core::marker::Send + core::marker::Sync
+pub fn ImageEncodeFactory::config(&self) -> &dyn encode::DynEncoderConfig
+pub fn ImageEncodeFactory::send_job(&self, core::option::Option<encode::Fidelity>) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
+pub fn ImageEncodeFactory::supports_send_job(&self) -> bool
 pub trait SourceEncodingDetails: core::any::Any + core::marker::Send + core::marker::Sync [also: decode]
 pub fn SourceEncodingDetails::is_lossless(&self) -> bool
 pub fn SourceEncodingDetails::source_generic_quality(&self) -> core::option::Option<f32>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T>
 pub fn resolve_color_emit(&SourceColor, &zenpixels::color::ColorSpace, &encode::EncodeCapabilities, ColorEmitPolicy) -> core::result::Result<ColorEmitPlan, ColorEmitError>
 
-## trait impls (292 types)
+## trait impls (304 types)
 
 &S: plane::SampleStorage
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
@@ -3326,10 +3425,13 @@ ColorEmitFields: Clone, Copy, Debug, Default, Eq, PartialEq
 ColorEmitPlan: Clone, Debug, PartialEq
 ColorEmitPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 E: CodecErrorExt
+EncodedTransformRole: FactoryRole
 ErrorCategory: Clone, Copy, Debug, Display, Eq, From<ImageError>, From<InternalKind>, From<InvalidKind>, From<LimitKind>, From<PolicyKind>, From<RequestError>, From<ResourceError>, From<UnsupportedImageKind>, From<enough::reason::StopReason>, Hash, PartialEq
 Extensions: Clone, Debug, Default
 IccDisposition: Clone, Debug, Eq, PartialEq
 IccRetention: Clone, Copy, Debug, Eq, PartialEq
+ImageDecodeRole: FactoryRole
+ImageEncodeRole: FactoryRole
 ImageError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 ImageFormat: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 ImageFormatDefinition: Debug, Eq, Hash, PartialEq
@@ -3343,9 +3445,12 @@ LimitKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 Metadata: Clone, Debug, Default, From<&ImageInfo>, PartialEq
 MetadataFields: Clone, Copy, Debug, Eq, PartialEq
 MetadataPolicy: Clone, Copy, Debug, Eq, PartialEq
+NamedFactory<R>: Clone, Debug
 OrientationHint: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 OwnedAnimationFrame: Debug
 PolicyKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+RegistrationError: Clone, Debug, Display, Eq, Error, PartialEq
+RegistrationId: AsRef<str>, Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
 RequestError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 Resolution: Clone, Copy, Debug, PartialEq
 ResolutionError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
@@ -3579,16 +3684,22 @@ plane::PlaneEncoding: Clone, Copy, Debug, Eq, Hash, PartialEq
 plane::PlaneError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 plane::PlaneRole: Clone, Copy, Debug, Eq, Hash, PartialEq
 plane::PlaneSpec: Clone, Copy, Debug, Eq, Hash, PartialEq
+resources::JobResources: Clone, Debug
 source::AccessPattern: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+source::Acquisition: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::ByteOffer: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::NativeBound<T>: Clone, Copy, Debug, Eq, Hash, PartialEq
 source::ReadAtShim<S>: source::DynReadAt
 source::SliceReadAt<'_>: source::ReadAt
 source::SliceReadAt<'a>: Clone, Debug
+source::SourceAccess: Clone, Copy, Debug, Eq, Hash, PartialEq
 source::SourceError: Clone, Debug, Display, Eq, Error, PartialEq
 storage::OwnedStorage<T>: Debug
 storage::PreparedStorage<T>: Debug
 storage::SharedStorage<T>: Clone, Debug, plane::SampleStorage
 storage::StorageBudget: Clone, Debug
 storage::StorageError: Debug, Display, Error
+storage::StorageReservation: Debug, Drop
 time::Rounding: Clone, Copy, Debug, Eq, Hash, PartialEq
 time::TimeBase: Clone, Copy, Debug, Eq, Hash, PartialEq
 time::Timestamp: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -3609,13 +3720,14 @@ impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> wher
 
 ## auto traits
 
-221 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+230 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe
 CodecSetIncrementalDecoder: !RefUnwindSafe !Sync !UnwindSafe
 Extensions: !RefUnwindSafe !UnwindSafe
 ImageInfo: !RefUnwindSafe !UnwindSafe
+NamedFactory<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 OwnedAnimationFrame: !RefUnwindSafe !UnwindSafe
 Unsupported<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 advanced::ErasedIncrementalDecoder<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
@@ -3661,6 +3773,8 @@ operation::RouteRejection: !RefUnwindSafe !UnwindSafe
 output_patch::OutputFinish<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 plane::AlignedSamples<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 plane::Plane<C>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+resources::JobResources: !RefUnwindSafe !UnwindSafe
+source::NativeBound<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 source::ReadAtShim<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 storage::OwnedStorage<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 storage::PreparedStorage<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

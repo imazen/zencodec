@@ -112,7 +112,9 @@ impl OutputInfo {
     /// This is `width * height * bytes_per_pixel`. For aligned/strided
     /// buffers, use [`zenpixels::SampleLayout::aligned_stride()`] instead.
     pub fn buffer_size(&self) -> u64 {
-        self.width as u64 * self.height as u64 * self.native_format.layout.bytes_per_pixel() as u64
+        self.width as u64
+            * self.height as u64
+            * self.native_format.layout().bytes_per_pixel() as u64
     }
 
     /// Pixel count (`width * height`).

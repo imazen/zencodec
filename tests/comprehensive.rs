@@ -373,7 +373,7 @@ fn animation_render_to_sink() {
             descriptor: PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
             Ok(zenpixels::PixelViewMut::new_with_format_cow(
@@ -496,7 +496,7 @@ fn dyn_decode_push_decode() {
             descriptor: PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
             Ok(zenpixels::PixelViewMut::new_with_format_cow(
@@ -1709,7 +1709,7 @@ fn dyn_animation_frame_decoder_render_to_sink() {
             descriptor: PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
             Ok(zenpixels::PixelViewMut::new_with_format_cow(
@@ -1832,7 +1832,7 @@ fn push_decoder_sink_finish_error_propagates() {
             descriptor: PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
             Ok(zenpixels::PixelViewMut::new_with_format_cow(

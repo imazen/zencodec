@@ -364,9 +364,9 @@ impl CoroutineContext {
         let count = rows.height();
         let descriptor = rows.format().clone();
         let size = (width as usize)
-            .checked_mul(descriptor.layout.bytes_per_pixel())
+            .checked_mul(descriptor.layout().bytes_per_pixel())
             .and_then(|stride| stride.checked_mul(count as usize).map(|len| (stride, len)));
-        let alignment = descriptor.layout.min_alignment();
+        let alignment = descriptor.layout().min_alignment();
         let Some((stride, len)) = size.and_then(|(stride, len)| {
             len.checked_add(alignment - 1)
                 .map(|allocated| (stride, allocated))

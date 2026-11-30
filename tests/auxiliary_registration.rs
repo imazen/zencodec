@@ -190,12 +190,15 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         SampleLayout,
     };
     let spec = PixelFormat::new(
-        SampleLayout::GRAY16.with_packing(BitPacking::U10_LSB),
+        SampleLayout::GRAY16
+            .try_with_packing(BitPacking::U10_LSB)
+            .unwrap(),
         ColorSpace::Untagged {
             total_channels: 1,
             alpha: AlphaMode::None,
         },
-    );
+    )
+    .unwrap();
     let mut params = GainMapParams::default();
     params.alternate_hdr_headroom = 2.0;
     params
@@ -252,9 +255,12 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         Err(GainMapIngestError::Layout)
     ));
     let unsupported = PixelFormat::new(
-        SampleLayout::GRAY16.with_packing(BitPacking::lsb(9).unwrap()),
-        spec.color,
-    );
+        SampleLayout::GRAY16
+            .try_with_packing(BitPacking::lsb(9).unwrap())
+            .unwrap(),
+        spec.color().clone(),
+    )
+    .unwrap();
     let samples = PixelBuf::from_pod_bytes_unchecked(vec![0u16, 511], 2, 1, unsupported).unwrap();
     assert!(matches!(
         DecodedGainMap::try_new(samples, stale),

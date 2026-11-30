@@ -88,7 +88,7 @@ pub fn negotiate_pixel_format_match<'a>(
                 kind: FormatMatch::Exact,
             });
         }
-        if let Some(spec) = available.iter().find(|spec| spec.layout == pref.layout) {
+        if let Some(spec) = available.iter().find(|spec| spec.layout() == pref.layout()) {
             return Some(NegotiatedFormat {
                 spec,
                 kind: FormatMatch::Layout,
@@ -129,7 +129,7 @@ pub fn best_encode_layout(source: &PixelFormat, supported: &[PixelFormat]) -> Op
     best_encode_format(source.clone(), supported).or_else(|| {
         supported
             .iter()
-            .find(|spec| spec.layout == source.layout)
+            .find(|spec| spec.layout() == source.layout())
             .cloned()
     })
 }
@@ -141,7 +141,7 @@ pub fn best_encode_layout(source: &PixelFormat, supported: &[PixelFormat]) -> Op
 /// if the bytes could be reinterpreted as the target format (same channel type
 /// and channel count), regardless of color metadata differences.
 pub fn is_format_available(target: SampleLayout, available: &[PixelFormat]) -> bool {
-    available.iter().any(|a| a.layout == target)
+    available.iter().any(|a| a.layout() == target)
 }
 
 #[cfg(test)]
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn selection_distinguishes_ranked_layout_exact_and_default() {
         let rgb = PixelFormat::RGB8_SRGB;
-        let p3 = rgb.clone().with_primaries(zenpixels::Primaries::DisplayP3);
+        let p3 = PixelFormat::RGB8_DISPLAY_P3;
         let rgba = PixelFormat::RGBA8_SRGB;
         let gray = PixelFormat::GRAY8_SRGB;
         let avail = [rgba.clone(), rgb.clone()];
@@ -181,7 +181,7 @@ mod tests {
         let preferred = &[PixelFormat::RGB8_SRGB];
         let available = &[codec_spec(SampleLayout::RGB8)]; // Unknown transfer
         let picked = negotiate_pixel_format(preferred, available).unwrap();
-        assert_eq!(picked.layout, codec_spec(SampleLayout::RGB8).layout);
+        assert_eq!(picked.layout(), codec_spec(SampleLayout::RGB8).layout());
         assert_eq!(picked, codec_spec(SampleLayout::RGB8)); // returns the available entry
     }
 
@@ -261,7 +261,7 @@ mod tests {
     fn is_format_available_found() {
         let available = &[PixelFormat::RGB8_SRGB, PixelFormat::GRAY8_SRGB];
         assert!(is_format_available(
-            PixelFormat::RGB8_SRGB.layout,
+            PixelFormat::RGB8_SRGB.layout(),
             available
         ));
     }
@@ -270,7 +270,7 @@ mod tests {
     fn is_format_available_not_found() {
         let available = &[PixelFormat::RGB8_SRGB];
         assert!(!is_format_available(
-            PixelFormat::RGBA8_SRGB.layout,
+            PixelFormat::RGBA8_SRGB.layout(),
             available
         ));
     }

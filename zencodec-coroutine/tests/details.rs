@@ -444,6 +444,7 @@ fn distinct_icc_interpretation_after_adoption_fails_before_rows() {
                 intent: RenderingIntent::RelativeColorimetric,
             },
         )
+        .unwrap()
     };
     let first = profile(17);
     let changed = profile(53);

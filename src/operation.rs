@@ -694,7 +694,12 @@ mod descriptor_diagnostics {
 
     #[test]
     fn descriptor_refusal_preserves_live_value_and_redacts_opaque_bytes() {
-        let marker: alloc::sync::Arc<[u8]> = alloc::vec![239u8; 231].into();
+        let mut profile = alloc::vec![239u8; 231];
+        profile[..132].fill(0);
+        profile[..4].copy_from_slice(&132u32.to_be_bytes());
+        profile[12..20].copy_from_slice(b"mntrRGB ");
+        profile[36..40].copy_from_slice(b"acsp");
+        let marker: alloc::sync::Arc<[u8]> = profile.into();
         let request = PixelFormat::new(
             SampleLayout::RGB8,
             ColorSpace::Icc {
@@ -703,7 +708,8 @@ mod descriptor_diagnostics {
                 alpha: AlphaMode::None,
                 intent: RenderingIntent::RelativeColorimetric,
             },
-        );
+        )
+        .unwrap();
         let failure = OperationError::OutputPixelFormat {
             requested: Box::new(request),
             actual: Box::new(PixelFormat::RGB8_SRGB),
@@ -715,7 +721,7 @@ mod descriptor_diagnostics {
         let OperationError::OutputPixelFormat { requested, .. } = failure else {
             unreachable!()
         };
-        let ColorSpace::Icc { profile, .. } = &requested.color else {
+        let ColorSpace::Icc { profile, .. } = &requested.color() else {
             unreachable!()
         };
         assert!(alloc::sync::Arc::ptr_eq(profile, &marker));

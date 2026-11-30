@@ -9,11 +9,11 @@
 
 ## summary
 #
-#   inherent methods                           92
-#   trait roster entries (type × trait)       148
+#   inherent methods                           97
+#   trait roster entries (type × trait)       151
 #
 # per-module pub lines:
-#   (root)                           17
+#   (root)                           19
 #   advanced                         16
 #   animation                         1
 #   collection                        5
@@ -29,10 +29,10 @@
 #   operation                         7
 #   output_patch                      1
 #   plane                             4
-#   source                            2
+#   source                            5
 #   time                              2
 
-## items (92 lines)
+## items (97 lines)
 
 pub fn CodecIoKind::assert_fields_are_eq(&self)
 pub fn ColorEmitFields::assert_fields_are_eq(&self)
@@ -46,6 +46,8 @@ pub fn LimitExceeded::assert_fields_are_eq(&self)
 pub fn MetadataFields::assert_fields_are_eq(&self)
 pub fn MetadataPolicy::assert_fields_are_eq(&self)
 pub fn OrientationHint::assert_fields_are_eq(&self)
+pub fn RegistrationError::assert_fields_are_eq(&self)
+pub fn RegistrationId::assert_fields_are_eq(&self)
 pub fn RequestError::assert_fields_are_eq(&self)
 pub fn ResourceError::assert_fields_are_eq(&self)
 pub fn ResourceLimits::assert_fields_are_eq(&self)
@@ -123,11 +125,14 @@ pub fn plane::PlanarLayout::assert_fields_are_eq(&self)
 pub fn plane::PlaneEncoding::assert_fields_are_eq(&self)
 pub fn plane::PlaneSpec::assert_fields_are_eq(&self)
 pub fn source::AccessPattern::assert_fields_are_eq(&self)
+pub fn source::ByteOffer::assert_fields_are_eq(&self)
+pub fn source::NativeBound<T>::assert_fields_are_eq(&self)
+pub fn source::SourceAccess::assert_fields_are_eq(&self)
 pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (148 types)
+## trait impls (151 types)
 
 AllocPreference: TrivialClone
 CicpEmission: TrivialClone
@@ -274,6 +279,9 @@ plane::PlaneError: TrivialClone
 plane::PlaneRole: TrivialClone
 plane::PlaneSpec: TrivialClone
 source::AccessPattern: TrivialClone
+source::Acquisition: TrivialClone
+source::ByteOffer: TrivialClone
+source::SourceAccess: TrivialClone
 time::Rounding: TrivialClone
 time::TimeBase: TrivialClone
 time::Timestamp: TrivialClone

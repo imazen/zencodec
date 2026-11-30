@@ -362,7 +362,7 @@ mod tests {
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 assert!(self.began, "provide_next_buffer before begin");
                 self.strips.push((strip.y, strip.height));
-                let bpp = format.layout.bytes_per_pixel();
+                let bpp = format.layout().bytes_per_pixel();
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
@@ -393,7 +393,7 @@ mod tests {
 
         let width = 10u32;
         let desc = PixelFormat::RGB8_SRGB;
-        let bpp = desc.layout.bytes_per_pixel();
+        let bpp = desc.layout().bytes_per_pixel();
 
         sink.begin(width, 24, desc.clone()).unwrap();
 
@@ -433,7 +433,7 @@ mod tests {
                 strip: RowStrip,
                 format: PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
-                let bpp = format.layout.bytes_per_pixel();
+                let bpp = format.layout().bytes_per_pixel();
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
@@ -477,7 +477,7 @@ mod tests {
                 format: PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 self.call_count += 1;
-                let bpp = format.layout.bytes_per_pixel();
+                let bpp = format.layout().bytes_per_pixel();
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
@@ -542,7 +542,7 @@ mod tests {
                 strip: RowStrip,
                 format: PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
-                let bpp = format.layout.bytes_per_pixel();
+                let bpp = format.layout().bytes_per_pixel();
                 let row_bytes = strip.width as usize * bpp;
                 // Round stride up to next multiple of 64
                 let stride = (row_bytes + 63) & !63;
@@ -619,7 +619,7 @@ mod tests {
                 strip: RowStrip,
                 format: PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
-                let bpp = format.layout.bytes_per_pixel();
+                let bpp = format.layout().bytes_per_pixel();
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);

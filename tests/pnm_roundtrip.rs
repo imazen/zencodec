@@ -610,7 +610,7 @@ fn sink_preallocated_buffer() {
     let width = 4u32;
     let height = 2u32;
     let desc = PixelFormat::RGB8_SRGB;
-    let bpp = desc.layout.bytes_per_pixel();
+    let bpp = desc.layout().bytes_per_pixel();
     let stride = width as usize * bpp;
     let mut buffer = vec![0u8; stride * height as usize];
 
@@ -649,7 +649,7 @@ fn sink_preallocated_buffer() {
             }
 
             let start = y as usize * self.stride;
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let row_bytes = width as usize * bpp;
             let end = start + (height as usize - 1) * self.stride + row_bytes;
             Ok(PixelViewMut::new_with_format_cow(
@@ -723,7 +723,7 @@ fn sink_format_mismatch_rejected_at_begin() {
             descriptor: PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (height, width) = (strip.height, strip.width);
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.buf.resize(needed, 0);
@@ -803,7 +803,7 @@ fn sink_row_processing_pipeline() {
             self.process_pending();
 
             self.pending_strip = Some((y, height, width));
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.strip_buf.resize(needed, 0);
@@ -978,7 +978,7 @@ fn sink_simd_aligned_decode_into() {
 
     impl AlignedDecodeIntoSink {
         fn new(width: u32, height: u32, desc: PixelFormat) -> Self {
-            let bpp = desc.layout.bytes_per_pixel();
+            let bpp = desc.layout().bytes_per_pixel();
             let row_bytes = width as usize * bpp;
             // Align to next multiple of 64 that is also a multiple of bpp
             // (PixelViewMut requires stride to be pixel-aligned)
@@ -1013,7 +1013,7 @@ fn sink_simd_aligned_decode_into() {
                 return Err("out of bounds".into());
             }
 
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let row_bytes = width as usize * bpp;
             let start = y as usize * self.stride;
             let end = start + (height as usize - 1) * self.stride + row_bytes;
@@ -1103,7 +1103,7 @@ fn sink_through_dyn_dispatch() {
             // Track total dimensions
             self.dimensions = Some((width, y + height));
 
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.buf.resize(needed, 0);
@@ -1216,7 +1216,7 @@ fn sink_multi_strip_simulation() {
     let width = 8u32;
     let height = 24u32;
     let desc = PixelFormat::RGB8_SRGB;
-    let bpp = desc.layout.bytes_per_pixel();
+    let bpp = desc.layout().bytes_per_pixel();
     let mut data = vec![0u8; width as usize * height as usize * bpp];
     // Fill with row-dependent pattern
     for y in 0..height {
@@ -1315,7 +1315,7 @@ fn sink_early_abort() {
             if self.strips_seen > self.strips_before_abort {
                 return Err("abort: seen enough".into());
             }
-            let bpp = descriptor.layout.bytes_per_pixel();
+            let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.buf.resize(needed, 0);

@@ -511,7 +511,7 @@ impl Samples<'_> {
     /// Storage sample type, not original precision or code depth.
     pub fn channel_type(&self) -> SampleType {
         match self {
-            Self::Pixels(p) => p.format().layout.sample,
+            Self::Pixels(p) => p.format().layout().sample(),
             Self::Values(p) => p.channel,
             Self::Codes(p) => p.encoding().storage(),
             Self::Float { .. } => SampleType::F32,

@@ -184,18 +184,18 @@ pub(crate) fn descriptor_for_bpp(bpp: u8) -> Result<PixelFormat, RefError> {
 /// transfer function and primaries stamped from the file's CICP when it has
 /// one. This is what makes a PQ/HLG file decode to a PQ/HLG-labelled buffer.
 pub(crate) fn descriptor_for_header(h: &Header) -> Result<PixelFormat, RefError> {
-    let layout = descriptor_for_bpp(h.bpp)?.layout;
+    let layout = descriptor_for_bpp(h.bpp)?.layout();
     let info = build_info(h);
     let source = &info.source_color;
-    let class = if layout.order.is_gray_family() {
+    let class = if layout.order().is_gray_family() {
         IccColorSpace::Gray
     } else {
         IccColorSpace::Rgb
     };
     let gated = class_gated_context(source, class);
     let mut effective = source.clone();
-    effective.icc_profile = gated.as_ref().and_then(|value| value.icc.clone());
-    effective.cicp = gated.and_then(|value| value.cicp);
+    effective.icc_profile = gated.as_ref().and_then(|value| value.icc().cloned());
+    effective.cicp = gated.and_then(|value| value.cicp());
     zencodec::helpers::pixel_format_for_decoded_pixels(layout, &effective, None)
         .map_err(|err| RefError::Invalid(err.to_string()))
 }
@@ -218,7 +218,7 @@ impl GainMapWire {
             .map_err(|error| RefError::Invalid(error.to_string()))?;
         let ps = gm.pixels.as_view();
         let channels = gm.channels();
-        let bytes_per_sample = ps.format().layout.bytes_per_pixel() / channels.max(1) as usize;
+        let bytes_per_sample = ps.format().layout().bytes_per_pixel() / channels.max(1) as usize;
         if !matches!(channels, 1 | 3) || bytes_per_sample != 1 {
             return Err(RefError::Invalid(format!(
                 "gain map must be 8-bit with 1 or 3 channels, got {:?}",
@@ -755,19 +755,20 @@ pub(crate) fn class_gated_context(
     source: &SourceColor,
     model: IccColorSpace,
 ) -> Option<zenpixels::ColorOrigin> {
-    let mut ctx = source.authoritative_origin();
+    let ctx = source.authoritative_origin();
     if let Some(icc) = ctx
-        .icc
-        .take_if(|icc| zenpixels::IccColorSpace::from_icc(icc) != Some(model))
+        .icc()
+        .filter(|icc| IccColorSpace::from_icc(icc) != Some(model))
     {
-        ctx.cicp = zenpixels::Cicp::from_icc(&icc)
+        return zenpixels::Cicp::from_icc(icc)
             .or_else(|| {
-                zenpixels::icc::IccIdentification::from_icc(&icc).and_then(|id| id.to_cicp())
+                zenpixels::icc::IccIdentification::from_icc(icc).and_then(|id| id.to_cicp())
             })
-            .or(ctx.cicp)
-            .or(source.cicp);
+            .or(ctx.cicp())
+            .or(source.cicp)
+            .map(zenpixels::ColorOrigin::from_cicp);
     }
-    if ctx.icc.is_none() && ctx.cicp.is_none() {
+    if ctx.icc().is_none() && ctx.cicp().is_none() {
         return None;
     }
     Some(ctx)
@@ -778,7 +779,7 @@ pub(crate) fn encode_single(
     meta: &Metadata,
     gain_map: Option<&GainMapWire>,
 ) -> Result<Vec<u8>, RefError> {
-    let bpp = pixels.format().clone().layout.bytes_per_pixel() as u8;
+    let bpp = pixels.format().clone().layout().bytes_per_pixel() as u8;
     let mut out = Vec::new();
     write_header(
         &mut out,
@@ -1102,7 +1103,7 @@ impl Encoder for RefEnc {
             width,
             height,
             1,
-            desc.layout.bytes_per_pixel() as u8,
+            desc.layout().bytes_per_pixel() as u8,
             &self.metadata,
             self.gain_map.as_ref(),
         )?;
@@ -1236,7 +1237,8 @@ impl AnimationFrameEncoder for RefAnimEnc {
             st.pushed += 1;
             return Ok(());
         }
-        let mut bytes = Vec::with_capacity(w as usize * h as usize * desc.layout.bytes_per_pixel());
+        let mut bytes =
+            Vec::with_capacity(w as usize * h as usize * desc.layout().bytes_per_pixel());
         for y in 0..h {
             bytes.extend_from_slice(pixels.row(y));
         }
@@ -1274,7 +1276,7 @@ impl AnimationFrameEncoder for RefAnimEnc {
             width,
             height,
             frame_count,
-            desc.layout.bytes_per_pixel() as u8,
+            desc.layout().bytes_per_pixel() as u8,
             &self.metadata,
             self.gain_map.as_ref(),
         )?;
@@ -1351,7 +1353,7 @@ impl AnimationFrameEncoder for RefAnimEnc {
             .frames
             .first()
             .ok_or_else(|| RefError::Invalid("no frames".into()))?;
-        let bpp = desc.layout.bytes_per_pixel() as u8;
+        let bpp = desc.layout().bytes_per_pixel() as u8;
         let mut out = Vec::new();
         write_header(
             &mut out,
@@ -1686,7 +1688,7 @@ impl<'a> DecodeJob<'a> for RefDecodeJob {
 fn row_metadata(info: &ImageInfo) -> zencodec::decode::RowMetadata {
     let mut metadata = zencodec::decode::RowMetadata::default();
     let origin = info.source_color.color_origin();
-    if origin.kind != zenpixels::OriginKind::Assumed {
+    if origin.kind() != zenpixels::OriginKind::Assumed {
         metadata.origin = Some(origin);
     }
     metadata.hdr.content_light_level = info.source_color.content_light_level;

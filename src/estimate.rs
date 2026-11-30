@@ -243,7 +243,7 @@ impl ImageCharacteristics {
     /// (`width * height * bytes_per_pixel`).
     #[must_use]
     pub fn uncompressed_frame_bytes(&self) -> u64 {
-        self.pixels() * self.descriptor.layout.bytes_per_pixel() as u64
+        self.pixels() * self.descriptor.layout().bytes_per_pixel() as u64
     }
 }
 

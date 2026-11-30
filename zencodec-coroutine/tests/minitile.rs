@@ -556,7 +556,7 @@ impl DecodeRowSink for PassSink {
         if let Some(last) = self.passes.last_mut() {
             last.1 = self.scratch.clone();
         }
-        let stride = size.width as usize * descriptor.layout.bytes_per_pixel();
+        let stride = size.width as usize * descriptor.layout().bytes_per_pixel();
         self.scratch = vec![0u8; stride * size.height as usize];
         self.passes.push((meta, Vec::new()));
         PixelViewMut::new_with_format_cow(

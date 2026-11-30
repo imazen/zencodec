@@ -407,8 +407,11 @@ mod tests {
                         intent: zenpixels::RenderingIntent::RelativeColorimetric,
                     },
                 )
+                .unwrap()
             } else if mode == 2 {
-                PixelFormat::RGB8_SRGB.with_transfer(zenpixels::Transfer::Linear)
+                PixelFormat::RGB8_SRGB
+                    .with_transfer(zenpixels::Transfer::Linear)
+                    .unwrap()
             } else {
                 PixelFormat::RGB8_SRGB
             };

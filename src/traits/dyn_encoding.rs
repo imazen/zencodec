@@ -1301,7 +1301,7 @@ mod declared_encode_tests {
 
     fn native_plan(declaration: &EncodeDeclaration) -> Result<EncodePlan, UnsupportedOperation> {
         let p3 = ColorSpace::DISPLAY_P3;
-        if declaration.pixel_format.color != p3 {
+        if declaration.pixel_format.color() != &p3 {
             return Err(UnsupportedOperation::PixelFormat);
         }
         assert_eq!(
@@ -1350,7 +1350,7 @@ mod declared_encode_tests {
             Some(&UnsupportedOperation::PixelFormat)
         );
         let context = ColorSpace::DISPLAY_P3;
-        let declaration = declaration.with_color(context);
+        let declaration = declaration.with_color(context).unwrap();
         let planned = job.plan_encode(&declaration).unwrap();
         assert_eq!(starts.load(Ordering::Relaxed), 0);
         let mut encoder = job.into_encoder().unwrap();

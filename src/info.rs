@@ -415,12 +415,8 @@ impl SourceColor {
 
     /// Return both original color carriers when they exist.
     pub fn color_origin(&self) -> ColorOrigin {
-        match (&self.icc_profile, self.cicp) {
-            (Some(icc), Some(cicp)) => ColorOrigin::from_icc_and_cicp(icc.clone(), cicp),
-            (Some(icc), None) => ColorOrigin::from_icc(icc.clone()),
-            (None, Some(cicp)) => ColorOrigin::from_cicp(cicp),
-            (None, None) => ColorOrigin::assumed(),
-        }
+        ColorOrigin::from_icc_cicp(self.icc_profile.clone(), self.cicp)
+            .unwrap_or_else(ColorOrigin::assumed)
     }
 }
 
@@ -1505,10 +1501,10 @@ mod tests {
             .with_color_authority(ColorAuthority::Cicp);
         let ctx = sc.authoritative_origin();
         assert!(
-            ctx.icc.is_none(),
+            ctx.icc().is_none(),
             "ICC should be dropped when CICP is authoritative"
         );
-        assert_eq!(ctx.cicp, Some(Cicp::DISPLAY_P3));
+        assert_eq!(ctx.cicp(), Some(Cicp::DISPLAY_P3));
     }
 
     #[test]
@@ -1520,10 +1516,10 @@ mod tests {
             .with_color_authority(ColorAuthority::Icc);
         let ctx = sc.authoritative_origin();
         assert!(
-            ctx.cicp.is_none(),
+            ctx.cicp().is_none(),
             "CICP should be dropped when ICC is authoritative"
         );
-        assert_eq!(ctx.icc.as_deref(), Some(icc.as_slice()));
+        assert_eq!(ctx.icc().map(|p| p.as_ref()), Some(icc.as_slice()));
     }
 
     #[test]
@@ -1534,8 +1530,8 @@ mod tests {
             .with_color_authority(ColorAuthority::Cicp);
         let ctx = sc.authoritative_origin();
         // CICP was authoritative but absent — fall back to ICC.
-        assert_eq!(ctx.icc.as_deref(), Some(icc.as_slice()));
-        assert!(ctx.cicp.is_none());
+        assert_eq!(ctx.icc().map(|p| p.as_ref()), Some(icc.as_slice()));
+        assert!(ctx.cicp().is_none());
     }
 
     #[test]
@@ -1545,16 +1541,16 @@ mod tests {
             .with_color_authority(ColorAuthority::Icc);
         let ctx = sc.authoritative_origin();
         // ICC was authoritative but absent — fall back to CICP.
-        assert!(ctx.icc.is_none());
-        assert_eq!(ctx.cicp, Some(Cicp::BT2100_PQ_YCBCR_FULL));
+        assert!(ctx.icc().is_none());
+        assert_eq!(ctx.cicp(), Some(Cicp::BT2100_PQ_YCBCR_FULL));
     }
 
     #[test]
     fn to_color_context_neither_field_present() {
         let sc = SourceColor::default();
         let ctx = sc.authoritative_origin();
-        assert!(ctx.icc.is_none());
-        assert!(ctx.cicp.is_none());
+        assert!(ctx.icc().is_none());
+        assert!(ctx.cicp().is_none());
     }
 
     #[test]
@@ -1565,7 +1561,7 @@ mod tests {
             .with_cicp(Cicp::SRGB)
             .with_color_authority(ColorAuthority::Cicp);
         let ctx = sc.authoritative_origin();
-        let src = ctx.kind;
+        let src = ctx.kind();
         assert!(
             matches!(src, zenpixels::OriginKind::Cicp),
             "CICP authoritative should produce Cicp source, got {src:?}"
@@ -1578,7 +1574,7 @@ mod tests {
             .with_cicp(Cicp::SRGB)
             .with_color_authority(ColorAuthority::Icc);
         let ctx = sc.authoritative_origin();
-        let src = ctx.kind;
+        let src = ctx.kind();
         assert!(
             matches!(src, zenpixels::OriginKind::Icc),
             "ICC authoritative should produce Icc source, got {src:?}"

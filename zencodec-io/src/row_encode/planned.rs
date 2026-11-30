@@ -515,7 +515,7 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         }
         desc.descriptor.validate()?;
         let row_bytes = (desc.width as usize)
-            .checked_mul(desc.descriptor.layout.bytes_per_pixel())
+            .checked_mul(desc.descriptor.layout().bytes_per_pixel())
             .ok_or(Refusal::Overflow)?;
         let raw_bytes = row_bytes
             .checked_mul(desc.height as usize)

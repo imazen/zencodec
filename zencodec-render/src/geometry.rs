@@ -101,7 +101,7 @@ impl AuxiliaryImageOwner for Extras {
                     plane.width,
                     plane.rows,
                     plane.stride,
-                    plane.format.layout.sample,
+                    plane.format.layout().sample(),
                 )
                 .map(|values| values.with_grid(AuxiliaryGrid::ColorSamples))
             })
@@ -258,7 +258,7 @@ pub fn project(
         let stride = (region.width as usize)
             .checked_add(8)
             .map(|n| n & !7)
-            .and_then(|n| n.checked_mul(format.layout.bytes_per_pixel()))
+            .and_then(|n| n.checked_mul(format.layout().bytes_per_pixel()))
             .ok_or(StorageError::SizeOverflow)?;
         let bytes = stride
             .checked_mul(region.height as usize)

@@ -95,7 +95,7 @@ fn encode_mock_data(frames: &[(PixelView<'_>, u32)]) -> Vec<u8> {
     let (first, _) = &frames[0];
     let w = first.width();
     let h = first.height();
-    let bpp = first.format().clone().layout.bytes_per_pixel();
+    let bpp = first.format().clone().layout().bytes_per_pixel();
     let frame_count = frames.len() as u32;
 
     let mut data = Vec::new();
@@ -821,7 +821,7 @@ impl Encoder for MockEnc {
         let mut total_h = 0u32;
         let w = 4u32; // fixed for simplicity
         let desc = PixelFormat::RGB8_SRGB;
-        let bpp = desc.layout.bytes_per_pixel();
+        let bpp = desc.layout().bytes_per_pixel();
         let row_bytes = w as usize * bpp;
 
         loop {
@@ -882,7 +882,8 @@ impl AnimationFrameEncoder for MockAnimationFrameEnc {
         let w = pixels.width();
         let h = pixels.height();
         let desc = pixels.format().clone();
-        let mut data = Vec::with_capacity(w as usize * h as usize * desc.layout.bytes_per_pixel());
+        let mut data =
+            Vec::with_capacity(w as usize * h as usize * desc.layout().bytes_per_pixel());
         for y in 0..h {
             data.extend_from_slice(pixels.row(y));
         }

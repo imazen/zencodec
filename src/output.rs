@@ -835,16 +835,11 @@ mod tests {
     /// the borrowed path carried one.
     #[test]
     fn to_owned_frame_keeps_color_context() {
-        let src = PixelBuf::new(
-            3,
-            2,
-            PixelFormat::RGB8_SRGB.with_primaries(zenpixels::Primaries::DisplayP3),
-        )
-        .unwrap();
+        let src = PixelBuf::new(3, 2, PixelFormat::RGB8_DISPLAY_P3).unwrap();
         let frame = AnimationFrame::new(src.as_view(), 40, 0);
         assert_eq!(
-            frame.pixels().format().color,
-            zenpixels::ColorSpace::DISPLAY_P3
+            frame.pixels().format().color(),
+            &zenpixels::ColorSpace::DISPLAY_P3
         );
 
         let owned = frame.try_to_owned_frame().unwrap();

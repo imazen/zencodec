@@ -37,9 +37,12 @@ fn video_capture_and_render_roundtrip_p010_and_420_with_budget_accounting() {
 
     // 10-bit P010 4:2:0 narrow BT.709 with Left siting.
     let p010_planes = [
-        PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::P010),
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-            .with_packing(BitPacking::P010)
+            .try_with_packing(BitPacking::P010)
+            .unwrap()
             .with_subsampling(2, 2),
     ];
     let budget = StorageBudget::new(64 * 1024, 16);
@@ -246,10 +249,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
         Presentation::default(),
     );
 
-    let p3_rgb8 = PixelFormat::new(
-        zenpixels::SampleLayout::RGB8,
-        zenpixels::ColorSpace::DISPLAY_P3,
-    );
+    let p3_rgb8 = PixelFormat::RGB8_DISPLAY_P3;
 
     // Test BOTH the direct fast path (RGB8_SRGB) AND the F32 color-managed path (DisplayP3 RGB8)!
     for dst_fmt in [PixelFormat::RGB8_SRGB, p3_rgb8] {
@@ -301,7 +301,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
 
             let full_view = full_canvas.as_view();
             let crop_view = crop_canvas.as_view();
-            let bpp = dst_fmt.layout.bytes_per_pixel();
+            let bpp = dst_fmt.layout().bytes_per_pixel();
             for y in 0..crop.height {
                 let expected = &full_view.row(crop.y + y)
                     [(crop.x as usize) * bpp..((crop.x + crop.width) as usize) * bpp];
@@ -434,9 +434,12 @@ fn render_enforces_conversion_policy_and_storage_budget_and_capture_invalidates_
     let bt709 = Cicp::new(1, 13, 1, false);
     let bt2020 = Cicp::new(9, 16, 9, false);
     let p010_planes = [
-        PlaneFormat::new(PlaneRole::Y, SampleType::U16).with_packing(BitPacking::P010),
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
         PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
-            .with_packing(BitPacking::P010)
+            .try_with_packing(BitPacking::P010)
+            .unwrap()
             .with_subsampling(2, 2),
     ];
 
@@ -517,10 +520,7 @@ fn render_enforces_conversion_policy_and_storage_budget_and_capture_invalidates_
     ));
 
     // 5. Render F32 fallback obeys `VideoRenderPlan::with_storage` and releases charge on exit!
-    let p3_rgb8 = PixelFormat::new(
-        zenpixels::SampleLayout::RGB8,
-        zenpixels::ColorSpace::DISPLAY_P3,
-    );
+    let p3_rgb8 = PixelFormat::RGB8_DISPLAY_P3;
     let tiny_budget = StorageBudget::new(16, 4);
     let mut tiny_renderer = VideoRenderPlan::new(p3_rgb8.clone()).with_storage(tiny_budget);
     let mut p3_canvas = PixelBuf::new(w, h, p3_rgb8.clone()).unwrap();

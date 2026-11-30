@@ -39,7 +39,7 @@ impl fmt::Debug for EncodeDeclaration {
         f.debug_struct("EncodeDeclaration")
             .field("width", &self.width)
             .field("height", &self.height)
-            .field("layout", &self.pixel_format.layout)
+            .field("layout", &self.pixel_format.layout())
             .field("access", &self.access)
             .field("exact_depth", &self.exact_depth)
             .finish()
@@ -60,9 +60,12 @@ impl EncodeDeclaration {
     }
 
     /// Bind the current pixel interpretation before any output header is made.
-    pub fn with_color(mut self, color: ColorSpace) -> Self {
-        self.pixel_format.color = color;
-        self
+    pub fn with_color(
+        mut self,
+        color: ColorSpace,
+    ) -> Result<Self, whereat::At<zenpixels::ColorError>> {
+        self.pixel_format = PixelFormat::new(self.pixel_format.layout(), color)?;
+        Ok(self)
     }
 
     /// Bind the destination's actual access mode.
@@ -396,14 +399,22 @@ mod tests {
 
     #[test]
     fn default_diagnostics_do_not_dump_opaque_profiles() {
+        let mut profile = [88; 2048];
+        profile[..132].fill(0);
+        profile[..4].copy_from_slice(&132u32.to_be_bytes());
+        profile[12..20].copy_from_slice(b"mntrRGB ");
+        profile[36..40].copy_from_slice(b"acsp");
+        let profile: Arc<[u8]> = Arc::from(profile);
         let context = ColorSpace::Icc {
-            profile: Arc::from([88; 2048]),
+            profile: profile.clone(),
             color_channels: 3,
             alpha: zenpixels::AlphaMode::None,
             intent: zenpixels::RenderingIntent::RelativeColorimetric,
         };
-        let declaration = EncodeDeclaration::new(3, 4, PixelFormat::RGB8_SRGB).with_color(context);
-        let carriers = ColorCarriers::new(Some(Arc::from([88; 2048])), None);
+        let declaration = EncodeDeclaration::new(3, 4, PixelFormat::RGB8_SRGB)
+            .with_color(context)
+            .unwrap();
+        let carriers = ColorCarriers::new(Some(profile), None);
         let rendered = alloc::format!("{declaration:?} {carriers:?}");
         assert!(rendered.len() < 1024);
         assert!(!rendered.contains("88, 88"));

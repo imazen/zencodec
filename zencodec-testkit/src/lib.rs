@@ -211,7 +211,7 @@ impl TestImage {
     pub(crate) fn rgb16_gradient(width: u32, height: u32, desc: PixelFormat) -> Self {
         assert!(width > 0 && height > 0, "test image must be non-empty");
         assert_eq!(
-            desc.layout.bytes_per_pixel(),
+            desc.layout().bytes_per_pixel(),
             6,
             "rgb16_gradient needs a U16 RGB descriptor"
         );
@@ -255,7 +255,7 @@ impl TestImage {
     }
 
     fn row_bytes(&self) -> usize {
-        self.width as usize * self.desc.layout.bytes_per_pixel()
+        self.width as usize * self.desc.layout().bytes_per_pixel()
     }
 
     /// Borrow the whole image as a [`PixelView`].
@@ -316,7 +316,7 @@ fn grab(ps: PixelView<'_>) -> Pixels {
 /// zenpixels' canonical [`Orientation::map_pixel_coordinates`] / `output_dimensions`, so
 /// the conventions match production exactly.
 fn render(p: &Pixels, orientation: Orientation) -> Pixels {
-    let bpp = p.desc.layout.bytes_per_pixel();
+    let bpp = p.desc.layout().bytes_per_pixel();
     let (w, h) = (p.width, p.rows);
     let (ow, oh) = orientation.output_dimensions(w, h);
     let in_rb = w as usize * bpp;
@@ -341,7 +341,7 @@ fn render(p: &Pixels, orientation: Orientation) -> Pixels {
 /// `grab` for a borrowed slice — e.g. [`AnimationFrame::pixels`], which returns a
 /// reference into the decoder's canvas.
 fn grab_ref(ps: &PixelView<'_>) -> Pixels {
-    let rb = ps.width() as usize * ps.format().clone().layout.bytes_per_pixel();
+    let rb = ps.width() as usize * ps.format().clone().layout().bytes_per_pixel();
     let mut bytes = Vec::with_capacity(rb * ps.height() as usize);
     for y in 0..ps.height() {
         bytes.extend_from_slice(&ps.row(y)[..rb]);
@@ -378,7 +378,7 @@ impl DecodeRowSink for CollectSink {
         }
         descriptor.validate()?;
         let active = (width as usize)
-            .checked_mul(descriptor.layout.bytes_per_pixel())
+            .checked_mul(descriptor.layout().bytes_per_pixel())
             .ok_or("conformance row width overflows")?;
         let stride = active
             .checked_add(64)
@@ -464,7 +464,7 @@ impl CollectSink {
         }
         let desc = self.desc.as_ref().ok_or("sink received no buffers")?;
         let buf = self.buf.as_ref().ok_or("sink has no storage")?;
-        let active = self.width as usize * desc.layout.bytes_per_pixel();
+        let active = self.width as usize * desc.layout().bytes_per_pixel();
         if buf
             .as_bytes()
             .chunks_exact(self.stride)
@@ -917,7 +917,7 @@ where
     // Row startup must reject those same dimensions without poisoning the job.
     let mut refusal_checked = false;
     for (w, h) in [(0, img.height), (img.width, 0)] {
-        let stride = w as usize * desc.layout.bytes_per_pixel();
+        let stride = w as usize * desc.layout().bytes_per_pixel();
         if PixelView::new(&[], w, h, stride, &desc).is_ok() {
             return Err(fail(CHECK, format!("{w}x{h} empty view was accepted")));
         }
@@ -2000,7 +2000,8 @@ where
             TestImage::gradient(
                 20,
                 14,
-                PixelFormat::new(SampleLayout::RGB8, desc16.color.clone()),
+                PixelFormat::new(SampleLayout::RGB8, desc16.color().clone())
+                    .expect("RGB HDR test format"),
                 3,
                 0,
             )
@@ -2028,13 +2029,13 @@ where
             ));
         }
         let desc = got_px.desc;
-        if sample_transfer(&desc.color) != transfer {
+        if sample_transfer(&desc.color()) != transfer {
             return Err(fail(
                 CHECK,
                 format!(
                     "[{name}] the decoded buffer is labelled {:?}, not {transfer:?} — the descriptor \
                      must describe the current pixels; stamp it from the file's CICP",
-                    sample_transfer(&desc.color)
+                    sample_transfer(&desc.color())
                 ),
             ));
         }
@@ -2164,7 +2165,7 @@ fn gain_map_spec(channels: u8) -> PixelFormat {
     } else {
         SampleLayout::RGB8
     };
-    PixelFormat::new(
+    PixelFormat::new_const(
         layout,
         ColorSpace::Untagged {
             total_channels: channels,
@@ -2333,7 +2334,7 @@ fn compare_gain_map(
             got.pixels.width, got.pixels.rows, want_px.width, want_px.rows
         ));
     }
-    let got_ch = got.pixels.desc.layout.channels() as u8;
+    let got_ch = got.pixels.desc.layout().channels() as u8;
     if got_ch != want_info.channels {
         return Err(format!(
             "{what}: gain map has {got_ch} channels ({:?}), expected {}",
@@ -2676,7 +2677,7 @@ where
             Ok(out) => {
                 let desc = out.pixels().format().clone();
                 let hdr_labelled = matches!(
-                    sample_transfer(&desc.color),
+                    sample_transfer(&desc.color()),
                     Transfer::Pq | Transfer::Hlg(_) | Transfer::Linear
                 );
                 if dc.reconstructs_hdr() {
@@ -2684,7 +2685,7 @@ where
                         v.push(format!(
                             "[{name}] reconstructs_hdr is declared, but ReconstructHdr produced a \
                              buffer labelled {:?} — the output must be an HDR pixel format",
-                            sample_transfer(&desc.color)
+                            sample_transfer(&desc.color())
                         ));
                     }
                     let sc = &out.info().source_color;
@@ -2696,14 +2697,14 @@ where
                         ));
                     }
                 } else if matches!(
-                    sample_transfer(&desc.color),
+                    sample_transfer(&desc.color()),
                     Transfer::Pq | Transfer::Hlg(_)
                 ) {
                     v.push(format!(
                         "[{name}] reconstructs_hdr is NOT declared, yet ReconstructHdr returned a \
                          buffer labelled {:?} — an SDR base must not be relabelled HDR; surface \
                          Components or fail with UnsupportedOperation",
-                        sample_transfer(&desc.color)
+                        sample_transfer(&desc.color())
                     ));
                 }
             }
@@ -2832,12 +2833,12 @@ fn active_icc(color: &ColorSpace) -> Option<&[u8]> {
 fn icc_fits(class: zenpixels::IccColorSpace, layout: zenpixels::SampleLayout) -> bool {
     use zenpixels::IccColorSpace;
     match class {
-        IccColorSpace::Rgb => layout.order.is_rgb_family(),
-        IccColorSpace::Gray => layout.order.is_gray_family(),
-        IccColorSpace::Cmyk => layout.order.is_cmyk_family(),
-        IccColorSpace::Xyz => layout.order.is_xyz_family(),
+        IccColorSpace::Rgb => layout.order().is_rgb_family(),
+        IccColorSpace::Gray => layout.order().is_gray_family(),
+        IccColorSpace::Cmyk => layout.order().is_cmyk_family(),
+        IccColorSpace::Xyz => layout.order().is_xyz_family(),
         IccColorSpace::Lab => matches!(
-            layout.order,
+            layout.order(),
             zenpixels::ChannelOrder::Perceptual3 | zenpixels::ChannelOrder::Perceptual4
         ),
         _ => false,
@@ -2845,13 +2846,13 @@ fn icc_fits(class: zenpixels::IccColorSpace, layout: zenpixels::SampleLayout) ->
 }
 
 fn validate_buffer_context(spec: &PixelFormat) -> Result<(), String> {
-    if let Some(icc) = active_icc(&spec.color) {
+    if let Some(icc) = active_icc(&spec.color()) {
         match zenpixels::IccColorSpace::from_icc(icc) {
-            Some(class) if icc_fits(class, spec.layout) => {}
+            Some(class) if icc_fits(class, spec.layout()) => {}
             Some(class) => {
                 return Err(format!(
                     "ICC device class {class:?} is incompatible with {:?}",
-                    spec.layout
+                    spec.layout()
                 ));
             }
             None => return Err("ICC device class is unreadable".into()),
@@ -3008,38 +3009,39 @@ where
     let src = out.info().source_color.clone();
     let spec = out.buffer().format();
     let source = src.authoritative_origin();
-    if source.kind == zenpixels::OriginKind::Assumed {
+    if source.kind() == zenpixels::OriginKind::Assumed {
         return Ok(());
     }
     validate_buffer_context(spec).map_err(|e| fail(CHECK, format!("one-shot decode: {e}")))?;
-    if let Some(profile) = &source.icc
+    if let Some(profile) = &source.icc()
         && zenpixels::IccColorSpace::from_icc(profile)
-            .is_some_and(|class| icc_fits(class, spec.layout))
+            .is_some_and(|class| icc_fits(class, spec.layout()))
     {
-        if active_icc(&spec.color) != Some(profile.as_ref()) {
+        if active_icc(&spec.color()) != Some(profile.as_ref()) {
             return Err(fail(
                 CHECK,
                 "class-compatible ICC must carry the original profile bytes",
             ));
         }
-    } else if let Some(cicp) = source.cicp {
+    } else if let Some(cicp) = source.cicp() {
         let transfer =
             Transfer::from_cicp(cicp.transfer_characteristics).unwrap_or(Transfer::Unknown);
-        if active_icc(&spec.color).is_some() || sample_transfer(&spec.color) != transfer {
+        if active_icc(&spec.color()).is_some() || sample_transfer(&spec.color()) != transfer {
             return Err(fail(
                 CHECK,
                 "current color does not match the authoritative CICP transfer",
             ));
         }
-        if let ColorSpace::Rgb { primaries, .. } = spec.color
-            && zenpixels::Primaries::from_cicp(cicp.color_primaries) != Some(primaries)
+        if let ColorSpace::Rgb { primaries, .. } = spec.color()
+            && zenpixels::Primaries::from_cicp(cicp.color_primaries) != Some(*primaries)
         {
             return Err(fail(
                 CHECK,
                 "current primaries do not match authoritative CICP",
             ));
         }
-    } else if active_icc(&spec.color).is_none() && sample_transfer(&spec.color) == Transfer::Unknown
+    } else if active_icc(&spec.color()).is_none()
+        && sample_transfer(&spec.color()) == Transfer::Unknown
     {
         return Err(fail(
             CHECK,
@@ -3057,7 +3059,7 @@ where
             .next_batch()
             .map_err(|e| fail(CHECK, format!("streaming next_batch: {e}")))?;
         if let Some((y, strip)) = first
-            && strip.format().color != spec.color
+            && strip.format().color() != spec.color()
         {
             return Err(fail(
                 CHECK,
@@ -5108,34 +5110,52 @@ mod tests {
         let junk: Arc<[u8]> = Arc::from(fixtures::sample_icc_with_class(b"????"));
         let icc = |profile: Arc<[u8]>, spec: PixelFormat, color_channels| {
             PixelFormat::new(
-                spec.layout,
+                spec.layout(),
                 ColorSpace::Icc {
                     profile,
                     color_channels,
-                    alpha: spec.color.alpha(),
+                    alpha: spec.color().alpha(),
                     intent: RenderingIntent::RelativeColorimetric,
                 },
             )
         };
 
         assert!(validate_buffer_context(&PixelFormat::RGB8_SRGB).is_ok());
-        assert!(validate_buffer_context(&icc(rgb.clone(), PixelFormat::RGB8_SRGB, 3)).is_ok());
-        assert!(validate_buffer_context(&icc(rgb.clone(), PixelFormat::RGBA8_SRGB, 3)).is_ok());
-        assert!(validate_buffer_context(&icc(gray.clone(), PixelFormat::GRAY8_SRGB, 1)).is_ok());
         assert!(
-            validate_buffer_context(&PixelFormat::GRAY8_SRGB.with_transfer(Transfer::Pq)).is_ok()
+            validate_buffer_context(&icc(rgb.clone(), PixelFormat::RGB8_SRGB, 3).unwrap()).is_ok()
+        );
+        assert!(
+            validate_buffer_context(&icc(rgb.clone(), PixelFormat::RGBA8_SRGB, 3).unwrap()).is_ok()
+        );
+        assert!(
+            validate_buffer_context(&icc(gray.clone(), PixelFormat::GRAY8_SRGB, 1).unwrap())
+                .is_ok()
+        );
+        assert!(
+            validate_buffer_context(&PixelFormat::GRAY8_SRGB.with_transfer(Transfer::Pq).unwrap())
+                .is_ok()
         );
 
-        let e = validate_buffer_context(&icc(gray, PixelFormat::RGB8_SRGB, 3)).unwrap_err();
-        assert!(e.contains("device class Gray"), "{e}");
-        let e = validate_buffer_context(&icc(rgb, PixelFormat::GRAY8_SRGB, 1)).unwrap_err();
-        assert!(e.contains("device class Rgb"), "{e}");
-        let e = validate_buffer_context(&icc(junk, PixelFormat::RGB8_SRGB, 3)).unwrap_err();
-        assert!(e.contains("unreadable"), "{e}");
+        for (built, expected) in [
+            (
+                icc(gray, PixelFormat::RGB8_SRGB, 3),
+                zenpixels::ColorError::ColorLayoutMismatch,
+            ),
+            (
+                icc(rgb, PixelFormat::GRAY8_SRGB, 1),
+                zenpixels::ColorError::ColorLayoutMismatch,
+            ),
+            (
+                icc(Arc::from([]), PixelFormat::RGB8_SRGB, 3),
+                zenpixels::ColorError::InvalidIccProfile,
+            ),
+        ] {
+            assert_eq!(*built.unwrap_err().error(), expected);
+        }
         let e =
-            validate_buffer_context(&icc(Arc::from([]), PixelFormat::RGB8_SRGB, 3)).unwrap_err();
+            validate_buffer_context(&icc(junk, PixelFormat::RGB8_SRGB, 3).unwrap()).unwrap_err();
         assert!(e.contains("unreadable"), "{e}");
-        assert_eq!(PixelFormat::RGB8_SRGB.layout, SampleLayout::RGB8);
+        assert_eq!(PixelFormat::RGB8_SRGB.layout(), SampleLayout::RGB8);
     }
 
     /// The reference's worked-example gate: a class-matching ICC rides as-is
@@ -5156,11 +5176,11 @@ mod tests {
         let ctx =
             crate::reference::class_gated_context(&both, IccColorSpace::Rgb).expect("attached");
         assert_eq!(
-            ctx.icc.as_deref(),
+            ctx.icc().map(|profile| profile.as_ref()),
             Some(&*rgb),
             "class-matching ICC rides as-is"
         );
-        assert_eq!(ctx.cicp, None, "drop-dupe: ICC is the authority");
+        assert_eq!(ctx.cicp(), None, "drop-dupe: ICC is the authority");
 
         let mismatched = SourceColor::default()
             .with_icc_profile(gray.clone())
@@ -5168,10 +5188,11 @@ mod tests {
         let ctx = crate::reference::class_gated_context(&mismatched, IccColorSpace::Rgb)
             .expect("falls back to a CICP-only description");
         assert_eq!(
-            ctx.icc, None,
+            ctx.icc(),
+            None,
             "a GRAY-class profile never rides an RGB buffer"
         );
-        assert_eq!(ctx.cicp, Some(Cicp::SRGB));
+        assert_eq!(ctx.cicp(), Some(Cicp::SRGB));
 
         let underivable = SourceColor::default().with_icc_profile(gray);
         assert!(

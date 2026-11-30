@@ -304,7 +304,8 @@ impl RenderFrame for VideoRenderPlan {
                 _ => {}
             }
             let pf = PlaneFormat::new(role, sample)
-                .with_packing(packing)
+                .try_with_packing(packing)
+                .map_err(|error| box_err(MediaBridgeError::Backend(Box::new(error))))?
                 .with_subsampling(hx, vy);
             let (ew, eh) = pf
                 .cropped_plane_dimensions(win)
@@ -415,7 +416,8 @@ impl RenderFrame for VideoRenderPlan {
             (false, true, SampleType::U16) => SampleLayout::RGBA16,
             (false, true, _) => SampleLayout::RGBAF32,
         };
-        let reconstructed_src_fmt = PixelFormat::new(src_layout, src_color.clone());
+        let reconstructed_src_fmt = PixelFormat::new(src_layout, src_color.clone())
+            .map_err(|error| box_err(MediaBridgeError::Backend(Box::new(error))))?;
         let policy = self
             .conversion
             .clone()
@@ -423,7 +425,7 @@ impl RenderFrame for VideoRenderPlan {
         let _policy_check = RowPlan::build(&reconstructed_src_fmt, canvas.format(), &policy, None)
             .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
 
-        let dst_bits = canvas.format().layout.sample.bits();
+        let dst_bits = canvas.format().layout().sample().bits();
         let depth_reduces = max_src_sample.is_float() || max_code_bits > dst_bits;
         let quantization_matches_direct = !depth_reduces || policy.depth == DepthPolicy::Round;
 
@@ -445,7 +447,7 @@ impl RenderFrame for VideoRenderPlan {
         // Fast zero-intermediate (or halo-only) path when ConvertPolicy has passed and the
         // destination canvas directly matches the reconstructed full-range color space.
         let direct_compatible = quantization_matches_direct
-            && match (&planar.color(), &canvas.format().color) {
+            && match (planar.color(), canvas.format().color()) {
                 (
                     Some(ColorSpace::Rgb {
                         primaries: sp,
@@ -466,7 +468,7 @@ impl RenderFrame for VideoRenderPlan {
                         && sw == dw
                         && (!has_alpha || *da == AlphaMode::Straight)
                         && matches!(
-                            canvas.format().layout.sample,
+                            canvas.format().layout().sample(),
                             SampleType::U8 | SampleType::U16 | SampleType::F32
                         )
                 }
@@ -487,7 +489,7 @@ impl RenderFrame for VideoRenderPlan {
                         && sw == dw
                         && (!has_alpha || *da == AlphaMode::Straight)
                         && matches!(
-                            canvas.format().layout.sample,
+                            canvas.format().layout().sample(),
                             SampleType::U8 | SampleType::U16 | SampleType::F32
                         )
                 }
@@ -503,7 +505,7 @@ impl RenderFrame for VideoRenderPlan {
                     return Ok(());
                 }
             } else {
-                let bpp = canvas.format().layout.bytes_per_pixel();
+                let bpp = canvas.format().layout().bytes_per_pixel();
                 let win_stride = (win.width as usize)
                     .checked_mul(bpp)
                     .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
@@ -604,12 +606,12 @@ impl RenderFrame for VideoRenderPlan {
         let row_plan = RowPlan::build(f32_buf.format(), canvas.format(), &f32_policy, None)
             .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
         let f32_view = f32_buf.as_view();
-        let src_bpp = f32_buf.format().layout.bytes_per_pixel();
+        let src_bpp = f32_buf.format().layout().bytes_per_pixel();
         let src_x_byte = crop_off_x * src_bpp;
         let src_row_bytes = crop.width as usize * src_bpp;
         let w = canvas.width();
         let h = canvas.height();
-        let dst_bpp = canvas.format().layout.bytes_per_pixel();
+        let dst_bpp = canvas.format().layout().bytes_per_pixel();
         let dst_row_bytes = w as usize * dst_bpp;
         // Preserve absolute coded-frame coordinates `(crop.x + x, crop.y + y)` on BOTH axes
         // so spatially-indexed quantization (`DepthPolicy::OrderedDither`, 4×4 Bayer phase)
@@ -977,7 +979,7 @@ impl CaptureFrame for VideoCapturePlan {
                 .checked_mul(height)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
             let enc = plane_format_to_media_encoding(pf)?;
-            match pf.sample {
+            match pf.sample() {
                 SampleType::U8 => {
                     let buf = self
                         .storage
@@ -1255,7 +1257,7 @@ fn plane_encoding_to_zenpixels(enc: PlaneEncoding) -> Result<(SampleType, BitPac
 }
 
 fn plane_format_to_media_encoding(pf: PlaneFormat) -> Result<PlaneEncoding, BoxedError> {
-    if pf.sample == SampleType::F32 {
+    if pf.sample() == SampleType::F32 {
         return Ok(PlaneEncoding::Float(FloatEncoding::NOMINAL));
     }
     let se = pf.sample_encoding().ok_or_else(|| {
@@ -1275,7 +1277,7 @@ fn build_media_planar_layout(
     let mut has_chroma = false;
     let mut is_rgb = false;
     for &pf in planes {
-        let role = pixel_to_media_role(pf.role)?;
+        let role = pixel_to_media_role(pf.role())?;
         if matches!(
             role,
             MediaPlaneRole::Red | MediaPlaneRole::Green | MediaPlaneRole::Blue

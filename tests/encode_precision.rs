@@ -36,7 +36,9 @@ fn declaration_uses_paired_descriptor_rules_without_reading_samples() {
             ExactDepthError::FormatMismatch,
         ),
         (
-            codec_spec(zenpixels::SampleLayout::RGB16).with_range(SignalRange::Narrow),
+            codec_spec(zenpixels::SampleLayout::RGB16)
+                .with_range(SignalRange::Narrow)
+                .unwrap(),
             full,
             ExactDepthError::FormatMismatch,
         ),
@@ -83,7 +85,11 @@ fn structural_validation_is_deliberately_not_a_content_certificate() {
 #[test]
 fn independent_canonical_grids_classify_split_color_and_alpha() {
     use zenpixels::{PixelBuf, PixelFormat, SampleLayout, SampleType, SignalRange};
-    let descriptor = |range| zencodec::helpers::codec_spec(SampleLayout::GRAYA16).with_range(range);
+    let descriptor = |range| {
+        zencodec::helpers::codec_spec(SampleLayout::GRAYA16)
+            .with_range(range)
+            .unwrap()
+    };
     let quantize = |code: u64, bits: u8| -> u16 {
         let steps = (1u64 << bits) - 1;
         ((code * 65535 + steps / 2) / steps) as u16

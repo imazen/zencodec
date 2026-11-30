@@ -213,7 +213,7 @@ fn encode_from_a_foreign_pixel_format() {
     let target = Negotiate::select(source.format(), supported, &policy).unwrap();
     let plan = OutputPlan::build(
         source.format(),
-        &target.format,
+        &target.format(),
         &policy,
         PeakSource::Measured,
         OutputSignaling::Strip,
@@ -261,7 +261,7 @@ fn ranked_alpha_corrected_animation_and_exact_begin_admission() {
         DisplayFrameCase, ExpectedError, ReferenceDecoderConfig, ReferenceEncoderConfig,
         check_animation_begin_refusal, check_animation_delivery, check_decode_preferences,
     };
-    use zenpixels::{PixelFormat, PixelView, Primaries};
+    use zenpixels::{PixelFormat, PixelView};
 
     let rgba = PixelFormat::RGBA8_SRGB;
     let raw = [
@@ -333,7 +333,7 @@ fn ranked_alpha_corrected_animation_and_exact_begin_admission() {
         .is_err()
     );
 
-    let p3_spec = PixelFormat::RGBA8_SRGB.with_primaries(Primaries::DisplayP3);
+    let p3_spec = PixelFormat::RGBA8_DISPLAY_P3;
     let p3 = PixelView::new(&raw, 3, 2, 12, &p3_spec).unwrap();
     check_animation_begin_refusal(
         ReferenceEncoderConfig::new(),

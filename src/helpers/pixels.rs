@@ -11,7 +11,7 @@ use zenpixels::{
 /// The layout determines alpha and padding. Other channel families retain
 /// their native interpretation where layout alone determines it.
 pub const fn codec_spec(layout: SampleLayout) -> PixelFormat {
-    let order = layout.order;
+    let order = layout.order();
     let alpha = if order.has_padding_slot() {
         AlphaMode::Undefined
     } else if order.has_alpha_slot() {
@@ -51,34 +51,37 @@ pub const fn codec_spec(layout: SampleLayout) -> PixelFormat {
             alpha,
         }
     };
-    PixelFormat::new(layout, color)
+    PixelFormat::new_const(layout, color)
 }
 
 #[cfg(test)]
 pub(crate) fn signal_range(spec: &PixelFormat) -> SignalRange {
-    match spec.color {
+    match *spec.color() {
         ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => range,
         _ => SignalRange::Full,
     }
 }
 
 pub(crate) fn has_alpha(spec: &PixelFormat) -> bool {
-    spec.layout.order.has_alpha_slot()
+    spec.layout().order().has_alpha_slot()
 }
 
 // Copy interpretation into a diagnostic without retaining profile bytes.
 // A class-valid ICC remains in the actual operation's spec.
 pub(crate) fn redacted_spec(spec: &PixelFormat) -> PixelFormat {
-    let mut public = spec.clone();
-    match &mut public.color {
-        ColorSpace::Icc { alpha, .. } => {
-            public.color = ColorSpace::Untagged {
-                total_channels: public.layout.channels() as u8,
-                alpha: *alpha,
-            };
-        }
-        ColorSpace::Cmyk { icc, .. } => *icc = None,
-        _ => {}
-    }
-    public
+    let color = match *spec.color() {
+        ColorSpace::Icc { alpha, .. } => ColorSpace::Untagged {
+            total_channels: spec.layout().channels() as u8,
+            alpha,
+        },
+        ColorSpace::Cmyk {
+            inverted, alpha, ..
+        } => ColorSpace::Cmyk {
+            inverted,
+            alpha,
+            icc: None,
+        },
+        _ => return spec.clone(),
+    };
+    PixelFormat::new_const(spec.layout(), color)
 }

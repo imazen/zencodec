@@ -157,7 +157,7 @@ where
             .declaration
             .as_ref()
             .expect("pending strip was declared");
-        let stride = *width as usize * desc.layout.bytes_per_pixel();
+        let stride = *width as usize * desc.layout().bytes_per_pixel();
         let slice = PixelView::new(
             self.strip
                 .as_ref()
@@ -284,12 +284,12 @@ where
         }
         self.push_pending()?;
         let stride = (width as usize)
-            .checked_mul(descriptor.layout.bytes_per_pixel())
+            .checked_mul(descriptor.layout().bytes_per_pixel())
             .ok_or("EncoderSink: row too large")?;
         let len = stride
             .checked_mul(height as usize)
             .ok_or("EncoderSink: strip too large")?;
-        let alignment = descriptor.layout.min_alignment();
+        let alignment = descriptor.layout().min_alignment();
         if self.strip.as_ref().is_none_or(|storage| {
             storage.byte_len() < len || storage.allocation_alignment() < alignment
         }) {
@@ -336,7 +336,6 @@ where
 mod tests {
     use super::*;
     use zencodec::{ImageFormat, UnsupportedOperation};
-    use zenpixels::Primaries;
 
     struct Rows {
         bytes: Vec<u8>,
@@ -376,7 +375,7 @@ mod tests {
     #[test]
     fn checked_strip_order_mismatch_and_terminal_calls_preserve_accepted_bytes() {
         let spec = PixelFormat::RGB8_SRGB;
-        let alternate = spec.clone().with_primaries(Primaries::DisplayP3);
+        let alternate = PixelFormat::RGB8_DISPLAY_P3;
         let mut sink = EncoderSink::new(Rows { bytes: Vec::new() })
             .with_max_buffer_rows(core::num::NonZeroU32::MIN);
         assert!(

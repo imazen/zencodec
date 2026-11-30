@@ -81,9 +81,12 @@ impl Description {
         }
     }
     /// Declare the actual interpretation of the source samples.
-    pub fn with_color(mut self, color: ColorSpace) -> Self {
-        self.descriptor.color = color;
-        self
+    pub fn with_color(
+        mut self,
+        color: ColorSpace,
+    ) -> Result<Self, zenpixels::At<zenpixels::ColorError>> {
+        self.descriptor = PixelFormat::new(self.descriptor.layout(), color)?;
+        Ok(self)
     }
 
     /// State a sample-grid claim; execution verifies each active row before push.
@@ -831,7 +834,7 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         }
         desc.descriptor.validate()?;
         let stride = (desc.width as usize)
-            .checked_mul(desc.descriptor.layout.bytes_per_pixel())
+            .checked_mul(desc.descriptor.layout().bytes_per_pixel())
             .ok_or(Refusal::Overflow)?;
         let rows = options.batch_rows.get().min(desc.height);
         let len = stride.checked_mul(rows as usize).ok_or(Refusal::Overflow)?;
@@ -1063,7 +1066,7 @@ mod tests {
     #[test]
     fn raster_honors_both_strides_and_refuses_context_mismatch_before_copy() {
         let input = [1, 2, 3, 99, 98, 97, 4, 5, 6];
-        let spec = PixelFormat::RGB8_SRGB.with_primaries(zenpixels::Primaries::DisplayP3);
+        let spec = PixelFormat::RGB8_DISPLAY_P3;
         let pixels = PixelView::new(&input, 1, 2, 6, &spec).unwrap();
         let mut source = Raster::new(pixels);
         let mut output = [77; 12];

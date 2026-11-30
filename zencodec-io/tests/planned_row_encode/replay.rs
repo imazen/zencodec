@@ -144,8 +144,8 @@ impl Encoder for PullEncoder {
         }
         let desc = self.description.as_ref().unwrap();
         let count = 2.min(desc.height - self.first);
-        let row_bytes = desc.width as usize * desc.descriptor.layout.bytes_per_pixel();
-        let padding = 3 * desc.descriptor.layout.bytes_per_pixel();
+        let row_bytes = desc.width as usize * desc.descriptor.layout().bytes_per_pixel();
+        let padding = 3 * desc.descriptor.layout().bytes_per_pixel();
         let stride = row_bytes + padding;
         let mut bytes = vec![0xc3; stride * count as usize];
         let repeats = if self.job.behavior == Behavior::DoubleFill {

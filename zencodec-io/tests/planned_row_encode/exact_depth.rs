@@ -214,7 +214,9 @@ fn setup(descriptor: PixelFormat, height: u32, exact: Option<ExactDepth>) -> Set
     let mut description = Description::new(
         2,
         height,
-        descriptor.with_primaries(zenpixels::Primaries::DisplayP3),
+        descriptor
+            .with_primaries(zenpixels::Primaries::DisplayP3)
+            .unwrap(),
     );
     description.exact_depth = exact;
     *s.description.lock().unwrap() = description;
@@ -313,7 +315,9 @@ fn inconsistent_claims_refuse_before_native_start_source_reads_or_publication() 
             ExactDepthError::FormatMismatch,
         ),
         (
-            codec_spec(zenpixels::SampleLayout::RGB16).with_range(SignalRange::Narrow),
+            codec_spec(zenpixels::SampleLayout::RGB16)
+                .with_range(SignalRange::Narrow)
+                .unwrap(),
             claim(),
             ExactDepthError::FormatMismatch,
         ),
@@ -463,7 +467,8 @@ fn raster_copies_the_claim_but_not_stride_or_rgbx_padding_into_the_verifier() {
             8,
             zenpixels::FormatCow::from_owned(
                 codec_spec(zenpixels::SampleLayout::RGBX8)
-                    .with_primaries(zenpixels::Primaries::DisplayP3),
+                    .with_primaries(zenpixels::Primaries::DisplayP3)
+                    .unwrap(),
             ),
         )
         .unwrap();
@@ -494,8 +499,9 @@ struct Aligned<const N: usize>([u8; N]);
 fn strided_u16_narrow_color_checks_full_scale_alpha_and_excludes_row_padding() {
     for route in ROUTES {
         for bad_alpha in [false, true] {
-            let descriptor =
-                codec_spec(zenpixels::SampleLayout::GRAYA16).with_range(SignalRange::Narrow);
+            let descriptor = codec_spec(zenpixels::SampleLayout::GRAYA16)
+                .with_range(SignalRange::Narrow)
+                .unwrap();
             let exact = ExactDepth::new(SampleType::U16, SignalRange::Narrow, 10, 10).unwrap();
             let mut bytes = Aligned([1; 12]);
             for (offset, value) in [
@@ -872,39 +878,28 @@ fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() 
 }
 
 #[test]
-fn contradictory_layout_alpha_or_range_refuses_before_native_startup() {
-    use zenpixels::{AlphaMode, ColorSpace, SampleLayout, Transfer};
+fn contradictory_layout_alpha_or_range_refused_at_format_construction() {
+    use zenpixels::{AlphaMode, ColorError, ColorSpace, SampleLayout, Transfer};
     let gray = ColorSpace::Gray {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
         white: None,
     };
-    let narrow = PixelFormat::RGBAF32_LINEAR.with_range(SignalRange::Narrow);
-    for spec in [
-        PixelFormat::new(SampleLayout::RGB8, gray),
-        PixelFormat::new(SampleLayout::RGBA8, ColorSpace::SRGB),
-        narrow,
+    for (result, expected) in [
+        (
+            PixelFormat::new(SampleLayout::RGB8, gray),
+            ColorError::ColorLayoutMismatch,
+        ),
+        (
+            PixelFormat::new(SampleLayout::RGBA8, ColorSpace::SRGB),
+            ColorError::AlphaLayoutMismatch,
+        ),
+        (
+            PixelFormat::RGBAF32_LINEAR.with_range(SignalRange::Narrow),
+            ColorError::NarrowRangeRequiresInteger,
+        ),
     ] {
-        for route in ROUTES {
-            let s = setup(spec.clone(), 2, None);
-            let error = run(
-                route,
-                job(&s),
-                samples(&s, None),
-                s.writer(),
-                PolicySet::new(),
-                options(StorageBudget::new(4096, 16)),
-            )
-            .unwrap_err();
-            assert!(zencodec::find_cause::<zenpixels::ColorError>(&error).is_some());
-            assert!(s.bytes.lock().unwrap().is_empty());
-            let events = s.events.lock().unwrap();
-            if matches!(route, Route::Legacy) {
-                assert_eq!(*events, ["construct"]);
-            } else {
-                assert!(events.is_empty());
-            }
-        }
+        assert_eq!(*result.unwrap_err().error(), expected);
     }
 }

@@ -37,7 +37,7 @@ fn main() {
         ];
         for (name, d) in formats {
             for (w, h) in [(64u32, 64u32), (1024, 1024), (4096, 4096)] {
-                let bytes = u64::from(w) * u64::from(h) * d.layout.bytes_per_pixel() as u64;
+                let bytes = u64::from(w) * u64::from(h) * d.layout().bytes_per_pixel() as u64;
                 suite.group(format!("{name} {w}x{h}"), |g| {
                     g.throughput(Throughput::Bytes(bytes));
                     g.config().auto_rounds(false).min_rounds(20).max_rounds(20);

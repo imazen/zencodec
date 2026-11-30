@@ -751,19 +751,19 @@ impl DecodedGainMap {
     ) -> Result<Self, GainMapIngestError> {
         use zenpixels::{AlphaMode, ChannelOrder, ColorSpace, SampleType};
         let spec = pixels.format();
-        let channels = match spec.layout.order {
+        let channels = match spec.layout().order() {
             ChannelOrder::Gray => 1,
             ChannelOrder::Rgb => 3,
             _ => return Err(GainMapIngestError::Layout),
         };
-        if !matches!(spec.color, ColorSpace::Untagged { total_channels: count, alpha: AlphaMode::None } if count == channels)
+        if !matches!(spec.color(), ColorSpace::Untagged { total_channels: count, alpha: AlphaMode::None } if *count == channels)
             || pixels.width() == 0
             || pixels.height() == 0
         {
             return Err(GainMapIngestError::Layout);
         }
         use zenpixels::BitPacking;
-        metadata.bit_depth = match (spec.layout.sample, spec.layout.packing) {
+        metadata.bit_depth = match (spec.layout().sample(), spec.layout().packing()) {
             (SampleType::U8, BitPacking::Full) => 8,
             (SampleType::U16, BitPacking::Full)
                 if matches!(metadata.bit_depth, 8 | 10 | 12 | 16) =>
@@ -816,7 +816,7 @@ impl DecodedGainMap {
     /// [`metadata.channels`](GainMapInfo::channels), so a 1-vs-3-channel decision
     /// can never desync from the bytes actually present.
     pub fn channels(&self) -> u8 {
-        self.pixels.format().layout.channels() as u8
+        self.pixels.format().layout().channels() as u8
     }
 }
 

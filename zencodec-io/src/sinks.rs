@@ -110,7 +110,7 @@ impl core::fmt::Debug for CollectSink {
             .field("height", &self.height)
             .field(
                 "layout",
-                &self.data.as_ref().map(|parts| parts.format.layout),
+                &self.data.as_ref().map(|parts| parts.format.layout()),
             )
             .field("rows_written", &self.rows_written)
             .field("finished", &self.finished)
@@ -173,7 +173,10 @@ impl DecodeRowSink for CollectSink {
         if width != self.width || descriptor != parts.format {
             return Err(format!(
                 "CollectSink: strip {width}x{height} {:?} does not match image {}x{} {:?}",
-                descriptor.layout, self.width, self.height, parts.format.layout
+                descriptor.layout(),
+                self.width,
+                self.height,
+                parts.format.layout()
             )
             .into());
         }
