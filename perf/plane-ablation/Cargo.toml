@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078", default-features = false }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "4cf7e03c8dcf32181dad5bd7212fdd2d3063f2b3", default-features = false }
 bytemuck = { version = "1.21.0", default-features = false }
