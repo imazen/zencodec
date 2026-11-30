@@ -442,12 +442,12 @@ fn icc_matches_active_color(profile: &[u8], color: &ColorSpace) -> bool {
             transfer,
             range: SignalRange::Full,
             ..
-        } => id.primaries == *primaries && id.transfer == *transfer,
+        } => id.primaries() == *primaries && id.transfer() == *transfer,
         ColorSpace::Gray {
             transfer,
             range: SignalRange::Full,
             ..
-        } => id.transfer == *transfer,
+        } => id.transfer() == *transfer,
         _ => false,
     }
 }

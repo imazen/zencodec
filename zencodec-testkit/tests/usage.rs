@@ -222,7 +222,7 @@ fn encode_from_a_foreign_pixel_format() {
     let adapted = plan.execute_view(source, &ColorOrigin::assumed()).unwrap();
 
     let file = codecs
-        .encode(ImageFormat::Pnm, adapted.pixels.as_view())
+        .encode(ImageFormat::Pnm, adapted.pixels().as_view())
         .unwrap();
 
     // Round-trips: decode back and red sits where RGB expects it.

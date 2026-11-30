@@ -846,10 +846,7 @@ fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() 
     facts.all_grayscale = true;
     pixels.assume_facts(facts);
     let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
-    let hdr = zenpixels::HdrMetadata {
-        content_light_level: Some(zencodec::ContentLightLevel::new(997, 197)),
-        mastering: None,
-    };
+    let hdr = zenpixels::HdrMetadata::new(Some(zencodec::ContentLightLevel::new(997, 197)), None);
     let pixels = pixels.with_origin(origin).with_hdr(hdr);
     for route in ROUTES {
         let s = setup(spec.clone(), 1, Some(exact));

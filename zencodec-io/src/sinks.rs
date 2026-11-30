@@ -363,10 +363,7 @@ mod metadata_tests {
     fn collected_strip_facts_cover_both_grids_and_keep_original_provenance() {
         let spec = PixelFormat::GRAY16_SRGB;
         let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
-        let hdr = HdrMetadata {
-            content_light_level: Some(zencodec::ContentLightLevel::new(1111, 227)),
-            mastering: None,
-        };
+        let hdr = HdrMetadata::new(Some(zencodec::ContentLightLevel::new(1111, 227)), None);
         let mut sink = CollectSink::new();
         sink.begin(1, 2, spec.clone()).unwrap();
         // Nonoverlapping five-bit and three-bit full-range code grids first

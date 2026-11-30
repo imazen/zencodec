@@ -105,7 +105,7 @@ pub fn resolve_color(
 fn identify(profile: &[u8]) -> (Primaries, Transfer) {
     zenpixels::icc::IccIdentification::from_icc(profile)
         .map_or((Primaries::Unknown, Transfer::Unknown), |id| {
-            (id.primaries, id.transfer)
+            (id.primaries(), id.transfer())
         })
 }
 

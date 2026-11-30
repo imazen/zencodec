@@ -2813,7 +2813,9 @@ fn sample_transfer(color: &ColorSpace) -> Transfer {
         | ColorSpace::Gray { transfer, .. } => *transfer,
         ColorSpace::Icc { profile, .. } => Cicp::from_icc(profile)
             .and_then(|cicp| Transfer::from_cicp(cicp.transfer_characteristics))
-            .or_else(|| zenpixels::icc::IccIdentification::from_icc(profile).map(|id| id.transfer))
+            .or_else(|| {
+                zenpixels::icc::IccIdentification::from_icc(profile).map(|id| id.transfer())
+            })
             .unwrap_or(Transfer::Unknown),
         _ => Transfer::Unknown,
     }

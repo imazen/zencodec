@@ -280,10 +280,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
                 .unwrap(),
             )
         };
-        let hdr = HdrMetadata {
-            content_light_level: Some(zencodec::ContentLightLevel::new(900, 200)),
-            ..HdrMetadata::default()
-        };
+        let hdr = HdrMetadata::new(Some(zencodec::ContentLightLevel::new(900, 200)), None);
         let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
         buffer.assume_facts(facts);
         let buffer = buffer.with_hdr(hdr).with_origin(origin.clone());

@@ -321,18 +321,21 @@ impl GainMapParams {
         let wire = IsoGainMapWire::encode(self)?;
         let component = |channel: usize| {
             let i = 2 + channel * 5;
-            GainMapComponent {
-                min_gain_stops: wire.signed(i),
-                max_gain_stops: wire.signed(i + 1),
-                gamma: wire.unsigned(i + 2),
-                base_offset: wire.signed(i + 3),
-                alternate_offset: wire.signed(i + 4),
-            }
+            GainMapComponent::new(
+                wire.signed(i),
+                wire.signed(i + 1),
+                wire.unsigned(i + 2),
+                wire.signed(i + 3),
+                wire.signed(i + 4),
+            )
+            .ok_or(GainMapParseError::UnrepresentableValue {
+                field: "rendering headroom",
+            })
         };
         let channels = if wire.channel_count() == 1 {
-            GainMapChannels::Shared(component(0))
+            GainMapChannels::Shared(component(0)?)
         } else {
-            GainMapChannels::PerChannel([component(0), component(1), component(2)])
+            GainMapChannels::PerChannel([component(0)?, component(1)?, component(2)?])
         };
         let space = if self.use_base_color_space {
             GainMapColorSpace::Base
@@ -362,12 +365,11 @@ impl GainMapParams {
             }
         }
         if self.backward_direction {
-            if direction != zenpixels::GainMapDirection::Reverse {
-                return Err(GainMapParseError::UnrepresentableValue {
+            return metadata.with_backward_direction(true).ok_or(
+                GainMapParseError::UnrepresentableValue {
                     field: "backward_direction",
-                });
-            }
-            return Ok(metadata.with_backward_direction(true));
+                },
+            );
         }
         Ok(metadata)
     }
@@ -2523,7 +2525,7 @@ mod tests {
         );
 
         let metadata = decoded.exact_metadata().unwrap();
-        assert_eq!(metadata.backward_direction, None);
+        assert_eq!(metadata.backward_direction(), None);
         assert_eq!(
             metadata.direction(),
             Some(zenpixels::GainMapDirection::Reverse)
@@ -2534,7 +2536,7 @@ mod tests {
         let mut explicit = decoded;
         explicit.backward_direction = true;
         let metadata = explicit.exact_metadata().unwrap();
-        assert_eq!(metadata.backward_direction, Some(true));
+        assert_eq!(metadata.backward_direction(), Some(true));
         assert_eq!(
             metadata.direction(),
             Some(zenpixels::GainMapDirection::Reverse)
@@ -2603,10 +2605,10 @@ mod tests {
         assert_eq!(parsed.base_hdr_headroom, parsed.alternate_hdr_headroom);
 
         let exact = parsed.exact_metadata().unwrap();
-        assert_eq!(exact.base_hdr_headroom.numerator, base_num);
-        assert_eq!(exact.base_hdr_headroom.denominator.get(), base_den);
-        assert_eq!(exact.alternate_hdr_headroom.numerator, alt_num);
-        assert_eq!(exact.alternate_hdr_headroom.denominator.get(), alt_den);
+        assert_eq!(exact.base_hdr_headroom().numerator, base_num);
+        assert_eq!(exact.base_hdr_headroom().denominator.get(), base_den);
+        assert_eq!(exact.alternate_hdr_headroom().numerator, alt_num);
+        assert_eq!(exact.alternate_hdr_headroom().denominator.get(), alt_den);
         assert_eq!(
             exact.direction(),
             Some(zenpixels::GainMapDirection::Forward)
