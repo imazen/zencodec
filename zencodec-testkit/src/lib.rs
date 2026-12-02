@@ -2029,13 +2029,13 @@ where
             ));
         }
         let desc = got_px.desc;
-        if sample_transfer(&desc.color()) != transfer {
+        if sample_transfer(desc.color()) != transfer {
             return Err(fail(
                 CHECK,
                 format!(
                     "[{name}] the decoded buffer is labelled {:?}, not {transfer:?} — the descriptor \
                      must describe the current pixels; stamp it from the file's CICP",
-                    sample_transfer(&desc.color())
+                    sample_transfer(desc.color())
                 ),
             ));
         }
@@ -2677,7 +2677,7 @@ where
             Ok(out) => {
                 let desc = out.pixels().format().clone();
                 let hdr_labelled = matches!(
-                    sample_transfer(&desc.color()),
+                    sample_transfer(desc.color()),
                     Transfer::Pq | Transfer::Hlg(_) | Transfer::Linear
                 );
                 if dc.reconstructs_hdr() {
@@ -2685,7 +2685,7 @@ where
                         v.push(format!(
                             "[{name}] reconstructs_hdr is declared, but ReconstructHdr produced a \
                              buffer labelled {:?} — the output must be an HDR pixel format",
-                            sample_transfer(&desc.color())
+                            sample_transfer(desc.color())
                         ));
                     }
                     let sc = &out.info().source_color;
@@ -2697,14 +2697,14 @@ where
                         ));
                     }
                 } else if matches!(
-                    sample_transfer(&desc.color()),
+                    sample_transfer(desc.color()),
                     Transfer::Pq | Transfer::Hlg(_)
                 ) {
                     v.push(format!(
                         "[{name}] reconstructs_hdr is NOT declared, yet ReconstructHdr returned a \
                          buffer labelled {:?} — an SDR base must not be relabelled HDR; surface \
                          Components or fail with UnsupportedOperation",
-                        sample_transfer(&desc.color())
+                        sample_transfer(desc.color())
                     ));
                 }
             }
@@ -2846,7 +2846,7 @@ fn icc_fits(class: zenpixels::IccColorSpace, layout: zenpixels::SampleLayout) ->
 }
 
 fn validate_buffer_context(spec: &PixelFormat) -> Result<(), String> {
-    if let Some(icc) = active_icc(&spec.color()) {
+    if let Some(icc) = active_icc(spec.color()) {
         match zenpixels::IccColorSpace::from_icc(icc) {
             Some(class) if icc_fits(class, spec.layout()) => {}
             Some(class) => {
@@ -3017,7 +3017,7 @@ where
         && zenpixels::IccColorSpace::from_icc(profile)
             .is_some_and(|class| icc_fits(class, spec.layout()))
     {
-        if active_icc(&spec.color()) != Some(profile.as_ref()) {
+        if active_icc(spec.color()) != Some(profile.as_ref()) {
             return Err(fail(
                 CHECK,
                 "class-compatible ICC must carry the original profile bytes",
@@ -3026,7 +3026,7 @@ where
     } else if let Some(cicp) = source.cicp() {
         let transfer =
             Transfer::from_cicp(cicp.transfer_characteristics).unwrap_or(Transfer::Unknown);
-        if active_icc(&spec.color()).is_some() || sample_transfer(&spec.color()) != transfer {
+        if active_icc(spec.color()).is_some() || sample_transfer(spec.color()) != transfer {
             return Err(fail(
                 CHECK,
                 "current color does not match the authoritative CICP transfer",
@@ -3040,8 +3040,8 @@ where
                 "current primaries do not match authoritative CICP",
             ));
         }
-    } else if active_icc(&spec.color()).is_none()
-        && sample_transfer(&spec.color()) == Transfer::Unknown
+    } else if active_icc(spec.color()).is_none()
+        && sample_transfer(spec.color()) == Transfer::Unknown
     {
         return Err(fail(
             CHECK,
@@ -5149,12 +5149,13 @@ mod tests {
                 icc(Arc::from([]), PixelFormat::RGB8_SRGB, 3),
                 zenpixels::ColorError::InvalidIccProfile,
             ),
+            (
+                icc(junk, PixelFormat::RGB8_SRGB, 3),
+                zenpixels::ColorError::InvalidIccProfile,
+            ),
         ] {
             assert_eq!(*built.unwrap_err().error(), expected);
         }
-        let e =
-            validate_buffer_context(&icc(junk, PixelFormat::RGB8_SRGB, 3).unwrap()).unwrap_err();
-        assert!(e.contains("unreadable"), "{e}");
         assert_eq!(PixelFormat::RGB8_SRGB.layout(), SampleLayout::RGB8);
     }
 

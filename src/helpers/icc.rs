@@ -67,7 +67,7 @@ pub fn pixel_format_for_decoded_pixels(
     let (primaries, transfer) = resolve_color(source_color, None);
     let mut spec = base.with_primaries(primaries)?.with_transfer(transfer)?;
     if let Some(white) = source_color.diffuse_white {
-        spec = spec.with_white(white);
+        spec = spec.with_diffuse_white(white);
     }
     Ok(spec)
 }
@@ -147,16 +147,16 @@ mod tests {
     fn no_metadata_assumes_srgb() {
         let sc = SourceColor::default();
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
     }
 
     #[test]
     fn no_metadata_gray_assumes_srgb() {
         let sc = SourceColor::default();
         let desc = resolve_for_test(SampleLayout::GRAY8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
         assert_eq!(desc.layout(), SampleLayout::GRAY8);
     }
 
@@ -164,8 +164,8 @@ mod tests {
     fn no_metadata_rgba_assumes_srgb() {
         let sc = SourceColor::default();
         let desc = resolve_for_test(SampleLayout::RGBA8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
         assert_eq!(desc.layout(), SampleLayout::RGBA8);
         assert_eq!(desc.color().alpha(), AlphaMode::Straight);
     }
@@ -174,8 +174,8 @@ mod tests {
     fn no_metadata_f32_assumes_srgb() {
         let sc = SourceColor::default();
         let desc = resolve_for_test(SampleLayout::RGBF32, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
         assert_eq!(desc.layout(), SampleLayout::RGBF32);
     }
 
@@ -185,24 +185,24 @@ mod tests {
     fn cicp_srgb_sets_srgb_descriptor() {
         let sc = SourceColor::default().with_cicp(Cicp::SRGB);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
     }
 
     #[test]
     fn cicp_p3_sets_descriptor() {
         let sc = SourceColor::default().with_cicp(Cicp::DISPLAY_P3);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::DisplayP3);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::DisplayP3);
     }
 
     #[test]
     fn cicp_pq_sets_descriptor() {
         let sc = SourceColor::default().with_cicp(Cicp::BT2100_PQ_YCBCR_FULL);
         let desc = resolve_for_test(SampleLayout::RGBAF32, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Pq);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt2020);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Pq);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt2020);
     }
 
     #[test]
@@ -210,10 +210,10 @@ mod tests {
         let sc = SourceColor::default().with_cicp(Cicp::BT2100_HLG_YCBCR_FULL);
         let desc = resolve_for_test(SampleLayout::RGBF32, &sc, None);
         assert_eq!(
-            describe_color(&desc.color()).1,
+            describe_color(desc.color()).1,
             Transfer::Hlg(zenpixels::HlgMode::Scene)
         );
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt2020);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt2020);
     }
 
     #[test]
@@ -226,8 +226,8 @@ mod tests {
             .with_icc_profile(fake_icc)
             .with_color_authority(crate::ColorAuthority::Cicp);
         let desc = pixel_format_for_decoded_pixels(SampleLayout::RGB8, &sc, None).unwrap();
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::DisplayP3);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::DisplayP3);
     }
 
     #[test]
@@ -242,8 +242,8 @@ mod tests {
             .with_icc_profile(fake_icc)
             .with_color_authority(crate::ColorAuthority::Icc);
         let desc = pixel_format_for_decoded_pixels(SampleLayout::RGB8, &sc, None).unwrap();
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Unknown);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Unknown);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Unknown);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Unknown);
     }
 
     #[test]
@@ -268,8 +268,8 @@ mod tests {
         let fake_icc: Arc<[u8]> = Arc::from(alloc::vec![0u8; 64].into_boxed_slice());
         let sc = SourceColor::default().with_icc_profile(fake_icc);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Unknown);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Unknown);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Unknown);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Unknown);
     }
 
     #[test]
@@ -293,7 +293,7 @@ mod tests {
         let sc = SourceColor::default().with_icc_profile(fake_icc);
         let desc = resolve_for_test(SampleLayout::GRAY8, &sc, None);
         assert_eq!(desc.layout(), SampleLayout::GRAY8);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Unknown);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Unknown);
         assert_eq!(resolve_color(&sc, None).0, Primaries::Unknown);
         assert!(matches!(
             desc.color(),
@@ -309,8 +309,8 @@ mod tests {
         let empty_icc: Arc<[u8]> = Arc::from(alloc::vec![].into_boxed_slice());
         let sc = SourceColor::default().with_icc_profile(empty_icc);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, None);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Unknown);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Unknown);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Unknown);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Unknown);
     }
 
     // ── Priority 1: corrected_to overrides everything ──────────────────
@@ -319,8 +319,8 @@ mod tests {
     fn corrected_to_overrides_source_cicp() {
         let sc = SourceColor::default().with_cicp(Cicp::DISPLAY_P3);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, Some(&Cicp::SRGB));
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
     }
 
     #[test]
@@ -328,24 +328,24 @@ mod tests {
         let fake_icc: Arc<[u8]> = Arc::from(alloc::vec![0u8; 64].into_boxed_slice());
         let sc = SourceColor::default().with_icc_profile(fake_icc);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, Some(&Cicp::SRGB));
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
     }
 
     #[test]
     fn corrected_to_overrides_no_metadata() {
         let sc = SourceColor::default();
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, Some(&Cicp::SRGB));
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::Bt709);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::Bt709);
     }
 
     #[test]
     fn corrected_to_p3_target() {
         let sc = SourceColor::default().with_cicp(Cicp::SRGB);
         let desc = resolve_for_test(SampleLayout::RGB8, &sc, Some(&Cicp::DISPLAY_P3));
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
-        assert_eq!(describe_color(&desc.color()).0, Primaries::DisplayP3);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).0, Primaries::DisplayP3);
     }
 
     #[test]
@@ -353,7 +353,7 @@ mod tests {
         let sc = SourceColor::default().with_cicp(Cicp::BT2100_PQ_YCBCR_FULL);
         let desc = resolve_for_test(SampleLayout::BGRA8, &sc, Some(&Cicp::SRGB));
         assert_eq!(desc.layout(), SampleLayout::BGRA8);
-        assert_eq!(describe_color(&desc.color()).1, Transfer::Srgb);
+        assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
     }
 
     // ── Per-format decode scenarios (table-driven) ──────────────────
@@ -573,8 +573,8 @@ mod tests {
 
         for &(name, fmt, ref sc, ref corrected, exp_tf, exp_cp) in cases {
             let desc = resolve_for_test(fmt, sc, corrected.as_ref());
-            assert_eq!(describe_color(&desc.color()).1, exp_tf, "{name}: transfer");
-            assert_eq!(describe_color(&desc.color()).0, exp_cp, "{name}: primaries");
+            assert_eq!(describe_color(desc.color()).1, exp_tf, "{name}: transfer");
+            assert_eq!(describe_color(desc.color()).0, exp_cp, "{name}: primaries");
             assert_eq!(desc.layout(), fmt, "{name}: format");
         }
     }
@@ -645,7 +645,7 @@ mod checked_class_tests {
             transfer: Transfer::Pq,
             range: SignalRange::Narrow,
             alpha: AlphaMode::Straight,
-            white: None,
+            diffuse_white: None,
         };
         assert!(
             pixel_format_for_decoded_pixels(

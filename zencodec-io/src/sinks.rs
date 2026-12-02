@@ -360,7 +360,7 @@ mod tests {
 mod metadata_tests {
     use super::*;
     use zencodec::sample::ExactDepth;
-    use zenpixels::{ColorOrigin, HdrMetadata, SampleFacts, SampleType, SignalRange};
+    use zenpixels::{ColorOrigin, HdrMetadata, SampleClaims, SampleType, SignalRange};
 
     #[test]
     fn collected_strip_facts_cover_both_grids_and_keep_original_provenance() {
@@ -376,7 +376,7 @@ mod metadata_tests {
                 .unwrap()
                 .with_origin(origin.clone())
                 .with_hdr(hdr);
-            buffer.assume_facts(SampleFacts::NONE.with_depth(
+            buffer.assume_claims(SampleClaims::NONE.with_depth(
                 ExactDepth::new(SampleType::U16, SignalRange::Full, bits, 16).unwrap(),
             ));
             zencodec::helpers::copy_rows_to_sink(
@@ -386,10 +386,13 @@ mod metadata_tests {
             )
             .unwrap();
         }
-        assert_eq!(sink.as_pixel_slice().unwrap().facts(), SampleFacts::NONE);
+        assert_eq!(
+            sink.as_pixel_slice().unwrap().attached_claims(),
+            SampleClaims::NONE
+        );
         sink.finish().unwrap();
         let view = sink.as_pixel_slice().unwrap();
-        let depth = view.facts().depth.unwrap();
+        let depth = view.attached_claims().depth.unwrap();
         assert_eq!((depth.color_bits(), depth.alpha_bits()), (15, 16));
         assert!(depth.holds_for(&view).unwrap());
         assert_eq!(view.row(0), 2114u16.to_ne_bytes());
@@ -399,7 +402,7 @@ mod metadata_tests {
         let address = sink.bytes().as_ptr();
         let output = sink.into_buffer().unwrap();
         assert_eq!(output.as_view().row(0).as_ptr(), address);
-        assert_eq!(output.facts().depth, Some(depth));
+        assert_eq!(output.attached_claims().depth, Some(depth));
         assert_eq!(output.origin(), &origin);
         assert_eq!(output.hdr(), hdr);
     }

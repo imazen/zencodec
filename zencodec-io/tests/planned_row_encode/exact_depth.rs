@@ -110,13 +110,13 @@ impl Encoder for ClaimEncoder {
     }
     fn push_rows(&mut self, pixels: PixelView<'_>) -> Result<(), Self::Error> {
         assert_eq!(
-            pixels.facts().depth,
+            pixels.attached_claims().depth,
             self.expected,
             "driver must preserve all verified depth evidence"
         );
         if let Some((spec, metadata)) = &self.interpretation {
             let mut observed = zencodec::decode::RowMetadata::from_view(&pixels);
-            observed.facts.depth = None;
+            observed.claims.depth = None;
             assert_eq!(pixels.format(), spec);
             assert_eq!(&observed, metadata);
         }
@@ -838,7 +838,7 @@ fn supported_claims_preserve_inherited_startup_refusals_without_fallback() {
 
 #[test]
 fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() {
-    use zenpixels::{ColorOrigin, PixelBuf, SampleFacts, SampleLayout};
+    use zenpixels::{ColorOrigin, PixelBuf, SampleClaims, SampleLayout};
     let spec = codec_spec(SampleLayout::GRAYA16);
     let exact = ExactDepth::new(SampleType::U16, SignalRange::Full, 5, 3).unwrap();
     // round(65535/31) and round(65535/7) are independent authored code values.
@@ -848,9 +848,9 @@ fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() 
     assert_eq!((measured.color_bits(), measured.alpha_bits()), (5, 3));
     let wrong = ExactDepth::new(SampleType::U16, SignalRange::Full, 5, 5).unwrap();
     assert!(!wrong.holds_for(&pixels.as_view()).unwrap());
-    let mut facts = SampleFacts::NONE.with_depth(exact);
-    facts.all_grayscale = true;
-    pixels.assume_facts(facts);
+    let mut claims = SampleClaims::NONE.with_depth(exact);
+    claims.all_grayscale = true;
+    pixels.assume_claims(claims);
     let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
     let hdr = zenpixels::HdrMetadata::new(Some(zencodec::ContentLightLevel::new(997, 197)), None);
     let pixels = pixels.with_origin(origin).with_hdr(hdr);
@@ -884,7 +884,7 @@ fn contradictory_layout_alpha_or_range_refused_at_format_construction() {
         transfer: Transfer::Srgb,
         range: SignalRange::Full,
         alpha: AlphaMode::None,
-        white: None,
+        diffuse_white: None,
     };
     for (result, expected) in [
         (

@@ -31,7 +31,7 @@ use zencodec_media::frame::{
 use zencodec_media::session::CodecConfig;
 use zencodec_media::track::TrackInfo;
 use zenpixels::{
-    AlphaMode, BitPacking, Cicp, ColorSpace, DiffuseWhite, FloatFacts, PixelBuf, PixelFormat,
+    AlphaMode, BitPacking, Cicp, ColorSpace, DiffuseWhite, FloatClaims, PixelBuf, PixelFormat,
     PixelRect, PixelView, PixelViewMut, PlanarView, PlanarViewMut, PlaneFormat,
     PlaneRole as PixelPlaneRole, PlaneView, PlaneViewMut, Primaries, SampleLayout, SampleType,
     SignalRange, Transfer,
@@ -384,7 +384,7 @@ impl RenderFrame for VideoRenderPlan {
                 transfer,
                 range,
                 alpha,
-                white: None,
+                diffuse_white: None,
             }
         } else {
             let primaries = Primaries::from_cicp(cicp.color_primaries).ok_or_else(|| {
@@ -395,7 +395,7 @@ impl RenderFrame for VideoRenderPlan {
                 transfer,
                 range,
                 alpha,
-                white: None,
+                diffuse_white: None,
             }
         };
 
@@ -452,7 +452,7 @@ impl RenderFrame for VideoRenderPlan {
                     Some(ColorSpace::Rgb {
                         primaries: sp,
                         transfer: st,
-                        white: sw,
+                        diffuse_white: sw,
                         ..
                     }),
                     ColorSpace::Rgb {
@@ -460,7 +460,7 @@ impl RenderFrame for VideoRenderPlan {
                         transfer: dt,
                         range: SignalRange::Full,
                         alpha: da,
-                        white: dw,
+                        diffuse_white: dw,
                     },
                 ) => {
                     sp == dp
@@ -475,14 +475,14 @@ impl RenderFrame for VideoRenderPlan {
                 (
                     Some(ColorSpace::Gray {
                         transfer: st,
-                        white: sw,
+                        diffuse_white: sw,
                         ..
                     }),
                     ColorSpace::Gray {
                         transfer: dt,
                         range: SignalRange::Full,
                         alpha: da,
-                        white: dw,
+                        diffuse_white: dw,
                     },
                 ) => {
                     st == dt
@@ -601,7 +601,7 @@ impl RenderFrame for VideoRenderPlan {
             f32_policy.depth = DepthPolicy::Round;
         }
         if !max_src_sample.is_float() {
-            f32_policy.source_facts.float = FloatFacts::UNIT_INTERVAL;
+            f32_policy.source_claims.float = FloatClaims::UNIT_INTERVAL;
         }
         let row_plan = RowPlan::build(f32_buf.format(), canvas.format(), &f32_policy, None)
             .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;

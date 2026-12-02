@@ -47,7 +47,7 @@ impl<S: Source> Input<'_, S> {
             && (pixels.width() != desc.width
                 || pixels.height() != desc.height
                 || pixels.format() != &desc.descriptor
-                || pixels.facts().depth.is_some_and(|claim| {
+                || pixels.attached_claims().depth.is_some_and(|claim| {
                     desc.exact_depth.is_none_or(|declared| {
                         !claim.color_exact_at(declared.color_bits())
                             || !claim.alpha_exact_at(declared.alpha_bits())

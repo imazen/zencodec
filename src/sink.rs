@@ -30,7 +30,7 @@
 
 use alloc::boxed::Box;
 
-use zenpixels::{ColorOrigin, HdrMetadata, PixelFormat, PixelView, PixelViewMut, SampleFacts};
+use zenpixels::{ColorOrigin, HdrMetadata, PixelFormat, PixelView, PixelViewMut, SampleClaims};
 
 /// Boxed error type for sink failures.
 pub type SinkError = Box<dyn core::error::Error + Send + Sync>;
@@ -99,7 +99,7 @@ impl StripDimensions {
 #[non_exhaustive]
 pub struct RowMetadata {
     /// Properties proven for the samples being delivered.
-    pub facts: SampleFacts,
+    pub claims: SampleClaims,
     /// Source color carriers, independent of the current image spec.
     pub origin: Option<ColorOrigin>,
     /// Descriptive HDR metadata.
@@ -110,7 +110,7 @@ impl RowMetadata {
     /// Snapshot evidence and provenance before borrowing a sink buffer.
     pub fn from_view(view: &PixelView<'_>) -> Self {
         Self {
-            facts: view.facts(),
+            claims: view.attached_claims(),
             origin: view
                 .origin()
                 .filter(|origin| **origin != ColorOrigin::assumed())
@@ -128,21 +128,21 @@ impl RowMetadata {
         if self.origin != other.origin || self.hdr != other.hdr {
             return Err("strips disagree on provenance or HDR metadata".into());
         }
-        self.facts.depth = self
-            .facts
+        self.claims.depth = self
+            .claims
             .depth
-            .zip(other.facts.depth)
+            .zip(other.claims.depth)
             .and_then(|(a, b)| crate::sample::ExactDepth::union_disjoint_regions(a, b));
-        self.facts.float = self.facts.float.intersect(other.facts.float);
-        self.facts.all_opaque &= other.facts.all_opaque;
-        self.facts.all_grayscale &= other.facts.all_grayscale;
-        self.facts.binary_alpha &= other.facts.binary_alpha;
+        self.claims.float = self.claims.float.intersect(other.claims.float);
+        self.claims.all_opaque &= other.claims.all_opaque;
+        self.claims.all_grayscale &= other.claims.all_grayscale;
+        self.claims.binary_alpha &= other.claims.binary_alpha;
         Ok(())
     }
 
     /// Attach the metadata to the unchanged samples copied into this view.
     pub fn attach<'a>(&'a self, view: PixelView<'a>) -> PixelView<'a> {
-        let view = view.with_assumed_facts(self.facts).with_hdr(self.hdr);
+        let view = view.with_assumed_claims(self.claims).with_hdr(self.hdr);
         match &self.origin {
             Some(origin) => view.with_origin(origin),
             None => view,
@@ -151,7 +151,7 @@ impl RowMetadata {
 
     /// Attach the metadata after all writes to the unchanged samples.
     pub fn attach_owned(self, mut buffer: zenpixels::PixelBuf) -> zenpixels::PixelBuf {
-        buffer.assume_facts(self.facts);
+        buffer.assume_claims(self.claims);
         buffer = buffer.with_hdr(self.hdr);
         if let Some(origin) = self.origin {
             buffer = buffer.with_origin(origin);
@@ -198,7 +198,7 @@ impl RowMetadata {
 ///         strip: RowStrip,
 ///         format: PixelFormat,
 ///     ) -> Result<PixelViewMut<'_>, Box<dyn core::error::Error + Send + Sync>> {
-///         let bpp = format.layout.bytes_per_pixel();
+///         let bpp = format.layout().bytes_per_pixel();
 ///         let stride = strip.width as usize * bpp;
 ///         let needed = strip.height as usize * stride;
 ///         self.buf.resize(needed, 0);

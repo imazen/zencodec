@@ -279,7 +279,7 @@ impl Renderer {
                         transfer,
                         alpha,
                         range,
-                        white: None,
+                        diffuse_white: None,
                     }
                 } else {
                     let primaries = Primaries::from_cicp(cicp.color_primaries)
@@ -289,7 +289,7 @@ impl Renderer {
                         transfer,
                         alpha,
                         range,
-                        white: None,
+                        diffuse_white: None,
                     }
                 }
             }

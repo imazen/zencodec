@@ -25,14 +25,14 @@ pub const fn codec_spec(layout: SampleLayout) -> PixelFormat {
             transfer: Transfer::Unknown,
             range: SignalRange::Full,
             alpha,
-            white: None,
+            diffuse_white: None,
         }
     } else if order.is_gray_family() {
         ColorSpace::Gray {
             transfer: Transfer::Unknown,
             range: SignalRange::Full,
             alpha,
-            white: None,
+            diffuse_white: None,
         }
     } else if order.is_cmyk_family() {
         ColorSpace::Cmyk {

@@ -289,7 +289,7 @@ pub fn resolve_color_emit(
             transfer: *transfer,
             range: *range,
             alpha: *alpha,
-            white: None,
+            diffuse_white: None,
         }
         .project_cicp()
         .ok(),
@@ -530,10 +530,10 @@ mod tests {
         let spec =
             crate::helpers::pixel_format_for_decoded_pixels(SampleLayout::RGB16, &source, None)
                 .unwrap();
-        assert_eq!(spec.color().white(), Some(DiffuseWhite::BT2408));
+        assert_eq!(spec.color().diffuse_white(), Some(DiffuseWhite::BT2408));
         let plan = resolve_color_emit(
             &source,
-            &spec.color(),
+            spec.color(),
             &caps_avif(),
             ColorEmitPolicy::Compact,
         )
@@ -570,16 +570,15 @@ mod tests {
             zenpixels::Orientation::Identity,
         )
         .unwrap();
-        let hdr = apply_gain_map_with(
-            &dual,
-            &GainMapApplyConfig::alternate_rendition(),
-            &enough::Unstoppable,
-        )
-        .unwrap();
-        assert_eq!(hdr.format().color().white(), Some(DiffuseWhite::BT2408));
+        let hdr =
+            apply_gain_map_with(&dual, &GainMapApplyConfig::alternate_rendition(), None).unwrap();
+        assert_eq!(
+            hdr.format().color().diffuse_white(),
+            Some(DiffuseWhite::BT2408)
+        );
         let plan = resolve_color_emit(
             &src_cicp(Cicp::SRGB),
-            &hdr.format().color(),
+            hdr.format().color(),
             &caps_avif(),
             ColorEmitPolicy::Compact,
         )
@@ -594,7 +593,7 @@ mod tests {
             transfer: Transfer::Linear,
             range: SignalRange::Full,
             alpha: zenpixels::AlphaMode::None,
-            white: Some(zenpixels::DiffuseWhite::BT2408),
+            diffuse_white: Some(zenpixels::DiffuseWhite::BT2408),
         };
         let plan = resolve_color_emit(
             &SourceColor::default(),
@@ -622,7 +621,7 @@ mod tests {
                     transfer,
                     range,
                     alpha: zenpixels::AlphaMode::None,
-                    white: None,
+                    diffuse_white: None,
                 },
                 &caps_jpeg(),
                 ColorEmitPolicy::Balanced,
@@ -795,7 +794,7 @@ mod tests {
                 transfer: Transfer::Linear,
                 alpha,
                 range: SignalRange::Full,
-                white: None,
+                diffuse_white: None,
             };
             let plan = resolve_color_emit(&source, &color, &caps_png(), ColorEmitPolicy::Balanced)
                 .unwrap();

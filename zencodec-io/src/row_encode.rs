@@ -99,7 +99,7 @@ impl Description {
     /// Carry proven properties and provenance for every active source row.
     /// An exact-depth claim is separately verified against each row.
     pub fn with_pixel_metadata(mut self, mut metadata: RowMetadata) -> Self {
-        self.exact_depth = metadata.facts.depth.take().or(self.exact_depth);
+        self.exact_depth = metadata.claims.depth.take().or(self.exact_depth);
         self.pixel_metadata = Some(metadata);
         self
     }
@@ -123,8 +123,8 @@ impl Description {
         } else {
             view
         };
-        let facts = view.facts().with_depth(self.exact_depth);
-        view.with_assumed_facts(facts)
+        let claims = view.attached_claims().with_depth(self.exact_depth);
+        view.with_assumed_claims(claims)
     }
 }
 /// A fixed-interpretation source, retained across policy and read on demand.
@@ -174,7 +174,7 @@ pub struct Raster<'a>(PixelView<'a>, Option<ExactDepth>);
 impl<'a> Raster<'a> {
     /// Retain the caller's raster borrow; source padding is not copied.
     pub fn new(pixels: PixelView<'a>) -> Self {
-        let depth = pixels.facts().depth;
+        let depth = pixels.attached_claims().depth;
         Self(pixels, depth)
     }
 
@@ -188,7 +188,7 @@ impl Source for Raster<'_> {
     type Error = zencodec::CodecError;
     fn description(&self) -> Description {
         let mut metadata = RowMetadata::from_view(&self.0);
-        metadata.facts.depth = self.1;
+        metadata.claims.depth = self.1;
         let mut desc = Description::new(self.0.width(), self.0.height(), self.0.format().clone());
         if metadata != RowMetadata::default() {
             desc = desc.with_pixel_metadata(metadata);

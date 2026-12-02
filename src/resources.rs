@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
+#[cfg(target_has_atomic = "64")]
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use enough::{Stop, StopReason};
@@ -20,12 +21,81 @@ use how_far::{
 use crate::limits::{AllocPreference, LimitExceeded, ResourceLimits, ThreadingPolicy};
 use crate::storage::StorageBudget;
 
+#[cfg(target_has_atomic = "64")]
+#[derive(Default)]
+struct Counter(AtomicU64);
+
+#[cfg(target_has_atomic = "64")]
+impl Counter {
+    #[inline]
+    fn load(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn add_checked(
+        &self,
+        delta: u64,
+        limit: Option<u64>,
+        make_err: fn(u64, u64) -> LimitExceeded,
+    ) -> Result<u64, LimitExceeded> {
+        let mut cur = self.0.load(Ordering::Acquire);
+        loop {
+            let Some(next) = cur.checked_add(delta) else {
+                return Err(make_err(u64::MAX, limit.unwrap_or(u64::MAX)));
+            };
+            if let Some(cap) = limit
+                && next > cap
+            {
+                return Err(make_err(next, cap));
+            }
+            match self
+                .0
+                .compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Ok(next),
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+}
+
+#[cfg(not(target_has_atomic = "64"))]
+#[derive(Default)]
+struct Counter(spin::Mutex<u64>);
+
+#[cfg(not(target_has_atomic = "64"))]
+impl Counter {
+    #[inline]
+    fn load(&self) -> u64 {
+        *self.0.lock()
+    }
+
+    fn add_checked(
+        &self,
+        delta: u64,
+        limit: Option<u64>,
+        make_err: fn(u64, u64) -> LimitExceeded,
+    ) -> Result<u64, LimitExceeded> {
+        let mut guard = self.0.lock();
+        let Some(next) = guard.checked_add(delta) else {
+            return Err(make_err(u64::MAX, limit.unwrap_or(u64::MAX)));
+        };
+        if let Some(cap) = limit
+            && next > cap
+        {
+            return Err(make_err(next, cap));
+        }
+        *guard = next;
+        Ok(next)
+    }
+}
+
 #[derive(Default)]
 struct Counters {
-    input_bytes: AtomicU64,
-    output_bytes: AtomicU64,
-    frames: AtomicU64,
-    pixels: AtomicU64,
+    input_bytes: Counter,
+    output_bytes: Counter,
+    frames: Counter,
+    pixels: Counter,
 }
 
 /// Composes a host pulse and a narrower child pulse so derived handles can add
@@ -296,46 +366,44 @@ impl JobResources {
     #[inline]
     #[must_use]
     pub fn recorded_input_bytes(&self) -> u64 {
-        self.counters.input_bytes.load(Ordering::Acquire)
+        self.counters.input_bytes.load()
     }
 
     /// Cumulative output bytes recorded so far across all handles sharing this run.
     #[inline]
     #[must_use]
     pub fn recorded_output_bytes(&self) -> u64 {
-        self.counters.output_bytes.load(Ordering::Acquire)
+        self.counters.output_bytes.load()
     }
 
     /// Cumulative frames recorded so far across all handles sharing this run.
     #[inline]
     #[must_use]
     pub fn recorded_frames(&self) -> u64 {
-        self.counters.frames.load(Ordering::Acquire)
+        self.counters.frames.load()
     }
 
     /// Cumulative pixels recorded so far across all handles sharing this run.
     #[inline]
     #[must_use]
     pub fn recorded_pixels(&self) -> u64 {
-        self.counters.pixels.load(Ordering::Acquire)
+        self.counters.pixels.load()
     }
 
     /// Atomically add `bytes` to cumulative input bytes, refusing if `limits.max_input_bytes`
     /// would be exceeded or arithmetic would overflow.
     pub fn record_input_bytes(&self, bytes: u64) -> Result<u64, LimitExceeded> {
-        add_checked(
-            &self.counters.input_bytes,
-            bytes,
-            self.limits.max_input_bytes,
-            |actual, max| LimitExceeded::InputSize { actual, max },
-        )
+        self.counters
+            .input_bytes
+            .add_checked(bytes, self.limits.max_input_bytes, |actual, max| {
+                LimitExceeded::InputSize { actual, max }
+            })
     }
 
     /// Atomically add `bytes` to cumulative output bytes, refusing if `limits.max_output_bytes`
     /// would be exceeded or arithmetic would overflow.
     pub fn record_output_bytes(&self, bytes: u64) -> Result<u64, LimitExceeded> {
-        add_checked(
-            &self.counters.output_bytes,
+        self.counters.output_bytes.add_checked(
             bytes,
             self.limits.max_output_bytes,
             |actual, max| LimitExceeded::OutputSize { actual, max },
@@ -345,8 +413,7 @@ impl JobResources {
     /// Atomically add `frames` to cumulative frame count, refusing if `limits.max_frames`
     /// would be exceeded or arithmetic would overflow.
     pub fn record_frames(&self, frames: u64) -> Result<u64, LimitExceeded> {
-        add_checked(
-            &self.counters.frames,
+        self.counters.frames.add_checked(
             frames,
             self.limits.max_frames.map(u64::from),
             |actual, max| LimitExceeded::Frames {
@@ -359,12 +426,11 @@ impl JobResources {
     /// Atomically add `pixels` to cumulative pixel count, refusing if `limits.max_total_pixels`
     /// would be exceeded or arithmetic would overflow.
     pub fn record_pixels(&self, pixels: u64) -> Result<u64, LimitExceeded> {
-        add_checked(
-            &self.counters.pixels,
-            pixels,
-            self.limits.max_total_pixels,
-            |actual, max| LimitExceeded::TotalPixels { actual, max },
-        )
+        self.counters
+            .pixels
+            .add_checked(pixels, self.limits.max_total_pixels, |actual, max| {
+                LimitExceeded::TotalPixels { actual, max }
+            })
     }
 }
 
@@ -406,28 +472,5 @@ fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
         (Some(x), Some(y)) => Some(x.min(y)),
         (Some(x), None) | (None, Some(x)) => Some(x),
         (None, None) => None,
-    }
-}
-
-fn add_checked(
-    counter: &AtomicU64,
-    delta: u64,
-    limit: Option<u64>,
-    make_err: fn(u64, u64) -> LimitExceeded,
-) -> Result<u64, LimitExceeded> {
-    let mut cur = counter.load(Ordering::Acquire);
-    loop {
-        let Some(next) = cur.checked_add(delta) else {
-            return Err(make_err(u64::MAX, limit.unwrap_or(u64::MAX)));
-        };
-        if let Some(cap) = limit
-            && next > cap
-        {
-            return Err(make_err(next, cap));
-        }
-        match counter.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => return Ok(next),
-            Err(actual) => cur = actual,
-        }
     }
 }

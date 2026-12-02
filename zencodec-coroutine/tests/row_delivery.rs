@@ -206,7 +206,7 @@ fn cancellation_between_partial_deliveries_is_terminal() {
 
 #[test]
 fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
-    use zenpixels::{ColorOrigin, FloatFacts, HdrMetadata, PixelBuf, SampleFacts, SampleLayout};
+    use zenpixels::{ColorOrigin, FloatClaims, HdrMetadata, PixelBuf, SampleClaims, SampleLayout};
     #[repr(align(64))]
     struct Aligned([u8; 64]);
     struct Sink {
@@ -267,10 +267,10 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
                     .collect::<Vec<_>>(),
             )
         };
-        let facts = if is_float {
-            SampleFacts::NONE.with_float(FloatFacts::NO_INFINITE)
+        let claims = if is_float {
+            SampleClaims::NONE.with_float(FloatClaims::NO_INFINITE)
         } else {
-            SampleFacts::NONE.with_depth(
+            SampleClaims::NONE.with_depth(
                 zencodec::sample::ExactDepth::new(
                     zenpixels::SampleType::U16,
                     zenpixels::SignalRange::Full,
@@ -282,7 +282,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
         };
         let hdr = HdrMetadata::new(Some(zencodec::ContentLightLevel::new(900, 200)), None);
         let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
-        buffer.assume_facts(facts);
+        buffer.assume_claims(claims);
         let buffer = buffer.with_hdr(hdr).with_origin(origin.clone());
         let mut decoder = CoroutineDecoder::new(move |mut ctx| async move {
             ctx.set_info(ImageInfo::new(2, 2, ImageFormat::Png));
@@ -314,7 +314,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
                 &expected[y * row_bytes..(y + 1) * row_bytes]
             );
             assert_eq!(&sink.bytes.0[row_bytes..16], &[0xD6; 16][row_bytes..]);
-            assert_eq!(sink.metas[index].1.facts, facts);
+            assert_eq!(sink.metas[index].1.claims, claims);
             assert_eq!(sink.metas[index].1.origin.as_ref(), Some(&origin));
             assert_eq!(sink.metas[index].1.hdr, hdr);
         }

@@ -208,7 +208,7 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
     params.use_base_color_space = false;
     let stale = GainMapInfo::new(params, 9, 11, 3)
         .with_alternate_cicp(zencodec::Cicp::new(12, 16, 0, true));
-    let samples = PixelBuf::from_pod_bytes_unchecked(vec![0u16, 1023], 2, 1, spec.clone()).unwrap();
+    let samples = PixelBuf::from_pod_bytes(vec![0u16, 1023], 2, 1, spec.clone()).unwrap();
     let map = DecodedGainMap::try_new(samples, stale.clone()).unwrap();
     assert_eq!(
         (
@@ -261,7 +261,7 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         spec.color().clone(),
     )
     .unwrap();
-    let samples = PixelBuf::from_pod_bytes_unchecked(vec![0u16, 511], 2, 1, unsupported).unwrap();
+    let samples = PixelBuf::from_pod_bytes(vec![0u16, 511], 2, 1, unsupported).unwrap();
     assert!(matches!(
         DecodedGainMap::try_new(samples, stale),
         Err(GainMapIngestError::BitDepth)

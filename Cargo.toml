@@ -67,7 +67,7 @@ enough = "0.4.4"
 how-far = { version = "0.1.0", default-features = false }
 whereat = { version = "0.1.5" }
 # Preserve the exact first cancellation reason without a std-only lock.
-spin = { version = "0.12.3", default-features = false, features = ["once"] }
+spin = { version = "0.12.3", default-features = false, features = ["once", "spin_mutex"] }
 
 # Portable scalar math for gain-map metadata helpers without std.
 libm = { version = "0.2.16", default-features = false }
@@ -96,8 +96,5 @@ harness = false
 # The 0.5 integration cohort. Downstream workspace roots must repeat the patches
 # until their registry versions provide the same APIs.
 [patch.crates-io]
-# Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
-garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2e5a1735f60dec2888ed07db29be936cdf9bf9db" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }

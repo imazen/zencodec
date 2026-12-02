@@ -2,7 +2,7 @@
 //!
 //! Preserves full carrier timing facts (`codec_delay`, `seek_preroll`, multi-segment
 //! [`EditSegment`] lists, and incomplete legacy scalar edit-delay markers) across
-//! [`TrackInfo`](crate::track::TrackInfo) and [`CodecConfig`](crate::session::CodecConfig),
+//! [`TrackInfo`] and [`CodecConfig`](crate::session::CodecConfig),
 //! while compiling an explicit [`PresentationMap`] for exact decoded playback.
 
 use alloc::sync::Arc;

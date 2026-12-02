@@ -86,7 +86,7 @@ impl EncodeDeclaration {
     /// Retain source evidence and provenance through native planning and startup.
     /// A depth claim also becomes the declaration's checked `exact_depth`.
     pub fn with_pixel_metadata(mut self, mut metadata: crate::decode::RowMetadata) -> Self {
-        self.exact_depth = metadata.facts.depth.take().or(self.exact_depth);
+        self.exact_depth = metadata.claims.depth.take().or(self.exact_depth);
         self.pixel_metadata = Some(metadata);
         self
     }

@@ -213,7 +213,7 @@ fn encode_from_a_foreign_pixel_format() {
     let target = Negotiate::select(source.format(), supported, &policy).unwrap();
     let plan = OutputPlan::build(
         source.format(),
-        &target.format(),
+        target.format(),
         &policy,
         PeakSource::Measured,
         OutputSignaling::Strip,
