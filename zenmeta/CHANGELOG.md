@@ -23,11 +23,11 @@
 
 - Reject mixed rewrite inputs by borrowed input identity, validate an entire child
   plan before appending it, and preserve builder state when an append fails
-  (`eddbdd51`).
+  (`328263d6`).
 - Recheck input limits after replacing a context's input and poll cancellation
   before packet services. Preflight expanded EXIF storage, including overlapping
   values and thumbnails, before invoking the compatibility serializer; recheck
-  its final output against the metadata budget (`eddbdd51`).
+  its final output against the metadata budget (`328263d6`).
 
 ### Added
 
