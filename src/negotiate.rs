@@ -101,6 +101,91 @@ pub fn negotiate_pixel_format_match<'a>(
     })
 }
 
+/// Prefer an acceptable decoder output that retains the source's sample depth.
+///
+/// Unlike [`negotiate_pixel_format`], this first tries preferred/available
+/// matches whose effective channel precision is at least `source_bits`. Caller
+/// order wins among those sufficient matches. If the caller only accepts
+/// narrower formats, falls back to [`negotiate_pixel_format`]. An empty
+/// preference list chooses the first sufficiently precise available entry, then
+/// the decoder's first available format. Returned metadata always comes from
+/// the available format; this function does not convert samples.
+///
+/// `source_bits` is the decoded source's meaningful precision (for example
+/// `10` for a 10-bit AVIF source), not its byte-container width. `F16`/`F32`/`F64`
+/// have `11`/`24`/`53` precision bits; sub-container `BitPacking` reports its
+/// active bit width. Zero or more than `64` returns `None`.
+///
+/// # Example
+///
+/// ```
+/// use zencodec::decode::negotiate_pixel_format_for_depth;
+/// use zenpixels::PixelFormat;
+///
+/// let formats = [PixelFormat::RGB8_SRGB, PixelFormat::RGB16_SRGB];
+/// assert_eq!(
+///     negotiate_pixel_format_for_depth(&formats, &formats, 10),
+///     Some(PixelFormat::RGB16_SRGB)
+/// );
+/// ```
+pub fn negotiate_pixel_format_for_depth(
+    preferred: &[PixelFormat],
+    available: &[PixelFormat],
+    source_bits: u8,
+) -> Option<PixelFormat> {
+    use zenpixels::{BitPacking, SampleType};
+    if !(1..=64).contains(&source_bits) {
+        return None;
+    }
+    let precision = |spec: &PixelFormat| -> u8 {
+        let layout = spec.layout();
+        match layout.sample() {
+            SampleType::F16 => 11,
+            SampleType::F32 => 24,
+            SampleType::F64 => 53,
+            sample => match layout.packing() {
+                BitPacking::Full => sample.bits(),
+                BitPacking::Lsb { bits }
+                | BitPacking::Msb { bits }
+                | BitPacking::Shifted { bits, .. } => bits.get(),
+                BitPacking::Bitfields { bits, .. } => {
+                    let color_channels = layout
+                        .order()
+                        .channels()
+                        .saturating_sub(usize::from(layout.order().has_alpha_slot()));
+                    bits.into_iter()
+                        .take(color_channels)
+                        .filter(|&b| b > 0)
+                        .min()
+                        .unwrap_or(0)
+                }
+                _ => sample.bits(),
+            },
+        }
+    };
+    let sufficient = |entry: &&PixelFormat| precision(entry) >= source_bits;
+    if preferred.is_empty() {
+        return available
+            .iter()
+            .find(sufficient)
+            .cloned()
+            .or_else(|| available.first().cloned());
+    }
+    for pref in preferred {
+        if let Some(exact) = available.iter().filter(sufficient).find(|a| **a == *pref) {
+            return Some(exact.clone());
+        }
+        if let Some(compatible) = available
+            .iter()
+            .filter(sufficient)
+            .find(|a| a.layout() == pref.layout())
+        {
+            return Some(compatible.clone());
+        }
+    }
+    negotiate_pixel_format(preferred, available)
+}
+
 /// Select the best encode format for given pixel data.
 ///
 /// Returns an exact supported spec for `source`, including its color and alpha,
@@ -273,5 +358,55 @@ mod tests {
             PixelFormat::RGBA8_SRGB.layout(),
             available
         ));
+    }
+}
+
+#[cfg(test)]
+mod source_depth_tests {
+    use super::*;
+    use zenpixels::PixelFormat as F;
+
+    #[test]
+    fn deep_source_retains_its_codes_before_caller_order() {
+        let formats = [F::RGB8_SRGB, F::RGB16_SRGB];
+        for bits in [9, 10, 12, 16] {
+            assert_eq!(
+                negotiate_pixel_format_for_depth(&formats, &formats, bits),
+                Some(F::RGB16_SRGB)
+            );
+            assert_eq!(
+                negotiate_pixel_format_for_depth(&[], &formats, bits),
+                Some(F::RGB16_SRGB)
+            );
+        }
+        assert_eq!(
+            negotiate_pixel_format_for_depth(&formats, &formats, 8),
+            Some(F::RGB8_SRGB)
+        );
+        assert_eq!(
+            negotiate_pixel_format(&formats, &formats),
+            Some(F::RGB8_SRGB)
+        );
+    }
+
+    #[test]
+    fn equal_precision_keeps_preference_and_explicit_narrowing() {
+        let available = [F::RGB16_SRGB, F::RGBA16_SRGB, F::RGB8_SRGB];
+        let preferred = [F::RGBA16_SRGB, F::RGB16_SRGB];
+        assert_eq!(
+            negotiate_pixel_format_for_depth(&preferred, &available, 12),
+            Some(F::RGBA16_SRGB)
+        );
+        assert_eq!(
+            negotiate_pixel_format_for_depth(&[F::RGB8_SRGB], &available, 12),
+            Some(F::RGB8_SRGB)
+        );
+        assert_eq!(negotiate_pixel_format_for_depth(&preferred, &[], 12), None);
+        for invalid in [0, 65, 255] {
+            assert_eq!(
+                negotiate_pixel_format_for_depth(&preferred, &available, invalid),
+                None
+            );
+        }
     }
 }

@@ -11,7 +11,8 @@ use crate::{
 };
 
 use crate::time::Timestamp;
-use zenpixels::Cicp;
+use core::fmt;
+use zenpixels::{AlphaMode, Cicp, ColorSpace};
 
 pub use crate::image::Rect;
 pub use crate::plane::{AnyPlane, PlaneRef, PlaneRole};
@@ -81,7 +82,7 @@ impl ColorClaim {
 /// Everything needed to interpret the samples of one frame. Immutable and
 /// shared through `Arc`: a configuration change makes a new one, and a frame
 /// keeps the one it was decoded under.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FrameInterpretation {
     /// Picture shape.
@@ -91,6 +92,11 @@ pub struct FrameInterpretation {
     pub layout: PlanarLayout,
     /// Colour claims.
     pub color: ColorClaim,
+    /// Interpretation of these samples, including authoritative ICC/CICP and HDR anchors.
+    /// Absence is unknown, never an sRGB assumption. Source claims stay in `color`.
+    pub color_space: Option<ColorSpace>,
+    /// Actual alpha association, present exactly for a real alpha plane.
+    pub alpha_mode: Option<AlphaMode>,
     /// The codec configuration epoch it was decoded under.
     pub config_epoch: u32,
 }
@@ -102,8 +108,22 @@ impl FrameInterpretation {
             geometry,
             layout,
             color: ColorClaim::default(),
+            color_space: None,
+            alpha_mode: None,
             config_epoch: 0,
         }
+    }
+
+    /// Retain the current sample color interpretation without reading or converting pixels.
+    pub fn with_color_space(mut self, color_space: ColorSpace) -> Self {
+        self.color_space = Some(color_space);
+        self
+    }
+
+    /// Declare real alpha association. Mapping validates it against the layout.
+    pub fn with_alpha_mode(mut self, alpha: AlphaMode) -> Self {
+        self.alpha_mode = Some(alpha);
+        self
     }
 
     /// A common integer encoding only when every plane has exactly that encoding.
@@ -129,6 +149,20 @@ impl FrameInterpretation {
     pub fn with_config_epoch(mut self, epoch: u32) -> Self {
         self.config_epoch = epoch;
         self
+    }
+}
+
+// Opaque profile bytes never enter routine diagnostics.
+impl fmt::Debug for FrameInterpretation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrameInterpretation")
+            .field("geometry", &self.geometry)
+            .field("layout", &self.layout)
+            .field("color", &self.color)
+            .field("has_color_space", &self.color_space.is_some())
+            .field("alpha_mode", &self.alpha_mode)
+            .field("config_epoch", &self.config_epoch)
+            .finish()
     }
 }
 

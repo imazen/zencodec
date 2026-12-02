@@ -124,6 +124,9 @@ pub enum UnsupportedMedia {
     PixelFormat,
     /// Exact preservation of packet timestamps and explicit durations.
     ExactTiming,
+    /// Preservation or execution of declared track presentation timelines
+    /// (edit lists, priming delay, or seek pre-roll).
+    PresentationTimeline,
 }
 
 /// Every session error is terminal for the session except `Codec` errors a

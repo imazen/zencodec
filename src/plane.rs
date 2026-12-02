@@ -49,7 +49,7 @@
 use crate::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
 use alloc::{boxed::Box, vec::Vec};
 use core::fmt;
-use zenpixels::SampleType as ChannelType;
+use zenpixels::{AlphaMode, ColorSpace, SampleType as ChannelType};
 
 mod sealed {
     pub trait Sealed {}
@@ -721,6 +721,25 @@ impl AnyPlane<'_> {
             Self::F32(_) => ChannelType::F32,
         }
     }
+
+    /// Distance between consecutive row starts, in bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`PlaneError::GeometryOverflow`] if `stride * size_of::<T>()` overflows `usize`.
+    pub fn stride_bytes(&self) -> Result<usize, PlaneError> {
+        match self {
+            Self::U8(p) => Ok(p.stride()),
+            Self::U16(p) => p
+                .stride()
+                .checked_mul(core::mem::size_of::<u16>())
+                .ok_or(PlaneError::GeometryOverflow),
+            Self::F32(p) => p
+                .stride()
+                .checked_mul(core::mem::size_of::<f32>())
+                .ok_or(PlaneError::GeometryOverflow),
+        }
+    }
 }
 
 /// What a plane holds.
@@ -938,6 +957,15 @@ pub enum LayoutError {
         /// Samples per row and rows supplied.
         actual: (usize, usize),
     },
+    /// A plane index was outside the declared layout or mapped storage.
+    PlaneIndex {
+        /// Requested plane index.
+        index: usize,
+        /// Available plane count.
+        count: usize,
+    },
+    /// Alpha association disagrees with whether the layout contains an alpha plane.
+    AlphaInterpretation,
 }
 
 impl fmt::Display for LayoutError {
@@ -962,6 +990,12 @@ impl fmt::Display for LayoutError {
                 f,
                 "plane {index} is {}x{} samples, layout requires {}x{}",
                 actual.0, actual.1, expected.0, expected.1
+            ),
+            Self::PlaneIndex { index, count } => {
+                write!(f, "plane index {index} out of bounds for {count} planes")
+            }
+            Self::AlphaInterpretation => f.write_str(
+                "alpha mode disagrees with whether the planar layout has an alpha plane",
             ),
         }
     }
@@ -1056,6 +1090,11 @@ impl PlanarLayout {
         &self.planes
     }
 
+    /// The role of each plane, in storage order.
+    pub fn roles(&self) -> impl Iterator<Item = PlaneRole> + '_ {
+        self.planes.iter().map(|spec| spec.role)
+    }
+
     /// Chroma subsampling; `Mono` without chroma, `Yuv444` for planar RGB.
     pub fn subsampling(&self) -> ChromaSubsampling {
         self.subsampling
@@ -1079,6 +1118,42 @@ impl PlanarLayout {
         }
     }
 
+    /// Check that a single `plane` matches plane `index` of this layout for a
+    /// `width` x `height` picture.
+    ///
+    /// # Errors
+    ///
+    /// [`LayoutError::PlaneIndex`], [`LayoutError::SampleType`], or
+    /// [`LayoutError::Dimensions`].
+    pub fn check_plane(
+        &self,
+        index: usize,
+        plane: &AnyPlane<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<(), LayoutError> {
+        let spec = self.planes.get(index).ok_or(LayoutError::PlaneIndex {
+            index,
+            count: self.planes.len(),
+        })?;
+        if plane.channel_type() != spec.encoding.channel_type() {
+            return Err(LayoutError::SampleType { index });
+        }
+        let (w, h) = self
+            .plane_size(index, width, height)
+            .expect("index within the layout");
+        let expected = ((w as usize) * spec.role.components(), h as usize);
+        let actual = (plane.width(), plane.height());
+        if actual != expected {
+            return Err(LayoutError::Dimensions {
+                index,
+                expected,
+                actual,
+            });
+        }
+        Ok(())
+    }
+
     /// Check that `planes` hold this layout for a `width` x `height` picture:
     /// one plane per spec, in order, each with its encoding's sample type and
     /// exactly the layout's samples per row and rows.
@@ -1098,24 +1173,109 @@ impl PlanarLayout {
                 actual: planes.len(),
             });
         }
-        for (index, (plane, spec)) in planes.iter().zip(&self.planes).enumerate() {
-            if plane.channel_type() != spec.encoding.channel_type() {
-                return Err(LayoutError::SampleType { index });
-            }
-            let (w, h) = self
-                .plane_size(index, width, height)
-                .expect("index within the layout");
-            let expected = ((w as usize) * spec.role.components(), h as usize);
-            let actual = (plane.width(), plane.height());
-            if actual != expected {
-                return Err(LayoutError::Dimensions {
-                    index,
-                    expected,
-                    actual,
-                });
-            }
+        for (index, plane) in planes.iter().enumerate() {
+            self.check_plane(index, plane, width, height)?;
         }
         Ok(())
+    }
+}
+
+/// Validated borrowed planar view tied to a checked frame mapping.
+///
+/// Carries the validated per-plane slices, [`PlanarLayout`], coded picture
+/// dimensions, optional current [`ColorSpace`], and optional [`AlphaMode`].
+#[derive(Clone, Copy)]
+pub struct PlanarSlice<'a> {
+    planes: &'a [AnyPlane<'a>],
+    layout: &'a PlanarLayout,
+    width: u32,
+    height: u32,
+    color_space: Option<&'a ColorSpace>,
+    alpha_mode: Option<AlphaMode>,
+}
+
+impl<'a> PlanarSlice<'a> {
+    /// Validate `planes` against `layout`, dimensions, and alpha association.
+    ///
+    /// # Errors
+    ///
+    /// A [`LayoutError`] if any plane shape/type or alpha association disagrees.
+    pub fn new(
+        planes: &'a [AnyPlane<'a>],
+        layout: &'a PlanarLayout,
+        width: u32,
+        height: u32,
+        color_space: Option<&'a ColorSpace>,
+        alpha_mode: Option<AlphaMode>,
+    ) -> Result<Self, LayoutError> {
+        let has_alpha = layout.roles().any(|role| role == PlaneRole::Alpha);
+        if has_alpha != alpha_mode.is_some()
+            || alpha_mode.is_some_and(|alpha| {
+                !matches!(
+                    alpha,
+                    AlphaMode::Straight | AlphaMode::Premultiplied | AlphaMode::Opaque
+                )
+            })
+        {
+            return Err(LayoutError::AlphaInterpretation);
+        }
+        layout.check(planes, width, height)?;
+        Ok(Self {
+            planes,
+            layout,
+            width,
+            height,
+            color_space,
+            alpha_mode,
+        })
+    }
+
+    /// Borrowed planes in layout storage order.
+    #[inline]
+    pub const fn planes(&self) -> &'a [AnyPlane<'a>] {
+        self.planes
+    }
+
+    /// Validated planar layout.
+    #[inline]
+    pub const fn layout(&self) -> &'a PlanarLayout {
+        self.layout
+    }
+
+    /// Coded picture width in pixels.
+    #[inline]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Coded picture height in pixels.
+    #[inline]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Current color space of these samples, when declared. Absence is unknown.
+    #[inline]
+    pub const fn color_space(&self) -> Option<&'a ColorSpace> {
+        self.color_space
+    }
+
+    /// Alpha association, present if and only if the layout carries an alpha plane.
+    #[inline]
+    pub const fn alpha_mode(&self) -> Option<AlphaMode> {
+        self.alpha_mode
+    }
+}
+
+impl fmt::Debug for PlanarSlice<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlanarSlice")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("layout", &self.layout)
+            .field("has_color_space", &self.color_space.is_some())
+            .field("alpha_mode", &self.alpha_mode)
+            .finish()
     }
 }
 

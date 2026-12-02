@@ -274,7 +274,7 @@ pub mod decode {
 
     pub use crate::negotiate::{
         FormatMatch, NegotiatedFormat, is_format_available, negotiate_pixel_format,
-        negotiate_pixel_format_match,
+        negotiate_pixel_format_for_depth, negotiate_pixel_format_match,
     };
 
     // Source encoding detection

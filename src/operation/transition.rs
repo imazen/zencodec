@@ -62,6 +62,10 @@ pub struct DestinationFacts {
     /// The retained muxer guarantees exact supplied packet timing or fails.
     /// False means no such guarantee, not permission to discard timing.
     pub exact_timing: bool,
+    /// The retained muxer guarantees complete declared presentation timeline
+    /// preservation (including edit lists, priming delay, and seek pre-roll) or
+    /// fails before publishing.
+    pub exact_presentation: bool,
 }
 impl DestinationFacts {
     /// Describe a successfully prepared container/writer pair. Adapters must
@@ -77,6 +81,7 @@ impl DestinationFacts {
             streams,
             patches_at_finish,
             exact_timing,
+            exact_presentation: false,
         }
     }
 }

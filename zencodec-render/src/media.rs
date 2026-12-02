@@ -862,11 +862,24 @@ impl VideoCapturePlan {
         // Never invent a bitstream color claim prior to encode: preserve any independently
         // sourced container color claim (`video.color`) and record `self.signal` as the
         // resolved sample color actually captured into the planes.
-        let interp = Arc::new(
-            FrameInterpretation::new(FrameGeometry::full(width, height), layout)
-                .with_color(ColorClaim::new(None, container_color, Some(self.signal)))
-                .with_config_epoch(epoch),
-        );
+        let has_alpha_plane = layout
+            .roles()
+            .any(|role| role == MediaPlaneRole::Alpha);
+        let mut interp = FrameInterpretation::new(FrameGeometry::full(width, height), layout)
+            .with_color(ColorClaim::new(None, container_color, Some(self.signal)))
+            .with_config_epoch(epoch);
+        if has_alpha_plane {
+            let alpha_mode = if matches!(
+                self.alpha,
+                AlphaMode::Straight | AlphaMode::Premultiplied | AlphaMode::Opaque
+            ) {
+                self.alpha
+            } else {
+                AlphaMode::Straight
+            };
+            interp = interp.with_alpha_mode(alpha_mode);
+        }
+        let interp = Arc::new(interp);
         Ok((plan, interp))
     }
 }

@@ -438,6 +438,11 @@ impl WindowDependentTracks {
             7 => builder.with_edit_delay_ticks(-17),
             8 => builder.with_declared_packets(42),
             9 => builder.with_declared_duration_ticks(1234),
+            10 => builder.with_timing(zencodec_media::timeline::TrackTiming::default().with_edits(
+                vec![zencodec_media::timeline::EditSegment::Empty {
+                    duration: FrameDuration::new(1, 24).unwrap(),
+                }],
+            )),
             _ => builder,
         };
         self.tracks = vec![builder.build().unwrap()];
@@ -497,5 +502,18 @@ fn demuxer_conformance_detects_track_facts_that_depend_on_input_window() {
                 "field {field}, late {late}: {error}"
             );
         }
+    }
+}
+
+#[test]
+fn demuxer_conformance_compares_complete_presentation_declarations() {
+    let file = toy_file(9, 3, false);
+    for late in [false, true] {
+        let error = check_demuxer_contract(
+            || WindowDependentTracks::new(file.len() / 2, 10, late),
+            &file,
+        )
+        .expect_err("timeline changes across input windows must be detected");
+        assert!(error.detail.contains("different events"), "{error}");
     }
 }

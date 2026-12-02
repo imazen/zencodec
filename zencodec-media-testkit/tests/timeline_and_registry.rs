@@ -432,6 +432,14 @@ fn staged_encode_transfers_timing_and_rejects_timing_mutation_and_progress_spin(
             *self.captured_timing.lock().unwrap() = Some((**tracks[0].timing()).clone());
             self.inner.begin(tracks, hint)
         }
+        fn begin_exact_presentation(
+            &mut self,
+            tracks: &[TrackInfo],
+            hint: MuxHint,
+        ) -> Result<MuxTiming, SessionError<ToyError>> {
+            *self.captured_timing.lock().unwrap() = Some((**tracks[0].timing()).clone());
+            self.inner.begin(tracks, hint)
+        }
         fn write_packet(
             &mut self,
             packet: Packet,

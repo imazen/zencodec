@@ -43,8 +43,9 @@ use crate::frame::{
     PlaneRole, Presentation,
 };
 use crate::session::{
-    CodecConfig, ProtocolViolation, PumpError, SessionError, VideoDecoder, VideoEncoder,
-    drain_decoder, drain_encoder, send_frame_until_accepted, send_packet_until_accepted,
+    CodecConfig, ProtocolViolation, PumpError, SessionError, UnsupportedMedia, VideoDecoder,
+    VideoEncoder, drain_decoder, drain_encoder, send_frame_until_accepted,
+    send_packet_until_accepted,
 };
 use crate::track::{TrackInfo, TrackKind};
 
@@ -329,11 +330,27 @@ pub struct VideoAnimationDecoder<D, C, R> {
     frames_decoded: u64,
 }
 
+// Raw codec timestamps cannot implement an ordered presentation program.
+fn require_raw_presentation<E>(track: &TrackInfo) -> Result<(), SessionError<E>> {
+    if !track.timing().is_empty() {
+        return Err(SessionError::Unsupported(
+            UnsupportedMedia::PresentationTimeline,
+        ));
+    }
+    Ok(())
+}
+
 impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R> {
     /// Decode `bytes` with `dem` and `dec`, rendering through `render`.
     /// `final_duration` is how long the last frame lasts: a video stream
     /// has none for its last presentation unless the container records
     /// one. `window` is the slice driver's read size (bytes per step).
+    ///
+    /// This adapter does not execute edit programs, priming, or pre-roll:
+    /// tracks declaring non-empty [`TrackTiming`](crate::timeline::TrackTiming)
+    /// refuse with [`UnsupportedMedia::PresentationTimeline`] before canvas
+    /// allocation or decoder configuration. Use
+    /// [`PresentationMap`](crate::timeline::PresentationMap) for edited playback.
     pub fn new(
         bytes: Arc<[u8]>,
         dem: D,
@@ -376,6 +393,7 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
             .iter()
             .find(|t| t.kind() == TrackKind::Video)
             .ok_or(AdaptError::Shape)?;
+        require_raw_presentation(track).map_err(AdaptError::Decode)?;
         let video = track.video_info().ok_or(AdaptError::Shape)?;
         let desc = self
             .render
@@ -417,6 +435,7 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
                         .iter()
                         .find(|t| t.index() == track)
                         .ok_or(AdaptError::Shape)?;
+                    require_raw_presentation(t).map_err(AdaptError::Decode)?;
                     self.dec
                         .configure(&CodecConfig::from(t), pulse)
                         .map_err(AdaptError::Decode)?;

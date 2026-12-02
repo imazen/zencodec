@@ -478,6 +478,7 @@ struct TrackFacts {
     codec_delay: Option<FrameDuration>,
     seek_preroll: Option<FrameDuration>,
     edit_delay_ticks: Option<i64>,
+    timing: Arc<zencodec_media::timeline::TrackTiming>,
     declared_packets: Option<u64>,
     declared_duration_ticks: Option<u64>,
 }
@@ -496,6 +497,7 @@ impl From<&TrackInfo> for TrackFacts {
             codec_delay: track.codec_delay(),
             seek_preroll: track.seek_preroll(),
             edit_delay_ticks: track.edit_delay_ticks(),
+            timing: Arc::clone(track.timing()),
             declared_packets: track.declared_packets(),
             declared_duration_ticks: track.declared_duration_ticks(),
         }
