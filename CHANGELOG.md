@@ -166,7 +166,7 @@
 
 ### QUEUED BREAKING CHANGES
 
-- Frame interpretation adopts zenpixels `PlanarLayout`; per-plane integer/float encodings replace frame-wide encoding and roles. Mapping exposes F32 and explicit interleaved component access; frame diagnostic uniform encoding becomes optional (51411aee, d2beb2dc).
+- Frame interpretation adopts zenpixels `PlanarLayout`; per-plane integer/float encodings replace frame-wide encoding and roles. Mapping exposes F32 and explicit interleaved component access; frame diagnostic uniform encoding becomes optional (7ad3b5d6, a603db81).
 
 - Frame ablation candidate: remove `frame::Subsampling` and `frame::ChromaSiting`
   (and their zencodec-media re-exports); signatures use
@@ -181,7 +181,7 @@
   coroutine, media, rendering and metadata services. `None` adds no per-call
   control and never disables retained job controls or mandatory admission.
   Owned job controls remain `SharedPulse`; see `docs/optional-pulse.md`
-  (core `a9f166b5`, I/O `bf90a0ce`, media `d96bd3ce`).
+  (core `3dc31f45`, I/O `a9906738`, media `97ff4ead`).
 
 - Planned row drivers execute shared replay pulls with actual
   retained raster borrows, private RAM snapshots, positional digests or a separate
@@ -213,11 +213,11 @@
   sources; verify complete strips before native push, including typed/erased
   routes. Exhaustive `row_encode::Description` literals add `exact_depth`.
   Pair zenpixels `283655c5` and the approved 368-byte DecodeOutput layout;
-  lower-depth native fidelity remains separate from grid membership (`68e68503`).
+  lower-depth native fidelity remains separate from grid membership (`5dc6e2a9`).
 
 - Add optional output-schedule evidence to `TranscodeOffer`, admitting metadata
   and publication requirements on the same retained route. Unknown still refuses;
-  native publication-owner qualification remains separate (`40f92ed4`).
+  native publication-owner qualification remains separate (`07b207ac`).
 
 - Refuse staged video completion without an admitted frame, and refuse further
   execution if the legacy preset is replaced after accepted input. Reject
@@ -420,7 +420,7 @@
 ### QUEUED BREAKING CHANGES
 
 - The review development version is now 0.2.0: required Pulse methods introduced
-  in `f51b6d22` cannot ship as a 0.1 patch. Workspace consumers require that
+  in `d2d03b80` cannot ship as a 0.1 patch. Workspace consumers require that
   contract. Legacy cancellation adapters remain deprecated; no release has
   been published. The published-baseline semver gates remain enforced.
 
@@ -435,16 +435,16 @@
 - Rename review-only `PublicationOffer::PreserveNative` to `ReturnHeld`: an
   explicitly converted image can be published through this same boundary. The
   offer promises the current held samples, not the original pre-conversion ones
-  (`ab25c9d4`).
+  (`ea3f2f45`).
 
 - Review-only `OpenRequest` is now `Clone` instead of `Copy`: cloned requests
-  share the same retained-output storage allowance (`27cc94e3`). Native factories
+  share the same retained-output storage allowance (`8380ac61`). Native factories
   now implement only `open_with(source, CollectionOpenContext)`, replacing the
   review-only positional-argument opening method.
 
 - Review-only `Samples::Values` now carries `ValueSlice` by value instead of
   borrowing the `Values` allocation container. This allows admitted auxiliary
-  storage to keep its owner and charge. No released API is removed (`1f46337b`).
+  storage to keep its owner and charge. No released API is removed (`64484030`).
 
 ### Other changes
 
@@ -453,7 +453,7 @@
   Existing strided native parity remains qualified.
 
 - Enforce strict sample-grid declarations in the multipass experiment, retaining
-  typed refusal before successful row delivery (`310f7fa7`). Refuse unmapped
+  typed refusal before successful row delivery (`30b84fe0`). Refuse unmapped
   descriptor primaries/range in its native adapter before sRGB startup. Native
   claimed/unclaimed byte parity passes; production protocol promotion remains open.
 
@@ -489,13 +489,13 @@
   between threads. Both boxed forms accept borrowed input. Native factories
   reuse this protocol; remove their duplicate private `LocalSource` trait.
 
-- Add `CollectionOperationError::stop_reason()` (`2cdadc3c`) so callers can
+- Add `CollectionOperationError::stop_reason()` (`4e89df96`) so callers can
   inspect the operation token's first observed stop across native, policy and
   wrapper failures. Preserve coincident source/application causes and traces,
   including failed opening and later calls on a finished operation.
 
 - Add selected `ImageDescription` and `describe` to the shared collection and
-  checked consumer after native TIFF/JXL/HTTP qualification (`76edcca8`). Keep
+  checked consumer after native TIFF/JXL/HTTP qualification (`a5d5f0b5`). Keep
   source geometry distinct from rendered output and metadata completeness.
   Validate returned geometry, preserve cancellation and source-replacement
   failures, and charge repeated inspection against the discovery allowance.
@@ -700,7 +700,7 @@ Changes are grouped by package. zenmeta has its own [changelog](zenmeta/CHANGELO
 
 #### QUEUED BREAKING CHANGES
 
-- Approved for testkit **0.2.0**: `RefDecodeJob` changed from a publicly constructible unit struct to a private-field stateful struct in the gain-map harness (`857fab1`). Implementor tests should obtain jobs from `ReferenceDecoderConfig::job()` or `ReferenceZcrDecoderConfig::job()`. This is a testkit-only break; zencodec retains its compatibility gate.
+- Approved for testkit **0.2.0**: `RefDecodeJob` changed from a publicly constructible unit struct to a private-field stateful struct in the gain-map harness (`750b205`). Implementor tests should obtain jobs from `ReferenceDecoderConfig::job()` or `ReferenceZcrDecoderConfig::job()`. This is a testkit-only break; zencodec retains its compatibility gate.
 
 #### Changed
 
@@ -765,24 +765,24 @@ Changes are grouped by package. zenmeta has its own [changelog](zenmeta/CHANGELO
 - `check_incremental_contract` (the full sans-I/O step contract, run through
   `check_incremental_capability_honesty`) and `check_streaming_output_honesty`
   (run by `check_all`); the reference encoder streams its output after `begin`
-  (`d8b9e636`, `e54b4175`).
+  (`f7cd2b0a`, `e1b85e87`).
 
 - Explicit structural-prefix and distinct-frame timing oracles require typed refusals and independent expected pixels. Existing compatibility checks remain unchanged.
 
 - The [contract coverage matrix](docs/testkit-contract-coverage.md) records consumer evidence, independent readbacks, and remaining API/testing gaps.
 
-- Checked policy tests compare builder, mutable and erased results, including pixels after rejection (`43061fcd`).
+- Checked policy tests compare builder, mutable and erased results, including pixels after rejection (`c88746cd`).
 - Native pixel fixtures preserve stride and color context with zenpixels 0.2.14 as well as newer versions. All tri-state metadata embed-gate combinations and each decode-policy field are exercised.
 
 - New fixture-driven encode checks accept native `PixelSlice` views, including
-  strided, 16-bit and floating-point inputs, without an RGB8-only fixture type (`304a03bb`, `ab420b6c`).
+  strided, 16-bit and floating-point inputs, without an RGB8-only fixture type (`b64f23bf`, `7e35cd0c`).
 
 - The default animation cross-path suite now checks source durations, and
   `check_animation_timing_unsupported` tests typed refusal without damaging
-  buffered legacy frames on adapters that do not support rational encoding (`3ef1cfde`).
+  buffered legacy frames on adapters that do not support rational encoding (`d4a2eceb`).
 
 - Fixture-driven timing, checked-policy, inventory input-limit and metadata-rewrite
-  conformance checks compare generic and erased dispatch and explicit expected outputs (`919dd678`).
+  conformance checks compare generic and erased dispatch and explicit expected outputs (`a54ef6ea`).
 
 - `check_inventory_dispatch` compares generic/dynamic results and disabled-operation
   errors. `check_all` also checks the disabled inventory contract without changing
@@ -908,7 +908,7 @@ removes that whole class).
 
 - `FileReadAt` and `BufferedReadAt` return `StdSourceError`, preserving native
   I/O errors alongside structured `SourceError` refusals. Their old concrete
-  error signatures discarded kind, OS code and custom payloads (`728b7f02`).
+  error signatures discarded kind, OS code and custom payloads (`f3b9cd49`).
 
 #### Fixed
 
@@ -933,8 +933,8 @@ removes that whole class).
   satisfied sequential requests no longer trigger a prefetch refill.
 - `encode_to_writer` recognizes a row-level refusal in the shared error category
   as well as legacy typed causes, including one-shot BMP encoders.
-- Clamp overclaimed consumption of fetched ranges instead of panicking on the next offer, and require `std` for the driver-probe example (`7cc3d3ec`).
-- Default-feature rustdoc renders gated driver names with their required features instead of unresolved links (`7e3c8666`).
+- Clamp overclaimed consumption of fetched ranges instead of panicking on the next offer, and require `std` for the driver-probe example (`39662bdf`).
+- Default-feature rustdoc renders gated driver names with their required features instead of unresolved links (`715cccfe`).
 
 #### Added
 
@@ -998,7 +998,7 @@ removes that whole class).
   driver reports a decoder that spins, asks past a known end or asks for nothing
   (`ProtocolViolation`) instead of looping. Drivers take one `how_far::Pulse` for
   cancellation and progress. The input window is zeroed once and compacts only when
-  its tail is full (`34346a05`).
+  its tail is full (`56ba65fa`).
 
 ## zencodec-coroutine
 
@@ -1026,7 +1026,7 @@ None.
 
 - Native JPEG qualification calls the codec-owned controlled factory through stored requests, with exact pixels over slice/range drivers and typed late-ICC refusal before sink output. Pinned native implementation: zenjpeg PR 240 (`3e9050ef`).
 
-- CI and `just doc-default` check workspace and standalone I/O documentation with default features and warnings denied (`7e3c8666`).
+- CI and `just doc-default` check workspace and standalone I/O documentation with default features and warnings denied (`715cccfe`).
 
 #### Fixed
 
@@ -1035,7 +1035,7 @@ None.
 
 - Apply accounting-scope validation to disk-only caps in the private policy
   experiment, with a failing-before/fixed-after regression. Public APIs are unchanged.
-- `zencodec-coroutine` delivers rows or metadata deposited during the future's final poll before reporting completion (`7cc3d3ec`).
+- `zencodec-coroutine` delivers rows or metadata deposited during the future's final poll before reporting completion (`39662bdf`).
 
 ## zencodec-media
 
@@ -1045,14 +1045,14 @@ None.
 
 - On the unpublished media API, `MapError::Backend` takes an owned
   `Box<dyn Error + Send + Sync>` instead of `String`, retaining concrete causes
-  and location traces through mapping, adaptation and erasure (`6241cad4`).
+  and location traces through mapping, adaptation and erasure (`5851c9f7`).
 
 - `PlaneData` gains accounted 8/16-bit storage variants on the unpublished media
-  API. Exhaustive matches must handle the new variants (`5019a40a`).
+  API. Exhaustive matches must handle the new variants (`b8ada84d`).
 
 - `erase_video_encoder` now applies strict terminal-error handling, including
   native validation errors. Callers deliberately using a backend's retryable
-  validation contract can use the error-only `VideoEncoderShim` (`ffaddb6b`).
+  validation contract can use the error-only `VideoEncoderShim` (`7200cadf`).
 
 #### Added
 
@@ -1131,9 +1131,9 @@ None.
   Ordinary encoding uses the same preparation. `PreparedEncode` exposes the
   confirmed offer and transfers the original job without reconstructing it.
 
-- Policy decision reports retain typed question context on refusal and callback failure; controlled decoders can report payload-free interpretation failure reasons (`184f1291`).
+- Policy decision reports retain typed question context on refusal and callback failure; controlled decoders can report payload-free interpretation failure reasons (`4ee880ae`).
 
-- `DecodeRequest::start_controlled` binds required policy/output and inherited context to registered controlled jobs. Generic/erased job creation share one primitive; default refusal prevents silent fallback, and required output mismatch fails before adoption or sink effects (`fd132f55`).
+- `DecodeRequest::start_controlled` binds required policy/output and inherited context to registered controlled jobs. Generic/erased job creation share one primitive; default refusal prevents silent fallback, and required output mismatch fails before adoption or sink effects (`24ae7436`).
 
 - Shared `storage` module for allocation admission in codecs and authoring helpers; `zencodec_io::storage` re-exports the identical types for compatibility.
 
@@ -1155,7 +1155,7 @@ None.
 
 ### Added
 
-- `ControlledIncrementalDecode` adds mandatory interpretation suspensions, scoped replies and fused enforcement independently of metadata events (`050069b1`). `Question::Boundary` supplies typed mechanisms and finality facts to the existing resolver; native codec qualification remains explicit.
+- `ControlledIncrementalDecode` adds mandatory interpretation suspensions, scoped replies and fused enforcement independently of metadata events (`48ff0456`). `Question::Boundary` supplies typed mechanisms and finality facts to the existing resolver; native codec qualification remains explicit.
 
 - `operation::{DecodeRequest, EncodeRequest, OperationError}` store required
   policy, output descriptor and fidelity choices, then validate them automatically
@@ -1179,10 +1179,10 @@ None.
   `#[non_exhaustive]`).
 - `helpers::set_exif_color_space(data, srgb)`: rewrites the EXIF ColorSpace tag (0xA001) in place to `1` for sRGB or `0xFFFF` otherwise, never adding it, so an encode can keep the tag in step with the colour it writes (imazen/zencodec#132). Shares the in-place integer patcher with `set_exif_orientation`.
 
-### Changed (unpublished sans-I/O surface from `d116079`)
+### Changed (unpublished sans-I/O surface from `d968d27`)
 
 - `IncrementalDecode` is one call, `step(input, sink, stop) -> Result<Progress, StepError>`
-  (`d8b9e636`). The driver owns every input byte: `Input { offset, bytes, total_len }`
+  (`f7cd2b0a`). The driver owns every input byte: `Input { offset, bytes, total_len }`
   is offered, the decoder takes a prefix (`Progress::consumed`) and reports one
   `Event` (`Need`, `Rows`, `Metadata`, `Done`; non-exhaustive, unknown variants are
   informational). After `Need`, `requested()` lists `Request::AtLeast { offset,
@@ -1196,7 +1196,7 @@ None.
   `requested_ranges`, `pull_batch*`, `is_complete`, `PushStatus`, `PushOutcome`.
 - Sink routing: final rows always arrive once each through `provide_next_buffer` in
   increasing `y`; `provide_pass_buffer` receives only provisional rows, only for sinks
-  whose `accepts_provisional` (read once, at `begin`) is `true` (`d8b9e636`).
+  whose `accepts_provisional` (read once, at `begin`) is `true` (`f7cd2b0a`).
 
 ### Added
 
@@ -1216,9 +1216,9 @@ None.
   decoder.
 - `IncrementalDecode::access_pattern`, `DecodeCapabilities::access_pattern` /
   `with_access_pattern`; `CodecSet`'s incremental decoder reports the most demanding
-  pattern of its codecs and probes without a buffer (`d8b9e636`).
+  pattern of its codecs and probes without a buffer (`f7cd2b0a`).
 - `Encoder::begin(width, height, descriptor)`, `Encoder::pending_output` and
-  `Encoder::consume_output`, all provided (`d8b9e636`): an encoder that knows the size
+  `Encoder::consume_output`, all provided (`f7cd2b0a`): an encoder that knows the size
   up front writes its header at once and streams encoded bytes as rows arrive.
   `EncodeCapabilities::streaming_output` / `with_streaming_output` declare it.
 - `Encoder::begin` / `DynEncoder::begin` return an `OutputTiming` (new,
@@ -1280,7 +1280,7 @@ None.
   unrequested input ignored, cancellation within one step then `Finished`,
   provisional sinks still get final rows through `provide_next_buffer`, truncation
   is a codec error, step budget) and `check_streaming_output_honesty`, both run by
-  `check_all`; the reference codec implements both buffer-free (`e54b4175`).
+  `check_all`; the reference codec implements both buffer-free (`e1b85e87`).
 
 ### Deprecated
 
@@ -1295,8 +1295,8 @@ None.
 
 ### Fixed
 
-- Treat BT.709 primaries with the BT.709 transfer as distinct from the sRGB default when planning an ICC for a target without a CICP carrier (`0e5b941d`).
-- Check TIFF IFD offsets and entry arithmetic when detecting DNG/RAW, preventing out-of-bounds access or arithmetic overflow on crafted 32-bit input (`5b253be5`).
+- Treat BT.709 primaries with the BT.709 transfer as distinct from the sRGB default when planning an ICC for a target without a CICP carrier (`a4269eb5`).
+- Check TIFF IFD offsets and entry arithmetic when detecting DNG/RAW, preventing out-of-bounds access or arithmetic overflow on crafted 32-bit input (`86fe29ff`).
 
 - Format sniffing no longer mistakes an ordinary truecolor TGA header for an ICO/CUR directory containing zero images.
 
@@ -1308,18 +1308,18 @@ None.
   timing phases; avoid intermediate numerator overflow when carrying a tick.
   Integral ticks no longer fail solely because earlier source clocks produced
   a large phase denominator. Generic/dynamic timing forwarding is checked
-  (`4ec35983`).
+  (`4357f762`).
 
 ### Changed
 
 - Unpublished metadata rewrite limits now carry `LimitKind`, including packet,
   cumulative rewrite, carrier-count and EXIF-entry budgets. Existing published
   limit discriminants remain unchanged. Git-pinned planners must migrate their
-  string constructors together with the contract revision (`7325cfa9`).
+  string constructors together with the contract revision (`f20eb5d2`).
 
 - Inventory growth and coverage validation use fallible allocation; add typed
   allocation failures and `try_children`. Gap filling rejects a part cap before
-  changing topology. The part cap is not a total byte-memory budget (`f39865b2`).
+  changing topology. The part cap is not a total byte-memory budget (`e2215082`).
 
 - Unpublished rewrite requests are data contracts; validation, cancellation and
   packet-budget execution move to `zenmeta::rewrite::Context`. Completed plans
@@ -1334,21 +1334,21 @@ None.
 
 ### Added
 
-- Add configuration-level `EncoderConfig::{try_with_fidelity,check_fidelity_target,select_fidelity}` and equivalent erased job selection. Ordered preferences report each rejected target, reject non-finite requests, and isolate candidate configurations. These checks confirm target selection only; actual losslessness remains content-dependent and approximate metric targets do not become measured guarantees. No automatic retry of encode failures (`815fdfdd`).
+- Add configuration-level `EncoderConfig::{try_with_fidelity,check_fidelity_target,select_fidelity}` and equivalent erased job selection. Ordered preferences report each rejected target, reject non-finite requests, and isolate candidate configurations. These checks confirm target selection only; actual losslessness remains content-dependent and approximate metric targets do not become measured guarantees. No automatic retry of encode failures (`401fcec8`).
 
 - Add `try_set_policy` and `try_with_policy` to generic encode/decode jobs, and
   `try_set_policy` to erased jobs. The default admits only an empty policy;
   codecs implement one fallible primitive used by both dispatch paths. Rejection
   leaves mutable jobs unchanged and usable. The reference encoder implements ICC/EXIF/XMP gates for one-shot and
   animation jobs; a generic/erased XMP suppression roundtrip is tested.
-  Published best-effort setters remain (`4b5e4d9e`).
+  Published best-effort setters remain (`50fac8fd`).
 
 
 ### QUEUED BREAKING CHANGES
 
 - Animation sink decoding must return frame duration and index alongside output
   geometry; its current `OutputInfo` result cannot transport timing. Until that
-  contract is added, testkit can verify sink pixels but cannot verify sink timing (`919dd678`).
+  contract is added, testkit can verify sink pixels but cannot verify sink timing (`a54ef6ea`).
 
 
 Target for the upcoming coordinated breaking release; these removals and contract
@@ -1362,53 +1362,53 @@ version bump or publication. [Target boundary and release gates](docs/zenmeta-de
   `Metadata::filtered` and blob-editing artist/copyright conveniences. Migrate
   direct specialist callers to zenmeta; codec signatures use bytes and
   zencodec-owned request/result contracts. Preserve lightweight orientation/color
-  reading and ISO gain-map interpretation without zenmeta (`0f4814dc`, `54040cc3`).
+  reading and ISO gain-map interpretation without zenmeta (`92efa783`, `711ec955`).
 - Replace ambiguous decode policy with independent parser compatibility,
   metadata extraction and content/operation admission. Ordinary decoding accepts
   bounded, unambiguous real-world recovery; strict parsing is explicit. Required
   rendering interpretation cannot be silently disabled by extraction policy
-  (`760562a2`).
+  (`a88e954a`).
 - Replace silently ignored correctness requirements with validated admission and
   reported outcomes. Unsupported required fidelity, alpha, HDR, metadata or exact
   timing must return typed errors; tuning hints may remain best-effort. Verify
-  generic/dynamic and one-shot/streaming/animation parity (`760562a2`, `9f8ad523`).
+  generic/dynamic and one-shot/streaming/animation parity (`a88e954a`, `ee9faa04`).
 - Make current pixel color/orientation authoritative at encode time, separate
   from source provenance and descriptive metadata. Replace legacy independently
   authoritative inputs only after a checked migration path exists. Require
   realizable container signaling or an explicit conversion requirement/error;
-  never introduce an implicit color conversion (`760562a2`).
+  never introduce an implicit color conversion (`a88e954a`).
 - Make rational duration the canonical animation contract, with ordinary
   quantization that reports actual timing and separately requested exactness.
   Retire lossy `duration_ms()` getters and millisecond-only trait requirements
   after consumer migration; retain exact `from_millis` conveniences. Specify
   zero-frame semantics and total plays across codecs; rejected frames must not
-  advance timing state. Exactness is never the implicit default (`9f8ad523`).
+  advance timing state. Exactness is never the implicit default (`ee9faa04`).
 - Replace capability promises that depend on configuration with effective
   operation admission/queries. Retain static booleans as coarse discovery where
   useful. Cover backend, depth, alpha, animation and gain-map combinations without
-  a shared enum of every backend setting (`760562a2`).
+  a shared enum of every backend setting (`a88e954a`).
 - Keep output-byte and animation-duration limits; distinguish output final-size
   limits, incremental enforcement and media-duration admission from wall-clock
   limits. Retire misleading omnibus helpers only after callers migrate. Do not
   delete useful requirements because an old adapter failed to enforce them
-  (`760562a2`).
+  (`a88e954a`).
 - Remove deprecated threading aliases after consumers use `Sequential`/`Parallel`;
   exact thread counts remain backend-specific. Do not promise a Rayon limit
-  governs internally threaded AV1 backends (`760562a2`).
+  governs internally threaded AV1 backends (`a88e954a`).
 - Remove deprecated ICC/descriptor compatibility helpers after migration to
   canonical zenpixels APIs, including `icc_extract_cicp`, the top-level `icc`
   module, `IccMatchTolerance`, `identify_well_known_icc`, `icc_profile_is_srgb`
   and `descriptor_for_decoded_pixels`. Preserve cheap color queries without
   zenmeta or a pipeline; do not remove `SourceColor::has_hdr_transfer` merely to
-  force pipeline use (`760562a2`).
+  force pipeline use (`a88e954a`).
 - Remove ambiguous ISO gain-map fraction/format aliases after migration to
   `from_f64_cf` and explicit `Iso21496Format` APIs; keep standardized gain-map
   contracts and small format readers/writers available without zenmeta
-  (`760562a2`).
+  (`a88e954a`).
 - Separate predicted output information from completed output facts where their
   contracts differ; do not globally rename `OutputInfo` without auditing its
   completed push-decode uses. Remove `ComputeEnvironment::new` only after caller
-  migration to `conservative`/`host` (`760562a2`).
+  migration to `conservative`/`host` (`a88e954a`).
 
 Inventory, rewrite and CodecSet are unpublished relative to 0.1.26: correct their
 contracts before first release, without labeling that work a released API break.
@@ -1420,7 +1420,7 @@ No video transport or universal metadata tree is part of this release.
 - Reproducible whole-contract comparison against crates.io 0.1.26, including
   archive/VCS verification, both zencodec feature selections, and executable
   observations of rewrite/color/capability contract gaps. No library API changes;
-  source baseline `717a55d7`, report linked above.
+  source baseline `a9c78c7f`, report linked above.
 
 - Add `metadata_rewrite` request, report, output-plan and runtime-service contracts
   without a dependency on zenmeta or a codec. Existing published metadata APIs
@@ -1431,7 +1431,7 @@ No video transport or universal metadata tree is part of this release.
   inconsistent maps are internal errors. New variants append after released
   discriminants. Malformed file bytes remain reportable inventory parts (`c1c3292f`).
 
-- Retain the exact animation timing additions from `20310944`, already used by
+- Retain the exact animation timing additions from `53ae6117`, already used by
   PNG main: `animation::FrameDuration`, exact frame accessors/constructors,
   and static/dynamic `push_frame_timed`. Existing millisecond APIs remain.
   This coordinated integration preserves both inventory and animation APIs;
@@ -1845,7 +1845,7 @@ No video transport or universal metadata tree is part of this release.
   sig-dedup ledger silently swallowed ~10k fresh crashes as "already known."
   Fix: gate the duplicate sweep on `*_taken.is_some()` instead of
   `*_ifd.is_some()`. Regression:
-  `fuzz/regression/exif_roundtrip_gps_drift_dup_unresolved_pointer`. (2ed32cf7)
+  `fuzz/regression/exif_roundtrip_gps_drift_dup_unresolved_pointer`. (bf1d220c)
 - `Metadata::filtered`'s orientation-reconcile path (`retain_reconciled` /
   `set_orientation_with`) could corrupt structural TIFF bytes when the source
   Orientation tag had a malformed `count` (fuzzer-found: 256 or 3). The
@@ -1862,7 +1862,7 @@ No video transport or universal metadata tree is part of this release.
   (`count * type_size <= 4`), matching the existing non-integer-carrier
   fail-safe. Regressions:
   `fuzz/regression/metadata_filtered_orientation_entry_overlap`,
-  `fuzz/regression/metadata_filtered_orientation_header_overlap`. (bea2f94c)
+  `fuzz/regression/metadata_filtered_orientation_header_overlap`. (956a4925)
 - A *duplicate* Interop (0xA005) pointer tag inside the Exif sub-IFD was never
   swept the way duplicate GPS/Exif sub-IFD pointers are (zencodec#30/#107):
   `take_pointer` only ever removed the FIRST occurrence, so a second 0xA005
@@ -2110,7 +2110,7 @@ No video transport or universal metadata tree is part of this release.
   capability) and a `minimal` one (one-shot only, declares every optional
   capability false) exercising the false-direction branches, plus a hand-built
   GPS/thumbnail EXIF fixture. The repo is now a Cargo workspace (`zencodec` root +
-  `zencodec-testkit` member); `zencodec`'s published package is unaffected. (23d4046)
+  `zencodec-testkit` member); `zencodec`'s published package is unaffected. (edac54e)
 - **Cross-codec color-emission policy** —
   `resolve_color_emit(&SourceColor, &EncodeCapabilities, ColorEmitPolicy) -> ColorEmitPlan`,
   a pure `no_std` decision of which color carriers (ICC vs CICP) to write for a
@@ -2145,7 +2145,7 @@ No video transport or universal metadata tree is part of this release.
     color resolver.
   - `exif::ByteOrder` is module-scoped (a TIFF/EXIF header detail), not re-exported
     at the crate root.
-  - Design + rejected alternatives: `docs/color-emit-model.md`. (23d4046, bbe4c7e, 3fb841e)
+  - Design + rejected alternatives: `docs/color-emit-model.md`. (edac54e, bbe4c7e, 58377fd)
 - **EXIF string-field editing** — `Exif::set_copyright` / `set_artist` set (insert
   or replace) the IFD0 rights tags, materialized through the existing canonical
   `Exif::to_bytes` (offsets recomputed, byte-exact fixpoint preserved). The new
@@ -2301,31 +2301,31 @@ No video transport or universal metadata tree is part of this release.
 
 - `ISO_21496_1_URN` public constant — the 28-byte `urn:iso:std:iso:ts:21496:-1\0`
   namespace string that prefixes gain-map payloads in JPEG APP2 (and any other
-  URN-namespaced container) (945b694).
+  URN-namespaced container) (51b8e2b).
 - `ISO_21496_1_PRIMARY_APP2_BODY` public constant — the full 32-byte JPEG
   APP2 body (URN + `min_version=0, writer_version=0`) that the primary image
   of a canonical Ultra HDR JPEG carries to advertise ISO 21496-1 awareness.
   Goes directly inside an APP2 segment after the `FF E2` marker + length
-  header; detected by exact bytes match (945b694).
+  header; detected by exact bytes match (51b8e2b).
 - `Iso21496Format::JxlJhgm` variant — canonical name for the bare ISO 21496-1
   payload (no version byte, no URN). Produces identical bytes to the
   deprecated `JpegApp2` variant; naming parallels `AvifTmap` (each variant
-  named for the container that consumes those exact bytes) (945b694).
+  named for the container that consumes those exact bytes) (51b8e2b).
 - `Iso21496Format::JpegApp2BodyWithUrn` variant — produces and accepts the
   full JPEG APP2 body: URN + bare payload. Does NOT include the JPEG `FF E2`
   marker or `u16 BE` length word (those remain the caller's JPEG syntax
   responsibility). Handled by `parse_iso21496_fmt` / `serialize_iso21496_fmt`
-  with no separate `_with_urn` helpers (945b694).
+  with no separate `_with_urn` helpers (51b8e2b).
 - `Iso21496Format` discriminants pinned with explicit `= 0..3` values plus a
   `const _: () = assert!(...)` block, so accidental reorders/removals trip at
-  compile time instead of silently shifting `as u8` results (945b694).
+  compile time instead of silently shifting `as u8` results (51b8e2b).
 - `GainMapParseError::UrnMismatch` variant, returned when parsing under
   `Iso21496Format::JpegApp2BodyWithUrn` and the input does not begin with
-  `ISO_21496_1_URN` (945b694).
+  `ISO_21496_1_URN` (51b8e2b).
 - `gainmap::serialize_iso21496_fmt_into(params, format, &mut Vec<u8>)` —
   append-to-buffer partner for `serialize_iso21496_fmt`. Lets callers embed
   the payload inside a larger output buffer without an intermediate `Vec`
-  (e.g., building a JPEG APP2 marker + length + body in one alloc) (945b694).
+  (e.g., building a JPEG APP2 marker + length + body in one alloc) (51b8e2b).
 
 ### Deprecated
 
@@ -2335,32 +2335,32 @@ No video transport or universal metadata tree is part of this release.
   for the full APP2 body including the URN prefix. Kept at its original
   discriminant `0` so existing `as u8` casts keep working; it and `JxlJhgm`
   are distinct variants that happen to serialize to identical bytes (Rust
-  does not allow two variants to share a discriminant) (945b694).
+  does not allow two variants to share a discriminant) (51b8e2b).
 
 ### Fixed
 
 - Formatting of the `ISO_21496_1_PRIMARY_APP2_BODY` constant declaration
   collapsed onto one line and a stray trailing blank line after a private
-  helper removed, so `cargo fmt --check` is clean (41f7162).
+  helper removed, so `cargo fmt --check` is clean (c094a96).
 
 ## [0.1.19] - 2026-04-16
 
 ### Added
 
-- Auto-parse `Orientation` tag from EXIF blob in `Metadata::with_exif` (631b1fe).
+- Auto-parse `Orientation` tag from EXIF blob in `Metadata::with_exif` (0563140).
 - `ThreadingPolicy::Sequential` and `ThreadingPolicy::Parallel` variants,
   plus the `is_parallel()` helper — one method, one decision for codec
-  implementors (db098aa, 25b1b78).
+  implementors (ca336f3, 4c0258e).
 
 ### Changed
 
 - `ThreadingPolicy` default switches from `Unlimited` to `Parallel`
   (semantically equivalent; `is_parallel()` returns `true` for both)
-  (db098aa).
+  (ca336f3).
 - Codec threading guidance documented end-to-end: the `pool.install()`
   pattern, server shared-pool pattern, sequential mode, native-threaded
-  codec caveats, and implementor guidelines with code examples (5ba7519,
-  c91ff32).
+  codec caveats, and implementor guidelines with code examples (c57133a,
+  8ce2d80).
 
 ### Deprecated
 
@@ -2368,15 +2368,15 @@ No video transport or universal metadata tree is part of this release.
   `Balanced`, and `Unlimited` — rayon-based codecs can't reliably cap
   threads from the inside; only the caller can, via `pool.install()`.
   Callers should migrate to `Sequential` or `Parallel`. Old variants
-  still work through `is_parallel()` (db098aa).
+  still work through `is_parallel()` (ca336f3).
 
 ### Fixed
 
-- README lists `Iso21496Format` in the gainmap module table (574de90).
+- README lists `Iso21496Format` in the gainmap module table (d707b24).
 - `cargo doc --no-deps` now emits zero warnings: cross-crate references
   use fully-qualified `zenpixels::ColorContext` paths, and
   crate-private `MAX_IFD_ENTRIES` / `resolve_color` symbols use plain
-  code spans instead of intra-doc links (574de90).
+  code spans instead of intra-doc links (d707b24).
 
 ## [0.1.18] - 2026-04-15
 
@@ -2397,19 +2397,19 @@ composable `resolve_color` primitive.
 
 ### Added
 
-- **`SourceColor::to_color_context()`** (17afe6c) — authority-aware
+- **`SourceColor::to_color_context()`** (c5b2902) — authority-aware
   conversion to `zenpixels::ColorContext`. When `color_authority` is
   `Cicp`, drops `icc_profile`; when `Icc`, drops `cicp`. Downstream
   `ColorContext::as_profile_source()` then returns the right source
   with no separate authority parameter.
-- **`helpers::descriptor_for_decoded_pixels_v2`** (cb4a419 + 9ff4ace)
+- **`helpers::descriptor_for_decoded_pixels_v2`** (90708df + 33e986d)
   — drops the deprecated `IccMatchTolerance` placebo parameter.
   `corrected_to` widens from `Option<&zenpixels::Cicp>` to
   `Option<&zenpixels::ColorProfileSource<'_>>` so callers can describe
   correction targets that aren't CICP-expressible (arbitrary
   primaries+transfer pairs, named profiles like Adobe RGB v2-gamma,
   custom ICC profiles).
-- **`helpers::resolve_color`** (9ff4ace) — underlying
+- **`helpers::resolve_color`** (33e986d) — underlying
   `(ColorPrimaries, TransferFunction)` resolution without descriptor
   scaffolding. Separates color identity resolution from pixel-format
   commitment; callers can inspect the result (e.g., refuse to encode
@@ -2421,7 +2421,7 @@ composable `resolve_color` primitive.
 ### Fixed
 
 - **`descriptor_for_decoded_pixels` now respects `color_authority`**
-  (9ff4ace) — when both CICP and ICC fields are populated, the
+  (33e986d) — when both CICP and ICC fields are populated, the
   authoritative one wins. Previously CICP always took precedence,
   which silently violated the spec for codecs that declare ICC
   authoritative (JPEG, PNG with iCCP chunk, WebP, TIFF). The old
@@ -2448,7 +2448,7 @@ composable `resolve_color` primitive.
 - Bump `zenpixels` to 0.2.7 with the `icc` feature enabled. All ICC
   identification now delegates to `zenpixels::icc`, which ships a superset
   of the web-corpus table (163 RGB + 18 grayscale profiles vs. our 118+14,
-  with intent-safety masks cross-validated against moxcms and lcms2) (9bdb797).
+  with intent-safety masks cross-validated against moxcms and lcms2) (a343754).
 - `icc_extract_cicp` → deprecated shim around `zenpixels::icc::extract_cicp`.
 - `helpers::identify_well_known_icc`, `helpers::icc_profile_is_srgb` →
   deprecated shims around `zenpixels::icc::{identify_common, is_common_srgb}`.
@@ -2470,7 +2470,7 @@ composable `resolve_color` primitive.
 ## [0.1.15] — unreleased (skipped)
 
 In-tree version bump only. Contained the zenpixels 0.2.2 → 0.2.6 bump
-(d00efca) and a minor clippy fix (31cca1f). Shipped as part of 0.1.16.
+(b42803b) and a minor clippy fix (caad304). Shipped as part of 0.1.16.
 
 ## [0.1.14] - 2026-04-12 — YANKED
 
@@ -2481,47 +2481,47 @@ which tracks `zenpixels 0.2.7`.
 ### Added
 
 - `icc_extract_cicp()` lightweight CICP-tag extractor for ICC v4.4+
-  profiles (1176ec1). Cross-validated against moxcms (0f853c5) and the
-  saucecontrol/Compact-ICC-Profiles corpus (c514fc1).
+  profiles (d712575). Cross-validated against moxcms (8d5567d) and the
+  saucecontrol/Compact-ICC-Profiles corpus (2f5f7eb).
 - `ColorAuthority` re-export from zenpixels; `SourceColor` now tracks
-  whether ICC or CICP is authoritative for CMS transforms (1176ec1).
-- Normalized ICC hash table with 132 web-corpus-verified profiles (12c20d2).
+  whether ICC or CICP is authoritative for CMS transforms (d712575).
+- Normalized ICC hash table with 132 web-corpus-verified profiles (366ff93).
 
 ### Changed
 
-- MSRV lowered from 1.93 to 1.88 (PR #9, 1938d25).
+- MSRV lowered from 1.93 to 1.88 (PR #9, e71adc0).
 
 ## [0.1.13] - 2026-04-07
 
 ### Added
 
-- `ImageFormat::Jp2`, `Dng`, `Raw`, `Svg` format detection (02dd783).
+- `ImageFormat::Jp2`, `Dng`, `Raw`, `Svg` format detection (b37d260).
 - `ResourceLimits::max_total_pixels` — cap for the sum of all frame
-  pixel counts across an animation (86dffb6). `max_pixels` remains
-  per-frame; docs clarified (0d430a6).
+  pixel counts across an animation (59531af). `max_pixels` remains
+  per-frame; docs clarified (6e9f793).
 
 ## [0.1.12] - 2026-04-01
 
 ### Added
 
 - `serialize_iso21496_jpeg` / `parse_iso21496_jpeg` — ISO 21496-1 gain
-  map payloads embedded as JPEG APP2 segments (3e2437f).
+  map payloads embedded as JPEG APP2 segments (71961bc).
 
 ### Changed
 
 - ISO 21496-1 gain map API renamed for spec accuracy: continued-fraction
-  encoding for rationals (966e1b2), standardized flag and field names
-  (745851b, 5af86f3). Back-compat shims kept for one release with
-  `#[deprecated]` attributes (bf6c7fa).
-- Bump `zenpixels` / `zenpixels-convert` 0.2.0 → 0.2.2 (5fbf5ee).
+  encoding for rationals (61346fb), standardized flag and field names
+  (86421c6, 4d7a4ac). Back-compat shims kept for one release with
+  `#[deprecated]` attributes (e438aca).
+- Bump `zenpixels` / `zenpixels-convert` 0.2.0 → 0.2.2 (391ec8b).
 - Bump `archmage`, `magetypes`, `enough`, `whereat`, `linear-srgb`
-  and related patches (2f3f1fb).
+  and related patches (99d487a).
 
 ### Fixed
 
 - ISOBMFF `box_size` handling and silent no-op documentation; assorted
-  panic removals from untrusted input paths (PR #7, f4383c3).
-- Clippy warnings: unused import, `type_complexity` (cc152b8).
+  panic removals from untrusted input paths (PR #7, 1299897).
+- Clippy warnings: unused import, `type_complexity` (7189e39).
 
 ## [0.1.11] - 2026-03-30
 
