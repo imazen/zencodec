@@ -2,7 +2,7 @@
 //! bridging `zencodec_media::frame::Frame` and `zenpixels_convert`.
 //!
 //! - [`VideoRenderPlan`] implements [`zencodec_media::adapt::RenderFrame`] over
-//!   [`reconstruct_planar_into`] / [`reconstruct_planar_f32`] + [`RowPlan`] + [`ColorServices`].
+//!   `zenpixels_convert::planar::reconstruct_planar_into` / `reconstruct_planar_f32` + [`RowPlan`] + [`ColorServices`].
 //!   It honors crop origins, chroma siting, bit-packing, and resolved CICP claims, and
 //!   refuses missing color claims or unresolved `ChromaSiting::Unknown` unless explicitly
 //!   configured via [`PlanarReconstructionOptions::with_unknown_siting_fallback`].
@@ -862,9 +862,7 @@ impl VideoCapturePlan {
         // Never invent a bitstream color claim prior to encode: preserve any independently
         // sourced container color claim (`video.color`) and record `self.signal` as the
         // resolved sample color actually captured into the planes.
-        let has_alpha_plane = layout
-            .roles()
-            .any(|role| role == MediaPlaneRole::Alpha);
+        let has_alpha_plane = layout.roles().any(|role| role == MediaPlaneRole::Alpha);
         let mut interp = FrameInterpretation::new(FrameGeometry::full(width, height), layout)
             .with_color(ColorClaim::new(None, container_color, Some(self.signal)))
             .with_config_epoch(epoch);

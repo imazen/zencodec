@@ -13,10 +13,35 @@
   - Boxed `DecodeDetails` inside `DecodeOutput` (keeping `size_of::<DecodeOutput>() <= 200` bytes); removed `Copy` from `TimingQuantizer` (keeps `Clone`) to prevent accidental phase duplication; enforced `CodecSet` `max_input_bytes` on `probe`, `decode`, `decode_with_format`, `decode_preferring_formats`, `transcode`, and `DecodeOptions::decode`; fixed `CodecSet::push_decode_from_source` to return `Result<OutputInfo, CodecSetError>`.
   - Added `zencodec::advanced` grouping codec-authoring traits/modules and introducing `StillEncoder`/`StillEncoderConfig` and `StillDecoder`/`StillDecoderConfig` single-trait wrappers for simple still-only codecs.
   - **zenmeta:** de-abbreviated `ifd::walk` (`IfdWalkConfig`, `walk_ifd`, `Layout::{byte_order, is_big_tiff}`, `Entry::{offset, field_type, value_field_offset}`, `ValueLocation`, `Ifd::{offset, next_ifd_offset, last_entry_by_tag, first_unknown_type_entry}`, `Walk::{data, layout, absolute_offset, value_location, entry_bytes, entry_uints, find_entry}`, `Fate::disposition`, `PartCandidate::disposition`, `DecodedChunkGeometry::{row_bytes, active_rows, declared_rows, active_bytes}`), replaced `display::Error::Removed(&'static str)` with typed `Error::RemovedSignal(RenderSignal)`, replaced `xmp::gainmap` tuple returns with `ParsedGainMapXmp`, renamed `rewrite::Context::packet` → `check_metadata_budget`, removed `apple::GainMapMetadata` alias and test-gated `apple::compatibility`.
-- Integrate zenpixels 0.5 packed carriers and algebraic `PixelFormat`. Active
-  color is part of `PixelFormat`, while source-file precedence remains in
-  `SourceColor`. Native plane and exact-grid contracts are available through
-  `zencodec::plane` and `zencodec::sample`.
+- Integrate zenpixels 0.5 `main` (`43d428a2`) packed carriers and algebraic
+  `PixelFormat`. Active color is part of `PixelFormat`, while source-file
+  precedence remains in `SourceColor`. Native plane and exact-grid contracts are
+  available through `zencodec::plane` and `zencodec::sample`. Adopts
+  `SampleClaims`/`FloatClaims` (`RowMetadata::claims`, `assume_claims`),
+  `ColorSpace::diffuse_white`, and published crates.io `garb 0.2.9` /
+  `linear-srgb 0.6.14` (dropping git patches).
+- **Folded PR #214 (`zenmeta::xmp::gainmap`):** Added `Strictness::{Strict, Lenient}`,
+  `parse_xmp_with`, `validate_for_xmp`, `XmpError::MissingRequired { property }`,
+  container-directory validation, and checked `rdf:Seq` writers preserving exact
+  fixed-point decimal precision for tiny gain-map parameters.
+- **Ported PR #208 core contracts:**
+  - `LossyTarget::ApproxZensimA(f32)` / `Fidelity::zensim_a(f32)` and
+    `zencodec::decode::negotiate_pixel_format_for_depth`.
+  - Current `FrameInterpretation::{color_space, alpha_mode, with_color_space, with_alpha_mode}`
+    (redacting opaque ICC bytes in `Debug`), required `MappedPlanes::encoding`,
+    upfront-checked `Frame::map` / `Frame::with_planar` + `PlanarSlice<'a>`,
+    and `zencodec_media_testkit::check_frame_interchange`.
+  - Default-refusing mux presentation admission: `UnsupportedMedia::PresentationTimeline`,
+    `Muxer::begin_exact_presentation`, `DynMuxer::begin_exact_presentation`,
+    `PreparedOutput::preserving_presentation`, `Output::preserving_presentation`,
+    `DestinationFacts::exact_presentation`, and `VideoAnimationDecoder` refusal
+    for non-empty `TrackTiming`.
+  - Upgraded `apidoc` to `zenutils-apidoc 0.1.1` snapshotting all 8 crates into
+    `docs/public-api/`, switched the signature-browser catalog to build-only
+    caching (removing 17 committed `docs/code-api/*` files), and defaulted the
+    guide and Rustdoc reference to dark mode.
+- Fixed `wasm32-wasip1` build portability by using a `spin::Mutex<u64>` fallback
+  for `JobResources` counters on targets without 64-bit atomics.
 
 - zencodec 0.3 replaces the local sample types with zenpixels re-exports.
   Exact sample facts retain independent color and alpha grids.

@@ -1,4 +1,4 @@
-// Capture the shared borrowed converter used by native AV1 qualification.
+// Capture the shared borrowed planar reconstruction API from zenpixels 0.5.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -8,9 +8,9 @@ if(!checkout||!revision?.match(/^[0-9a-f]{40}$/))throw Error('usage: capture-ycb
 const specifications=[
   {path:'zenpixels/src/sample/plane.rs',scope:'pub enum ChromaSubsampling',methods:[],item:true},
   {path:'zenpixels/src/sample/plane.rs',scope:'pub enum ChromaSiting',methods:[],item:true},
-  {path:'zenpixels/src/sample/plane.rs',scope:"impl<'a> CodePlane<'a>",methods:['new','component','width','height','encoding','code']},
-  {path:'zenpixels-convert/src/ycbcr.rs',scope:"impl<'a> YcbcrToRgbF32<'a>",methods:['new','output_descriptor','convert_rows']},
-  {path:'zenpixels-convert/src/ycbcr.rs',scope:'pub enum YcbcrError',methods:[],item:true},
+  {path:'zenpixels/src/sample/plane.rs',scope:"impl<'a> CodePlane<'a>",methods:['from_u8','from_u16','width','height','encoding','code']},
+  {path:'zenpixels-convert/src/planar.rs',scope:'pub struct PlanarReconstructionOptions',methods:[],item:true},
+  {path:'zenpixels-convert/src/planar.rs',methods:['reconstruct_planar_f32','reconstruct_planar_into']},
 ];
 const sources=specifications.map(spec=>{
   const source=checkout==='--github'
@@ -19,8 +19,8 @@ const sources=specifications.map(spec=>{
   const {code,line}=declarations(source,spec);
   return {path:spec.path,line,source_sha256:createHash('sha256').update(source).digest('hex'),code};
 });
-const surface=`use zenpixels::{Cicp, PixelDescriptor, PixelSliceMut, plane::AnyPlane, sample::{CodePlane, CodePlaneError, SampleEncoding, ChromaSubsampling, ChromaSiting}};
-use zenpixels_convert::ycbcr::{YcbcrToRgbF32, YcbcrError};
+const surface=`use zenpixels::{PixelFormat, sample::{CodePlane, CodePlaneError, SampleEncoding, ChromaSubsampling, ChromaSiting}};
+use zenpixels_convert::planar::{PlanarReconstructionOptions, reconstruct_planar_f32, reconstruct_planar_into};
 use whereat::At;
 
 ${sources.map(s=>s.code).join('\n\n')}\n`;

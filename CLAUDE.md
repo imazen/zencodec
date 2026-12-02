@@ -26,46 +26,30 @@ the wire flag independently of rendering admission.
   sample spec before ingestion and qualify XMP's supported SDR-base subset before
   serializing.
 
-## Known Bugs: edited video presentation (2026-10-30)
+## Edited video presentation & mux admission
 
-Native MP4 controls reproduce identical edit offsets for different segment
-durations, appended media segments and playback rates. `CodecConfig::from`
-also drops the track delay/pre-roll/edit fields, and the animation adapter does
-not retain a presentation map. Exact packet timestamps do not prove edited
-playback correctness. `just media-edit-list-probe` is an intentionally failing
-diagnostic; see `benchmarks/media_edits_2026-10-30.md` and issue 187. A richer
-presentation contract and independent playback controls remain required.
+`TrackTiming` (`codec_delay`, `seek_preroll`, `edits`, `legacy_edit_delay_ticks`)
+and `PresentationMap` preserve declared container edit programs across
+`TrackInfo` and `CodecConfig`. `Muxer::begin_exact_presentation`,
+`PreparedOutput::preserving_presentation`, and `Output::preserving_presentation`
+default-refuse tracks with non-empty `TrackTiming` or incomplete legacy edit
+markers unless the muxer opts in, and `VideoAnimationDecoder` refuses non-empty
+`TrackTiming` before canvas allocation. Native container muxer/demuxer adoption
+is tracked in issue #187.
 
 Shared traits and types for zen* image codecs.
 
-## Precision integration gates (2026-10-28)
+## Current `zenpixels 0.5` integration notes
 
-- The paired zenpixels verifier at `283655c5` makes `DecodeOutput` 368 bytes
-  on x86_64; the existing exact 360-byte guard fails. A compiler array-size
-  diagnostic independently reports 368. The user approved updating the exact
-  guard to 368. Focused, workspace and native JPEG controls pass; native lower-depth
-  selection remains unqualified. This is object layout,
-  not a measured heap or process-memory increase. See
-  [precision admission](docs/precision-admission.md).
-- Native GIF fuzz qualification exposed a dependency floor mismatch:
-  `src/image/owner.rs` calls `PixelSlice::clone`, absent from zenpixels 0.2.14
-  even though the pre-precision manifest admits it. The precision draft raises
-  the floor to the paired 0.2.17 and pins the unpublished verifier; release
-  still requires published dependency contents that provide those APIs.
-
-## Known Bugs in the zenpixels 0.5 draft
-
-The generic `PixelBuf::from_vec` accepts inferred `Vec<i32>` on byte-shaped
-fixtures and reads native-endian word bytes as pixels. The migration uses
-`from_bytes` for existing byte buffers. Two unchanged byte assertions caught
-the difference. The exact 64-bit `DecodeOutput` layout assertion is now 512
-bytes, up from 368 at the base revision.
-
-The pinned converter can report an integer transfer conversion as lossless.
-Its depth scan also uses full-range byte replication for narrow U16 samples.
-The draft retains range-aware verification with independent color and alpha
-grids. The old empty-view preflight now validates the spec directly because
-0.5 refuses all zero-size views.
+- Workspace crates target `zenpixels` / `zenpixels-convert` 0.5 `main`
+  (`43d428a2`) with published `garb` and `linear-srgb` from crates.io.
+- `DecodeOutput` boxes `DecodeDetails` to stay compact (`<= 200` bytes on
+  64-bit targets).
+- `Frame::map` and `Frame::with_planar` validate geometry, plane counts,
+  `MappedPlanes::encoding`, and `FrameInterpretation::alpha_mode` upfront before
+  exposing sample slices.
+- Downstream native codec harnesses in `perf/` remain tracked for migration
+  under issues #207 and #194.
 
 ## Workspace Layout
 

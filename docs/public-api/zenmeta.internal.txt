@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           13
-#   trait roster entries (type × trait)         8
+#   trait roster entries (type × trait)         9
 #
 # per-module pub lines:
 #   apple                             1
@@ -34,7 +34,7 @@ pub fn xmp::Property::assert_fields_are_eq(&self)
 pub fn xmp::container::ContainerItem::assert_fields_are_eq(&self)
 pub fn xmp::container::ItemSemantic::assert_fields_are_eq(&self)
 
-## trait impls (8 types)
+## trait impls (9 types)
 
 apple::AppleHdrInfo: TrivialClone
 apple::MakerNoteEntry<'a>: TrivialClone
@@ -44,3 +44,4 @@ ifd::walk::DecodedChunkGeometry: TrivialClone
 ifd::walk::Kind: TrivialClone
 ifd::walk::Layout: TrivialClone
 ifd::walk::ValueLocation: TrivialClone
+xmp::gainmap::Strictness: TrivialClone

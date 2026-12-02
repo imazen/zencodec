@@ -10,14 +10,14 @@
 ## summary
 #
 #   pub modules                                11
-#   pub types (struct/enum/trait/alias)        36
+#   pub types (struct/enum/trait/alias)        37
 #   pub consts/statics                         25
-#   free functions                             29
+#   free functions                             31
 #   inherent methods                           97
-#   struct fields                              92
-#   enum variants                              46
-#   trait roster entries (type × trait)        95
-#   auto-trait-complete types                  33
+#   struct fields                              93
+#   enum variants                              48
+#   trait roster entries (type × trait)       101
+#   auto-trait-complete types                  34
 #   auto-trait exceptions                       2
 #
 # per-module pub lines:
@@ -27,9 +27,9 @@
 #   bplist                           11
 #   ifd                             185
 #   rewrite                          21
-#   xmp                              61
+#   xmp                              67
 
-## items (335 lines)
+## items (341 lines)
 
 pub mod apple
 pub mod apple::tags
@@ -328,13 +328,17 @@ pub fn xmp::container::Directory<'a>::rewrite_item_lengths(&self, &[(&str, usize
 pub fn xmp::container::generate_container_directory(&[xmp::container::ContainerItem]) -> alloc::string::String
 pub fn xmp::container::parse_container_items(&str) -> alloc::vec::Vec<xmp::container::ContainerItem>
 pub mod xmp::gainmap
+#[non_exhaustive] pub enum xmp::gainmap::Strictness
+pub xmp::gainmap::Strictness::Lenient
+pub xmp::gainmap::Strictness::Strict
 #[non_exhaustive] pub enum xmp::gainmap::XmpError
 pub xmp::gainmap::XmpError::Invalid(alloc::string::String)
 pub xmp::gainmap::XmpError::LengthLimit
 pub xmp::gainmap::XmpError::LengthLimit::got: usize
 pub xmp::gainmap::XmpError::LengthLimit::max: usize
+pub xmp::gainmap::XmpError::MissingRequired
+pub xmp::gainmap::XmpError::MissingRequired::property: &'static str
 pub xmp::gainmap::XmpError::NotUltraHdr
-pub xmp::gainmap::XmpError::ParametersAbsent
 pub struct xmp::gainmap::ParsedGainMapXmp
 pub xmp::gainmap::ParsedGainMapXmp::gain_map_byte_len: core::option::Option<usize>
 pub xmp::gainmap::ParsedGainMapXmp::params: zencodec::gainmap::GainMapParams
@@ -349,6 +353,8 @@ pub fn xmp::gainmap::generate_xmp(&zencodec::gainmap::GainMapParams, usize) -> c
 pub fn xmp::gainmap::generate_xmp_with_items(&zencodec::gainmap::GainMapParams, &[xmp::container::ContainerItem]) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError>
 pub fn xmp::gainmap::parse_xmp(&str) -> core::result::Result<xmp::gainmap::ParsedGainMapXmp, xmp::gainmap::XmpError>
 pub fn xmp::gainmap::parse_xmp_full(&str) -> (core::option::Option<zencodec::gainmap::GainMapParams>, alloc::vec::Vec<xmp::container::ContainerItem>)
+pub fn xmp::gainmap::parse_xmp_with(&str, xmp::gainmap::Strictness) -> core::result::Result<xmp::gainmap::ParsedGainMapXmp, xmp::gainmap::XmpError>
+pub fn xmp::gainmap::validate_for_xmp(&zencodec::gainmap::GainMapParams) -> core::result::Result<(), xmp::gainmap::XmpError>
 #[non_exhaustive] pub enum xmp::Error
 pub xmp::Error::Duplicate(alloc::string::String)
 pub xmp::Error::Limit
@@ -367,7 +373,7 @@ pub fn xmp::Property::name(&self) -> &str
 pub fn xmp::Property::namespace(&self) -> &str
 pub fn xmp::Property::value(&self) -> &str
 
-## trait impls (28 types)
+## trait impls (29 types)
 
 apple::AppleHdrInfo: Clone, Copy, Debug, Default, PartialEq
 apple::AppleMakerNote<'a>: Debug
@@ -396,10 +402,11 @@ xmp::Property: Clone, Debug, Eq, PartialEq
 xmp::container::ContainerItem: Clone, Debug, Eq, PartialEq
 xmp::container::ItemSemantic: Clone, Debug, Eq, PartialEq
 xmp::gainmap::ParsedGainMapXmp: Clone, Debug, PartialEq
+xmp::gainmap::Strictness: Clone, Copy, Debug, Default, Eq, PartialEq
 xmp::gainmap::XmpError: Debug, Display, Error
 
 ## auto traits
 
-33 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+34 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 ifd::walk::Walk<'a>: !Freeze !RefUnwindSafe !Sync
 rewrite::Context<'a>: !RefUnwindSafe !Send !Sync !UnwindSafe

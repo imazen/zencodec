@@ -51,10 +51,10 @@ export const codeFlows = [
     {example:'positioned',file:'docs/examples/journeys.rs',api:['positionedDriver']},
     {example:'batch',file:'docs/examples/journeys.rs',api:['readAt']},
   ]},
-  {id:'codec-config',role:'implementor',title:'EncoderConfig → EncodeJob → Encoder',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/reference.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
-    {scope:'impl EncoderConfig for MinimalEncoderConfig',file:'zencodec-testkit/src/minimal.rs',api:['encoderConfig','codecErrorBuild'],state:'Internal testkit fixture; requires reference.rs helpers'},
-    {scope:'impl EncodeJob for MinEncodeJob',file:'zencodec-testkit/src/minimal.rs',api:['encodeJob','checkedEncodePolicy'],state:'Testkit codec: minimal supported capabilities'},
-    {scope:'impl Encoder for MinEnc',file:'zencodec-testkit/src/minimal.rs',api:['rasterOutput','encodedOutput'],state:'Testkit codec: one-shot encode'},
+  {id:'codec-config',role:'implementor',title:'EncoderConfig → EncodeJob → Encoder',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/minimal.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
+    {scope:'impl<T: StillEncoder> EncoderConfig for StillEncoderConfig<T>',file:'src/advanced.rs',api:['encoderConfig','codecErrorBuild'],state:'Shared StillEncoderConfig adapter; see zencodec-testkit/src/minimal.rs for MinimalEncoder'},
+    {scope:'impl<T: StillEncoder> EncodeJob for StillEncodeJob<T>',file:'src/advanced.rs',api:['encodeJob','checkedEncodePolicy'],state:'Shared StillEncodeJob adapter: per-operation job binding'},
+    {scope:'impl<T: StillEncoder> Encoder for StillEncodeExec<T>',file:'src/advanced.rs',api:['rasterOutput','encodedOutput'],state:'Shared StillEncodeExec adapter: one-shot encode'},
   ]},
   {id:'app-bound-policy',role:'consumer',title:'Preset → situational callback → reusable callback object',note:'One policy argument carries mandatory requirements. The callback sees only admitted choices. These executable controls show refusal diagnostics, choice indices and a logging wrapper; native workspace evidence and operation-wide deferred obligations remain separate qualifications.',steps:[
     {scope:'fn direct_preset_names_unknown_wait_and_contradictory_schedule()',file:'zencodec-testkit/tests/policy_binding.rs',api:['operationPreset','operationPolicy'],state:'Direct preset: refuse before effects and name the unmet requirement'},
@@ -160,10 +160,10 @@ export const codeFlows = [
     {scope:'fn main()',file:'zenmeta/examples/audit_metadata.rs',api:['metadataAudit'],state:'Metadata audit CLI example'},
     {scope:'fn duplicates_spoofing_and_qualifiers_are_not_silently_selected()',file:'zenmeta/tests/metadata_inspection.rs',api:['xmpPacket'],state:'XMP ambiguity contract test; not whole-file PII certification'},
   ]},
-  {id:'codec-decode',role:'implementor',title:'DecoderConfig → DecodeJob → Decode',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/reference.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
-    {scope:'impl DecoderConfig for MinimalDecoderConfig',file:'zencodec-testkit/src/minimal.rs',api:['decoder'],state:'Testkit codec: minimal supported capabilities'},
-    {scope:"impl<'a> DecodeJob<'a> for MinDecodeJob",file:'zencodec-testkit/src/minimal.rs',api:['decodeJob','checkedDecodePolicy'],state:'Testkit codec: minimal supported capabilities'},
-    {scope:"impl Decode for MinDec<'_>",file:'zencodec-testkit/src/minimal.rs',api:['decode','decodedOutput'],state:'Testkit codec: one-shot decode'},
+  {id:'codec-decode',role:'implementor',title:'DecoderConfig → DecodeJob → Decode',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/minimal.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
+    {scope:'impl<T: StillDecoder> DecoderConfig for StillDecoderConfig<T>',file:'src/advanced.rs',api:['decoder'],state:'Shared StillDecoderConfig adapter; see zencodec-testkit/src/minimal.rs for MinimalDecoder'},
+    {scope:"impl<'a, T: StillDecoder> DecodeJob<'a> for StillDecodeJob<T>",file:'src/advanced.rs',api:['decodeJob','checkedDecodePolicy'],state:'Shared StillDecodeJob adapter: per-operation job binding'},
+    {scope:'impl<T: StillDecoder> Decode for StillDecodeExec<\'_, T>',file:'src/advanced.rs',api:['decode','decodedOutput'],state:'Shared StillDecodeExec adapter: one-shot decode'},
   ]},
   {id:'codec-sansio',role:'implementor',title:'Request bytes → step → write rows → Done',steps:[
     {scope:'impl IncrementalDecode for Burst',file:'zencodec-io/examples/io_contract_probes.rs',api:['incremental'],state:'Protocol test codec, not a production format'},

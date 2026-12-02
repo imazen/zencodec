@@ -36,9 +36,9 @@ export async function checkIdeal(browser,url,output) {
     assert.equal(await page.locator('#change-checked-policy-migration').count(),1);
     for(const required of ['deprecated','try_with_policy','try_set_policy','atomically','legacy']) assert.ok((await page.locator('#change-checked-policy-migration').textContent()).includes(required),required);
     assert.equal(await page.locator('#change-float-processing').count(),1);
-    for(const required of ['OutputPlan','with_clip_out_of_gamut(false)','IEC','replace_packed_color','pub fn']) assert.ok((await page.locator('#change-float-processing').textContent()).includes(required),required);
+    for(const required of ['RowPlan','ConvertPolicy','IEC','replace_packed_color','pub fn']) assert.ok((await page.locator('#change-float-processing').textContent()).includes(required),required);
     assert.equal(await page.locator('#change-combined-render').count(),1);
-    for(const required of ['pub struct Request','pub enum Target','pub fn render','Private implementation','descriptor-only','planar video']) assert.ok((await page.locator('#change-combined-render').textContent()).includes(required),required);
+    for(const required of ['pub struct RenderRequest','pub enum ColorTarget','pub fn render','Private implementation','descriptor-only','planar video']) assert.ok((await page.locator('#change-combined-render').textContent()).includes(required),required);
     assert.equal(await page.locator('#change-mux-timing').count(),1);
     assert.match(await page.locator('#change-mux-timing').textContent(), /begin_exact_timing/);
     assert.equal(await page.locator('#change-auxiliary-grid').count(),1);
@@ -68,7 +68,7 @@ export async function checkIdeal(browser,url,output) {
     assert.ok(await route.evaluate(svg => [...svg.querySelectorAll('g > rect')].every(rect =>
       rect.x.baseVal.value + rect.width.baseVal.value <= svg.viewBox.baseVal.width)));
     assert.equal(await colorChange.locator('[data-example="native_float_color"]').count(),1);
-    for(const required of ['OutputPlan','with_clip_out_of_gamut(false)','Little CMS','auxiliary-plane','0.0001']) assert.ok((await colorChange.textContent()).includes(required),required);
+    for(const required of ['RowPlan','ConvertPolicy','Little CMS','auxiliary-plane','0.0001']) assert.ok((await colorChange.textContent()).includes(required),required);
     for(const required of ['retain_auxiliaries','AuxiliaryImageOwner','9,455,616']) assert.ok((await colorChange.textContent()).includes(required),required);
     const owner=page.locator('#change-packed-owner');
     await owner.locator(':scope>summary').focus();

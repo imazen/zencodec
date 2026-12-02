@@ -1,0 +1,67 @@
+# zencodec-render public API — additions from non-default features
+# features: media
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+
+## summary
+#
+#   pub modules                                 1
+#   pub types (struct/enum/trait/alias)         3
+#   pub consts/statics                          1
+#   inherent methods                           15
+#   struct fields                               2
+#   enum variants                               6
+#   trait roster entries (type × trait)         5
+#   auto-trait exceptions                       3
+#
+# per-module pub lines:
+#   (root)                            2
+#   media                            26
+
+## items (28 lines)
+
+pub mod media
+#[non_exhaustive] pub enum media::MediaBridgeError
+pub media::MediaBridgeError::Backend(zencodec::traits::BoxedError)
+pub media::MediaBridgeError::ColorClaimConflict
+pub media::MediaBridgeError::ColorClaimConflict::config: zenpixels::cicp::Cicp
+pub media::MediaBridgeError::ColorClaimConflict::target: zenpixels::cicp::Cicp
+pub media::MediaBridgeError::Convert(zenpixels_convert::error::ConvertError)
+pub media::MediaBridgeError::GeometryMismatch
+pub media::MediaBridgeError::MissingColorClaim
+pub media::MediaBridgeError::UnsupportedLayout(&'static str)
+pub struct media::VideoCapturePlan
+pub fn media::VideoCapturePlan::clear_scratch(&mut self)
+pub fn media::VideoCapturePlan::new(impl core::convert::Into<alloc::boxed::Box<[zenpixels::layout::PlaneFormat]>>, zenpixels::sample::plane::ChromaSiting, zenpixels::cicp::Cicp, zencodec::storage::StorageBudget) -> Self
+pub fn media::VideoCapturePlan::required_scratch_bytes(&self, &zenpixels::color::PixelFormat, &zencodec_media::session::CodecConfig) -> core::result::Result<usize, zencodec::traits::BoxedError>
+pub fn media::VideoCapturePlan::retained_scratch_bytes(&self) -> usize
+pub fn media::VideoCapturePlan::with_alpha(self, zenpixels::color::AlphaMode) -> Self
+pub fn media::VideoCapturePlan::with_color_services(self, zenpixels_convert::cms::ColorServices) -> Self
+pub fn media::VideoCapturePlan::with_conversion(self, zenpixels_convert::policy::ConvertPolicy) -> Self
+pub fn media::VideoCapturePlan::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self
+pub fn media::VideoCapturePlan::with_options(self, zenpixels_convert::planar_capture::PlanarCaptureOptions) -> Self
+pub struct media::VideoRenderPlan
+pub fn media::VideoRenderPlan::canvas_format(&self) -> &zenpixels::color::PixelFormat
+pub fn media::VideoRenderPlan::new(zenpixels::color::PixelFormat) -> Self
+pub fn media::VideoRenderPlan::storage(&self) -> core::option::Option<&zencodec::storage::StorageBudget>
+pub fn media::VideoRenderPlan::with_color_services(self, zenpixels_convert::cms::ColorServices) -> Self
+pub fn media::VideoRenderPlan::with_conversion(self, zenpixels_convert::policy::ConvertPolicy) -> Self
+pub const fn media::VideoRenderPlan::with_reconstruction(self, zenpixels_convert::planar::PlanarReconstructionOptions) -> Self
+pub fn media::VideoRenderPlan::with_storage(self, zencodec::storage::StorageBudget) -> Self
+
+## trait impls (3 types)
+
+media::MediaBridgeError: Debug, Display, Error
+media::VideoCapturePlan: zencodec_media::adapt::CaptureFrame
+media::VideoRenderPlan: zencodec_media::adapt::RenderFrame
+
+## auto traits
+
+0 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+media::MediaBridgeError: !RefUnwindSafe !UnwindSafe
+media::VideoCapturePlan: !RefUnwindSafe !UnwindSafe
+media::VideoRenderPlan: !RefUnwindSafe !UnwindSafe

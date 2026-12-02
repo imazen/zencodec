@@ -29,8 +29,6 @@ zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "f03224661f691222
 
 [patch.crates-io]
 # Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
-garb = { git = "https://github.com/imazen/garb", rev = "457ff8b9153e9d675a39dc098052b2ffeb6206fa" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "2782cc6a2dbd4efaed95b6650f5f04a677be509e" }
 # Paired PNG requires the unpublished 0.4 DEFLATE family.
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "a0ea03637a2cc9a193e343018ae2cfb1a6c31edd" }
 zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "13a8a23bb0062fe08f5c55dd4abe36aab9acc546" }
@@ -44,8 +42,8 @@ zenmeta = { path = "../../zenmeta" }
 ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "7e9d296c9e037e626234c9f0e8673d48278f83f0" }
 # Paired exact-depth/conversion revision used by the qualified optional-control
 # native codecs and zenpipe checked-publication candidate.
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "4cf7e03c8dcf32181dad5bd7212fdd2d3063f2b3" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "4cf7e03c8dcf32181dad5bd7212fdd2d3063f2b3" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }

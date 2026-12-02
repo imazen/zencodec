@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenmeta.txt 20 lines (supported surface) | zenmeta.features.txt 366 added (features: apple,audit,inventory,rewrite,std,xmp) | zenmeta.internal.txt 21 lines (22 hidden + 0 excluded-feature)
+# files: zenmeta.txt 20 lines (supported surface) | zenmeta.features.txt 373 added (features: apple,audit,inventory,rewrite,std,xmp) | zenmeta.internal.txt 22 lines (23 hidden + 0 excluded-feature)
 
 ## summary
 #

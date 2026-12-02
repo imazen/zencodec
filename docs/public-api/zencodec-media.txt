@@ -1,0 +1,763 @@
+# zencodec-media public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+#
+# files: zencodec-media.txt 717 lines (supported surface) | zencodec-media.features.txt 100 added (features: std) | zencodec-media.internal.txt 58 lines (58 hidden + 0 excluded-feature)
+
+## summary
+#
+#   pub modules                                11
+#   pub types (struct/enum/trait/alias)       104
+#   pub consts/statics                         51
+#   free functions                             11
+#   inherent methods                          169
+#   struct fields                             113
+#   enum variants                             131
+#   re-exports                                 21
+#   trait roster entries (type × trait)       298
+#   conditional trait impls (verbatim)          3
+#   auto-trait-complete types                  61
+#   auto-trait exceptions                      20
+#
+# per-module pub lines:
+#   (root)                           58
+#   adapt                            27
+#   container                       103
+#   frame                            27
+#   limits                           16
+#   packet                           55
+#   policy                            9
+#   registry                        104
+#   session                          92
+#   timeline                         58
+#   track                            62
+
+## items (611 lines)
+
+pub mod zencodec_media
+pub mod adapt
+#[non_exhaustive] pub enum adapt::AdaptError<A, B>
+pub adapt::AdaptError::Convert(zencodec::traits::BoxedError)
+pub adapt::AdaptError::Decode(session::SessionError<B>)
+pub adapt::AdaptError::Demux(zencodec_io::stepper::DriveFailure<session::SessionError<A>, core::convert::Infallible>)
+pub adapt::AdaptError::Encode(session::SessionError<A>)
+pub adapt::AdaptError::FrameCountMismatch
+pub adapt::AdaptError::Map(zencodec::frame_storage::MapError)
+pub adapt::AdaptError::MissingTimestamp
+pub adapt::AdaptError::Mux(session::SessionError<B>)
+pub adapt::AdaptError::PatchesNotAllowed
+pub adapt::AdaptError::Shape
+pub adapt::AdaptError::Sink(zencodec::sink::SinkError)
+pub adapt::AdaptError::Time(zencodec::animation::TimingError)
+pub adapt::AdaptError::Unsupported(zencodec::capabilities::UnsupportedOperation)
+pub struct adapt::AnimationVideoEncoder<E, M, P>
+pub fn adapt::AnimationVideoEncoder<E, M, P>::new(E, M, P, u32) -> core::result::Result<Self, adapt::AdaptError<<E as session::VideoEncoder>::Error, <M as container::Muxer>::Error>>
+pub struct adapt::Gray8
+pub struct adapt::VideoAnimationDecoder<D, C, R>
+pub fn adapt::VideoAnimationDecoder<D, C, R>::demuxer(&self) -> &D
+pub fn adapt::VideoAnimationDecoder<D, C, R>::frames_decoded(&self) -> u64
+pub fn adapt::VideoAnimationDecoder<D, C, R>::new(alloc::rcs::arc::Arc<[u8]>, D, C, R, zencodec::animation::FrameDuration, usize) -> Self
+pub trait adapt::CaptureFrame
+pub fn adapt::CaptureFrame::capture(&mut self, &zenpixels::buffer::PixelView<'_>, &session::CodecConfig, zencodec::frame::FrameTiming) -> core::result::Result<zencodec::frame_storage::Frame, zencodec::traits::BoxedError>
+pub fn adapt::CaptureFrame::validate_input(&self, &zenpixels::color::PixelFormat, &session::CodecConfig) -> core::result::Result<(), zencodec::traits::BoxedError>
+pub trait adapt::RenderFrame
+pub fn adapt::RenderFrame::canvas_descriptor(&self, &track::TrackInfo) -> core::result::Result<zenpixels::color::PixelFormat, zencodec::traits::BoxedError>
+pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
+pub mod container
+pub use container::AccessPattern
+pub use container::ByteRange
+pub use container::Input
+pub use container::InputRequest
+pub use container::MuxFinish
+pub use container::NativeBound
+pub use container::Patch
+pub use container::PatchError
+#[non_exhaustive] pub enum container::DemuxEvent
+pub container::DemuxEvent::ConfigChanged
+pub container::DemuxEvent::ConfigChanged::epoch: u32
+pub container::DemuxEvent::ConfigChanged::track: u32
+pub container::DemuxEvent::Done
+pub container::DemuxEvent::Headers
+pub container::DemuxEvent::Need
+pub container::DemuxEvent::Packet(packet::Packet)
+pub container::DemuxEvent::Seeked(container::SeekResult)
+#[non_exhaustive] pub enum container::PacketWrite
+pub container::PacketWrite::Accepted
+pub container::PacketWrite::DrainOutput
+#[non_exhaustive] pub enum container::SeekMode
+pub container::SeekMode::AtOrAfter
+pub container::SeekMode::AtOrBefore
+pub container::SeekMode::Nearest
+#[non_exhaustive] pub enum container::SeekScope
+pub container::SeekScope::Any
+pub container::SeekScope::RandomAccessPoints
+#[non_exhaustive] pub enum container::SeekStatus
+pub container::SeekStatus::Positioned(container::SeekResult)
+pub container::SeekStatus::Scanning
+pub struct container::BoundedMuxerShim<M>(pub M)
+pub struct container::DemuxProgress
+pub container::DemuxProgress::consumed: usize
+pub container::DemuxProgress::event: container::DemuxEvent
+pub const fn container::DemuxProgress::need(usize) -> Self
+pub const fn container::DemuxProgress::new(usize, container::DemuxEvent) -> Self
+pub struct container::DemuxStage<'a, D: ?core::marker::Sized>(pub &'a mut D)
+pub struct container::DemuxerShim<D>(pub D)
+#[non_exhaustive] pub struct container::MuxHint
+pub container::MuxHint::forward_only: bool
+pub const fn container::MuxHint::forward_only() -> Self
+#[non_exhaustive] pub struct container::MuxOffer
+pub container::MuxOffer::finish_bytes: zencodec::source::NativeBound<u64>
+pub container::MuxOffer::maximum_pending: zencodec::source::NativeBound<u64>
+pub container::MuxOffer::timing: container::MuxTiming
+pub container::MuxOffer::workspace: zencodec::source::NativeBound<u64>
+pub const fn container::MuxOffer::new(container::MuxTiming, zencodec::source::NativeBound<u64>, zencodec::source::NativeBound<u64>, zencodec::source::NativeBound<u64>) -> Self
+pub struct container::MuxTiming
+pub const container::MuxTiming::AT_FINISH: Self
+pub const fn container::MuxTiming::patches_at_finish(&self) -> bool
+pub const fn container::MuxTiming::streaming() -> Self
+pub const fn container::MuxTiming::streaming_with_patches() -> Self
+pub const fn container::MuxTiming::streams(&self) -> bool
+pub struct container::MuxerShim<M>(pub M)
+#[non_exhaustive] pub struct container::SeekOffer
+pub container::SeekOffer::landing_estimate: core::option::Option<container::SeekResult>
+pub container::SeekOffer::max_scan_bytes: zencodec::source::NativeBound<u64>
+pub container::SeekOffer::required_access: zencodec::source::AccessPattern
+pub container::SeekOffer::requires_index: bool
+pub const fn container::SeekOffer::new(zencodec::source::AccessPattern, zencodec::source::NativeBound<u64>) -> Self
+pub const fn container::SeekOffer::with_landing_estimate(self, container::SeekResult) -> Self
+pub const fn container::SeekOffer::with_requires_index(self, bool) -> Self
+#[non_exhaustive] pub struct container::SeekResult
+pub container::SeekResult::config_epoch: u32
+pub container::SeekResult::ordinal: u64
+pub container::SeekResult::pts: zencodec::time::Timestamp
+pub container::SeekResult::random_access: packet::RandomAccess
+pub const fn container::SeekResult::new(zencodec::time::Timestamp, u64, packet::RandomAccess, u32) -> Self
+#[non_exhaustive] pub struct container::SeekTarget
+pub container::SeekTarget::mode: container::SeekMode
+pub container::SeekTarget::scope: container::SeekScope
+pub container::SeekTarget::time: zencodec::time::Timestamp
+pub container::SeekTarget::track: u32
+pub const fn container::SeekTarget::new(u32, zencodec::time::Timestamp, container::SeekMode, container::SeekScope) -> Self
+pub struct container::SeekableDemuxerShim<D>(pub D)
+pub trait container::BoundedMuxer: container::DynMuxer
+pub fn container::BoundedMuxer::admitted_offer(&self) -> &container::MuxOffer
+pub fn container::BoundedMuxer::try_write_packet(&mut self, &mut core::option::Option<packet::Packet>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<container::PacketWrite, session::SessionError<zencodec::traits::incremental::ErasedError>>
+pub trait container::Demuxer
+pub type container::Demuxer::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn container::Demuxer::access_pattern(&self) -> zencodec::source::AccessPattern
+pub fn container::Demuxer::requested(&self) -> &[zencodec::traits::incremental::InputRequest]
+pub fn container::Demuxer::seek(&mut self, &container::SeekTarget) -> core::result::Result<container::SeekStatus, session::SessionError<Self::Error>>
+pub fn container::Demuxer::step(&mut self, zencodec::traits::incremental::Input<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<container::DemuxProgress, session::SessionError<Self::Error>>
+pub fn container::Demuxer::tracks(&self) -> &[track::TrackInfo]
+pub trait container::DynDemuxer: container::Demuxer<Error = zencodec::traits::incremental::ErasedError>
+pub fn container::DynDemuxer::begin_seek(&mut self, &container::SeekTarget, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<container::SeekStatus, registry::MediaError>
+pub fn container::DynDemuxer::seek_offer(&self, &container::SeekTarget) -> core::result::Result<container::SeekOffer, registry::MediaError>
+pub trait container::DynMuxer
+pub fn container::DynMuxer::as_bounded(&self) -> core::option::Option<&dyn container::BoundedMuxer>
+pub fn container::DynMuxer::as_bounded_mut(&mut self) -> core::option::Option<&mut dyn container::BoundedMuxer>
+pub fn container::DynMuxer::begin(&mut self, &[track::TrackInfo], container::MuxHint) -> core::result::Result<container::MuxTiming, session::SessionError<zencodec::traits::incremental::ErasedError>>
+pub fn container::DynMuxer::begin_exact_presentation(&mut self, &[track::TrackInfo], container::MuxHint) -> core::result::Result<container::MuxTiming, session::SessionError<zencodec::traits::incremental::ErasedError>>
+pub fn container::DynMuxer::begin_exact_timing(&mut self, &[track::TrackInfo], container::MuxHint) -> core::result::Result<container::MuxTiming, session::SessionError<zencodec::traits::incremental::ErasedError>>
+pub fn container::DynMuxer::consume_output(&mut self, usize)
+pub fn container::DynMuxer::finish(alloc::boxed::Box<Self>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::output_patch::OutputFinish, session::SessionError<zencodec::traits::incremental::ErasedError>>
+pub fn container::DynMuxer::pending_output(&self) -> &[u8]
+pub fn container::DynMuxer::take_output(&mut self, &mut alloc::vec::Vec<u8>)
+pub fn container::DynMuxer::write_packet(&mut self, packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<zencodec::traits::incremental::ErasedError>>
+pub trait container::Muxer
+pub type container::Muxer::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn container::Muxer::begin(&mut self, &[track::TrackInfo], container::MuxHint) -> core::result::Result<container::MuxTiming, session::SessionError<Self::Error>>
+pub fn container::Muxer::begin_exact_presentation(&mut self, &[track::TrackInfo], container::MuxHint) -> core::result::Result<container::MuxTiming, session::SessionError<Self::Error>>
+pub fn container::Muxer::begin_exact_timing(&mut self, &[track::TrackInfo], container::MuxHint) -> core::result::Result<container::MuxTiming, session::SessionError<Self::Error>>
+pub fn container::Muxer::consume_output(&mut self, usize)
+pub fn container::Muxer::finish(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::output_patch::OutputFinish, session::SessionError<Self::Error>> where Self: core::marker::Sized
+pub fn container::Muxer::pending_output(&self) -> &[u8]
+pub fn container::Muxer::take_output(&mut self, &mut alloc::vec::Vec<u8>)
+pub fn container::Muxer::write_packet(&mut self, packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub trait container::SeekableDemuxer: container::Demuxer
+pub fn container::SeekableDemuxer::begin_seek(&mut self, &container::SeekTarget, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<container::SeekStatus, session::SessionError<Self::Error>>
+pub fn container::SeekableDemuxer::seek_offer(&self, &container::SeekTarget) -> core::result::Result<container::SeekOffer, session::SessionError<Self::Error>>
+pub fn container::erase_bounded_muxer<M: container::BoundedMuxer + core::marker::Send + 'static>(M) -> alloc::boxed::Box<(dyn container::DynMuxer + core::marker::Send)>
+pub fn container::erase_demuxer<D: container::Demuxer + core::marker::Send + 'static>(D) -> alloc::boxed::Box<(dyn container::DynDemuxer + core::marker::Send)>
+pub fn container::erase_muxer<M: container::Muxer + core::marker::Send + 'static>(M) -> alloc::boxed::Box<(dyn container::DynMuxer + core::marker::Send)>
+pub fn container::erase_seekable_demuxer<D: container::SeekableDemuxer + core::marker::Send + 'static>(D) -> alloc::boxed::Box<(dyn container::DynDemuxer + core::marker::Send)>
+pub mod frame
+pub use frame::ColorClaim
+pub use frame::Frame
+pub use frame::FrameGeometry
+pub use frame::FrameInterpretation
+pub use frame::FrameTiming
+pub use frame::MapError
+pub use frame::MappedPlanes
+pub use frame::Picture
+pub use frame::PlaneError
+pub use frame::PlaneRole
+pub use frame::Presentation
+pub use frame::Rect
+#[non_exhaustive] pub enum frame::OwnedPlane
+pub frame::OwnedPlane::AccountedF32(zencodec::plane::Plane<zencodec::storage::SharedStorage<f32>>)
+pub frame::OwnedPlane::AccountedU16(zencodec::plane::Plane<zencodec::storage::SharedStorage<u16>>)
+pub frame::OwnedPlane::AccountedU8(zencodec::plane::Plane<zencodec::storage::SharedStorage<u8>>)
+pub frame::OwnedPlane::F32(zencodec::plane::PlaneBuf<f32>)
+pub frame::OwnedPlane::U16(zencodec::plane::PlaneBuf<u16>)
+pub frame::OwnedPlane::U8(zencodec::plane::PlaneBuf<u8>)
+pub fn frame::OwnedPlane::view(&self) -> zencodec::plane::AnyPlane<'_>
+#[non_exhaustive] pub enum frame::OwnedPlanesError
+pub frame::OwnedPlanesError::StorageMismatch
+pub frame::OwnedPlanesError::StorageMismatch::index: usize
+pub struct frame::OwnedPlanes
+pub fn frame::OwnedPlanes::encoding(&self, usize) -> core::option::Option<zencodec::plane::PlaneEncoding>
+pub fn frame::OwnedPlanes::from_encoded_planes(alloc::vec::Vec<(frame::OwnedPlane, zencodec::plane::PlaneEncoding)>) -> core::result::Result<Self, frame::OwnedPlanesError>
+pub fn frame::OwnedPlanes::new(alloc::vec::Vec<frame::OwnedPlane>, zenpixels::sample::SampleEncoding) -> core::result::Result<Self, frame::OwnedPlanesError>
+pub mod limits
+#[non_exhaustive] pub struct limits::MediaLimitExceeded
+pub limits::MediaLimitExceeded::kind: zencodec::limits::LimitKind
+pub limits::MediaLimitExceeded::limit: u64
+pub limits::MediaLimitExceeded::requested: u64
+pub const fn limits::MediaLimitExceeded::check(zencodec::limits::LimitKind, u64, u64) -> core::result::Result<(), Self>
+#[non_exhaustive] pub struct limits::MediaLimits
+pub limits::MediaLimits::max_header_bytes: u64
+pub limits::MediaLimits::max_packet_bytes: usize
+pub limits::MediaLimits::max_queued_frames: usize
+pub limits::MediaLimits::max_queued_packets: usize
+pub limits::MediaLimits::max_table_entries: u64
+pub limits::MediaLimits::max_tracks: u32
+pub const limits::MediaLimits::DEFAULT: Self
+pub fn limits::MediaLimits::check_header_bytes(&self, u64) -> core::result::Result<(), limits::MediaLimitExceeded>
+pub fn limits::MediaLimits::check_packet_bytes(&self, u64) -> core::result::Result<(), limits::MediaLimitExceeded>
+pub fn limits::MediaLimits::check_table_entries(&self, u64) -> core::result::Result<(), limits::MediaLimitExceeded>
+pub fn limits::MediaLimits::check_tracks(&self, u64) -> core::result::Result<(), limits::MediaLimitExceeded>
+pub const fn limits::MediaLimits::with_max_header_bytes(self, u64) -> Self
+pub const fn limits::MediaLimits::with_max_packet_bytes(self, usize) -> Self
+pub const fn limits::MediaLimits::with_max_queued_frames(self, usize) -> Self
+pub const fn limits::MediaLimits::with_max_queued_packets(self, usize) -> Self
+pub const fn limits::MediaLimits::with_max_table_entries(self, u64) -> Self
+pub const fn limits::MediaLimits::with_max_tracks(self, u32) -> Self
+pub mod packet
+#[non_exhaustive] pub enum packet::PacketError
+pub packet::PacketError::Empty
+pub packet::PacketError::OutOfRange
+#[non_exhaustive] pub enum packet::PacketPayload
+pub packet::PacketPayload::Accounted(zencodec::storage::SharedStorage<u8>)
+pub packet::PacketPayload::Owned(alloc::vec::Vec<u8>)
+pub packet::PacketPayload::Shared
+pub packet::PacketPayload::Shared::bytes: alloc::rcs::arc::Arc<[u8]>
+pub packet::PacketPayload::Shared::len: usize
+pub packet::PacketPayload::Shared::start: usize
+pub fn packet::PacketPayload::as_bytes(&self) -> &[u8]
+pub fn packet::PacketPayload::into_vec(self) -> alloc::vec::Vec<u8>
+pub fn packet::PacketPayload::is_empty(&self) -> bool
+pub fn packet::PacketPayload::len(&self) -> usize
+pub enum packet::RandomAccess
+pub packet::RandomAccess::No
+pub packet::RandomAccess::Unknown
+pub packet::RandomAccess::Yes
+#[non_exhaustive] pub struct packet::Discard
+pub packet::Discard::end: core::option::Option<zencodec::animation::FrameDuration>
+pub packet::Discard::start: core::option::Option<zencodec::animation::FrameDuration>
+pub const fn packet::Discard::end(zencodec::animation::FrameDuration) -> Self
+pub const fn packet::Discard::start(zencodec::animation::FrameDuration) -> Self
+pub const fn packet::Discard::with_end(self, zencodec::animation::FrameDuration) -> Self
+pub struct packet::Packet
+pub fn packet::Packet::additions(&self) -> &[packet::PacketAddition]
+pub fn packet::Packet::bytes(&self) -> &[u8]
+pub fn packet::Packet::config_epoch(&self) -> u32
+pub fn packet::Packet::decode_time(&self) -> core::option::Option<zencodec::time::Timestamp>
+pub fn packet::Packet::discard(&self) -> core::option::Option<packet::Discard>
+pub fn packet::Packet::dts(&self) -> core::option::Option<zencodec::time::Timestamp>
+pub fn packet::Packet::duration_ticks(&self) -> core::option::Option<u64>
+pub fn packet::Packet::from_accounted(zencodec::storage::SharedStorage<u8>) -> core::result::Result<Self, packet::PacketError>
+pub fn packet::Packet::from_shared(alloc::rcs::arc::Arc<[u8]>, usize, usize) -> core::result::Result<Self, packet::PacketError>
+pub fn packet::Packet::from_vec(alloc::vec::Vec<u8>) -> core::result::Result<Self, packet::PacketError>
+pub fn packet::Packet::input_offset(&self) -> core::option::Option<u64>
+pub fn packet::Packet::is_empty(&self) -> bool
+pub fn packet::Packet::is_taken(&self) -> bool
+pub fn packet::Packet::len(&self) -> usize
+pub fn packet::Packet::ordinal(&self) -> core::option::Option<u64>
+pub fn packet::Packet::pts(&self) -> core::option::Option<zencodec::time::Timestamp>
+pub fn packet::Packet::random_access(&self) -> packet::RandomAccess
+pub fn packet::Packet::take(&mut self) -> core::option::Option<packet::PacketPayload>
+pub fn packet::Packet::track(&self) -> u32
+pub fn packet::Packet::with_addition(self, packet::PacketAddition) -> Self
+pub fn packet::Packet::with_config_epoch(self, u32) -> Self
+pub fn packet::Packet::with_discard(self, packet::Discard) -> Self
+pub fn packet::Packet::with_dts(self, zencodec::time::Timestamp) -> Self
+pub fn packet::Packet::with_duration_ticks(self, u64) -> Self
+pub fn packet::Packet::with_input_offset(self, u64) -> Self
+pub fn packet::Packet::with_ordinal(self, u64) -> Self
+pub fn packet::Packet::with_pts(self, zencodec::time::Timestamp) -> Self
+pub fn packet::Packet::with_random_access(self, packet::RandomAccess) -> Self
+pub fn packet::Packet::with_track(self, u32) -> Self
+pub struct packet::PacketAddition
+pub fn packet::PacketAddition::id(&self) -> u32
+pub fn packet::PacketAddition::new(u32, packet::PacketPayload) -> Self
+pub fn packet::PacketAddition::payload(&self) -> &packet::PacketPayload
+pub mod policy
+#[non_exhaustive] pub enum policy::Stage
+pub policy::Stage::Decode
+pub policy::Stage::Policy
+pub struct policy::Error
+pub fn policy::Error::report(&self) -> &zencodec::operation::policy::OperationReport
+pub const fn policy::Error::stage(&self) -> policy::Stage
+pub struct policy::PolicyDecoder<D, R>
+pub const fn policy::PolicyDecoder<D, R>::is_failed(&self) -> bool
+pub fn policy::PolicyDecoder<D, R>::new(D, R) -> Self
+pub fn policy::PolicyDecoder<D, R>::report(&self) -> &zencodec::operation::policy::OperationReport
+pub fn policy::PolicyDecoder<D, R>::try_new<E: core::error::Error + core::marker::Send + core::marker::Sync + 'static>(impl core::ops::function::FnOnce() -> core::result::Result<D, E>, R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, policy::Error>
+pub mod registry
+#[non_exhaustive] pub enum registry::ContainerId
+pub registry::ContainerId::Custom(registry::ContainerTag)
+pub registry::ContainerId::Ivf
+pub registry::ContainerId::Mp4
+pub registry::ContainerId::Webm
+#[non_exhaustive] pub enum registry::ContainerProbe
+pub registry::ContainerProbe::Confirmed
+pub registry::ContainerProbe::Confirmed::confidence: u8
+pub registry::ContainerProbe::Confirmed::container: registry::ContainerId
+pub registry::ContainerProbe::Need
+pub registry::ContainerProbe::Need::min_bytes: usize
+pub registry::ContainerProbe::NoMatch
+pub enum registry::DemuxRole
+#[non_exhaustive] pub enum registry::MediaError
+pub registry::MediaError::Backend(zencodec::traits::BoxedError)
+pub registry::MediaError::Cancelled(enough::reason::StopReason)
+pub registry::MediaError::Invalid(&'static str)
+pub registry::MediaError::Limit(limits::MediaLimitExceeded)
+pub registry::MediaError::Unsupported(session::UnsupportedMedia)
+pub fn registry::MediaError::backend(impl core::error::Error + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub const fn registry::MediaError::is_capability_refusal(&self) -> bool
+pub enum registry::MuxRole
+#[non_exhaustive] pub enum registry::TimingPolicy
+pub registry::TimingPolicy::BestEffort
+pub registry::TimingPolicy::Exact
+pub enum registry::VideoDecodeRole
+pub enum registry::VideoEncodeRole
+pub struct registry::ContainerTag(_)
+pub fn registry::ContainerTag::as_str(&self) -> &str
+pub fn registry::ContainerTag::new(&str) -> Self
+#[non_exhaustive] pub struct registry::DemuxNeeds
+pub registry::DemuxNeeds::immutable_replay_required: bool
+pub registry::DemuxNeeds::seek: core::option::Option<container::SeekTarget>
+#[non_exhaustive] pub struct registry::DemuxOffer
+pub registry::DemuxOffer::container: registry::ContainerId
+pub registry::DemuxOffer::is_send: bool
+pub registry::DemuxOffer::required_access: zencodec::source::AccessPattern
+pub registry::DemuxOffer::seek_offer: core::option::Option<container::SeekOffer>
+pub registry::DemuxOffer::workspace: zencodec::source::NativeBound<u64>
+pub fn registry::DemuxOffer::new(registry::ContainerId, zencodec::source::AccessPattern) -> Self
+pub const fn registry::DemuxOffer::with_seek_offer(self, container::SeekOffer) -> Self
+pub const fn registry::DemuxOffer::with_workspace(self, zencodec::source::NativeBound<u64>) -> Self
+#[non_exhaustive] pub struct registry::MuxNeeds
+pub registry::MuxNeeds::destination: container::MuxHint
+pub registry::MuxNeeds::maximum_packets: core::option::Option<u64>
+pub registry::MuxNeeds::timing: registry::TimingPolicy
+pub registry::MuxNeeds::tracks: alloc::rcs::arc::Arc<[track::TrackInfo]>
+pub fn registry::MuxNeeds::new(impl core::convert::Into<alloc::rcs::arc::Arc<[track::TrackInfo]>>, container::MuxHint) -> Self
+pub const fn registry::MuxNeeds::with_maximum_packets(self, u64) -> Self
+pub const fn registry::MuxNeeds::with_timing(self, registry::TimingPolicy) -> Self
+#[non_exhaustive] pub struct registry::MuxPlan
+pub registry::MuxPlan::container: registry::ContainerId
+pub registry::MuxPlan::destination: container::MuxHint
+pub registry::MuxPlan::offer: container::MuxOffer
+pub registry::MuxPlan::supports_bounded_writes: bool
+pub registry::MuxPlan::timing_policy: registry::TimingPolicy
+pub registry::MuxPlan::tracks: alloc::rcs::arc::Arc<[track::TrackInfo]>
+pub fn registry::MuxPlan::new(registry::ContainerId, alloc::rcs::arc::Arc<[track::TrackInfo]>, container::MuxHint, registry::TimingPolicy, container::MuxOffer) -> Self
+#[non_exhaustive] pub struct registry::ProbeLimits
+pub registry::ProbeLimits::max_boxes: u32
+pub registry::ProbeLimits::max_probe_bytes: usize
+pub const fn registry::ProbeLimits::new(usize, u32) -> Self
+#[non_exhaustive] pub struct registry::VideoDecodeNeeds
+pub registry::VideoDecodeNeeds::accepted_layouts: alloc::rcs::arc::Arc<[zencodec::plane::PlanarLayout]>
+pub registry::VideoDecodeNeeds::max_held_pictures: usize
+pub registry::VideoDecodeNeeds::maximum_coded_extent: (u32, u32)
+pub fn registry::VideoDecodeNeeds::new((u32, u32), usize) -> Self
+#[non_exhaustive] pub struct registry::VideoDecodePlan
+pub registry::VideoDecodePlan::config: session::CodecConfig
+pub registry::VideoDecodePlan::is_send: bool
+pub registry::VideoDecodePlan::max_retained_pictures: usize
+pub registry::VideoDecodePlan::maximum_coded_extent: (u32, u32)
+pub registry::VideoDecodePlan::workspace: zencodec::source::NativeBound<u64>
+pub fn registry::VideoDecodePlan::new(session::CodecConfig, (u32, u32), zencodec::source::NativeBound<u64>, usize) -> Self
+#[non_exhaustive] pub struct registry::VideoEncodeNeeds
+pub registry::VideoEncodeNeeds::clock: zencodec::time::TimeBase
+pub registry::VideoEncodeNeeds::codec: track::CodecId
+pub registry::VideoEncodeNeeds::fidelity: core::option::Option<zencodec::fidelity::Fidelity>
+pub registry::VideoEncodeNeeds::interpretation: alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>
+pub registry::VideoEncodeNeeds::max_in_flight_frames: usize
+pub fn registry::VideoEncodeNeeds::new(track::CodecId, alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>, zencodec::time::TimeBase, usize) -> Self
+pub fn registry::VideoEncodeNeeds::with_fidelity(self, zencodec::fidelity::Fidelity) -> Self
+#[non_exhaustive] pub struct registry::VideoEncodePlan
+pub registry::VideoEncodePlan::clock: zencodec::time::TimeBase
+pub registry::VideoEncodePlan::codec: track::CodecId
+pub registry::VideoEncodePlan::fidelity: core::option::Option<zencodec::fidelity::Fidelity>
+pub registry::VideoEncodePlan::interpretation: alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>
+pub registry::VideoEncodePlan::is_send: bool
+pub registry::VideoEncodePlan::lag_frames: u32
+pub registry::VideoEncodePlan::workspace: zencodec::source::NativeBound<u64>
+pub fn registry::VideoEncodePlan::new(track::CodecId, alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>, zencodec::time::TimeBase, zencodec::source::NativeBound<u64>, u32) -> Self
+pub fn registry::VideoEncodePlan::with_fidelity(self, core::option::Option<zencodec::fidelity::Fidelity>) -> Self
+pub trait registry::DemuxFactory: core::marker::Send + core::marker::Sync
+pub fn registry::DemuxFactory::open(&self, &registry::DemuxOffer, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynDemuxer + core::marker::Send)>, registry::MediaError>
+pub fn registry::DemuxFactory::probe(&self, zencodec::traits::incremental::Input<'_>, &registry::ProbeLimits) -> core::result::Result<registry::ContainerProbe, registry::MediaError>
+pub fn registry::DemuxFactory::quote(&self, &registry::DemuxNeeds, &zencodec::source::SourceAccess, &zencodec::resources::JobResources) -> core::result::Result<registry::DemuxOffer, registry::MediaError>
+pub trait registry::MuxFactory: core::marker::Send + core::marker::Sync
+pub fn registry::MuxFactory::open(&self, &registry::MuxPlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynMuxer + core::marker::Send)>, registry::MediaError>
+pub fn registry::MuxFactory::quote(&self, &registry::MuxNeeds, &zencodec::resources::JobResources) -> core::result::Result<registry::MuxPlan, registry::MediaError>
+pub trait registry::VideoDecodeFactory: core::marker::Send + core::marker::Sync
+pub fn registry::VideoDecodeFactory::open(&self, &registry::VideoDecodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalVideoDecoder>, registry::MediaError>
+pub fn registry::VideoDecodeFactory::open_send(&self, &registry::VideoDecodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoDecoder>, registry::MediaError>
+pub fn registry::VideoDecodeFactory::quote(&self, &session::CodecConfig, &registry::VideoDecodeNeeds, &zencodec::resources::JobResources) -> core::result::Result<registry::VideoDecodePlan, registry::MediaError>
+pub trait registry::VideoEncodeFactory: core::marker::Send + core::marker::Sync
+pub fn registry::VideoEncodeFactory::open(&self, &registry::VideoEncodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalVideoEncoder>, registry::MediaError>
+pub fn registry::VideoEncodeFactory::open_send(&self, &registry::VideoEncodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoEncoder>, registry::MediaError>
+pub fn registry::VideoEncodeFactory::quote(&self, &registry::VideoEncodeNeeds, &zencodec::resources::JobResources) -> core::result::Result<registry::VideoEncodePlan, registry::MediaError>
+pub fn registry::check_media_pulse(core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), registry::MediaError>
+pub type registry::LocalVideoDecoder = dyn session::VideoDecoder<Error = zencodec::traits::incremental::ErasedError>
+pub type registry::LocalVideoEncoder = dyn session::VideoEncoder<Error = zencodec::traits::incremental::ErasedError>
+pub mod session
+pub use session::ErasedError
+#[non_exhaustive] pub enum session::ProtocolViolation
+pub session::ProtocolViolation::BeginTwice
+pub session::ProtocolViolation::ClockMismatch
+pub session::ProtocolViolation::EmptyPacket
+pub session::ProtocolViolation::EndOfStreamBeforeEndInput
+pub session::ProtocolViolation::EpochMismatch
+pub session::ProtocolViolation::FinishTwice
+pub session::ProtocolViolation::IndexRequired
+pub session::ProtocolViolation::MissingTimestamp
+pub session::ProtocolViolation::NoBegin
+pub session::ProtocolViolation::NoProgress
+pub session::ProtocolViolation::NotConfigured
+pub session::ProtocolViolation::ProgressLimitExceeded
+pub session::ProtocolViolation::ReceivePendingWithoutOutput
+pub session::ProtocolViolation::SendAfterEnd
+pub enum session::PumpError<U, D>
+pub session::PumpError::Downstream(D)
+pub session::PumpError::Upstream(U)
+#[non_exhaustive] pub enum session::Receive<T>
+pub session::Receive::EndOfStream
+pub session::Receive::NeedInput
+pub session::Receive::Progress
+pub session::Receive::Progress::work_units: core::num::nonzero::NonZeroU32
+pub session::Receive::Ready(T)
+#[non_exhaustive] pub enum session::SendStatus
+pub session::SendStatus::Accepted
+pub session::SendStatus::ReceivePending
+#[non_exhaustive] pub enum session::SessionError<E>
+pub session::SessionError::Cancelled(enough::reason::StopReason)
+pub session::SessionError::Codec(E)
+pub session::SessionError::Finished
+pub session::SessionError::Limit(limits::MediaLimitExceeded)
+pub session::SessionError::Protocol(session::ProtocolViolation)
+pub session::SessionError::Unsupported(session::UnsupportedMedia)
+pub fn session::SessionError<E>::map_codec<F>(self, impl core::ops::function::FnOnce(E) -> F) -> session::SessionError<F>
+#[non_exhaustive] pub enum session::UnsupportedMedia
+pub session::UnsupportedMedia::Codec
+pub session::UnsupportedMedia::ConfigChange
+pub session::UnsupportedMedia::Container
+pub session::UnsupportedMedia::ExactTiming
+pub session::UnsupportedMedia::ForwardOnlyLayout
+pub session::UnsupportedMedia::PixelFormat
+pub session::UnsupportedMedia::PresentationTimeline
+pub session::UnsupportedMedia::Seek
+#[non_exhaustive] pub struct session::CodecConfig
+pub session::CodecConfig::codec: track::CodecId
+pub session::CodecConfig::epoch: u32
+pub session::CodecConfig::private: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
+pub session::CodecConfig::time_base: zencodec::time::TimeBase
+pub session::CodecConfig::timing: alloc::rcs::arc::Arc<timeline::TrackTiming>
+pub session::CodecConfig::video: core::option::Option<track::VideoTrackInfo>
+pub fn session::CodecConfig::new(track::CodecId, zencodec::time::TimeBase) -> Self
+pub fn session::CodecConfig::timing(&self) -> &alloc::rcs::arc::Arc<timeline::TrackTiming>
+pub fn session::CodecConfig::with_epoch(self, u32) -> Self
+pub fn session::CodecConfig::with_private(self, alloc::rcs::arc::Arc<[u8]>) -> Self
+pub fn session::CodecConfig::with_timing(self, timeline::TrackTiming) -> Self
+pub fn session::CodecConfig::with_video(self, track::VideoTrackInfo) -> Self
+pub struct session::FusedDecoder<D>
+pub fn session::FusedDecoder<D>::into_inner(self) -> D
+pub const fn session::FusedDecoder<D>::new(D) -> Self
+pub struct session::FusedEncoder<E>
+pub fn session::FusedEncoder<E>::into_inner(self) -> E
+pub const fn session::FusedEncoder<E>::new(E) -> Self
+pub struct session::VideoDecoderShim<D>(pub D)
+pub struct session::VideoEncoderShim<E>(pub E)
+#[non_exhaustive] pub struct session::VideoStreamInfo
+pub session::VideoStreamInfo::interpretation: alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>
+pub session::VideoStreamInfo::reorder_depth: core::option::Option<u32>
+pub fn session::VideoStreamInfo::new(alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>) -> Self
+pub const session::DEFAULT_MAX_CONSECUTIVE_PROGRESS_STEPS: u32
+pub trait session::VideoDecoder
+pub type session::VideoDecoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn session::VideoDecoder::configure(&mut self, &session::CodecConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn session::VideoDecoder::end_input(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn session::VideoDecoder::receive(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::Receive<zencodec::frame_storage::Frame>, session::SessionError<Self::Error>>
+pub fn session::VideoDecoder::reset(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn session::VideoDecoder::send(&mut self, &mut packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::SendStatus, session::SessionError<Self::Error>>
+pub fn session::VideoDecoder::stream_info(&self) -> core::option::Option<&session::VideoStreamInfo>
+pub trait session::VideoEncoder
+pub type session::VideoEncoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn session::VideoEncoder::end_input(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn session::VideoEncoder::output_config(&self) -> core::option::Option<&session::CodecConfig>
+pub fn session::VideoEncoder::output_fidelity(&self) -> core::option::Option<zencodec::fidelity::Fidelity>
+pub fn session::VideoEncoder::receive(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::Receive<packet::Packet>, session::SessionError<Self::Error>>
+pub fn session::VideoEncoder::send(&mut self, &zencodec::frame_storage::Frame, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::SendStatus, session::SessionError<Self::Error>>
+pub fn session::drain_decoder<D, F, E2>(&mut D, core::option::Option<&dyn how_far::pulse::Pulse>, F) -> core::result::Result<(), session::PumpError<session::SessionError<<D as session::VideoDecoder>::Error>, E2>> where D: session::VideoDecoder + ?core::marker::Sized, F: core::ops::function::FnMut(zencodec::frame_storage::Frame) -> core::result::Result<(), E2>
+pub fn session::drain_encoder<E, F, E2>(&mut E, core::option::Option<&dyn how_far::pulse::Pulse>, F) -> core::result::Result<(), session::PumpError<session::SessionError<<E as session::VideoEncoder>::Error>, E2>> where E: session::VideoEncoder + ?core::marker::Sized, F: core::ops::function::FnMut(packet::Packet) -> core::result::Result<(), E2>
+pub fn session::erase_video_decoder<D: session::VideoDecoder + core::marker::Send + 'static>(D) -> alloc::boxed::Box<session::DynVideoDecoder>
+pub fn session::erase_video_encoder<E: session::VideoEncoder + core::marker::Send + 'static>(E) -> alloc::boxed::Box<session::DynVideoEncoder>
+pub fn session::send_frame_until_accepted<E, F, E2>(&mut E, &zencodec::frame_storage::Frame, core::option::Option<&dyn how_far::pulse::Pulse>, F) -> core::result::Result<(), session::PumpError<session::SessionError<<E as session::VideoEncoder>::Error>, E2>> where E: session::VideoEncoder + ?core::marker::Sized, F: core::ops::function::FnMut(packet::Packet) -> core::result::Result<(), E2>
+pub fn session::send_packet_until_accepted<D, F, E2>(&mut D, &mut packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>, F) -> core::result::Result<(), session::PumpError<session::SessionError<<D as session::VideoDecoder>::Error>, E2>> where D: session::VideoDecoder + ?core::marker::Sized, F: core::ops::function::FnMut(zencodec::frame_storage::Frame) -> core::result::Result<(), E2>
+pub type session::DynVideoDecoder = (dyn session::VideoDecoder<Error = zencodec::traits::incremental::ErasedError> + core::marker::Send)
+pub type session::DynVideoEncoder = (dyn session::VideoEncoder<Error = zencodec::traits::incremental::ErasedError> + core::marker::Send)
+pub mod timeline
+#[non_exhaustive] pub enum timeline::EditSegment
+pub timeline::EditSegment::Empty
+pub timeline::EditSegment::Empty::duration: zencodec::animation::FrameDuration
+pub timeline::EditSegment::Media
+pub timeline::EditSegment::Media::duration: zencodec::animation::FrameDuration
+pub timeline::EditSegment::Media::rate: timeline::EditRate
+pub timeline::EditSegment::Media::start: zencodec::time::Timestamp
+#[non_exhaustive] pub enum timeline::TimelineError
+pub timeline::TimelineError::Cancelled(enough::reason::StopReason)
+pub timeline::TimelineError::ClockMismatch
+pub timeline::TimelineError::ClockMismatch::actual: zencodec::time::TimeBase
+pub timeline::TimelineError::ClockMismatch::expected: zencodec::time::TimeBase
+pub timeline::TimelineError::EpochMismatch
+pub timeline::TimelineError::EpochMismatch::actual: u32
+pub timeline::TimelineError::EpochMismatch::expected: u32
+pub timeline::TimelineError::IncompleteLegacyEdit
+pub timeline::TimelineError::MissingDuration
+pub timeline::TimelineError::MissingTimestamp
+pub timeline::TimelineError::NegativeMediaStart(zencodec::time::Timestamp)
+pub timeline::TimelineError::NonMonotonicEditProgram
+pub timeline::TimelineError::OverlappingFrame
+pub timeline::TimelineError::OverlappingFrame::prev_end: i64
+pub timeline::TimelineError::OverlappingFrame::start: i64
+pub timeline::TimelineError::Sink(zencodec::traits::BoxedError)
+pub timeline::TimelineError::Timing(zencodec::animation::TimingError)
+pub timeline::TimelineError::UnappliedPacketDiscard
+pub timeline::TimelineError::UnknownTrimOwnership
+pub timeline::TimelineError::UnsupportedEditRate(timeline::EditRate)
+#[non_exhaustive] pub enum timeline::TrimTreatment
+pub timeline::TrimTreatment::AlreadyAppliedByDecoder
+pub timeline::TrimTreatment::ApplyInPresentation
+pub timeline::TrimTreatment::Unknown
+pub struct timeline::EditRate
+pub timeline::EditRate::denominator: core::num::nonzero::NonZeroU32
+pub timeline::EditRate::numerator: i32
+pub const timeline::EditRate::UNIT: Self
+pub const fn timeline::EditRate::is_unit(self) -> bool
+pub const fn timeline::EditRate::new(i32, core::num::nonzero::NonZeroU32) -> Self
+pub struct timeline::PresentationMap
+pub const fn timeline::PresentationMap::expected_config_epoch(&self) -> u32
+pub fn timeline::PresentationMap::finish(&mut self, &mut dyn timeline::PresentationSink) -> core::result::Result<(), timeline::TimelineError>
+pub fn timeline::PresentationMap::map_frame(&mut self, zencodec::frame_storage::Frame, &mut dyn timeline::PresentationSink) -> core::result::Result<(), timeline::TimelineError>
+pub fn timeline::PresentationMap::map_frame_with_discard(&mut self, zencodec::frame_storage::Frame, core::option::Option<packet::Discard>, &mut dyn timeline::PresentationSink) -> core::result::Result<(), timeline::TimelineError>
+pub fn timeline::PresentationMap::prepare(&track::TrackInfo, timeline::TimingEvidence, &zencodec::resources::JobResources) -> core::result::Result<Self, timeline::TimelineError>
+#[non_exhaustive] pub struct timeline::TimingEvidence
+pub timeline::TimingEvidence::delay: timeline::TrimTreatment
+pub timeline::TimingEvidence::packet_discard: timeline::TrimTreatment
+pub const fn timeline::TimingEvidence::already_applied() -> Self
+pub const fn timeline::TimingEvidence::apply_in_presentation() -> Self
+pub const fn timeline::TimingEvidence::new(timeline::TrimTreatment, timeline::TrimTreatment) -> Self
+pub const fn timeline::TimingEvidence::with_delay(self, timeline::TrimTreatment) -> Self
+pub const fn timeline::TimingEvidence::with_packet_discard(self, timeline::TrimTreatment) -> Self
+#[non_exhaustive] pub struct timeline::TrackTiming
+pub timeline::TrackTiming::codec_delay: core::option::Option<zencodec::animation::FrameDuration>
+pub timeline::TrackTiming::edits: alloc::rcs::arc::Arc<[timeline::EditSegment]>
+pub timeline::TrackTiming::legacy_edit_delay_ticks: core::option::Option<i64>
+pub timeline::TrackTiming::seek_preroll: core::option::Option<zencodec::animation::FrameDuration>
+pub fn timeline::TrackTiming::empty() -> Self
+pub fn timeline::TrackTiming::is_empty(&self) -> bool
+pub fn timeline::TrackTiming::with_codec_delay(self, zencodec::animation::FrameDuration) -> Self
+pub fn timeline::TrackTiming::with_edits(self, impl core::convert::Into<alloc::rcs::arc::Arc<[timeline::EditSegment]>>) -> Self
+pub fn timeline::TrackTiming::with_legacy_edit_delay_ticks(self, i64) -> Self
+pub fn timeline::TrackTiming::with_seek_preroll(self, zencodec::animation::FrameDuration) -> Self
+pub trait timeline::PresentationSink
+pub fn timeline::PresentationSink::gap(&mut self, zencodec::time::Timestamp, zencodec::animation::FrameDuration) -> core::result::Result<(), timeline::TimelineError>
+pub fn timeline::PresentationSink::presentation(&mut self, zencodec::frame_storage::Frame) -> core::result::Result<(), timeline::TimelineError>
+pub mod track
+#[non_exhaustive] pub enum track::CodecId
+pub track::CodecId::Aac
+pub track::CodecId::Av1
+pub track::CodecId::Flac
+pub track::CodecId::H264
+pub track::CodecId::Hevc
+pub track::CodecId::Opus
+pub track::CodecId::Other(track::CodecTag)
+pub track::CodecId::Pcm
+pub track::CodecId::Vp8
+pub track::CodecId::Vp9
+#[non_exhaustive] pub enum track::TrackError
+pub track::TrackError::NoChannels
+pub track::TrackError::ZeroDimension
+pub track::TrackError::ZeroSampleRate
+#[non_exhaustive] pub enum track::TrackKind
+pub track::TrackKind::Audio
+pub track::TrackKind::Data
+pub track::TrackKind::Subtitle
+pub track::TrackKind::Video
+#[non_exhaustive] pub struct track::AudioTrackInfo
+pub track::AudioTrackInfo::channels: track::ChannelOrder
+pub track::AudioTrackInfo::sample_rate: u32
+pub const fn track::AudioTrackInfo::new(u32, track::ChannelOrder) -> Self
+#[non_exhaustive] pub struct track::ChannelOrder
+pub track::ChannelOrder::count: u16
+pub track::ChannelOrder::mask: core::option::Option<u64>
+pub const fn track::ChannelOrder::new(u16) -> Self
+pub const fn track::ChannelOrder::with_mask(self, u64) -> Self
+pub struct track::CodecTag(_)
+pub fn track::CodecTag::as_str(&self) -> &str
+pub fn track::CodecTag::new(&str) -> Self
+pub struct track::TrackInfo
+pub fn track::TrackInfo::audio(u32, track::CodecId, zencodec::time::TimeBase, track::AudioTrackInfo) -> track::TrackInfoBuilder
+pub fn track::TrackInfo::audio_info(&self) -> core::option::Option<&track::AudioTrackInfo>
+pub fn track::TrackInfo::codec(&self) -> &track::CodecId
+pub fn track::TrackInfo::codec_delay(&self) -> core::option::Option<zencodec::animation::FrameDuration>
+pub fn track::TrackInfo::codec_private(&self) -> core::option::Option<&alloc::rcs::arc::Arc<[u8]>>
+pub fn track::TrackInfo::config_epoch(&self) -> u32
+pub fn track::TrackInfo::declared_duration_ticks(&self) -> core::option::Option<u64>
+pub fn track::TrackInfo::declared_packets(&self) -> core::option::Option<u64>
+pub fn track::TrackInfo::edit_delay_ticks(&self) -> core::option::Option<i64>
+pub fn track::TrackInfo::index(&self) -> u32
+pub fn track::TrackInfo::kind(&self) -> track::TrackKind
+pub fn track::TrackInfo::other(u32, track::TrackKind, track::CodecId, zencodec::time::TimeBase) -> track::TrackInfoBuilder
+pub fn track::TrackInfo::seek_preroll(&self) -> core::option::Option<zencodec::animation::FrameDuration>
+pub fn track::TrackInfo::time_base(&self) -> zencodec::time::TimeBase
+pub fn track::TrackInfo::timing(&self) -> &alloc::rcs::arc::Arc<timeline::TrackTiming>
+pub fn track::TrackInfo::video(u32, track::CodecId, zencodec::time::TimeBase, track::VideoTrackInfo) -> track::TrackInfoBuilder
+pub fn track::TrackInfo::video_info(&self) -> core::option::Option<&track::VideoTrackInfo>
+pub struct track::TrackInfoBuilder(_)
+pub fn track::TrackInfoBuilder::build(self) -> core::result::Result<track::TrackInfo, track::TrackError>
+pub fn track::TrackInfoBuilder::with_codec_delay(self, zencodec::animation::FrameDuration) -> Self
+pub fn track::TrackInfoBuilder::with_codec_private(self, alloc::rcs::arc::Arc<[u8]>) -> Self
+pub fn track::TrackInfoBuilder::with_config_epoch(self, u32) -> Self
+pub fn track::TrackInfoBuilder::with_declared_duration_ticks(self, u64) -> Self
+pub fn track::TrackInfoBuilder::with_declared_packets(self, u64) -> Self
+pub fn track::TrackInfoBuilder::with_edit_delay_ticks(self, i64) -> Self
+pub fn track::TrackInfoBuilder::with_seek_preroll(self, zencodec::animation::FrameDuration) -> Self
+pub fn track::TrackInfoBuilder::with_timing(self, timeline::TrackTiming) -> Self
+#[non_exhaustive] pub struct track::VideoTrackInfo
+pub track::VideoTrackInfo::coded_height: u32
+pub track::VideoTrackInfo::coded_width: u32
+pub track::VideoTrackInfo::color: core::option::Option<zenpixels::cicp::Cicp>
+pub track::VideoTrackInfo::display: core::option::Option<(u32, u32)>
+pub const fn track::VideoTrackInfo::new(u32, u32) -> Self
+pub const fn track::VideoTrackInfo::with_color(self, zenpixels::cicp::Cicp) -> Self
+pub const fn track::VideoTrackInfo::with_display(self, u32, u32) -> Self
+
+## trait impls (82 types)
+
+adapt::AdaptError<A, B>: Debug, Display
+adapt::Gray8: Clone, Debug, Default, adapt::CaptureFrame, adapt::RenderFrame
+alloc::boxed::Box<D>: session::VideoDecoder
+alloc::boxed::Box<E>: session::VideoEncoder
+container::BoundedMuxerShim<M>: container::DynMuxer
+container::DemuxEvent: Debug
+container::DemuxProgress: Debug
+container::DemuxStage<'_, D>: zencodec_io::stepper::ByteStepper
+container::DemuxStage<'a, D>: Debug
+container::DemuxerShim<D>: container::Demuxer, container::DynDemuxer
+container::MuxHint: Clone, Copy, Debug, Default
+container::MuxOffer: Clone, Copy, Debug, Eq, PartialEq
+container::MuxTiming: Clone, Copy, Debug, Eq, Hash, PartialEq
+container::MuxerShim<M>: container::DynMuxer
+container::PacketWrite: Clone, Copy, Debug, Eq, PartialEq
+container::SeekMode: Clone, Copy, Debug, Eq, PartialEq
+container::SeekOffer: Clone, Copy, Debug, Eq, PartialEq
+container::SeekResult: Clone, Copy, Debug, Eq, PartialEq
+container::SeekScope: Clone, Copy, Debug, Eq, PartialEq
+container::SeekStatus: Clone, Copy, Debug, Eq, PartialEq
+container::SeekTarget: Clone, Copy, Debug
+container::SeekableDemuxerShim<D>: container::Demuxer, container::DynDemuxer
+frame::OwnedPlane: Clone, Debug
+frame::OwnedPlanes: Clone, Debug, zencodec::frame_storage::Picture
+frame::OwnedPlanesError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+limits::MediaLimitExceeded: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+limits::MediaLimits: Clone, Copy, Debug, Default, Eq, PartialEq
+packet::Discard: Clone, Copy, Debug, Eq, PartialEq
+packet::Packet: Clone, Debug
+packet::PacketAddition: Clone, Debug
+packet::PacketError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+packet::PacketPayload: Clone, Debug
+packet::RandomAccess: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+policy::Error: Debug, Display, Error
+policy::PolicyDecoder<D, R>: session::VideoDecoder
+policy::Stage: Clone, Copy, Debug, Eq, PartialEq
+registry::ContainerId: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
+registry::ContainerProbe: Clone, Debug, Eq, PartialEq
+registry::ContainerTag: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
+registry::DemuxNeeds: Clone, Debug, Default
+registry::DemuxOffer: Clone, Debug
+registry::DemuxRole: zencodec::set::role::FactoryRole
+registry::MediaError: Debug, Display, Error, From<enough::reason::StopReason>, From<limits::MediaLimitExceeded>, From<session::SessionError<E>>, From<session::UnsupportedMedia>
+registry::MuxNeeds: Clone, Debug
+registry::MuxPlan: Clone, Debug
+registry::MuxRole: zencodec::set::role::FactoryRole
+registry::ProbeLimits: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+registry::TimingPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+registry::VideoDecodeNeeds: Clone, Debug
+registry::VideoDecodePlan: Clone, Debug
+registry::VideoDecodeRole: zencodec::set::role::FactoryRole
+registry::VideoEncodeNeeds: Clone, Debug
+registry::VideoEncodePlan: Clone, Debug
+registry::VideoEncodeRole: zencodec::set::role::FactoryRole
+session::CodecConfig: Clone, Debug, From<&track::TrackInfo>
+session::FusedDecoder<D>: session::VideoDecoder
+session::FusedEncoder<E>: session::VideoEncoder
+session::ProtocolViolation: Clone, Copy, Debug, Eq, PartialEq
+session::PumpError<U, D>: Debug, Display, Error
+session::Receive<T>: Debug
+session::SendStatus: Clone, Copy, Debug, Eq, PartialEq
+session::SessionError<E>: Debug, Display, Error, From<enough::reason::StopReason>
+session::UnsupportedMedia: Clone, Copy, Debug, Eq, PartialEq
+session::VideoDecoderShim<D>: session::VideoDecoder
+session::VideoEncoderShim<E>: session::VideoEncoder
+session::VideoStreamInfo: Clone, Debug
+timeline::EditRate: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+timeline::EditSegment: Clone, Copy, Debug, Eq, Hash, PartialEq
+timeline::PresentationMap: Debug
+timeline::TimelineError: Debug, Display, Error
+timeline::TimingEvidence: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+timeline::TrackTiming: Clone, Debug, Default, Eq, PartialEq
+timeline::TrimTreatment: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+track::AudioTrackInfo: Clone, Copy, Debug, Eq, PartialEq
+track::ChannelOrder: Clone, Copy, Debug, Eq, PartialEq
+track::CodecId: Clone, Debug, Eq, Hash, PartialEq
+track::CodecTag: Clone, Debug, Eq, Hash, PartialEq
+track::TrackError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+track::TrackInfo: Clone, Debug
+track::TrackInfoBuilder: Clone, Debug
+track::TrackKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+track::VideoTrackInfo: Clone, Copy, Debug, Eq, PartialEq
+impl<A, B> core::error::Error for adapt::AdaptError<A, B> where A: core::error::Error + 'static, B: core::error::Error + 'static
+impl<E, M, P> zencodec::traits::encoder::AnimationFrameEncoder for adapt::AnimationVideoEncoder<E, M, P> where E: session::VideoEncoder + core::marker::Send, M: container::Muxer + core::marker::Send, P: adapt::CaptureFrame + core::marker::Send
+impl<D, C, R> zencodec::traits::decoder::AnimationFrameDecoder for adapt::VideoAnimationDecoder<D, C, R> where D: container::Demuxer + core::marker::Send, C: session::VideoDecoder + core::marker::Send, R: adapt::RenderFrame + core::marker::Send
+
+## auto traits
+
+61 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+adapt::AdaptError<A, B>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+adapt::AnimationVideoEncoder<E, M, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+adapt::VideoAnimationDecoder<D, C, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+container::BoundedMuxerShim<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+container::DemuxStage<'a, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+container::DemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+container::MuxerShim<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+container::SeekableDemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+policy::Error: !RefUnwindSafe !UnwindSafe
+policy::PolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+registry::MediaError: !RefUnwindSafe !UnwindSafe
+session::FusedDecoder<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+session::FusedEncoder<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+session::PumpError<U, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+session::Receive<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+session::SessionError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+session::VideoDecoderShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+session::VideoEncoderShim<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+timeline::PresentationMap: !RefUnwindSafe !UnwindSafe
+timeline::TimelineError: !RefUnwindSafe !UnwindSafe

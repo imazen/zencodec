@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           97
-#   trait roster entries (type × trait)       151
+#   trait roster entries (type × trait)       152
 #
 # per-module pub lines:
 #   (root)                           19
@@ -132,7 +132,7 @@ pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (151 types)
+## trait impls (152 types)
 
 AllocPreference: TrivialClone
 CicpEmission: TrivialClone
@@ -274,6 +274,7 @@ plane::AnyPlane<'a>: TrivialClone
 plane::FloatEncoding: TrivialClone
 plane::FloatEncodingError: TrivialClone
 plane::LayoutError: TrivialClone
+plane::PlanarSlice<'a>: TrivialClone
 plane::PlaneEncoding: TrivialClone
 plane::PlaneError: TrivialClone
 plane::PlaneRole: TrivialClone
