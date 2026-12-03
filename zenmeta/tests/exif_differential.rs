@@ -9,7 +9,7 @@
 //! are covered by the in-crate unit tests and fuzzing.
 
 use exif::{In, Tag, Value};
-use zencodec::exif::Exif;
+use zenmeta::exif::Exif;
 
 /// Read orientation + copyright + artist from the oracle (`kamadak-exif`).
 fn oracle(blob: &[u8]) -> Option<(Option<u32>, Option<String>, Option<String>)> {
@@ -250,7 +250,7 @@ fn oracle_colour(blob: &[u8]) -> (Option<u32>, Option<String>) {
 #[test]
 #[allow(deprecated)] // Differential coverage of the retained published writer.
 fn colour_declaration_survives_retaining_presets() {
-    use zencodec::exif::{ExifPolicy, retain};
+    use zenmeta::exif::{ExifPolicy, retain};
 
     let src = build_colour_only_exif(0xFFFF, b"R03\0");
     assert_eq!(

@@ -19,6 +19,7 @@ zencodec = { path = "..", version = ">=0.3.0, <0.5.0", features = ["std"] }
 zenpixels = { version = ">=0.5.0, <0.6.0", features = ["icc"] }
 # Drives incremental decoders in the conformance checks (slice driver, collect sink).
 zencodec-io = { path = "../zencodec-io", version = "0.2.0", features = ["std"] }
+zenmeta = { path = "../zenmeta", version = ">=0.2.0, <0.3.0", features = ["gainmap"] }
 enough = "0.4.4"
 # The `minimal` codec uses `type Error = At<CodecError>` (the envelope pattern),
 # the way real codecs do — they depend on whereat directly to name `At<…>`.

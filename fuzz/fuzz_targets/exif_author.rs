@@ -12,7 +12,7 @@
 //! - `cfg` bit 4: `set_artist(a)`
 use libfuzzer_sys::fuzz_target;
 use zencodec::Orientation;
-use zencodec::exif::{Exif, TextEncoding};
+use zenmeta::exif::{Exif, TextEncoding};
 
 /// Split a 1-byte-length-prefixed chunk off `data`, lossy-decoded to UTF-8.
 fn take_string(data: &mut &[u8]) -> String {

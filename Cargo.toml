@@ -50,8 +50,7 @@ name = "zencodec"
 
 [features]
 # Opt-in: lets `ErrorCategory::Io`'s `CodecIoKind` carry a `std::io::ErrorKind`.
-# Also opts zenpixels into std and retains platform floating-point math.
-# Without this feature, metadata math uses libm and ICC parsing stays alloc-only.
+# Also opts zenpixels into std. Without this feature, zencodec stays `no_std + alloc`.
 std = ["zenpixels/std"]
 
 [dependencies]
@@ -64,25 +63,16 @@ whereat = { version = "0.1.5" }
 # Preserve the exact first cancellation reason without a std-only lock.
 spin = { version = "0.12.3", default-features = false, features = ["once", "spin_mutex"] }
 
-# Portable scalar math for gain-map metadata helpers without std.
-libm = { version = "0.2.16", default-features = false }
-
 [dev-dependencies]
 almost-enough = { version = "0.4.4", default-features = false, features = ["alloc"] }
 zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["gainmap", "icc-db"] }
+zenmeta = { path = "zenmeta", features = ["gainmap", "audit", "xmp", "apple", "inventory", "rewrite"] }
 tokio = { version = "1", features = ["rt", "io-util", "macros"] }
-# Differential-test oracle for the EXIF parser (tests/exif_differential.rs).
-# Pure-Rust, BSD-2-Clause; only built for tests, never shipped.
-kamadak-exif = "0.6.1"
 zenbench = "0.1.8"
 thiserror = "2"
 walkdir = "2.5.0"
 rayon = "1.10.0"
 moxcms = { version = ">=0.8.1, <0.10", features = ["options"] }
-
-[[bench]]
-name = "exif_filter"
-harness = false
 
 [[bench]]
 name = "frame_policy"

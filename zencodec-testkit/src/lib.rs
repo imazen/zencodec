@@ -98,11 +98,12 @@ use zencodec::encode::{
     AnimationFrameEncoder, EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, Fidelity,
     RowEncoder,
 };
-use zencodec::exif::Exif;
 use zencodec::gainmap::{
-    DecodedGainMap, GainMapChannel, GainMapInfo, GainMapParams, GainMapPresence, GainMapRender,
-    GainMapSource,
+    DecodedGainMap, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapInfo,
+    GainMapMetadata, GainMapPresence, GainMapRender, GainMapSource, SignedFraction,
+    UnsignedFraction,
 };
+use zenmeta::exif::Exif;
 use zencodec::{
     Cicp, CodecError, ContentLightLevel, ErrorCategory, ImageFormat, MasteringDisplay, Metadata,
     MetadataPolicy, Orientation, SourceColor, UnsupportedOperation,
@@ -514,7 +515,7 @@ where
     let enc = cfg
         .clone()
         .job()
-        .with_unfiltered_metadata(meta.filtered(&policy))
+        .with_unfiltered_metadata(zenmeta::metadata::filter(&meta, &policy))
         .encoder()
         .map_err(|e| e.to_string())?;
     Ok(enc
@@ -2091,31 +2092,43 @@ const GAIN_MAP_H: u32 = 7;
 /// params must equal the input *exactly* — no tolerance hides a mis-serialized
 /// field. Per-channel values differ for the 3-channel case so a channel swap
 /// is visible.
-fn gain_map_params(case: GainMapCase) -> GainMapParams {
-    let ch = |i: usize| GainMapChannel {
-        min: -1.0 + i as f64 * 0.25,
-        max: 2.0 + i as f64 * 0.5,
-        gamma: 1.0 + i as f64 * 0.5,
-        base_offset: 1.0 / 64.0,
-        alternate_offset: 1.0 / 32.0,
+fn gain_map_params(case: GainMapCase) -> GainMapMetadata {
+    let ch = |i: i32| {
+        GainMapComponent::new(
+            SignedFraction::try_new(-4 + i, 4).unwrap(),
+            SignedFraction::try_new(4 + i, 2).unwrap(),
+            UnsignedFraction::try_new(2 + i as u32, 2).unwrap(),
+            SignedFraction::ONE_64TH,
+            SignedFraction::try_new(1, 32).unwrap(),
+        )
+        .unwrap()
     };
-    let mut p = GainMapParams::default();
-    p.channels = if case.channels == 1 {
-        [ch(0); 3]
+    let channels = if case.channels == 1 {
+        GainMapChannels::Shared(ch(0))
     } else {
-        [ch(0), ch(1), ch(2)]
+        GainMapChannels::PerChannel([ch(0), ch(1), ch(2)])
     };
     // Forward: SDR base (0 stops), HDR alternate (+2 stops). Backward flips the
     // roles — and sets the authoritative flag, not just the headrooms.
     if case.backward {
-        p.base_hdr_headroom = 2.0;
-        p.alternate_hdr_headroom = 0.0;
-        p.backward_direction = true;
+        GainMapMetadata::new(
+            channels,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            UnsignedFraction::ZERO,
+            GainMapColorSpace::Base,
+        )
+        .unwrap()
+        .with_backward_direction(true)
+        .unwrap()
     } else {
-        p.base_hdr_headroom = 0.0;
-        p.alternate_hdr_headroom = 2.0;
+        GainMapMetadata::new(
+            channels,
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Base,
+        )
+        .unwrap()
     }
-    p
 }
 
 fn gain_map_spec(channels: u8) -> PixelFormat {
@@ -2331,10 +2344,8 @@ fn compare_gain_map(
     if got.pixels.desc != want_px.desc
         || got.info.bit_depth != want_info.bit_depth
         || got.info.alternate_icc != want_info.alternate_icc
-        || want_info
-            .params
-            .iso_channel_count()
-            .is_some_and(|count| got.info.params.iso_channel_count() != Some(count))
+        || got.info.params.channels().is_multichannel()
+            != want_info.params.channels().is_multichannel()
     {
         return Err(format!(
             "{what}: gain map came back as {:?}, expected an 8-bit {}-channel layout",
@@ -4180,14 +4191,14 @@ mod tests {
             .with_camera(Retention::Keep)
             .with_datetimes(Retention::Keep);
         let policy = |exif| MetadataPolicy::Custom(MetadataPolicy::Web.fields().with_exif(exif));
-        let expected = rich.filtered(&policy(base));
+        let expected = zenmeta::metadata::filter(&rich, &policy(base));
         for leaky in [
             base.with_device_ids(Retention::Keep),
             base.with_camera_owner(Retention::Keep),
             base.with_image_unique_id(Retention::Keep),
             base.with_time_offsets(Retention::Keep),
         ] {
-            let actual = rich.filtered(&policy(leaky));
+            let actual = zenmeta::metadata::filter(&rich, &policy(leaky));
             assert!(
                 assert_no_leak(
                     "mutation",
@@ -4358,12 +4369,17 @@ mod tests {
     /// on this (a non-representable fixture value would fail every codec).
     #[test]
     fn gain_map_fixture_params_are_wire_exact() {
-        use zencodec::gainmap::{Iso21496Format, parse_iso21496_fmt, serialize_iso21496_fmt};
+        use zenmeta::gainmap::{
+            Iso21496Format, parse_iso21496_metadata, serialize_iso21496_metadata,
+        };
         for case in GAIN_MAP_CASES {
             let p = gain_map_params(case);
             for fmt in [Iso21496Format::JxlJhgm, Iso21496Format::AvifTmap] {
-                let back =
-                    parse_iso21496_fmt(&serialize_iso21496_fmt(&p, fmt).unwrap(), fmt).unwrap();
+                let back = parse_iso21496_metadata(
+                    &serialize_iso21496_metadata(&p, fmt).unwrap(),
+                    fmt,
+                )
+                .unwrap();
                 assert_eq!(back, p, "{} via {fmt:?}", case.name);
             }
         }

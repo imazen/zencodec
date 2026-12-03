@@ -57,8 +57,10 @@ use zencodec::encode::{
 };
 use zencodec::errors::{CategorizedError, CodecIoKind, ImageError};
 use zencodec::gainmap::{
-    DecodedGainMap, GainMapInfo, GainMapPresence, GainMapRender, GainMapSource, Iso21496Format,
-    parse_iso21496_fmt, serialize_iso21496_fmt,
+    DecodedGainMap, GainMapInfo, GainMapPresence, GainMapRender, GainMapSource,
+};
+use zenmeta::gainmap::{
+    Iso21496Format, parse_iso21496_metadata, serialize_iso21496_metadata,
 };
 use zencodec::output_patch::OutputFinish;
 use zencodec::source::{AccessPattern, DynReadAt};
@@ -368,7 +370,7 @@ fn write_header(
             }
             None => out.push(0),
         }
-        let iso = serialize_iso21496_fmt(&gm.info.params, Iso21496Format::JxlJhgm)
+        let iso = serialize_iso21496_metadata(&gm.info.params, Iso21496Format::JxlJhgm)
             .map_err(|err| RefError::Invalid(err.to_string()))?;
         push_u32(out, iso.len() as u32);
         out.extend_from_slice(&iso);
@@ -476,7 +478,7 @@ pub(crate) fn parse_header(data: &[u8]) -> Result<Header, RefError> {
             None
         };
         let iso = read_blob(&mut at)?;
-        let params = parse_iso21496_fmt(&iso, Iso21496Format::JxlJhgm)
+        let params = parse_iso21496_metadata(&iso, Iso21496Format::JxlJhgm)
             .map_err(|e| RefError::Invalid(format!("gain map metadata: {e}")))?;
         if !matches!(channels, 1 | 3) || gw == 0 || gh == 0 {
             return Err(RefError::Invalid("bad gain map geometry".into()));
@@ -954,7 +956,7 @@ impl EncodeJob for RefEncodeJob {
         meta: Metadata,
         policy: zencodec::MetadataPolicy,
     ) -> Result<(), zencodec::encode::BoxedError> {
-        self.metadata = meta.filtered(&policy);
+        self.metadata = zenmeta::metadata::filter(&meta, &policy);
         Ok(())
     }
     fn with_loop_count(mut self, count: Option<u32>) -> Self {

@@ -708,7 +708,7 @@ impl EncodeJob for MockEncodeJob {
         meta: Metadata,
         policy: zencodec::MetadataPolicy,
     ) -> Result<(), zencodec::encode::BoxedError> {
-        self.metadata = Some(meta.filtered(&policy));
+        self.metadata = Some(zenmeta::metadata::filter(&meta, &policy));
         Ok(())
     }
 

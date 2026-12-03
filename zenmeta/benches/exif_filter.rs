@@ -9,11 +9,9 @@
 //!
 //! Run: `cargo bench --bench exif_filter`
 
-#![allow(deprecated)] // Benchmark the retained compatibility implementation.
-
 use zenbench::prelude::*;
 
-use zencodec::exif::{Exif, ExifPolicy, Retention, retain};
+use zenmeta::exif::{Exif, ExifPolicy, Retention, retain};
 
 /// A little-endian EXIF blob: IFD0 (orientation) → IFD1 (JPEG thumbnail of
 /// `thumb_len` bytes). Thumbnail bytes are synthesized at runtime (never

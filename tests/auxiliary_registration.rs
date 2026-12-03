@@ -184,7 +184,10 @@ fn registration_is_frozen_through_clones_and_both_color_replacement_owners() {
 
 #[test]
 fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
-    use zencodec::gainmap::{DecodedGainMap, GainMapInfo, GainMapIngestError, GainMapParams};
+    use zencodec::gainmap::{
+        DecodedGainMap, GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapInfo,
+        GainMapIngestError, GainMapMetadata, SignedFraction, UnsignedFraction,
+    };
     use zenpixels::{
         AlphaMode, BitPacking, ColorSpace, DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat,
         SampleLayout,
@@ -199,13 +202,21 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         },
     )
     .unwrap();
-    let mut params = GainMapParams::default();
-    params.alternate_hdr_headroom = 2.0;
-    params
-        .channels
-        .iter_mut()
-        .for_each(|channel| channel.max = 2.0);
-    params.use_base_color_space = false;
+    let comp = GainMapComponent::new(
+        SignedFraction::ZERO,
+        SignedFraction::try_new(2, 1).unwrap(),
+        UnsignedFraction::ONE,
+        SignedFraction::ONE_64TH,
+        SignedFraction::ONE_64TH,
+    )
+    .unwrap();
+    let params = GainMapMetadata::new(
+        GainMapChannels::Shared(comp),
+        UnsignedFraction::ZERO,
+        UnsignedFraction::try_new(2, 1).unwrap(),
+        GainMapColorSpace::Alternate,
+    )
+    .unwrap();
     let stale = GainMapInfo::new(params, 9, 11, 3)
         .with_alternate_cicp(zencodec::Cicp::new(12, 16, 0, true));
     let samples = PixelBuf::from_pod_bytes(vec![0u16, 1023], 2, 1, spec.clone()).unwrap();
@@ -232,7 +243,7 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
     let pair = DualLayerHdrBuf::new_with_alternate_color(
         PixelBuf::new(3, 2, PixelFormat::RGB8_SRGB).unwrap(),
         map.pixels,
-        map.metadata.params.exact_metadata().unwrap(),
+        map.metadata.params,
         alternate.clone(),
     )
     .unwrap()

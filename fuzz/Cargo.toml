@@ -13,6 +13,10 @@ libfuzzer-sys = "0.4"
 [dependencies.zencodec]
 path = ".."
 
+[dependencies.zenmeta]
+path = "../zenmeta"
+features = ["gainmap", "audit", "xmp", "apple", "inventory", "rewrite"]
+
 [[bin]]
 name = "exif_parse"
 path = "fuzz_targets/exif_parse.rs"

@@ -14,6 +14,7 @@ default = []
 std = ["zencodec/std"]
 audit = []
 apple = []
+gainmap = []
 inventory = []
 rewrite = []
 xmp = ["dep:roxmltree"]
@@ -31,5 +32,11 @@ required-features = ["audit", "xmp"]
 name = "audit_metadata"
 required-features = ["audit", "xmp"]
 
+[[bench]]
+name = "exif_filter"
+harness = false
+
 [dev-dependencies]
 proptest = "1.11.0"
+kamadak-exif = "0.6.1"
+zenbench = "0.1.8"

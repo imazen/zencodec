@@ -17,7 +17,12 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+use zenpixels::{
+    GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapDirection, GainMapMetadata,
+};
+
 use super::container::{ContainerItem, ItemSemantic, generate_container_directory};
+use crate::rational::{f64_to_signed_fraction, f64_to_unsigned_fraction};
 
 /// XMP namespace for HDR gain-map metadata.
 pub const HDRGM_NAMESPACE: &str = "http://ns.adobe.com/hdr-gain-map/1.0/";
@@ -81,10 +86,10 @@ impl core::fmt::Display for XmpError {
 impl core::error::Error for XmpError {}
 
 /// Parsed Ultra HDR gain-map XMP metadata and optional container byte length.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedGainMapXmp {
     /// Decoded gain-map numeric parameters (`hdrgm:*`).
-    pub params: zencodec::gainmap::GainMapParams,
+    pub params: GainMapMetadata,
     /// Optional `Item:Length` (in bytes) of the secondary gain-map image from
     /// `Container:Directory`, when present in the same XMP packet.
     pub gain_map_byte_len: Option<usize>,
@@ -109,20 +114,31 @@ pub struct ParsedGainMapXmp {
 ///
 /// ```
 /// use zenmeta::xmp::gainmap::{generate_xmp, parse_xmp};
+/// use zenpixels::{
+///     GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata,
+///     SignedFraction, UnsignedFraction,
+/// };
 ///
-/// let mut params = zencodec::gainmap::GainMapParams::default();
-/// for c in &mut params.channels {
-///     c.max = 2.0;
-///     c.gamma = 1.0;
-/// }
-/// params.alternate_hdr_headroom = 2.0; // HDRCapacityMax, required (> HDRCapacityMin)
+/// let comp = GainMapComponent::new(
+///     SignedFraction::ZERO,
+///     SignedFraction::try_new(2, 1).unwrap(),
+///     UnsignedFraction::ONE,
+///     SignedFraction::ONE_64TH,
+///     SignedFraction::ONE_64TH,
+/// ).unwrap();
+/// let params = GainMapMetadata::new(
+///     GainMapChannels::Shared(comp),
+///     UnsignedFraction::ZERO,
+///     UnsignedFraction::try_new(2, 1).unwrap(),
+///     GainMapColorSpace::Base,
+/// ).unwrap();
 /// let xmp = generate_xmp(&params, 5_000).expect("representable metadata");
 /// let parsed = parse_xmp(&xmp).expect("parse");
 /// assert_eq!(parsed.gain_map_byte_len, Some(5_000));
-/// assert!((parsed.params.channels[0].max - 2.0).abs() < 1e-5);
+/// assert!((parsed.params.channel(0).max_gain_stops().to_f64() - 2.0).abs() < 1e-5);
 /// ```
 pub fn generate_xmp(
-    metadata: &zencodec::gainmap::GainMapParams,
+    metadata: &GainMapMetadata,
     gainmap_length: usize,
 ) -> Result<String, XmpError> {
     let items = alloc::vec![
@@ -177,9 +193,7 @@ pub fn generate_primary_xmp_with_items(items: &[ContainerItem]) -> String {
 /// `Container:Directory` XMP, this matches libultrahdr's canonical
 /// output. Refuses parameters [`validate_for_xmp`] rejects and writes
 /// distinct per-channel values as an `rdf:Seq` of three Reals.
-pub fn generate_gainmap_xmp(
-    metadata: &zencodec::gainmap::GainMapParams,
-) -> Result<String, XmpError> {
+pub fn generate_gainmap_xmp(metadata: &GainMapMetadata) -> Result<String, XmpError> {
     validate_for_xmp(metadata)?;
     Ok(write_packet(metadata, None))
 }
@@ -190,7 +204,7 @@ pub fn generate_gainmap_xmp(
 /// first item is not the sole `Primary`, whose secondary items lack a
 /// length, or that contain multiple `GainMap` items.
 pub fn generate_xmp_with_items(
-    metadata: &zencodec::gainmap::GainMapParams,
+    metadata: &GainMapMetadata,
     items: &[ContainerItem],
 ) -> Result<String, XmpError> {
     validate_for_xmp(metadata)?;
@@ -217,33 +231,46 @@ fn push_channel_property(attrs: &mut String, elements: &mut String, name: &str, 
     }
 }
 
-fn write_packet(
-    metadata: &zencodec::gainmap::GainMapParams,
-    items: Option<&[ContainerItem]>,
-) -> String {
+fn write_packet(metadata: &GainMapMetadata, items: Option<&[ContainerItem]>) -> String {
     use core::fmt::Write;
     let mut attrs = String::new();
     let mut elements = String::new();
-    let ch = &metadata.channels;
-    push_channel_property(&mut attrs, &mut elements, "GainMapMin", ch.map(|c| c.min));
-    push_channel_property(&mut attrs, &mut elements, "GainMapMax", ch.map(|c| c.max));
-    push_channel_property(&mut attrs, &mut elements, "Gamma", ch.map(|c| c.gamma));
+    let ch = [metadata.channel(0), metadata.channel(1), metadata.channel(2)];
+    push_channel_property(
+        &mut attrs,
+        &mut elements,
+        "GainMapMin",
+        ch.map(|c| c.min_gain_stops().to_f64()),
+    );
+    push_channel_property(
+        &mut attrs,
+        &mut elements,
+        "GainMapMax",
+        ch.map(|c| c.max_gain_stops().to_f64()),
+    );
+    push_channel_property(
+        &mut attrs,
+        &mut elements,
+        "Gamma",
+        ch.map(|c| c.gamma().to_f64()),
+    );
     push_channel_property(
         &mut attrs,
         &mut elements,
         "OffsetSDR",
-        ch.map(|c| c.base_offset),
+        ch.map(|c| c.base_offset().to_f64()),
     );
     push_channel_property(
         &mut attrs,
         &mut elements,
         "OffsetHDR",
-        ch.map(|c| c.alternate_offset),
+        ch.map(|c| c.alternate_offset().to_f64()),
     );
     let _ = write!(
         attrs,
         "\n        hdrgm:HDRCapacityMin=\"{}\"\n        hdrgm:HDRCapacityMax=\"{}\"\n        hdrgm:BaseRenditionIsHDR=\"False\"",
-        metadata.base_hdr_headroom, metadata.alternate_hdr_headroom
+        metadata.base_hdr_headroom().to_f64(),
+        metadata.alternate_hdr_headroom().to_f64()
     );
     let mut namespaces = format!("\n        xmlns:hdrgm=\"{HDRGM_NAMESPACE}\"");
     if let Some(items) = items {
@@ -293,38 +320,34 @@ pub enum Strictness {
 /// Check gain-map parameters against what gain-map XMP can carry and what
 /// conformant readers accept.
 ///
-/// Beyond [`zencodec::gainmap::GainMapParams::validate`] (finite values, gamma > 0,
-/// min ≤ max): offsets ≥ 0, `HDRCapacityMin` ≥ 0 and `HDRCapacityMax` >
-/// `HDRCapacityMin`, an SDR base, and the base image's colour space. The
-/// last two have no XMP representation (`BaseRenditionIsHDR` must be
-/// `False`); carry such maps in ISO 21496-1 metadata instead.
-pub fn validate_for_xmp(metadata: &zencodec::gainmap::GainMapParams) -> Result<(), XmpError> {
-    metadata
-        .validate()
-        .map_err(|e| XmpError::Invalid(e.to_string()))?;
-    for ch in &metadata.channels {
-        if ch.base_offset < 0.0 || ch.alternate_offset < 0.0 {
+/// Beyond [`GainMapMetadata::is_valid`] (gamma > 0, min ≤ max, distinct
+/// headrooms): offsets ≥ 0, `HDRCapacityMax` > `HDRCapacityMin`, an SDR base,
+/// and the base image's colour space. The last two have no XMP representation
+/// (`BaseRenditionIsHDR` must be `False`); carry such maps in ISO 21496-1
+/// metadata instead.
+pub fn validate_for_xmp(metadata: &GainMapMetadata) -> Result<(), XmpError> {
+    if !metadata.is_valid() {
+        return Err(XmpError::Invalid("invalid gain-map metadata".into()));
+    }
+    for c in 0..3 {
+        let ch = metadata.channel(c);
+        if ch.base_offset().numerator < 0 || ch.alternate_offset().numerator < 0 {
             return Err(XmpError::Invalid("offsets must be 0 or greater".into()));
         }
     }
-    if metadata.base_hdr_headroom < 0.0 {
-        return Err(XmpError::Invalid(
-            "HDRCapacityMin must be 0 or greater".into(),
-        ));
-    }
-    if metadata.alternate_hdr_headroom <= metadata.base_hdr_headroom {
-        return Err(XmpError::Invalid(
-            "HDRCapacityMax must be greater than HDRCapacityMin".into(),
-        ));
-    }
-    if metadata.backward_direction
-        || metadata.direction() == zencodec::gainmap::GainMapDirection::BaseIsHdr
+    if metadata.backward_direction() == Some(true)
+        || metadata.direction() == Some(GainMapDirection::Reverse)
     {
         return Err(XmpError::Invalid(
             "an HDR base rendition has no supported XMP form".into(),
         ));
     }
-    if !metadata.use_base_color_space {
+    if metadata.direction() != Some(GainMapDirection::Forward) {
+        return Err(XmpError::Invalid(
+            "HDRCapacityMax must be greater than HDRCapacityMin".into(),
+        ));
+    }
+    if metadata.application_space() != GainMapColorSpace::Base {
         return Err(XmpError::Invalid(
             "a gain map in the alternate colour space has no XMP form".into(),
         ));
@@ -414,7 +437,11 @@ pub fn parse_xmp_with(xmp: &str, strictness: Strictness) -> Result<ParsedGainMap
             "HDR-base XMP requires a supported inverse reconstruction path".into(),
         ));
     }
-    let mut metadata = zencodec::gainmap::GainMapParams::default();
+    let mut ch_min = [0.0f64; 3];
+    let mut ch_max = [0.0f64; 3];
+    let mut ch_gamma = [1.0f64; 3];
+    let mut ch_base_offset = [1.0 / 64.0; 3];
+    let mut ch_alt_offset = [1.0 / 64.0; 3];
     for (name, field) in [
         ("GainMapMin", 0),
         ("GainMapMax", 1),
@@ -433,17 +460,17 @@ pub fn parse_xmp_with(xmp: &str, strictness: Strictness) -> Result<ParsedGainMap
                     )));
                 }
             };
-            for (ch, value) in metadata.channels.iter_mut().zip(triple) {
-                match field {
-                    0 => ch.min = value,
-                    1 => ch.max = value,
-                    2 => ch.gamma = value,
-                    3 => ch.base_offset = value,
-                    _ => ch.alternate_offset = value,
-                }
+            match field {
+                0 => ch_min = triple,
+                1 => ch_max = triple,
+                2 => ch_gamma = triple,
+                3 => ch_base_offset = triple,
+                _ => ch_alt_offset = triple,
             }
         }
     }
+    let mut base_hdr_headroom = 0.0f64;
+    let mut alternate_hdr_headroom = 0.0f64;
     let mut capacity_max_present = false;
     for (name, max) in [("HDRCapacityMin", false), ("HDRCapacityMax", true)] {
         if let Some(values) = property(name)? {
@@ -453,9 +480,9 @@ pub fn parse_xmp_with(xmp: &str, strictness: Strictness) -> Result<ParsedGainMap
             }
             if max {
                 capacity_max_present = true;
-                metadata.alternate_hdr_headroom = values[0];
+                alternate_hdr_headroom = values[0];
             } else {
-                metadata.base_hdr_headroom = values[0];
+                base_hdr_headroom = values[0];
             }
         }
     }
@@ -464,6 +491,54 @@ pub fn parse_xmp_with(xmp: &str, strictness: Strictness) -> Result<ParsedGainMap
             property: "HDRCapacityMax",
         });
     }
+    if base_hdr_headroom < 0.0 {
+        return Err(XmpError::Invalid(
+            "HDRCapacityMin must be 0 or greater".into(),
+        ));
+    }
+    if alternate_hdr_headroom <= base_hdr_headroom {
+        return Err(XmpError::Invalid(
+            "HDRCapacityMax must be greater than HDRCapacityMin".into(),
+        ));
+    }
+    let mut comps = [None; 3];
+    for i in 0..3 {
+        if ch_gamma[i] <= 0.0 {
+            return Err(XmpError::Invalid("gamma must be greater than 0".into()));
+        }
+        if ch_min[i] > ch_max[i] {
+            return Err(XmpError::Invalid("GainMapMin exceeds GainMapMax".into()));
+        }
+        if ch_base_offset[i] < 0.0 || ch_alt_offset[i] < 0.0 {
+            return Err(XmpError::Invalid("offsets must be 0 or greater".into()));
+        }
+        let min_f = f64_to_signed_fraction(ch_min[i])
+            .ok_or_else(|| XmpError::Invalid("GainMapMin out of rational range".into()))?;
+        let max_f = f64_to_signed_fraction(ch_max[i])
+            .ok_or_else(|| XmpError::Invalid("GainMapMax out of rational range".into()))?;
+        let gamma_f = f64_to_unsigned_fraction(ch_gamma[i])
+            .ok_or_else(|| XmpError::Invalid("Gamma out of rational range".into()))?;
+        let bo_f = f64_to_signed_fraction(ch_base_offset[i])
+            .ok_or_else(|| XmpError::Invalid("OffsetSDR out of rational range".into()))?;
+        let ao_f = f64_to_signed_fraction(ch_alt_offset[i])
+            .ok_or_else(|| XmpError::Invalid("OffsetHDR out of rational range".into()))?;
+        comps[i] = Some(
+            GainMapComponent::new(min_f, max_f, gamma_f, bo_f, ao_f)
+                .ok_or_else(|| XmpError::Invalid("invalid gain-map component".into()))?,
+        );
+    }
+    let [c0, c1, c2] = [comps[0].unwrap(), comps[1].unwrap(), comps[2].unwrap()];
+    let channels = if c0 == c1 && c1 == c2 {
+        GainMapChannels::Shared(c0)
+    } else {
+        GainMapChannels::PerChannel([c0, c1, c2])
+    };
+    let base_hr_f = f64_to_unsigned_fraction(base_hdr_headroom)
+        .ok_or_else(|| XmpError::Invalid("HDRCapacityMin out of rational range".into()))?;
+    let alt_hr_f = f64_to_unsigned_fraction(alternate_hdr_headroom)
+        .ok_or_else(|| XmpError::Invalid("HDRCapacityMax out of rational range".into()))?;
+    let metadata = GainMapMetadata::new(channels, base_hr_f, alt_hr_f, GainMapColorSpace::Base)
+        .ok_or_else(|| XmpError::Invalid("HDRCapacityMax must be greater than HDRCapacityMin".into()))?;
     validate_for_xmp(&metadata)?;
     let items = checked_container_items(&packet)?;
     let mut gainmaps = items.iter().filter(|i| i.semantic == ItemSemantic::GainMap);
@@ -500,7 +575,7 @@ fn numeric_values(
 /// Parse numeric parameters and container items. Invalid packets yield no
 /// metadata; use [`parse_xmp`] when a diagnostic error is required.
 #[must_use]
-pub fn parse_xmp_full(xmp: &str) -> (Option<zencodec::gainmap::GainMapParams>, Vec<ContainerItem>) {
+pub fn parse_xmp_full(xmp: &str) -> (Option<GainMapMetadata>, Vec<ContainerItem>) {
     if xmp.len() > MAX_XMP_LENGTH {
         return (None, Vec::new());
     }
@@ -565,50 +640,97 @@ pub(super) fn checked_items_in_namespace(
 mod tests {
     use super::*;
 
-    fn test_metadata() -> zencodec::gainmap::GainMapParams {
-        let mut m = zencodec::gainmap::GainMapParams::default();
-        for channel in &mut m.channels {
-            channel.min = 0.0;
-            channel.max = 2.0;
-            channel.gamma = 1.0;
-            channel.base_offset = 1.0 / 64.0;
-            channel.alternate_offset = 1.0 / 64.0;
-        }
-        m.base_hdr_headroom = 0.0;
-        m.alternate_hdr_headroom = 2.0;
-        m
+    use zenpixels::{SignedFraction, UnsignedFraction};
+
+    fn make_comp(
+        min: f64,
+        max: f64,
+        gamma: f64,
+        base_offset: f64,
+        alt_offset: f64,
+    ) -> GainMapComponent {
+        GainMapComponent::new(
+            f64_to_signed_fraction(min).unwrap(),
+            f64_to_signed_fraction(max).unwrap(),
+            f64_to_unsigned_fraction(gamma).unwrap(),
+            f64_to_signed_fraction(base_offset).unwrap(),
+            f64_to_signed_fraction(alt_offset).unwrap(),
+        )
+        .unwrap()
     }
 
-    fn multi_channel_metadata() -> zencodec::gainmap::GainMapParams {
-        let mut m = test_metadata();
-        m.channels[0].min = 1.0;
-        m.channels[1].min = 2.0;
-        m.channels[2].min = 3.0;
-        m.channels[0].max = 4.0;
-        m.channels[1].max = 5.0;
-        m.channels[2].max = 6.0;
-        m
+    fn test_metadata() -> GainMapMetadata {
+        let comp = GainMapComponent::new(
+            SignedFraction::ZERO,
+            SignedFraction::try_new(2, 1).unwrap(),
+            UnsignedFraction::ONE,
+            SignedFraction::ONE_64TH,
+            SignedFraction::ONE_64TH,
+        )
+        .unwrap();
+        GainMapMetadata::new(
+            GainMapChannels::Shared(comp),
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Base,
+        )
+        .unwrap()
+    }
+
+    fn multi_channel_metadata() -> GainMapMetadata {
+        let comps = [
+            make_comp(1.0, 4.0, 1.0, 1.0 / 64.0, 1.0 / 64.0),
+            make_comp(2.0, 5.0, 1.0, 1.0 / 64.0, 1.0 / 64.0),
+            make_comp(3.0, 6.0, 1.0, 1.0 / 64.0, 1.0 / 64.0),
+        ];
+        GainMapMetadata::new(
+            GainMapChannels::PerChannel(comps),
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Base,
+        )
+        .unwrap()
     }
 
     #[test]
     fn tiny_gamma_survives_and_unsupported_interpretations_refuse() {
-        let mut params = test_metadata();
-        for channel in &mut params.channels {
-            channel.gamma = 0.000_000_1;
-        }
+        let comp = GainMapComponent::new(
+            SignedFraction::ZERO,
+            SignedFraction::try_new(2, 1).unwrap(),
+            UnsignedFraction::try_new(1, 10_000_000).unwrap(),
+            SignedFraction::ONE_64TH,
+            SignedFraction::ONE_64TH,
+        )
+        .unwrap();
+        let params = GainMapMetadata::new(
+            GainMapChannels::Shared(comp),
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Base,
+        )
+        .unwrap();
         let packet = generate_gainmap_xmp(&params).unwrap();
         let parsed = parse_xmp_with(&packet, Strictness::Strict).unwrap();
-        assert!((parsed.params.channels[0].gamma - 0.000_000_1).abs() < 1e-12);
+        assert!((parsed.params.channel(0).gamma().to_f64() - 0.000_000_1).abs() < 1e-12);
         let packet = crate::xmp::Packet::parse(&packet).unwrap();
         let raw = packet.property(HDRGM_NAMESPACE, "Gamma").unwrap().unwrap();
         assert_eq!(raw, ["0.0000001"]);
 
-        let mut alternate = params.clone();
-        alternate.use_base_color_space = false;
-        let mut backward = params.clone();
-        backward.backward_direction = true;
-        let mut hdr_base = params;
-        hdr_base.base_hdr_headroom = hdr_base.alternate_hdr_headroom + 1.0;
+        let alternate = GainMapMetadata::new(
+            GainMapChannels::Shared(comp),
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Alternate,
+        )
+        .unwrap();
+        let hdr_base = GainMapMetadata::new(
+            GainMapChannels::Shared(comp),
+            UnsignedFraction::try_new(3, 1).unwrap(),
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Base,
+        )
+        .unwrap();
+        let backward = hdr_base.with_backward_direction(true).unwrap();
         for unsupported in [alternate, backward, hdr_base] {
             assert!(generate_xmp(&unsupported, 80).is_err());
             assert!(generate_gainmap_xmp(&unsupported).is_err());
@@ -636,21 +758,25 @@ mod tests {
         assert_eq!(parsed_xmp.gain_map_byte_len, Some(5_000));
         // Verify every numeric field roundtrips, not just .max.
         for i in 0..3 {
-            assert!((parsed.channels[i].min - original.channels[i].min).abs() < XMP_FLOAT_TOL);
-            assert!((parsed.channels[i].max - original.channels[i].max).abs() < XMP_FLOAT_TOL);
-            assert!((parsed.channels[i].gamma - original.channels[i].gamma).abs() < XMP_FLOAT_TOL);
+            let p = parsed.channel(i);
+            let o = original.channel(i);
+            assert!((p.min_gain_stops().to_f64() - o.min_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL);
+            assert!((p.max_gain_stops().to_f64() - o.max_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL);
+            assert!((p.gamma().to_f64() - o.gamma().to_f64()).abs() < XMP_FLOAT_TOL);
+            assert!((p.base_offset().to_f64() - o.base_offset().to_f64()).abs() < XMP_FLOAT_TOL);
             assert!(
-                (parsed.channels[i].base_offset - original.channels[i].base_offset).abs()
-                    < XMP_FLOAT_TOL
-            );
-            assert!(
-                (parsed.channels[i].alternate_offset - original.channels[i].alternate_offset).abs()
+                (p.alternate_offset().to_f64() - o.alternate_offset().to_f64()).abs()
                     < XMP_FLOAT_TOL
             );
         }
-        assert!((parsed.base_hdr_headroom - original.base_hdr_headroom).abs() < XMP_FLOAT_TOL);
         assert!(
-            (parsed.alternate_hdr_headroom - original.alternate_hdr_headroom).abs() < XMP_FLOAT_TOL
+            (parsed.base_hdr_headroom().to_f64() - original.base_hdr_headroom().to_f64()).abs()
+                < XMP_FLOAT_TOL
+        );
+        assert!(
+            (parsed.alternate_hdr_headroom().to_f64() - original.alternate_hdr_headroom().to_f64())
+                .abs()
+                < XMP_FLOAT_TOL
         );
     }
 
@@ -662,11 +788,24 @@ mod tests {
         // All three channels must differ — a regression that replicated
         // channel-0 to 1/2 would have channels[0].min == channels[1].min.
         for i in 0..3 {
-            assert!((parsed.channels[i].min - original.channels[i].min).abs() < XMP_FLOAT_TOL);
-            assert!((parsed.channels[i].max - original.channels[i].max).abs() < XMP_FLOAT_TOL);
+            assert!(
+                (parsed.channel(i).min_gain_stops().to_f64()
+                    - original.channel(i).min_gain_stops().to_f64())
+                .abs()
+                    < XMP_FLOAT_TOL
+            );
+            assert!(
+                (parsed.channel(i).max_gain_stops().to_f64()
+                    - original.channel(i).max_gain_stops().to_f64())
+                .abs()
+                    < XMP_FLOAT_TOL
+            );
         }
         assert!(
-            (parsed.channels[0].min - parsed.channels[1].min).abs() > 0.5,
+            (parsed.channel(0).min_gain_stops().to_f64()
+                - parsed.channel(1).min_gain_stops().to_f64())
+            .abs()
+                > 0.5,
             "channels must remain distinct across the roundtrip"
         );
     }
@@ -682,8 +821,8 @@ mod tests {
         assert!(xmp.contains("hdrgm:Gamma=\"1\""));
         assert!(!xmp.contains(", "));
         let parsed = parse_xmp_with(&xmp, Strictness::Strict).unwrap().params;
-        assert_eq!(parsed.channels[2].max, 6.0);
-        assert_eq!(parsed.channels[1].min, 2.0);
+        assert_eq!(parsed.channel(2).max_gain_stops().to_f64(), 6.0);
+        assert_eq!(parsed.channel(1).min_gain_stops().to_f64(), 2.0);
     }
 
     fn packet(attrs: &str) -> String {
@@ -697,7 +836,10 @@ mod tests {
         let xmp =
             packet(r#"hdrgm:Version="1.0" hdrgm:GainMapMax="1, 2, 3" hdrgm:HDRCapacityMax="3""#);
         let parsed = parse_xmp_with(&xmp, Strictness::Lenient).unwrap().params;
-        assert_eq!(parsed.channels.map(|c| c.max), [1.0, 2.0, 3.0]);
+        assert_eq!(
+            [0, 1, 2].map(|i| parsed.channel(i).max_gain_stops().to_f64()),
+            [1.0, 2.0, 3.0]
+        );
         assert!(matches!(
             parse_xmp_with(&xmp, Strictness::Strict),
             Err(XmpError::Invalid(_))
@@ -715,11 +857,11 @@ mod tests {
     fn required_properties_and_defaults() {
         let ok = packet(r#"hdrgm:Version="1.0" hdrgm:GainMapMax="2" hdrgm:HDRCapacityMax="2""#);
         let m = parse_xmp_with(&ok, Strictness::Strict).unwrap().params;
-        assert_eq!(m.channels[0].min, 0.0);
-        assert_eq!(m.channels[0].gamma, 1.0);
-        assert_eq!(m.channels[0].base_offset, 1.0 / 64.0);
-        assert_eq!(m.channels[0].alternate_offset, 1.0 / 64.0);
-        assert_eq!(m.base_hdr_headroom, 0.0);
+        assert_eq!(m.channel(0).min_gain_stops().to_f64(), 0.0);
+        assert_eq!(m.channel(0).gamma().to_f64(), 1.0);
+        assert_eq!(m.channel(0).base_offset().to_f64(), 1.0 / 64.0);
+        assert_eq!(m.channel(0).alternate_offset().to_f64(), 1.0 / 64.0);
+        assert_eq!(m.base_hdr_headroom().to_f64(), 0.0);
         for (attrs, missing) in [
             (
                 r#"hdrgm:GainMapMax="2" hdrgm:HDRCapacityMax="2""#,
@@ -769,18 +911,39 @@ mod tests {
     #[test]
     fn checked_writers_refuse_what_readers_must_reject() {
         assert!(generate_gainmap_xmp(&test_metadata()).is_ok());
-        let mut m = test_metadata();
-        m.alternate_hdr_headroom = 0.0;
-        assert!(generate_gainmap_xmp(&m).is_err());
-        let mut m = test_metadata();
-        m.channels[1].base_offset = -0.5;
-        assert!(generate_xmp(&m, 10).is_err());
-        let mut m = test_metadata();
-        m.backward_direction = true;
-        assert!(generate_gainmap_xmp(&m).is_err());
-        let mut m = test_metadata();
-        m.use_base_color_space = false;
-        assert!(generate_gainmap_xmp(&m).is_err());
+        let neg_offset = GainMapMetadata::new(
+            GainMapChannels::PerChannel([
+                make_comp(0.0, 2.0, 1.0, 1.0 / 64.0, 1.0 / 64.0),
+                make_comp(0.0, 2.0, 1.0, -0.5, 1.0 / 64.0),
+                make_comp(0.0, 2.0, 1.0, 1.0 / 64.0, 1.0 / 64.0),
+            ]),
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Base,
+        )
+        .unwrap();
+        assert!(generate_xmp(&neg_offset, 10).is_err());
+
+        let hdr_base = GainMapMetadata::new(
+            GainMapChannels::Shared(make_comp(0.0, 2.0, 1.0, 1.0 / 64.0, 1.0 / 64.0)),
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            UnsignedFraction::ZERO,
+            GainMapColorSpace::Base,
+        )
+        .unwrap();
+        assert!(generate_gainmap_xmp(&hdr_base).is_err());
+        let backward = hdr_base.with_backward_direction(true).unwrap();
+        assert!(generate_gainmap_xmp(&backward).is_err());
+
+        let alt_space = GainMapMetadata::new(
+            GainMapChannels::Shared(make_comp(0.0, 2.0, 1.0, 1.0 / 64.0, 1.0 / 64.0)),
+            UnsignedFraction::ZERO,
+            UnsignedFraction::try_new(2, 1).unwrap(),
+            GainMapColorSpace::Alternate,
+        )
+        .unwrap();
+        assert!(generate_gainmap_xmp(&alt_space).is_err());
+
         let no_primary = [ContainerItem::secondary(
             ItemSemantic::GainMap,
             "image/jpeg",
@@ -884,28 +1047,29 @@ mod tests {
         let expect_max = [1.277177, 1.277203, 1.277969];
         let expect_gamma = [0.953784, 0.941095, 0.919422];
         for i in 0..3 {
+            let ch = parsed.channel(i);
             assert!(
-                (parsed.channels[i].min - expect_min[i]).abs() < XMP_FLOAT_TOL,
+                (ch.min_gain_stops().to_f64() - expect_min[i]).abs() < XMP_FLOAT_TOL,
                 "ch[{i}].min: {}",
-                parsed.channels[i].min
+                ch.min_gain_stops().to_f64()
             );
             assert!(
-                (parsed.channels[i].max - expect_max[i]).abs() < XMP_FLOAT_TOL,
+                (ch.max_gain_stops().to_f64() - expect_max[i]).abs() < XMP_FLOAT_TOL,
                 "ch[{i}].max: {}",
-                parsed.channels[i].max
+                ch.max_gain_stops().to_f64()
             );
             assert!(
-                (parsed.channels[i].gamma - expect_gamma[i]).abs() < XMP_FLOAT_TOL,
+                (ch.gamma().to_f64() - expect_gamma[i]).abs() < XMP_FLOAT_TOL,
                 "ch[{i}].gamma: {}",
-                parsed.channels[i].gamma
+                ch.gamma().to_f64()
             );
-            assert!((parsed.channels[i].base_offset - 0.015625).abs() < XMP_FLOAT_TOL);
-            assert!((parsed.channels[i].alternate_offset - 0.015625).abs() < XMP_FLOAT_TOL);
+            assert!((ch.base_offset().to_f64() - 0.015625).abs() < XMP_FLOAT_TOL);
+            assert!((ch.alternate_offset().to_f64() - 0.015625).abs() < XMP_FLOAT_TOL);
         }
-        assert!((parsed.base_hdr_headroom - 0.0).abs() < XMP_FLOAT_TOL);
-        assert!((parsed.alternate_hdr_headroom - 1.3).abs() < XMP_FLOAT_TOL);
-        // The downstream gate that exposed #144: gamma=0 fails validate().
-        parsed.validate().expect("parsed params must validate");
+        assert!((parsed.base_hdr_headroom().to_f64() - 0.0).abs() < XMP_FLOAT_TOL);
+        assert!((parsed.alternate_hdr_headroom().to_f64() - 1.3).abs() < XMP_FLOAT_TOL);
+        // The downstream gate that exposed #144: gamma=0 fails validation.
+        assert!(parsed.is_valid());
     }
 
     #[test]
@@ -981,12 +1145,7 @@ mod tests {
 
     use proptest::prelude::*;
 
-    // `GainMapChannel` and `GainMapParams` are both `#[non_exhaustive]`
-    // in zencodec, so we can't construct them with struct-literal syntax
-    // from this crate. Default + field assignment is the only option;
-    // silence the clippy lint that wants struct literals.
-    #[allow(clippy::field_reassign_with_default)]
-    fn arb_gainmap_params() -> impl Strategy<Value = zencodec::gainmap::GainMapParams> {
+    fn arb_gainmap_params() -> impl Strategy<Value = GainMapMetadata> {
         let ch_arb = (
             -100.0f64..100.0, // min
             -100.0f64..100.0, // max
@@ -994,15 +1153,7 @@ mod tests {
             0.0f64..1.0,      // base_offset (must be >= 0)
             0.0f64..1.0,      // alternate_offset (must be >= 0)
         )
-            .prop_map(|(min, max, gamma, bo, ao)| {
-                let mut c = zencodec::gainmap::GainMapChannel::default();
-                c.min = min.min(max);
-                c.max = min.max(max);
-                c.gamma = gamma;
-                c.base_offset = bo;
-                c.alternate_offset = ao;
-                c
-            });
+            .prop_map(|(min, max, gamma, bo, ao)| make_comp(min.min(max), min.max(max), gamma, bo, ao));
 
         (
             [ch_arb.clone(), ch_arb.clone(), ch_arb],
@@ -1010,16 +1161,18 @@ mod tests {
             0.01f64..10.0, // HDRCapacityMax - HDRCapacityMin: greater than 0
         )
             .prop_map(|(channels, base_hr, span)| {
-                let mut m = zencodec::gainmap::GainMapParams::default();
-                m.channels = channels;
-                m.base_hdr_headroom = base_hr;
-                m.alternate_hdr_headroom = base_hr + span;
-                m
+                GainMapMetadata::new(
+                    GainMapChannels::PerChannel(channels),
+                    f64_to_unsigned_fraction(base_hr).unwrap(),
+                    f64_to_unsigned_fraction(base_hr + span).unwrap(),
+                    GainMapColorSpace::Base,
+                )
+                .unwrap()
             })
     }
 
     proptest! {
-        /// Any GainMapParams in the supported numeric range roundtrips
+        /// Any GainMapMetadata in the supported numeric range roundtrips
         /// through `generate_xmp` -> `parse_xmp_with(_, Strict)` with all
         /// per-channel fields and both headroom fields preserved.
         #[test]
@@ -1032,34 +1185,36 @@ mod tests {
             prop_assert_eq!(parsed_xmp.gain_map_byte_len, Some(length));
 
             for i in 0..3 {
+                let p = parsed.channel(i);
+                let o = params.channel(i);
                 prop_assert!(
-                    (parsed.channels[i].min - params.channels[i].min).abs() < XMP_FLOAT_TOL,
-                    "ch[{i}].min: orig {} parsed {}", params.channels[i].min, parsed.channels[i].min
+                    (p.min_gain_stops().to_f64() - o.min_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL,
+                    "ch[{i}].min: orig {} parsed {}", o.min_gain_stops().to_f64(), p.min_gain_stops().to_f64()
                 );
                 prop_assert!(
-                    (parsed.channels[i].max - params.channels[i].max).abs() < XMP_FLOAT_TOL,
+                    (p.max_gain_stops().to_f64() - o.max_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL,
                     "ch[{i}].max",
                 );
                 prop_assert!(
-                    (parsed.channels[i].gamma - params.channels[i].gamma).abs() < XMP_FLOAT_TOL,
+                    (p.gamma().to_f64() - o.gamma().to_f64()).abs() < XMP_FLOAT_TOL,
                     "ch[{i}].gamma",
                 );
                 prop_assert!(
-                    (parsed.channels[i].base_offset - params.channels[i].base_offset).abs()
+                    (p.base_offset().to_f64() - o.base_offset().to_f64()).abs()
                         < XMP_FLOAT_TOL,
                     "ch[{i}].base_offset",
                 );
                 prop_assert!(
-                    (parsed.channels[i].alternate_offset - params.channels[i].alternate_offset).abs()
+                    (p.alternate_offset().to_f64() - o.alternate_offset().to_f64()).abs()
                         < XMP_FLOAT_TOL,
                     "ch[{i}].alternate_offset",
                 );
             }
             prop_assert!(
-                (parsed.base_hdr_headroom - params.base_hdr_headroom).abs() < XMP_FLOAT_TOL,
+                (parsed.base_hdr_headroom().to_f64() - params.base_hdr_headroom().to_f64()).abs() < XMP_FLOAT_TOL,
             );
             prop_assert!(
-                (parsed.alternate_hdr_headroom - params.alternate_hdr_headroom).abs()
+                (parsed.alternate_hdr_headroom().to_f64() - params.alternate_hdr_headroom().to_f64()).abs()
                     < XMP_FLOAT_TOL,
             );
         }

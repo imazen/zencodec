@@ -1,9 +1,10 @@
 //! Retention checks for a pipeline retaining a gain-map rendition.
-//! Extract vendor/XMP parameters into [`GainMapParams`] before calling this.
+//! Extract vendor/XMP parameters into [`zenpixels::GainMapMetadata`] before calling this.
 //! Container writers must regenerate gain-map discovery/parameters separately
 //! from source XMP, and filter metadata inside encoded auxiliary images too.
-use zencodec::gainmap::GainMapParams;
+
 use zencodec::{Metadata, MetadataPolicy};
+use zenpixels::GainMapMetadata;
 
 /// A rendering-critical signal that a metadata policy attempted to remove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,32 +32,28 @@ impl core::fmt::Display for RenderSignal {
 }
 
 /// Retention would change rendering, or the gain-map parameters are invalid.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    /// Invalid typed parameters; preserve the diagnostic from the gain-map parser.
-    GainMap(zencodec::gainmap::GainMapParseError),
+    /// Gain-map metadata failed invariant validation.
+    InvalidGainMap,
     /// A rendering field was removed without an accompanying pixel conversion.
     RemovedSignal(RenderSignal),
 }
+
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::GainMap(e) => write!(f, "invalid gain map: {e}"),
+            Self::InvalidGainMap => f.write_str("invalid gain map metadata"),
             Self::RemovedSignal(signal) => {
                 write!(f, "retention would remove display information: {signal}")
             }
         }
     }
 }
-impl core::error::Error for Error {
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        match self {
-            Self::GainMap(e) => Some(e),
-            _ => None,
-        }
-    }
-}
+
+impl core::error::Error for Error {}
+
 /// Filter source metadata while retaining a gain map with unchanged base pixels.
 ///
 /// This does not parse vendor data, scan pixels, copy gain-map storage, certify
@@ -66,10 +63,12 @@ impl core::error::Error for Error {
 /// The target codec must serialize `params` anew, even when source XMP is dropped.
 pub fn filter_for_gain_map(
     meta: &Metadata,
-    params: &GainMapParams,
+    params: &GainMapMetadata,
     policy: &MetadataPolicy,
 ) -> Result<Metadata, Error> {
-    params.validate().map_err(Error::GainMap)?;
+    if !params.is_valid() {
+        return Err(Error::InvalidGainMap);
+    }
     let out = crate::metadata::filter(meta, policy);
     if out.orientation != meta.orientation {
         return Err(Error::RemovedSignal(RenderSignal::Orientation));

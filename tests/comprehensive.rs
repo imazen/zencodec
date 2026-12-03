@@ -883,11 +883,14 @@ fn metadata_policy_filters_before_codec() {
         .with_xmp(b"<x/>".to_vec());
 
     // Discard-all policy => nothing survives.
-    let stripped = meta.filtered(&MetadataPolicy::Custom(MetadataFields::DISCARD_ALL));
+    let stripped = zenmeta::metadata::filter(
+        &meta,
+        &MetadataPolicy::Custom(MetadataFields::DISCARD_ALL),
+    );
     assert!(stripped.is_empty(), "discard policy must strip everything");
 
     // PreserveExact => byte-identical passthrough.
-    let kept = meta.filtered(&MetadataPolicy::PreserveExact);
+    let kept = zenmeta::metadata::filter(&meta, &MetadataPolicy::PreserveExact);
     assert_eq!(kept.icc_profile.as_deref(), Some([1u8; 8].as_slice()));
     assert_eq!(kept.exif.as_deref(), Some([2u8; 8].as_slice()));
     assert_eq!(kept.xmp.as_deref(), Some(b"<x/>".as_slice()));

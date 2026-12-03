@@ -4,6 +4,9 @@
 
 extern crate alloc;
 
+#[cfg(any(feature = "gainmap", feature = "xmp", feature = "apple"))]
+pub(crate) mod rational;
+
 #[cfg(feature = "apple")]
 pub mod apple;
 #[cfg(feature = "audit")]
@@ -12,6 +15,8 @@ pub mod audit;
 pub mod bplist;
 pub mod display;
 pub mod exif;
+#[cfg(feature = "gainmap")]
+pub mod gainmap;
 #[cfg(feature = "inventory")]
 pub mod ifd;
 pub mod metadata;

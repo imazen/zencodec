@@ -1525,8 +1525,6 @@ dependencies = [
  "bytemuck",
  "enough",
  "how-far",
- "kamadak-exif",
- "libm",
  "moxcms",
  "rayon",
  "spin",
@@ -1535,6 +1533,7 @@ dependencies = [
  "walkdir",
  "whereat",
  "zenbench",
+ "zenmeta",
  "zenpixels",
  "zenpixels-convert",
 ]
@@ -1607,8 +1606,10 @@ dependencies = [
 name = "zenmeta"
 version = "0.2.0"
 dependencies = [
+ "kamadak-exif",
  "proptest",
  "roxmltree",
+ "zenbench",
  "zencodec",
  "zenpixels",
 ]

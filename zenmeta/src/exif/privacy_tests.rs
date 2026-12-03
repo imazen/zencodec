@@ -1,7 +1,6 @@
-#![allow(deprecated)] // Retained compatibility behavior is the subject of these tests.
 use super::*;
-use crate::{Metadata, MetadataPolicy};
 use alloc::vec;
+use zencodec::{Metadata, MetadataPolicy};
 
 const SECRET: &[u8] = b"private-owner-serial-location\0";
 
@@ -85,7 +84,7 @@ fn publishing_removes_identifiers_in_all_directories_and_preserves_color() {
                     .with_exif(src.clone())
                     .with_xmp(SECRET.to_vec())
                     .with_orientation(Orientation::Rotate90);
-                let filtered = original.filtered(&policy);
+                let filtered = crate::metadata::filter(&original, &policy);
                 assert!(filtered.xmp.is_none());
                 let bytes = filtered.exif.as_deref().unwrap();
                 assert!(!bytes.windows(SECRET.len()).any(|w| w == SECRET));
@@ -94,7 +93,10 @@ fn publishing_removes_identifiers_in_all_directories_and_preserves_color() {
                 assert!(!actual.has_camera() && !actual.has_gps() && !actual.has_thumbnail());
                 assert_eq!(actual.interop_ifd.as_ref().unwrap().len(), 2);
                 assert_eq!(actual.copyright().is_some(), policy == MetadataPolicy::Web);
-                assert_eq!(filtered.filtered(&policy).exif.as_deref(), Some(bytes));
+                assert_eq!(
+                    crate::metadata::filter(&filtered, &policy).exif.as_deref(),
+                    Some(bytes)
+                );
                 // Independent TIFF/EXIF parser must see the intended color.
                 let tiff = bytes.strip_prefix(EXIF_PREFIX).unwrap_or(bytes);
                 let (fields, _) = ::exif::parse_exif(tiff).unwrap();

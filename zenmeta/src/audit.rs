@@ -9,7 +9,8 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use zencodec::exif::{ByteOrder, Exif};
+use crate::exif::Exif;
+use zencodec::exif::ByteOrder;
 
 /// An inspected field. Values use escaped text or typed numeric/hex notation.
 #[derive(Clone, Debug, PartialEq, Eq)]

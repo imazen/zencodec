@@ -4,12 +4,12 @@ use zenmeta::rewrite::Context;
 
 #[test]
 fn filtering_preserves_orientation_and_rejects_corrupt_pointers() {
-    let mut exif = zencodec::exif::Exif::new(zencodec::exif::TextEncoding::Ascii);
+    let mut exif = zenmeta::exif::Exif::new(zenmeta::exif::TextEncoding::Ascii);
     exif.set_orientation(zencodec::Orientation::Rotate90);
     exif.set_artist("private artist");
     let context = Context::new(&RewriteRequest::new(b"")).unwrap();
     let output = context.exif(&zenmeta::exif::serialize(&exif)).unwrap();
-    let parsed = zencodec::exif::Exif::parse(&output).unwrap();
+    let parsed = zenmeta::exif::Exif::parse(&output).unwrap();
     assert_eq!(parsed.orientation(), Some(zencodec::Orientation::Rotate90));
     assert!(!output.windows(14).any(|w| w == b"private artist"));
     assert!(context.exif(b"II*\0\xff\xff\xff\xff").is_err());

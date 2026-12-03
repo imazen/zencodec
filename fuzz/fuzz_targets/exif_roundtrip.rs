@@ -2,7 +2,7 @@
 //! `parse → to_bytes → parse` must round-trip: the serializer always produces
 //! a re-parseable TIFF, and the key accessors are preserved.
 use libfuzzer_sys::fuzz_target;
-use zencodec::exif::Exif;
+use zenmeta::exif::Exif;
 
 fuzz_target!(|data: &[u8]| {
     if let Some(x) = Exif::parse(data) {

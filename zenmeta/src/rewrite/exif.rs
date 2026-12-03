@@ -86,7 +86,7 @@ pub(super) fn validate(req: &Context<'_>, bytes: &[u8]) -> Result<(), Error> {
             let ty = u16at(e + 2)?;
             let n = u32at(e + 4)? as usize;
             let width = match ty {
-                1 | 2 | 6 | 7 => 1,
+                1 | 2 | 6 | 7 | 129 => 1,
                 3 | 8 => 2,
                 4 | 9 | 11 | 13 => 4,
                 5 | 10 | 12 | 16 | 17 | 18 => 8,

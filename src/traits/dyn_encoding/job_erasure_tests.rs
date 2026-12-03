@@ -221,10 +221,11 @@ impl EncodeJob for CheckedMetadataJob {
         if meta.content_light_level.is_some() {
             return Err(Box::new(MetadataRefusal));
         }
-        #[allow(deprecated)]
-        {
-            self.metadata = meta.filtered(&policy);
-        }
+        self.metadata = if matches!(policy, crate::MetadataPolicy::PreserveExact) {
+            meta
+        } else {
+            Metadata::none()
+        };
         Ok(())
     }
     fn extensions(&self) -> Option<&dyn Any> {

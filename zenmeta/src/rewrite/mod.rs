@@ -132,7 +132,7 @@ impl<'a> Context<'a> {
     pub fn exif(&self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
         self.check_metadata_budget(bytes.len())?;
         exif::validate(self, bytes)?;
-        let exif = zencodec::exif::Exif::parse(bytes).ok_or(Error::Malformed("EXIF"))?;
+        let exif = crate::exif::Exif::parse(bytes).ok_or(Error::Malformed("EXIF"))?;
         let orientation = exif.orientation().unwrap_or(Orientation::Identity);
         let filtered = crate::exif::filter(&exif, &self.policy().fields().exif);
         if filtered.orientation().unwrap_or(Orientation::Identity) != orientation {

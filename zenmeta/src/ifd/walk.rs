@@ -150,7 +150,7 @@ impl Layout {
 /// define.
 pub fn type_size(typ: u16) -> Option<u64> {
     Some(match typ {
-        1 | 2 | 6 | 7 => 1,
+        1 | 2 | 6 | 7 | 129 => 1,
         3 | 8 => 2,
         4 | 9 | 11 | 13 => 4,
         5 | 10 | 12 | 16 | 17 | 18 => 8,
@@ -176,6 +176,7 @@ pub fn type_name(typ: u16) -> Cow<'static, str> {
         16 => "LONG8",
         17 => "SLONG8",
         18 => "IFD8",
+        129 => "UTF8",
         other => return Cow::Owned(format!("type {other}")),
     })
 }
@@ -2562,5 +2563,11 @@ mod tests {
                 assert_eq!(got, expect[b as usize], "round {round}, byte {b}");
             }
         }
+    }
+
+    #[test]
+    fn exif3_utf8_type_129_is_recognized() {
+        assert_eq!(type_size(129), Some(1));
+        assert_eq!(type_name(129), "UTF8");
     }
 }

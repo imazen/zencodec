@@ -439,8 +439,8 @@ pub trait EncodeJob: Sized {
     ///
     /// The codec encodes [`gain_map.pixels`](crate::gainmap::DecodedGainMap::pixels)
     /// in its own image codec, serializes
-    /// [`gain_map.metadata`](crate::gainmap::DecodedGainMap::metadata) via
-    /// [`serialize_iso21496_fmt`](crate::gainmap::serialize_iso21496_fmt) for the
+    /// [`gain_map.metadata`](crate::gainmap::DecodedGainMap::metadata) (for example
+    /// via `zenmeta::gainmap::serialize_iso21496_metadata`) for the
     /// target container, and muxes the result into the output. This is the
     /// universal entry point — pass-through across formats and tone-map/generate
     /// both reduce to it (decode/compute → pixels → here).
