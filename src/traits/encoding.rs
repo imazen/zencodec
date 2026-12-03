@@ -626,6 +626,19 @@ pub trait EncodeJob: Sized {
         self.encoder()?.encode(pixels)
     }
 
+    /// One-shot: encode `pixels` with this job's configuration, appending the
+    /// encoded bytes into `out` and returning the number of bytes appended.
+    ///
+    /// Equivalent to `self.encoder()?.encode_into(pixels, out)`. See
+    /// [`Encoder::encode_into`](crate::encode::Encoder::encode_into).
+    fn encode_into(
+        self,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, Self::Error> {
+        self.encoder()?.encode_into(pixels, out)
+    }
+
     /// Create a full-frame animation encoder.
     ///
     /// Set loop count and canvas size before calling this.

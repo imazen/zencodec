@@ -88,7 +88,7 @@ impl DecodeRowSink for NoRows {
     fn provide_next_buffer(
         &mut self,
         _: crate::sink::RowStrip,
-        _: zenpixels::PixelFormat,
+        _: &zenpixels::PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, crate::decode::SinkError> {
         panic!("this protocol-only probe never publishes rows")
     }

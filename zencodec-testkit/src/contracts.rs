@@ -730,7 +730,7 @@ impl zencodec::decode::DecodeRowSink for OrderSink {
     fn provide_next_buffer(
         &mut self,
         strip: zencodec::decode::RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
         self.final_ys.push((strip.y, strip.height));
         self.inner.provide_next_buffer(strip, descriptor)
@@ -766,12 +766,12 @@ impl zencodec::decode::DecodeRowSink for PassSink {
     fn provide_next_buffer(
         &mut self,
         strip: zencodec::decode::RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
         self.ship();
         let (_, buf) = self.current.insert((
             zencodec::decode::BatchMeta::final_rows(strip.y),
-            zenpixels::PixelBuf::new(strip.width, strip.height, descriptor)?,
+            zenpixels::PixelBuf::new(strip.width, strip.height, descriptor.clone())?,
         ));
         Ok(buf.as_view_mut())
     }
@@ -782,7 +782,7 @@ impl zencodec::decode::DecodeRowSink for PassSink {
         &mut self,
         meta: zencodec::decode::BatchMeta,
         size: zencodec::decode::StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
         if meta.is_final {
             self.final_through_pass += 1;
@@ -790,7 +790,7 @@ impl zencodec::decode::DecodeRowSink for PassSink {
         self.ship();
         let (_, buf) = self.current.insert((
             meta,
-            zenpixels::PixelBuf::new(size.width, size.height, descriptor)?,
+            zenpixels::PixelBuf::new(size.width, size.height, descriptor.clone())?,
         ));
         Ok(buf.as_view_mut())
     }
@@ -815,7 +815,7 @@ impl zencodec::decode::DecodeRowSink for UntouchedSink {
     fn provide_next_buffer(
         &mut self,
         _: zencodec::decode::RowStrip,
-        _: PixelFormat,
+        _: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
         self.calls += 1;
         Err("pre-cancelled decoder requested rows".into())
@@ -834,7 +834,7 @@ impl zencodec::decode::DecodeRowSink for UntouchedSink {
         &mut self,
         _: zencodec::decode::BatchMeta,
         _: zencodec::decode::StripDimensions,
-        _: PixelFormat,
+        _: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
         self.calls += 1;
         Err("pre-cancelled decoder requested provisional rows".into())

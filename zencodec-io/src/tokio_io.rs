@@ -1800,13 +1800,13 @@ impl ChannelRowSink {
         meta: BatchMeta,
         height: u32,
         width: u32,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
         metadata: &zencodec::decode::RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.ship()?;
         let (_, pixels, _) = self.current.insert((
             meta,
-            PixelBuf::new(width, height, descriptor)?,
+            PixelBuf::new(width, height, descriptor.clone())?,
             metadata.clone(),
         ));
         Ok(pixels.as_view_mut().with_hdr(metadata.hdr))
@@ -1830,7 +1830,7 @@ impl DecodeRowSink for ChannelRowSink {
     fn provide_next_buffer(
         &mut self,
         strip: zencodec::decode::RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.strip(
             BatchMeta::final_rows(strip.y),
@@ -1849,7 +1849,7 @@ impl DecodeRowSink for ChannelRowSink {
         &mut self,
         meta: BatchMeta,
         size: zencodec::decode::StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.strip(
             meta,
@@ -1864,7 +1864,7 @@ impl DecodeRowSink for ChannelRowSink {
         &mut self,
         meta: BatchMeta,
         size: zencodec::decode::StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
         metadata: &zencodec::decode::RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.strip(meta, size.height, size.width, descriptor, metadata)

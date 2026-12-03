@@ -626,11 +626,11 @@ fn sink_preallocated_buffer() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (y, height, width) = (strip.y, strip.height, strip.width);
             // Validate format matches what we pre-allocated for
-            if descriptor != self.expected_desc {
+            if descriptor != &self.expected_desc {
                 return Err(format!(
                     "format mismatch: expected {:?}, got {:?}",
                     self.expected_desc, descriptor
@@ -657,7 +657,7 @@ fn sink_preallocated_buffer() {
                 width,
                 height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .expect("valid slice"))
         }
@@ -720,7 +720,7 @@ fn sink_format_mismatch_rejected_at_begin() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (height, width) = (strip.height, strip.width);
             let bpp = descriptor.layout().bytes_per_pixel();
@@ -732,7 +732,7 @@ fn sink_format_mismatch_rejected_at_begin() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .expect("valid slice"))
         }
@@ -796,7 +796,7 @@ fn sink_row_processing_pipeline() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (y, height, width) = (strip.y, strip.height, strip.width);
             // Process the *previous* strip before handing out the next buffer
@@ -812,7 +812,7 @@ fn sink_row_processing_pipeline() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .expect("valid slice"))
         }
@@ -844,19 +844,19 @@ fn sink_row_processing_pipeline() {
     assert_eq!(sink.row_sums[1], 510);
 }
 
-fn borrow_rows(
-    parts: &mut PixelBufParts,
+fn borrow_rows<'a>(
+    parts: &'a mut PixelBufParts,
     y: u32,
     height: u32,
-    spec: PixelFormat,
-) -> Result<PixelViewMut<'_>, SinkError> {
+    spec: &PixelFormat,
+) -> Result<PixelViewMut<'a>, SinkError> {
     let offset = parts.byte_offset + y as usize * parts.stride_bytes;
     Ok(PixelViewMut::new_with_format_cow(
         &mut parts.storage.as_bytes_mut()[offset..],
         parts.width,
         height,
         parts.stride_bytes,
-        zenpixels::FormatCow::from_owned(spec),
+        zenpixels::FormatCow::from_owned(spec.clone()),
     )?)
 }
 
@@ -907,11 +907,11 @@ fn sink_completion_aware() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (y, height, width) = (strip.y, strip.height, strip.width);
             let output = self.output.as_mut().ok_or("begin() not called")?;
-            if descriptor != output.format {
+            if descriptor != &output.format {
                 return Err("format mismatch".into());
             }
             if width != output.width {
@@ -1003,10 +1003,10 @@ fn sink_simd_aligned_decode_into() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (y, height, width) = (strip.y, strip.height, strip.width);
-            if descriptor != self.desc || width != self.width {
+            if descriptor != &self.desc || width != self.width {
                 return Err("format/width mismatch".into());
             }
             if y + height > self.height {
@@ -1023,7 +1023,7 @@ fn sink_simd_aligned_decode_into() {
                 width,
                 height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .expect("valid"))
         }
@@ -1093,7 +1093,7 @@ fn sink_through_dyn_dispatch() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (y, height, width) = (strip.y, strip.height, strip.width);
             // Record what the codec told us (first call)
@@ -1112,7 +1112,7 @@ fn sink_through_dyn_dispatch() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .expect("valid"))
         }
@@ -1176,7 +1176,7 @@ fn sink_deferred_allocation() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let buf = self.buf.as_mut().ok_or("begin() not called")?;
             borrow_rows(buf, strip.y, strip.height, descriptor)
@@ -1238,10 +1238,10 @@ fn sink_multi_strip_simulation() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (y, height, width) = (strip.y, strip.height, strip.width);
-            if width != self.output.width || descriptor != self.output.format {
+            if width != self.output.width || descriptor != &self.output.format {
                 return Err("mismatch".into());
             }
             self.strips_received.push((y, height));
@@ -1262,10 +1262,7 @@ fn sink_multi_strip_simulation() {
     for strip_y in (0..height).step_by(strip_height as usize) {
         let h = strip_height.min(height - strip_y);
         let mut dst = sink
-            .provide_next_buffer(
-                zencodec::decode::RowStrip::new(strip_y, width, h),
-                desc.clone(),
-            )
+            .provide_next_buffer(zencodec::decode::RowStrip::new(strip_y, width, h), &desc)
             .unwrap();
         for row in 0..h {
             dst.row_mut(row).copy_from_slice(src.row(strip_y + row));
@@ -1308,7 +1305,7 @@ fn sink_early_abort() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             let (height, width) = (strip.height, strip.width);
             self.strips_seen += 1;
@@ -1324,7 +1321,7 @@ fn sink_early_abort() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .expect("valid"))
         }
@@ -1342,10 +1339,7 @@ fn sink_early_abort() {
     let mut aborted = false;
     for strip_y in (0..height).step_by(strip_h as usize) {
         let h = strip_h.min(height - strip_y);
-        match sink.provide_next_buffer(
-            zencodec::decode::RowStrip::new(strip_y, width, h),
-            desc.clone(),
-        ) {
+        match sink.provide_next_buffer(zencodec::decode::RowStrip::new(strip_y, width, h), &desc) {
             Ok(mut dst) => {
                 for row in 0..h {
                     dst.row_mut(row).copy_from_slice(src.row(strip_y + row));

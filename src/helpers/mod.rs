@@ -35,15 +35,8 @@ pub(crate) use pixels::signal_range;
 pub(crate) use pixels::{has_alpha, redacted_spec};
 pub use whole_file::WholeFileIncremental;
 
-/// Copy already-decoded rows into the sink's admitted strip capacity.
-///
-/// Preserves source and destination strides, absolute row coordinates and
-/// progressive-pass metadata. Calls neither `begin` nor `finish`; the codec
-/// owns that lifecycle. A provisional batch must already be authorized by the
-/// sink's `accepts_provisional` contract. Does not allocate or change the native
-/// batch's lifetime. A sink failure can follow partially copied strips.
-pub fn copy_rows_to_sink(
-    sink: &mut dyn crate::DecodeRowSink,
+pub(crate) fn copy_rows_to_sink_inner<S: crate::DecodeRowSink + ?Sized>(
+    sink: &mut S,
     meta: crate::decode::BatchMeta,
     pixels: &zenpixels::PixelView<'_>,
 ) -> Result<(), SinkError> {
@@ -60,7 +53,7 @@ pub fn copy_rows_to_sink(
         let mut dst = sink.provide_buffer_with_metadata(
             part,
             crate::sink::StripDimensions::new(pixels.width(), rows),
-            pixels.format().clone(),
+            pixels.format(),
             &metadata,
         )?;
         if dst.width() != pixels.width() || dst.height() != rows || dst.format() != pixels.format()
@@ -73,6 +66,21 @@ pub fn copy_rows_to_sink(
         offset += rows;
     }
     Ok(())
+}
+
+/// Copy already-decoded rows into the sink's admitted strip capacity.
+///
+/// Preserves source and destination strides, absolute row coordinates and
+/// progressive-pass metadata. Calls neither `begin` nor `finish`; the codec
+/// owns that lifecycle. A provisional batch must already be authorized by the
+/// sink's `accepts_provisional` contract. Does not allocate or change the native
+/// batch's lifetime. A sink failure can follow partially copied strips.
+pub fn copy_rows_to_sink(
+    sink: &mut dyn crate::DecodeRowSink,
+    meta: crate::decode::BatchMeta,
+    pixels: &zenpixels::PixelView<'_>,
+) -> Result<(), SinkError> {
+    copy_rows_to_sink_inner(sink, meta, pixels)
 }
 
 /// Implement `push_decoder` by doing a full decode and copying rows to the sink.
@@ -113,7 +121,7 @@ where
 
     sink.begin(w, h, desc.clone()).map_err(wrap_sink_error)?;
 
-    copy_rows_to_sink(sink, crate::decode::BatchMeta::final_rows(0), &ps)
+    sink.push_rows(crate::decode::BatchMeta::final_rows(0), ps)
         .map_err(wrap_sink_error)?;
 
     sink.finish().map_err(wrap_sink_error)?;
@@ -154,7 +162,7 @@ pub fn copy_frame_to_sink<D: AnimationFrameDecoder>(
     let h = ps.height();
 
     sink.begin(w, h, desc.clone()).map_err(D::wrap_sink_error)?;
-    copy_rows_to_sink(sink, crate::decode::BatchMeta::final_rows(0), ps)
+    sink.push_rows(crate::decode::BatchMeta::final_rows(0), ps.clone())
         .map_err(D::wrap_sink_error)?;
     sink.finish().map_err(D::wrap_sink_error)?;
 

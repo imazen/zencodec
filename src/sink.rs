@@ -196,7 +196,7 @@ impl RowMetadata {
 ///     fn provide_next_buffer(
 ///         &mut self,
 ///         strip: RowStrip,
-///         format: PixelFormat,
+///         format: &PixelFormat,
 ///     ) -> Result<PixelViewMut<'_>, Box<dyn core::error::Error + Send + Sync>> {
 ///         let bpp = format.layout().bytes_per_pixel();
 ///         let stride = strip.width as usize * bpp;
@@ -207,7 +207,7 @@ impl RowMetadata {
 ///             strip.width,
 ///             strip.height,
 ///             stride,
-///             FormatCow::from_owned(format),
+///             FormatCow::from_owned(format.clone()),
 ///         )
 ///         .expect("buffer sized correctly"))
 ///     }
@@ -258,7 +258,7 @@ pub trait DecodeRowSink {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        format: PixelFormat,
+        format: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError>;
 
     /// Lend rows whose incoming samples carry explicit evidence or provenance.
@@ -270,7 +270,7 @@ pub trait DecodeRowSink {
         &mut self,
         meta: crate::decode::BatchMeta,
         size: StripDimensions,
-        format: PixelFormat,
+        format: &PixelFormat,
         metadata: &RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         let view = if meta.is_final {
@@ -279,6 +279,30 @@ pub trait DecodeRowSink {
             self.provide_pass_buffer(meta, size, format)?
         };
         Ok(view.with_hdr(metadata.hdr))
+    }
+
+    /// Deliver already-decoded rows directly by reference without forcing the
+    /// caller to copy them into a borrowed sink buffer first.
+    ///
+    /// Decoders that already hold decoded rows in an internal buffer (for
+    /// example a ring buffer, a PNG previous-row filter buffer, or a sliding
+    /// chroma-upsampling window) can call `push_rows` instead of borrowing via
+    /// [`provide_next_buffer`](Self::provide_next_buffer) and copying.
+    ///
+    /// Sinks that forward rows immediately (such as `EncoderSink`) can
+    /// override this to pass `rows` straight to the downstream consumer with
+    /// zero intermediate strip allocation and zero pixel copy.
+    ///
+    /// The default implementation respects [`max_buffer_rows`](Self::max_buffer_rows)
+    /// by dividing `rows` into strips, requesting buffers via
+    /// [`provide_buffer_with_metadata`](Self::provide_buffer_with_metadata),
+    /// and copying each row.
+    fn push_rows(
+        &mut self,
+        meta: crate::decode::BatchMeta,
+        rows: PixelView<'_>,
+    ) -> Result<(), SinkError> {
+        crate::helpers::copy_rows_to_sink_inner(self, meta, &rows)
     }
 
     /// Called once after the last strip has been fully written.
@@ -319,7 +343,7 @@ pub trait DecodeRowSink {
         &mut self,
         meta: crate::traits::BatchMeta,
         size: StripDimensions,
-        format: PixelFormat,
+        format: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         let _ = (meta, size, format);
         Err("this sink does not accept provisional rows".into())
@@ -358,7 +382,7 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                format: PixelFormat,
+                format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 assert!(self.began, "provide_next_buffer before begin");
                 self.strips.push((strip.y, strip.height));
@@ -371,7 +395,7 @@ mod tests {
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format),
+                    zenpixels::FormatCow::from_owned(format.clone()),
                 )
                 .expect("valid buffer"))
             }
@@ -401,7 +425,7 @@ mod tests {
             let y = strip * 8;
             let h = 8;
             let mut ps = sink
-                .provide_next_buffer(RowStrip::new(y, width, h), desc.clone())
+                .provide_next_buffer(RowStrip::new(y, width, h), &desc)
                 .unwrap();
             assert_eq!(ps.stride_bytes(), 30);
             for row in 0..h {
@@ -431,7 +455,7 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                format: PixelFormat,
+                format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 let bpp = format.layout().bytes_per_pixel();
                 let stride = strip.width as usize * bpp;
@@ -442,7 +466,7 @@ mod tests {
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format),
+                    zenpixels::FormatCow::from_owned(format.clone()),
                 )
                 .expect("valid buffer"))
             }
@@ -451,7 +475,7 @@ mod tests {
         fn use_sink(sink: &mut dyn DecodeRowSink) {
             sink.begin(10, 8, PixelFormat::RGB8_SRGB).unwrap();
             let ps = sink
-                .provide_next_buffer(RowStrip::new(0, 10, 8), PixelFormat::RGB8_SRGB)
+                .provide_next_buffer(RowStrip::new(0, 10, 8), &PixelFormat::RGB8_SRGB)
                 .unwrap();
             assert_eq!(ps.stride_bytes(), 30);
             assert_eq!(ps.width(), 10);
@@ -474,7 +498,7 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                format: PixelFormat,
+                format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 self.call_count += 1;
                 let bpp = format.layout().bytes_per_pixel();
@@ -486,7 +510,7 @@ mod tests {
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format),
+                    zenpixels::FormatCow::from_owned(format.clone()),
                 )
                 .expect("valid buffer"))
             }
@@ -502,7 +526,7 @@ mod tests {
         // Multiple sequential borrows — each one ends before the next starts
         {
             let mut ps = sink
-                .provide_next_buffer(RowStrip::new(0, 10, 4), desc.clone())
+                .provide_next_buffer(RowStrip::new(0, 10, 4), &desc)
                 .unwrap();
             for row in 0..4 {
                 ps.row_mut(row).fill(1);
@@ -510,7 +534,7 @@ mod tests {
         }
         {
             let mut ps = sink
-                .provide_next_buffer(RowStrip::new(4, 10, 4), desc.clone())
+                .provide_next_buffer(RowStrip::new(4, 10, 4), &desc)
                 .unwrap();
             for row in 0..4 {
                 ps.row_mut(row).fill(2);
@@ -518,7 +542,7 @@ mod tests {
         }
         {
             let mut ps = sink
-                .provide_next_buffer(RowStrip::new(8, 10, 4), desc)
+                .provide_next_buffer(RowStrip::new(8, 10, 4), &desc)
                 .unwrap();
             for row in 0..4 {
                 ps.row_mut(row).fill(3);
@@ -540,7 +564,7 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                format: PixelFormat,
+                format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 let bpp = format.layout().bytes_per_pixel();
                 let row_bytes = strip.width as usize * bpp;
@@ -557,7 +581,7 @@ mod tests {
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format),
+                    zenpixels::FormatCow::from_owned(format.clone()),
                 )
                 .expect("valid buffer"))
             }
@@ -567,7 +591,7 @@ mod tests {
 
         // RGBA8: width=10, bpp=4 → row_bytes=40, stride=64
         let ps = sink
-            .provide_next_buffer(RowStrip::new(0, 10, 4), PixelFormat::RGBA8_SRGB)
+            .provide_next_buffer(RowStrip::new(0, 10, 4), &PixelFormat::RGBA8_SRGB)
             .unwrap();
         assert_eq!(ps.stride_bytes(), 64);
         assert_eq!(ps.width(), 10);
@@ -583,14 +607,14 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 _strip: RowStrip,
-                _format: PixelFormat,
+                _format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 Err("sink cancelled".into())
             }
         }
 
         let mut sink = FailSink;
-        let result = sink.provide_next_buffer(RowStrip::new(0, 10, 8), PixelFormat::RGB8_SRGB);
+        let result = sink.provide_next_buffer(RowStrip::new(0, 10, 8), &PixelFormat::RGB8_SRGB);
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "sink cancelled");
     }
@@ -617,7 +641,7 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                format: PixelFormat,
+                format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 let bpp = format.layout().bytes_per_pixel();
                 let stride = strip.width as usize * bpp;
@@ -628,7 +652,7 @@ mod tests {
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format),
+                    zenpixels::FormatCow::from_owned(format.clone()),
                 )
                 .expect("valid buffer"))
             }
@@ -654,7 +678,7 @@ mod tests {
             fn provide_next_buffer(
                 &mut self,
                 _strip: RowStrip,
-                _format: PixelFormat,
+                _format: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 unreachable!("not called in this test")
             }
@@ -668,5 +692,81 @@ mod tests {
         let result = sink.finish();
         assert!(result.is_err());
         assert_eq!(result.unwrap_err().to_string(), "flush failed");
+    }
+
+    #[test]
+    fn push_rows_default_splits_by_max_buffer_rows_and_preserves_metadata() {
+        use core::num::NonZeroU32;
+        use zenpixels::{ColorOrigin, ContentLightLevel, HdrMetadata};
+
+        struct RecordingSink {
+            buf: Vec<u8>,
+            strips: Vec<(u32, u32)>,
+            seen_meta: Vec<RowMetadata>,
+            cap: NonZeroU32,
+        }
+
+        impl DecodeRowSink for RecordingSink {
+            fn max_buffer_rows(&self) -> NonZeroU32 {
+                self.cap
+            }
+
+            fn provide_next_buffer(
+                &mut self,
+                strip: RowStrip,
+                format: &PixelFormat,
+            ) -> Result<PixelViewMut<'_>, SinkError> {
+                let stride = strip.width as usize * format.layout().bytes_per_pixel();
+                self.buf.resize(strip.height as usize * stride, 0);
+                Ok(PixelViewMut::new_with_format_cow(
+                    &mut self.buf,
+                    strip.width,
+                    strip.height,
+                    stride,
+                    zenpixels::FormatCow::from_owned(format.clone()),
+                )
+                .expect("valid buffer"))
+            }
+
+            fn provide_buffer_with_metadata(
+                &mut self,
+                meta: crate::decode::BatchMeta,
+                size: StripDimensions,
+                format: &PixelFormat,
+                metadata: &RowMetadata,
+            ) -> Result<PixelViewMut<'_>, SinkError> {
+                self.strips.push((meta.y, size.height));
+                self.seen_meta.push(metadata.clone());
+                self.provide_next_buffer(size.at_row(meta.y), format)
+            }
+        }
+
+        let raw: Vec<u8> = (0..15).collect();
+        let origin = ColorOrigin::from_cicp(crate::Cicp::DISPLAY_P3);
+        let hdr = HdrMetadata::new(Some(ContentLightLevel::new(800, 200)), None);
+        let format = PixelFormat::RGB8_SRGB;
+        let view = PixelView::new(&raw, 1, 5, 3, &format)
+            .unwrap()
+            .with_origin(&origin)
+            .with_hdr(hdr);
+
+        let mut sink = RecordingSink {
+            buf: Vec::new(),
+            strips: Vec::new(),
+            seen_meta: Vec::new(),
+            cap: NonZeroU32::new(2).unwrap(),
+        };
+        let dyn_sink: &mut dyn DecodeRowSink = &mut sink;
+        dyn_sink
+            .push_rows(crate::decode::BatchMeta::final_rows(3), view)
+            .unwrap();
+
+        assert_eq!(sink.strips, alloc::vec![(3, 2), (5, 2), (7, 1)]);
+        assert_eq!(sink.seen_meta.len(), 3);
+        for m in &sink.seen_meta {
+            assert_eq!(m.hdr, hdr);
+            assert_eq!(m.origin.as_ref(), Some(&origin));
+        }
+        assert_eq!(sink.buf, &[12, 13, 14]);
     }
 }

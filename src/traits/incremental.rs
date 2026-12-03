@@ -877,7 +877,7 @@ mod tests {
         fn provide_next_buffer(
             &mut self,
             _strip: crate::sink::RowStrip,
-            _format: PixelFormat,
+            _format: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             Err("null sink".into())
         }

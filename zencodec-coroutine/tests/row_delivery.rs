@@ -30,7 +30,7 @@ impl OneSlot {
         meta: BatchMeta,
         rows: u32,
         width: u32,
-        desc: PixelFormat,
+        desc: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         if self.pending {
             return Err("the consumer has not drained its only slot".into());
@@ -44,7 +44,7 @@ impl OneSlot {
             width,
             rows,
             12,
-            zenpixels::FormatCow::from_owned(desc),
+            zenpixels::FormatCow::from_owned(desc.clone()),
         )?)
     }
 }
@@ -58,7 +58,7 @@ impl DecodeRowSink for OneSlot {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        desc: PixelFormat,
+        desc: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.loan(
             BatchMeta::final_rows(strip.y),
@@ -71,7 +71,7 @@ impl DecodeRowSink for OneSlot {
         &mut self,
         meta: BatchMeta,
         size: StripDimensions,
-        desc: PixelFormat,
+        desc: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.loan(meta, size.height, size.width, desc)
     }
@@ -223,7 +223,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
         fn provide_next_buffer(
             &mut self,
             _: RowStrip,
-            _: PixelFormat,
+            _: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             Err("delivery lost explicit row metadata".into())
         }
@@ -231,7 +231,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
             &mut self,
             meta: BatchMeta,
             size: StripDimensions,
-            desc: PixelFormat,
+            desc: &PixelFormat,
             facts: &RowMetadata,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.bytes.0.fill(0xD6);
@@ -241,7 +241,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
                 size.width,
                 size.height,
                 16,
-                zenpixels::FormatCow::from_owned(desc),
+                zenpixels::FormatCow::from_owned(desc.clone()),
             )?
             .with_hdr(facts.hdr))
         }

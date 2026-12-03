@@ -405,11 +405,11 @@ impl DecodeRowSink for CollectSink {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         let RowStrip { y, width, height } = strip;
         if self.finished
-            || self.desc.as_ref() != Some(&descriptor)
+            || self.desc.as_ref() != Some(descriptor)
             || width != self.width
             || y != self.next
             || height == 0
@@ -437,7 +437,7 @@ impl DecodeRowSink for CollectSink {
         &mut self,
         meta: zencodec::decode::BatchMeta,
         size: StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
         metadata: &zencodec::decode::RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         if !meta.is_final {

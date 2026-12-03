@@ -57,7 +57,7 @@ impl IncrementalDecode for Burst {
             }
             n if n <= ROWS as usize => {
                 let row = n as u32 - 1;
-                sink.provide_next_buffer(RowStrip::new(row, 1, 1), RGBA)
+                sink.provide_next_buffer(RowStrip::new(row, 1, 1), &RGBA)
                     .map_err(StepError::Sink)?
                     .row_mut(0)
                     .copy_from_slice(&[row as u8, 1, 2, 255]);

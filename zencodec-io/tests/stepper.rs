@@ -190,7 +190,7 @@ mod async_cursor {
                 fn provide_next_buffer(
                     &mut self,
                     strip: zencodec::decode::RowStrip,
-                    d: PixelFormat,
+                    d: &PixelFormat,
                 ) -> Result<PixelViewMut<'_>, SinkError> {
                     self.0.as_mut().unwrap().provide_next_buffer(strip, d)
                 }

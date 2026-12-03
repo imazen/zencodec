@@ -111,7 +111,7 @@ impl IncrementalDecode for SeqDecoder {
             return Ok(Progress::need(0));
         }
         let mut dst = sink
-            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), DESC)
+            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), &DESC)
             .map_err(StepError::Sink)?;
         dst.row_mut(0).copy_from_slice(&input.bytes[..row_bytes]);
         let meta = BatchMeta::final_rows(self.y);
@@ -188,7 +188,7 @@ impl IncrementalDecode for BurstDecoder {
             ));
         }
         let mut dst = sink
-            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), DESC)
+            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), &DESC)
             .map_err(StepError::Sink)?;
         dst.row_mut(0).fill(self.y as u8);
         let meta = BatchMeta::final_rows(self.y);
@@ -552,7 +552,7 @@ mod async_tests {
         fn provide_next_buffer(
             &mut self,
             strip: RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.pull_inner();
             self.inner.provide_next_buffer(strip, descriptor)

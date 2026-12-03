@@ -1605,7 +1605,7 @@ impl<'a> DecodeJob<'a> for RefDecodeJob {
                     .provide_buffer_with_metadata(
                         BatchMeta::final_rows(*sy),
                         StripDimensions::new(h.width, *rows),
-                        desc.clone(),
+                        &desc,
                         &metadata,
                     )
                     .map_err(RefError::Sink)?;
@@ -1857,7 +1857,7 @@ impl IncrementalDecode for RefIncDec {
                 .provide_buffer_with_metadata(
                     BatchMeta::final_rows(self.next_row),
                     StripDimensions::new(width, rows),
-                    desc,
+                    &desc,
                     &row_metadata(info),
                 )
                 .map_err(StepError::Sink)?;

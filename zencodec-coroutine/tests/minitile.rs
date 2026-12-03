@@ -536,7 +536,7 @@ impl DecodeRowSink for PassSink {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.provide_pass_buffer(
             BatchMeta::final_rows(strip.y),
@@ -551,7 +551,7 @@ impl DecodeRowSink for PassSink {
         &mut self,
         meta: BatchMeta,
         size: StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         if let Some(last) = self.passes.last_mut() {
             last.1 = self.scratch.clone();
@@ -564,7 +564,7 @@ impl DecodeRowSink for PassSink {
             size.width,
             size.height,
             stride,
-            zenpixels::FormatCow::from_owned(descriptor),
+            zenpixels::FormatCow::from_owned(descriptor.clone()),
         )
         .map_err(|e| e.to_string().into())
     }

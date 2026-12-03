@@ -353,6 +353,16 @@ impl Encoder for DynOneShotAdapter {
             .encode_in_place(pixels)
             .map_err(crate::traits::ErasedError::new)
     }
+
+    fn encode_into(
+        self,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, Self::Error> {
+        self.0
+            .encode_into(pixels, out)
+            .map_err(crate::traits::ErasedError::new)
+    }
 }
 
 #[cfg(test)]

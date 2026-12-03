@@ -348,7 +348,7 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.provide_buffer_with_metadata(
             BatchMeta::final_rows(strip.y),
@@ -362,7 +362,7 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
         &mut self,
         meta: BatchMeta,
         size: StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
         metadata: &RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         let StripDimensions { width, height } = size;
@@ -376,7 +376,7 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
         if !meta.is_final
             || u64::from(meta.y) != next
             || width != decl.width
-            || descriptor != decl.pixel_format
+            || descriptor != &decl.pixel_format
             || height == 0
             || height > self.row_limit.get()
             || next + u64::from(height) > u64::from(decl.height)
@@ -516,34 +516,34 @@ mod tests {
         let mut sink = EncoderSink::new(RowEncodeFn::new(Rows::start))
             .with_max_buffer_rows(core::num::NonZeroU32::MIN);
         assert!(
-            sink.provide_next_buffer(RowStrip::new(0, 1, 1), spec.clone())
+            sink.provide_next_buffer(RowStrip::new(0, 1, 1), &spec)
                 .is_err()
         );
         DecodeRowSink::begin(&mut sink, 1, 2, spec.clone()).unwrap();
         assert!(DecodeRowSink::begin(&mut sink, 1, 2, spec.clone()).is_err());
         assert!(
-            sink.provide_next_buffer(RowStrip::new(1, 1, 1), spec.clone())
+            sink.provide_next_buffer(RowStrip::new(1, 1, 1), &spec)
                 .is_err()
         );
         assert!(
-            sink.provide_next_buffer(RowStrip::new(0, 1, 2), spec.clone())
+            sink.provide_next_buffer(RowStrip::new(0, 1, 2), &spec)
                 .is_err()
         );
-        sink.provide_next_buffer(RowStrip::new(0, 1, 1), spec.clone())
+        sink.provide_next_buffer(RowStrip::new(0, 1, 1), &spec)
             .unwrap()
             .row_mut(0)
             .copy_from_slice(&[1, 2, 3]);
         assert!(
-            sink.provide_next_buffer(RowStrip::new(0, 1, 1), spec.clone())
+            sink.provide_next_buffer(RowStrip::new(0, 1, 1), &spec)
                 .is_err()
         );
         assert!(
-            sink.provide_next_buffer(RowStrip::new(1, 1, 1), alternate)
+            sink.provide_next_buffer(RowStrip::new(1, 1, 1), &alternate)
                 .is_err()
         );
         assert!(DecodeRowSink::finish(&mut sink).is_err());
         assert_eq!(sink.pending_output(), &[0xCC]);
-        sink.provide_next_buffer(RowStrip::new(1, 1, 1), spec.clone())
+        sink.provide_next_buffer(RowStrip::new(1, 1, 1), &spec)
             .unwrap()
             .row_mut(0)
             .copy_from_slice(&[4, 5, 6]);
@@ -551,7 +551,7 @@ mod tests {
         DecodeRowSink::finish(&mut sink).unwrap();
         assert!(DecodeRowSink::finish(&mut sink).is_err());
         assert!(
-            sink.provide_next_buffer(RowStrip::new(2, 1, 1), spec)
+            sink.provide_next_buffer(RowStrip::new(2, 1, 1), &spec)
                 .is_err()
         );
         assert_eq!(sink.finish().unwrap().data(), &[0xCC, 1, 2, 3, 4, 5, 6]);
@@ -562,11 +562,11 @@ mod tests {
         let spec = PixelFormat::RGB8_SRGB;
         let mut sink = EncoderSink::new(RowEncodeFn::new(Rows::start));
         sink.begin(1, 2, spec.clone()).unwrap();
-        sink.provide_next_buffer(RowStrip::new(0, 1, 1), spec.clone())
+        sink.provide_next_buffer(RowStrip::new(0, 1, 1), &spec)
             .unwrap()
             .row_mut(0)
             .copy_from_slice(&[1, 2, 3]);
-        sink.provide_next_buffer(RowStrip::new(1, 1, 1), spec)
+        sink.provide_next_buffer(RowStrip::new(1, 1, 1), &spec)
             .unwrap()
             .row_mut(0)
             .fill(0xFF);
@@ -667,7 +667,7 @@ mod tests {
             sink.provide_buffer_with_metadata(
                 BatchMeta::final_rows(0),
                 StripDimensions::new(1, 1),
-                spec.clone(),
+                &spec,
                 &row_meta,
             )
             .unwrap()
@@ -676,7 +676,7 @@ mod tests {
             sink.provide_buffer_with_metadata(
                 BatchMeta::final_rows(1),
                 StripDimensions::new(1, 1),
-                spec.clone(),
+                &spec,
                 &row_meta,
             )
             .unwrap()
