@@ -71,8 +71,9 @@ use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate
 use crate::fidelity::Fidelity;
 use crate::format::{ImageFormat, ImageFormatRegistry};
 use crate::traits::{
-    BoxedError, DecoderConfig, DynAnimationFrameDecoder, DynDecodeJob, DynDecoderConfig,
-    DynEncodeJob, DynEncoderConfig, DynRowEncoder, DynStreamingDecoder, EncodeJob, EncoderConfig,
+    BoxedError, DecodeParams, DecoderConfig, DynAnimationFrameDecoder, DynDecodeJob,
+    DynDecoderConfig, DynEncodeJob, DynEncoderConfig, DynRowEncoder, DynStreamingDecoder,
+    EncodeJob, EncodeParams, EncoderConfig,
 };
 use crate::{
     ColorEmitPolicy, DecodeOutput, DecodePolicy, DecodeRowSink, EncodeOutput, EncodePolicy,
@@ -140,6 +141,16 @@ where
                 .map_err(|error| CodecSetError::Codec(Box::new(error)))?,
             None => (*self.0).clone(),
         };
+        Ok(crate::traits::erase_send_job(config.job()))
+    }
+
+    fn send_job_with(
+        &self,
+        params: &EncodeParams,
+    ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
+        let config = params
+            .apply((*self.0).clone())
+            .map_err(|error| CodecSetError::Codec(Box::new(error)))?;
         Ok(crate::traits::erase_send_job(config.job()))
     }
 }
@@ -778,6 +789,22 @@ impl CodecSet {
         crate::traits::erase_incremental(CodecSetIncrementalDecoder::new(self.clone(), preferred))
     }
 
+    /// Like [`incremental_decoder`](Self::incremental_decoder), applying
+    /// per-request [`DecodeParams`] (such as quality-preserving
+    /// `prefer_streaming`, `orientation`, `crop_hint`, or `gain_map_render`)
+    /// once the input format is detected.
+    pub fn incremental_decoder_with(
+        &self,
+        preferred: &[PixelFormat],
+        params: DecodeParams,
+    ) -> Box<crate::traits::DynIncrementalDecoder> {
+        crate::traits::erase_incremental(CodecSetIncrementalDecoder::with_params(
+            self.clone(),
+            preferred,
+            params,
+        ))
+    }
+
     /// Decode from a random-access source into `sink`, detecting the format
     /// from the source's first bytes.
     ///
@@ -819,15 +846,38 @@ impl CodecSet {
         self.checked_decode_job(format, None)
     }
 
+    /// Like [`decode_job`](Self::decode_job), applying per-request
+    /// [`DecodeParams`] (config-level streaming preference and job-level hints)
+    /// before stamping this set's defaults.
+    pub fn decode_job_with<'a>(
+        &'a self,
+        format: ImageFormat,
+        params: &DecodeParams,
+    ) -> Result<Box<dyn DynDecodeJob<'a> + 'a>, CodecSetError> {
+        self.checked_decode_job_with_params(format, Some(params), None)
+    }
+
     pub(crate) fn checked_decode_job<'a>(
         &'a self,
         format: ImageFormat,
         policy: Option<DecodePolicy>,
     ) -> Result<Box<dyn DynDecodeJob<'a> + 'a>, CodecSetError> {
+        self.checked_decode_job_with_params(format, None, policy)
+    }
+
+    pub(crate) fn checked_decode_job_with_params<'a>(
+        &'a self,
+        format: ImageFormat,
+        params: Option<&DecodeParams>,
+        policy: Option<DecodePolicy>,
+    ) -> Result<Box<dyn DynDecodeJob<'a> + 'a>, CodecSetError> {
         let entry = self
             .decoder_entry(format)
             .ok_or(CodecSetError::NoDecoder(format))?;
-        let mut job = entry.dyn_job();
+        let mut job = match params {
+            Some(params) if !params.is_empty() => entry.dyn_job_with(params),
+            _ => entry.dyn_job(),
+        };
         if let Some(limits) = self.limits {
             job.set_limits(limits);
         }
@@ -901,15 +951,25 @@ impl CodecSet {
         fidelity: Option<Fidelity>,
         policy: Option<EncodePolicy>,
     ) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
+        let params = fidelity.map(|f| EncodeParams::new().with_fidelity(f));
+        self.checked_encode_job_with_params(format, params.as_ref(), policy)
+    }
+
+    pub(crate) fn checked_encode_job_with_params(
+        &self,
+        format: ImageFormat,
+        params: Option<&EncodeParams>,
+        policy: Option<EncodePolicy>,
+    ) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
         let config = self
             .encoder_entry(format)
             .ok_or(CodecSetError::NoEncoder(format))?
             .config();
-        let mut job = match fidelity {
-            Some(target) => config
-                .try_fidelity_job(target)
-                .map_err(|e| CodecSetError::Codec(Box::new(e)))?,
-            None => config.dyn_job(),
+        let mut job = match params {
+            Some(params) if !params.is_empty() => {
+                config.dyn_job_with(params).map_err(CodecSetError::Codec)?
+            }
+            _ => config.dyn_job(),
         };
         self.stamp_checked_encode_job(&mut *job, policy)?;
         Ok(job)
@@ -921,10 +981,23 @@ impl CodecSet {
         fidelity: Option<Fidelity>,
         policy: Option<EncodePolicy>,
     ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
+        let params = fidelity.map(|f| EncodeParams::new().with_fidelity(f));
+        self.checked_send_encode_job_with_params(format, params.as_ref(), policy)
+    }
+
+    pub(crate) fn checked_send_encode_job_with_params(
+        &self,
+        format: ImageFormat,
+        params: Option<&EncodeParams>,
+        policy: Option<EncodePolicy>,
+    ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
         let entry = self
             .encoder_entry(format)
             .ok_or(CodecSetError::NoEncoder(format))?;
-        let mut job = entry.send_job(fidelity)?;
+        let mut job = match params {
+            Some(params) if !params.is_empty() => entry.send_job_with(params)?,
+            _ => entry.send_job(None)?,
+        };
         self.stamp_checked_encode_job(&mut *job, policy)?;
         Ok(job)
     }
@@ -970,6 +1043,20 @@ impl CodecSet {
         Ok(self.encode_job_with(format, fidelity)?.encode(pixels)?)
     }
 
+    /// Encode `pixels` to `format` with per-request [`EncodeParams`] (fidelity,
+    /// generic effort, alpha quality, streaming preference) applied to a clone
+    /// of the registered template.
+    pub fn encode_with_params(
+        &self,
+        format: ImageFormat,
+        params: &EncodeParams,
+        pixels: PixelView<'_>,
+    ) -> Result<EncodeOutput, CodecSetError> {
+        Ok(self
+            .encode_job_with_params(format, params)?
+            .encode(pixels)?)
+    }
+
     /// An encode job for `format` with this set's defaults stamped on and
     /// checked (`limits`, `pulse`, and `encode_policy` via `try_set_policy`).
     ///
@@ -997,6 +1084,16 @@ impl CodecSet {
         self.checked_encode_job(format, Some(fidelity), None)
     }
 
+    /// Like [`encode_job`](Self::encode_job), with per-request [`EncodeParams`]
+    /// applied to a clone of the template first.
+    pub fn encode_job_with_params(
+        &self,
+        format: ImageFormat,
+        params: &EncodeParams,
+    ) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
+        self.checked_encode_job_with_params(format, Some(params), None)
+    }
+
     /// A `Send` encode job for `format` with this set's defaults stamped on
     /// and checked, ready to move across threads or async tasks.
     ///
@@ -1019,6 +1116,16 @@ impl CodecSet {
         fidelity: Fidelity,
     ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
         self.checked_send_encode_job(format, Some(fidelity), None)
+    }
+
+    /// Like [`encode_job_send`](Self::encode_job_send), with per-request
+    /// [`EncodeParams`] applied to a clone of the template first.
+    pub fn encode_job_send_with_params(
+        &self,
+        format: ImageFormat,
+        params: &EncodeParams,
+    ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
+        self.checked_send_encode_job_with_params(format, Some(params), None)
     }
 
     /// Start a native row-level / streaming encoder for `format` and `declaration`.
@@ -1051,7 +1158,7 @@ impl CodecSet {
         format: ImageFormat,
         declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<Box<dyn DynRowEncoder>, CodecSetError> {
-        self.row_encoder_inner(format, None, declaration, true, None)
+        self.row_encoder_inner(format, &EncodeParams::new(), None, declaration, true, None)
     }
 
     /// Build a reusable, `Send + Sync + 'static` [`RowEncodeStart`](crate::encode::RowEncodeStart)
@@ -1065,7 +1172,8 @@ impl CodecSet {
         CodecSetRowStart {
             set: self.clone(),
             format,
-            fidelity: None,
+            params: EncodeParams::new(),
+            pulse: None,
             allow_buffered: false,
             max_buffered_bytes: None,
         }
@@ -1078,7 +1186,8 @@ impl CodecSet {
         CodecSetRowStart {
             set: self.clone(),
             format,
-            fidelity: None,
+            params: EncodeParams::new(),
+            pulse: None,
             allow_buffered: true,
             max_buffered_bytes: None,
         }
@@ -1087,7 +1196,8 @@ impl CodecSet {
     pub(crate) fn row_encoder_inner(
         &self,
         format: ImageFormat,
-        fidelity: Option<Fidelity>,
+        params: &EncodeParams,
+        pulse: Option<&crate::SharedPulse>,
         declaration: &crate::encode::EncodeDeclaration,
         allow_buffered: bool,
         max_buffered_bytes: Option<usize>,
@@ -1098,28 +1208,29 @@ impl CodecSet {
             .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
         let cap = max_buffered_bytes.map_or(limits_cap, |m| m.min(limits_cap));
 
+        let build_job = || -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
+            let mut job = self.checked_encode_job_with_params(format, Some(params), None)?;
+            if let Some(pulse) = pulse {
+                job.set_pulse(pulse.clone());
+            }
+            Ok(job)
+        };
+
         if allow_buffered
             && let Some(entry) = self.encoder_entry(format)
             && !entry.config().capabilities().push_rows()
         {
-            return Ok(self
-                .checked_encode_job(format, fidelity, None)?
-                .into_buffered_row_encoder_with_max_bytes(declaration, cap)?);
+            return Ok(build_job()?.into_buffered_row_encoder_with_max_bytes(declaration, cap)?);
         }
 
-        match self
-            .checked_encode_job(format, fidelity, None)?
-            .into_row_encoder(declaration)
-        {
+        match build_job()?.into_row_encoder(declaration) {
             Ok(enc) => Ok(enc),
             Err(err)
                 if allow_buffered
                     && crate::find_cause::<crate::UnsupportedOperation>(&*err)
                         == Some(&crate::UnsupportedOperation::RowLevelEncode) =>
             {
-                Ok(self
-                    .checked_encode_job(format, fidelity, None)?
-                    .into_buffered_row_encoder_with_max_bytes(declaration, cap)?)
+                Ok(build_job()?.into_buffered_row_encoder_with_max_bytes(declaration, cap)?)
             }
             Err(err) => Err(CodecSetError::Codec(err)),
         }
@@ -1223,6 +1334,22 @@ impl CodecSet {
             .encoder_for(format)
             .ok_or(CodecSetError::NoEncoder(format))?
             .estimate_encode_resources(image, compute))
+    }
+
+    /// Like [`estimate_encode`](Self::estimate_encode), applying per-request
+    /// [`EncodeParams`] (fidelity, effort, alpha quality, streaming preference)
+    /// to a clone of the registered template before estimating.
+    pub fn estimate_encode_with_params(
+        &self,
+        format: ImageFormat,
+        params: &EncodeParams,
+        image: &ImageCharacteristics,
+        compute: &ComputeEnvironment,
+    ) -> Result<ResourceEstimate, CodecSetError> {
+        self.encoder_for(format)
+            .ok_or(CodecSetError::NoEncoder(format))?
+            .estimate_encode_resources_with(params, image, compute)
+            .map_err(CodecSetError::Codec)
     }
 
     /// Predict encode resources for the `pixels` you are about to hand the
@@ -1374,7 +1501,8 @@ impl fmt::Debug for CodecSet {
 pub struct CodecSetRowStart {
     set: CodecSet,
     format: ImageFormat,
-    fidelity: Option<Fidelity>,
+    params: EncodeParams,
+    pulse: Option<crate::SharedPulse>,
     allow_buffered: bool,
     max_buffered_bytes: Option<usize>,
 }
@@ -1382,7 +1510,38 @@ pub struct CodecSetRowStart {
 impl CodecSetRowStart {
     /// Apply a checked per-call [`Fidelity`] when starting the encode job.
     pub const fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
-        self.fidelity = Some(fidelity);
+        self.params = self.params.with_fidelity(fidelity);
+        self
+    }
+
+    /// Apply a per-call generic effort when starting the encode job.
+    pub const fn with_generic_effort(mut self, effort: i32) -> Self {
+        self.params = self.params.with_generic_effort(effort);
+        self
+    }
+
+    /// Apply a per-call independent alpha quality when starting the encode job.
+    pub const fn with_alpha_quality(mut self, quality: f32) -> Self {
+        self.params = self.params.with_alpha_quality(quality);
+        self
+    }
+
+    /// Apply a per-call streaming output preference when starting the encode job.
+    pub const fn with_prefer_streaming(mut self, prefer: bool) -> Self {
+        self.params = self.params.with_prefer_streaming(prefer);
+        self
+    }
+
+    /// Replace all per-call [`EncodeParams`] applied when starting the encode job.
+    pub const fn with_params(mut self, params: EncodeParams) -> Self {
+        self.params = params;
+        self
+    }
+
+    /// Override the operation [`SharedPulse`](crate::SharedPulse) for the
+    /// started encode job without cloning the underlying [`CodecSet`].
+    pub fn with_pulse(mut self, pulse: crate::SharedPulse) -> Self {
+        self.pulse = Some(pulse);
         self
     }
 
@@ -1412,7 +1571,8 @@ impl crate::row_start::RowEncodeStart for CodecSetRowStart {
         self.set
             .row_encoder_inner(
                 self.format,
-                self.fidelity,
+                &self.params,
+                self.pulse.as_ref(),
                 declaration,
                 self.allow_buffered,
                 self.max_buffered_bytes,
@@ -1431,6 +1591,7 @@ impl crate::row_start::RowEncodeStart for CodecSetRowStart {
 pub struct CodecSetIncrementalDecoder {
     set: CodecSet,
     preferred: Vec<PixelFormat>,
+    params: DecodeParams,
     inner: Option<Box<crate::traits::DynIncrementalDecoder>>,
     probe: [crate::traits::InputRequest; 1],
 }
@@ -1438,9 +1599,16 @@ pub struct CodecSetIncrementalDecoder {
 impl CodecSetIncrementalDecoder {
     /// Create a new incremental decoder tied to `set`.
     pub fn new(set: CodecSet, preferred: &[PixelFormat]) -> Self {
+        Self::with_params(set, preferred, DecodeParams::new())
+    }
+
+    /// Create a new incremental decoder tied to `set` with per-request
+    /// [`DecodeParams`] applied once the input format is detected.
+    pub fn with_params(set: CodecSet, preferred: &[PixelFormat], params: DecodeParams) -> Self {
         Self {
             set,
             preferred: preferred.to_vec(),
+            params,
             inner: None,
             probe: [crate::traits::InputRequest::at_least(
                 0,
@@ -1469,7 +1637,10 @@ impl crate::traits::IncrementalDecode for CodecSetIncrementalDecoder {
             else {
                 return Ok(Progress::need(0));
             };
-            let job = self.set.decode_job(format).map_err(StepError::Codec)?;
+            let job = self
+                .set
+                .decode_job_with(format, &self.params)
+                .map_err(StepError::Codec)?;
             let inner = job
                 .into_incremental_decoder(&self.preferred)
                 .map_err(|e| StepError::Codec(CodecSetError::Codec(e)))?;
@@ -1505,6 +1676,10 @@ impl crate::traits::IncrementalDecode for CodecSetIncrementalDecoder {
             Some(inner) => inner.access_pattern(),
             None => self.set.operation_access_pattern(),
         }
+    }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.inner.as_ref().and_then(|d| d.streams_before_eof())
     }
 }
 

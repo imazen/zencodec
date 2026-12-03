@@ -162,4 +162,8 @@ where
     fn output_pixel_format(&self) -> Option<PixelFormat> {
         self.decoded.as_ref().map(|o| o.native_format.clone())
     }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        Some(false)
+    }
 }

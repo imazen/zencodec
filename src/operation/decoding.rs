@@ -84,6 +84,9 @@ impl IncrementalDecode for CheckedDecoder {
             |d| d.access_pattern(),
         )
     }
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.inner.as_ref().and_then(|d| d.streams_before_eof())
+    }
 }
 impl ControlledIncrementalDecode for CheckedDecoder {
     fn step_controlled(

@@ -145,6 +145,71 @@ impl SourcePasses {
     }
 }
 
+/// How much raw or intermediate input state a row encoder retains until
+/// finalization, independently of [`OutputTiming`].
+///
+/// [`OutputTiming::streaming`] says bytes can arrive before `finish`, not
+/// whether raw input buffers have been released. Drivers use `InputRetention`
+/// to choose safe output-draining and finalization schedules:
+///
+/// - [`BoundedStrip`](Self::BoundedStrip) — raw/intermediate state is bounded
+///   to at most `max_rows` scanlines, so applying output backpressure
+///   mid-stream (for example `DriveOptions::with_output_flush_bytes`) keeps
+///   total working memory `O(width × max_rows)`.
+/// - [`FullFrame`](Self::FullFrame) — the encoder retains full-frame raw or
+///   intermediate pixels/coefficients until finalization (for example
+///   [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder), two-pass
+///   optimized-Huffman JPEG, progressive JPEG, or whole-frame codecs). Drivers
+///   should finalize and drop the encoder before awaiting a slow writer when
+///   possible so full-frame raw memory is not pinned during network I/O.
+/// - [`Unknown`](Self::Unknown) — retention is unreported (conservative
+///   default when a codec does not declare a bound).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum InputRetention {
+    /// Input retention is not reported.
+    #[default]
+    Unknown,
+    /// Raw/intermediate input state is bounded to at most `max_rows` rows.
+    BoundedStrip {
+        /// Upper bound on retained scanline rows (`0` when each pushed strip
+        /// is consumed immediately without cross-call row retention; e.g. `1`
+        /// for streaming PNG or `8`/`16` for sequential baseline JPEG MCU rows).
+        max_rows: u32,
+    },
+    /// Full-frame raw or intermediate state is retained until finalization.
+    FullFrame,
+}
+
+impl InputRetention {
+    /// Raw/intermediate state bounded to at most `max_rows` scanlines.
+    #[inline]
+    pub const fn bounded_strip(max_rows: u32) -> Self {
+        Self::BoundedStrip { max_rows }
+    }
+
+    /// Whether raw/intermediate input state is bounded to a strip window.
+    #[inline]
+    pub const fn is_bounded(&self) -> bool {
+        matches!(self, Self::BoundedStrip { .. })
+    }
+
+    /// Whether full-frame raw or intermediate state is retained until finalization.
+    #[inline]
+    pub const fn retains_full_frame(&self) -> bool {
+        matches!(self, Self::FullFrame)
+    }
+
+    /// Maximum retained scanlines when [`Self::BoundedStrip`], or `None`.
+    #[inline]
+    pub const fn max_retained_rows(&self) -> Option<u32> {
+        match *self {
+            Self::BoundedStrip { max_rows } => Some(max_rows),
+            Self::Unknown | Self::FullFrame => None,
+        }
+    }
+}
+
 /// How an encoder acquires input, independently of when encoded bytes appear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -259,6 +324,8 @@ pub struct EncodePlan {
     pub timing: OutputTiming,
     /// Which source pass can begin producing bytes.
     pub output_phase: OutputPhase,
+    /// Raw/intermediate input retention independently of output timing.
+    pub retention: InputRetention,
     /// Exact output color carriers, or unreported evidence.
     pub carriers: Option<ColorCarriers>,
     /// Qualified spatial effects; None is unknown, never implicit preservation.
@@ -272,6 +339,7 @@ impl EncodePlan {
             input: InputRequirement::Rows,
             timing,
             output_phase: OutputPhase::FinalPass,
+            retention: InputRetention::Unknown,
             carriers: None,
             orientation: None,
         }
@@ -283,6 +351,7 @@ impl EncodePlan {
             input: InputRequirement::WholeRaster,
             timing: OutputTiming::AT_FINISH,
             output_phase: OutputPhase::FinalPass,
+            retention: InputRetention::FullFrame,
             carriers: None,
             orientation: None,
         }
@@ -299,9 +368,17 @@ impl EncodePlan {
             input: InputRequirement::Replay(passes),
             timing,
             output_phase,
+            retention: InputRetention::Unknown,
             carriers: None,
             orientation: None,
         }
+    }
+
+    /// Declare how much raw or intermediate input state this encoder retains
+    /// until finalization.
+    pub const fn with_retention(mut self, retention: InputRetention) -> Self {
+        self.retention = retention;
+        self
     }
 
     /// Bind exact color carriers. No privacy conclusion follows from this alone.
@@ -338,7 +415,9 @@ impl EncodePlan {
         if self.timing.patches_at_finish() && declaration.access != OutputAccess::SeekBack {
             return Err(EncodePlanError::DestinationAccess);
         }
-        if self.input == InputRequirement::WholeRaster && self.timing.streams() {
+        if self.input == InputRequirement::WholeRaster
+            && (self.timing.streams() || self.retention.is_bounded())
+        {
             return Err(EncodePlanError::InputProtocol);
         }
         Ok(())
@@ -489,6 +568,25 @@ mod tests {
         assert_ne!(
             EncodePlan::whole_raster().carriers,
             Some(ColorCarriers::default())
+        );
+        assert_eq!(
+            EncodePlan::whole_raster().retention,
+            InputRetention::FullFrame
+        );
+        let bounded = plan
+            .clone()
+            .with_retention(InputRetention::bounded_strip(8));
+        assert!(bounded.retention.is_bounded());
+        assert_eq!(bounded.retention.max_retained_rows(), Some(8));
+        assert_eq!(
+            plan.validate_started(&bounded),
+            Err(EncodePlanError::Changed)
+        );
+        let invalid_whole =
+            EncodePlan::whole_raster().with_retention(InputRetention::bounded_strip(16));
+        assert_eq!(
+            invalid_whole.validate(&EncodeDeclaration::new(8, 8, PixelFormat::RGB8_SRGB)),
+            Err(EncodePlanError::InputProtocol)
         );
     }
 }

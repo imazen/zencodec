@@ -203,6 +203,18 @@ pub trait ImageEncodeFactory: Send + Sync {
             self.config().format(),
         ))
     }
+
+    /// Construct a `Send` encode job with per-request
+    /// [`EncodeParams`](crate::encode::EncodeParams) applied to a clone of this
+    /// registered provider's config, or return
+    /// [`CodecSetError::EncoderJobNotSend`](super::CodecSetError::EncoderJobNotSend)
+    /// when registered without `Send`-job support.
+    fn send_job_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<Box<dyn crate::traits::DynEncodeJob + Send>, super::CodecSetError> {
+        self.send_job(params.fidelity())
+    }
 }
 
 /// Typed role for named still/animated image encoders keyed by [`ImageFormat`].

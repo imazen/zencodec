@@ -596,6 +596,21 @@ pub trait DynDecoderConfig: Send + Sync {
 
     /// Create a dyn-dispatched decode job.
     fn dyn_job(&self) -> Box<dyn DynDecodeJob<'_> + '_>;
+
+    /// Create a dyn-dispatched decode job with per-request
+    /// [`DecodeParams`](crate::decode::DecodeParams) applied.
+    ///
+    /// Blanket implementations over [`DecoderConfig`] apply config-level
+    /// overrides (such as [`DecodeParams::prefer_streaming`](crate::decode::DecodeParams::prefer_streaming))
+    /// on a cloned config before creating the job, then stamp job-level hints
+    /// (`orientation`, `crop_hint`, `gain_map_render`, `start_frame_index`).
+    /// Manual implementations default to [`dyn_job`](Self::dyn_job) plus
+    /// job-level hints.
+    fn dyn_job_with(&self, params: &crate::decode::DecodeParams) -> Box<dyn DynDecodeJob<'_> + '_> {
+        let mut job = self.dyn_job();
+        params.apply_dyn_job(&mut *job);
+        job
+    }
 }
 
 impl<C> DynDecoderConfig for C
@@ -628,5 +643,11 @@ where
 
     fn dyn_job(&self) -> Box<dyn DynDecodeJob<'_> + '_> {
         Box::new(DecodeJobShim(Some(self.clone().job())))
+    }
+
+    fn dyn_job_with(&self, params: &crate::decode::DecodeParams) -> Box<dyn DynDecodeJob<'_> + '_> {
+        let config = params.apply_config(self.clone());
+        let job = params.apply_job(config.job());
+        Box::new(DecodeJobShim(Some(job)))
     }
 }

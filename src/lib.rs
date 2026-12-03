@@ -198,7 +198,9 @@ pub(crate) use sink::DecodeRowSink;
 /// use the `Dyn*` variants for codec-agnostic operation.
 pub mod encode {
     // Traits — config, job, execution
-    pub use crate::traits::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig, RowEncoder};
+    pub use crate::traits::{
+        AnimationFrameEncoder, EncodeJob, EncodeParams, Encoder, EncoderConfig, RowEncoder,
+    };
 
     // Object-safe dyn dispatch
     pub use crate::traits::{
@@ -220,7 +222,7 @@ pub mod encode {
     pub use crate::capabilities::EncodeCapabilities;
     pub use crate::encode_plan::{
         ColorCarriers, EncodeDeclaration, EncodePlan, EncodePlanError, InputRequirement,
-        OrientationPlan, OutputPhase, SourcePasses,
+        InputRetention, OrientationPlan, OutputPhase, SourcePasses,
     };
     pub use crate::encode_pull::{EncodeRows, PullProgress, RowDemand, RowFillError};
     pub use crate::fidelity::{
@@ -259,9 +261,9 @@ pub mod decode {
     };
     // Traits — config, job, execution
     pub use crate::traits::{
-        AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecoderConfig, ErasedError, Event,
-        FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress,
-        StepError, StreamingDecode, erase_incremental,
+        AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecoderConfig,
+        ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest,
+        MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch

@@ -37,7 +37,7 @@ pub use control::{
     InterpretationUnavailable, erase_controlled,
 };
 pub use decoder::{AnimationFrameDecoder, Decode, StreamingDecode};
-pub use decoding::{DecodeJob, DecoderConfig};
+pub use decoding::{DecodeJob, DecodeParams, DecoderConfig};
 pub use dyn_decoding::{
     DynAnimationFrameDecoder, DynDecodeJob, DynDecoder, DynDecoderConfig, DynStreamingDecoder,
 };
@@ -45,7 +45,7 @@ pub use dyn_encoding::{
     DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynEncoderConfig, DynRowEncoder,
 };
 pub use encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
-pub use encoding::{EncodeJob, EncoderConfig};
+pub use encoding::{EncodeJob, EncodeParams, EncoderConfig};
 pub use incremental::{
     BatchMeta, ByteRange, DynIncrementalDecoder, ErasedError, ErasedIncrementalDecoder, Event,
     FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress,
