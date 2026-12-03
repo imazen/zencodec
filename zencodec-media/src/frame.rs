@@ -10,7 +10,7 @@ use zencodec::sample::SampleEncoding;
 
 pub use zencodec::frame::{
     ColorClaim, Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, MappedPlanes,
-    Picture, PlaneError, PlaneRole, Presentation, Rect,
+    Picture, PixelRect, PlaneError, PlaneRole, Presentation,
 };
 
 /// One owned plane in its native words. Plane geometry (width, height,
@@ -26,11 +26,11 @@ pub enum OwnedPlane {
     F32(PlaneBuf<f32>),
     /// Shared 8-bit storage admitted before allocation. A frame, plane clone
     /// or retained view keeps the entire backing allocation charged.
-    AccountedU8(Plane<zencodec_io::storage::SharedStorage<u8>>),
+    AccountedU8(Plane<zencodec::storage::SharedStorage<u8>>),
     /// Shared 16-bit storage, preserving native word alignment and encoding.
-    AccountedU16(Plane<zencodec_io::storage::SharedStorage<u16>>),
+    AccountedU16(Plane<zencodec::storage::SharedStorage<u16>>),
     /// Shared floating-point storage admitted before allocation.
-    AccountedF32(Plane<zencodec_io::storage::SharedStorage<f32>>),
+    AccountedF32(Plane<zencodec::storage::SharedStorage<f32>>),
 }
 
 impl OwnedPlane {

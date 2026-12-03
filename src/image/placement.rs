@@ -1,5 +1,6 @@
 //! Signed presentation placement without changing local sample bounds.
-use super::{GeometryError, ImageGeometry, Rect};
+use super::{GeometryError, ImageGeometry};
+use zenpixels::PixelRect;
 
 /// Position of a selected image on a separate presentation canvas.
 /// Coordinates precede residual orientation; placement does not blend samples.
@@ -15,9 +16,9 @@ pub struct Placement {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacementOverlap {
     /// Coordinates relative to the returned sample buffer, not the full image.
-    pub samples: Rect,
+    pub samples: PixelRect,
     /// Corresponding rectangle on the presentation canvas.
-    pub canvas: Rect,
+    pub canvas: PixelRect,
 }
 
 /// A placement cannot be interpreted without invalid or overflowing geometry.
@@ -85,13 +86,13 @@ impl Placement {
         let width = u32::try_from(right - left).map_err(|_| PlacementError::CoordinateOverflow)?;
         let height = u32::try_from(bottom - top).map_err(|_| PlacementError::CoordinateOverflow)?;
         Ok(Some(PlacementOverlap {
-            samples: Rect {
+            samples: PixelRect {
                 x: u32::try_from(left - x).map_err(|_| PlacementError::CoordinateOverflow)?,
                 y: u32::try_from(top - y).map_err(|_| PlacementError::CoordinateOverflow)?,
                 width,
                 height,
             },
-            canvas: Rect {
+            canvas: PixelRect {
                 x: left as u32,
                 y: top as u32,
                 width,

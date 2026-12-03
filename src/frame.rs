@@ -14,8 +14,8 @@ use crate::time::Timestamp;
 use core::fmt;
 use zenpixels::{AlphaMode, Cicp, ColorSpace};
 
-pub use crate::image::Rect;
 pub use crate::plane::{AnyPlane, PlaneRef, PlaneRole};
+pub use zenpixels::PixelRect;
 
 /// The shape of a decoded picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,7 +27,7 @@ pub struct FrameGeometry {
     pub coded_height: u32,
     /// Visible region in coded coordinates. Odd origins are kept, so the
     /// chroma phase of a cropped 4:2:0 picture stays known.
-    pub crop: Rect,
+    pub crop: PixelRect,
     /// Intended display size, when the stream says so; pixels are not
     /// resized.
     pub render: Option<(u32, u32)>,
@@ -39,7 +39,7 @@ impl FrameGeometry {
         Self {
             coded_width: width,
             coded_height: height,
-            crop: Rect {
+            crop: PixelRect {
                 x: 0,
                 y: 0,
                 width,

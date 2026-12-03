@@ -16,7 +16,7 @@ use crate::{
 use alloc::boxed::Box;
 use core::{error::Error as StdError, fmt};
 
-use zencodec::operation::{OperationPolicy, OperationReport, PolicySet, resolve_frame};
+use zencodec::operation::{OperationPolicy, OperationReport, resolve_frame};
 
 /// Which part of the controlled session failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,12 +87,12 @@ impl StdError for Error {
 /// including its queued frames/references. `reset` is available only while the
 /// operation remains healthy; after failure construct a fresh operation. Frames
 /// previously returned remain valid through their own native owners.
-pub struct PolicyDecoder<D, R> {
+pub struct VideoPolicyDecoder<D, R> {
     decoder: Option<D>,
     resolver: R,
     report: OperationReport,
 }
-impl<D, R> PolicyDecoder<D, R> {
+impl<D, R> VideoPolicyDecoder<D, R> {
     /// Wrap a native decoder and a built-in policy, application object or closure.
     /// Construction performs no decoding or policy decision. Native construction
     /// already happened; use [`Self::try_new`] to admit it before the factory runs.
@@ -112,7 +112,7 @@ impl<D, R> PolicyDecoder<D, R> {
         self.decoder.is_none()
     }
 }
-impl<D: VideoDecoder, R: OperationPolicy> PolicyDecoder<D, R> {
+impl<D: VideoDecoder, R: OperationPolicy> VideoPolicyDecoder<D, R> {
     /// Check mandatory workspace requirements before constructing the native decoder.
     ///
     /// The factory is called once on admission, never on prior refusal/cancellation.
@@ -184,7 +184,7 @@ fn native<E: StdError + Send + Sync + 'static>(
 ) -> SessionError<Error> {
     error.map_codec(|error| Error::new(Stage::Decode, report, error))
 }
-impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for PolicyDecoder<D, R> {
+impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for VideoPolicyDecoder<D, R> {
     type Error = Error;
     fn configure(
         &mut self,
@@ -217,7 +217,6 @@ impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for PolicyDecoder<D, R> {
                     frame.interpretation(),
                     frame.timing(),
                     resolver,
-                    PolicySet::new(),
                     pulse,
                 ) {
                     Ok(record) => report.record(record),

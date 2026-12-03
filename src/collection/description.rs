@@ -1,5 +1,5 @@
 //! Selected source geometry, before allocating reconstructed samples.
-use super::{CollectionError, ImageGeometry, Rect};
+use super::{CollectionError, ImageGeometry, PixelRect};
 use crate::{At, image::Placement};
 use alloc::boxed::Box;
 use zenpixels::Orientation;
@@ -46,7 +46,7 @@ impl ImageDescription {
         let geometry = ImageGeometry {
             canvas_width: self.stored_size.0,
             canvas_height: self.stored_size.1,
-            region: Rect {
+            region: PixelRect {
                 x: 0,
                 y: 0,
                 width: self.stored_size.0,

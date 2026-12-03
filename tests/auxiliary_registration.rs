@@ -3,10 +3,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use zencodec::{
-    At,
+    At, PixelRect as Rect,
     image::{
         Auxiliary, AuxiliaryGrid, AuxiliaryImageOwner, AuxiliaryKind, ImageGeometry,
-        ImageInterpretation, ImageOutput, OutputError, PackedImageOwner, Rect, Samples,
+        ImageInterpretation, ImageOutput, OutputError, PackedImageOwner, Samples,
         SourceSampleFormat, ValueSlice, Values,
     },
 };

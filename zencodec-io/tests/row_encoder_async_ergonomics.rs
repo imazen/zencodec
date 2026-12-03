@@ -140,7 +140,7 @@ impl EncodeJob for StreamJob {
     type Error = TestErr;
     type Enc = WholeEnc;
     type RowEnc = StreamRowEnc;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = Unsupported<TestErr>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }
@@ -160,7 +160,7 @@ impl EncodeJob for StreamJob {
             consumed: 0,
         })
     }
-    fn animation_frame_encoder(self) -> Result<(), TestErr> {
+    fn animation_frame_encoder(self) -> Result<Unsupported<TestErr>, TestErr> {
         Err(TestErr(UnsupportedOperation::AnimationEncode))
     }
 }
@@ -223,7 +223,7 @@ impl EncodeJob for WholeJob {
     type Error = TestErr;
     type Enc = WholeEnc;
     type RowEnc = Unsupported<TestErr>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = Unsupported<TestErr>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }
@@ -239,7 +239,7 @@ impl EncodeJob for WholeJob {
     fn row_encoder(self, _: &EncodeDeclaration) -> Result<Unsupported<TestErr>, TestErr> {
         Err(TestErr(UnsupportedOperation::RowLevelEncode))
     }
-    fn animation_frame_encoder(self) -> Result<(), TestErr> {
+    fn animation_frame_encoder(self) -> Result<Unsupported<TestErr>, TestErr> {
         Err(TestErr(UnsupportedOperation::AnimationEncode))
     }
 }

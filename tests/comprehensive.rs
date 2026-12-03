@@ -204,7 +204,7 @@ fn buffered_row_encoder_adapts_one_shot_encoder() {
     let decl = EncodeDeclaration::new(4, 8, PixelFormat::RGB8_SRGB);
     let mut enc = config.job().buffered_row_encoder(&decl).unwrap();
     assert_eq!(
-        enc.output_timing(),
+        enc.plan().timing,
         zencodec::encode::OutputTiming::AT_FINISH
     );
 
@@ -268,24 +268,21 @@ fn encoder_encode_in_place_with_alpha() {
 }
 
 // =========================================================================
-// 4. AnimationFrameEncoder for () stub
+// 4. AnimationFrameEncoder for Unsupported<E> stub
 // =========================================================================
 
 #[test]
-fn unit_animation_frame_encoder_rejects() {
-    let mut enc = ();
-    let buf = make_rgb8_buffer(2, 2);
-    let err = enc
-        .push_frame(
-            buf.as_view(),
-            zencodec::animation::FrameDuration::from_millis(100),
-            None,
-        )
-        .unwrap_err();
-    assert_eq!(err, UnsupportedOperation::AnimationEncode);
-
-    let err = ().finish(None).unwrap_err();
-    assert_eq!(err, UnsupportedOperation::AnimationEncode);
+fn unsupported_marker_implements_all_codec_traits() {
+    fn assert_traits<T>()
+    where
+        T: zencodec::encode::Encoder<Error = UnsupportedOperation>
+            + zencodec::encode::RowEncoder<Error = UnsupportedOperation>
+            + zencodec::encode::AnimationFrameEncoder<Error = UnsupportedOperation>
+            + zencodec::decode::StreamingDecode<Error = UnsupportedOperation>
+            + zencodec::decode::AnimationFrameDecoder<Error = UnsupportedOperation>,
+    {
+    }
+    assert_traits::<zencodec::advanced::Unsupported<UnsupportedOperation>>();
 }
 
 // =========================================================================
@@ -482,7 +479,7 @@ fn dyn_decode_job_set_methods() {
 
     // Exercise all set_ methods
     job.set_limits(ResourceLimits::none().with_max_pixels(1_000_000));
-    job.set_crop_hint(zencodec::Rect::new(0, 0, 4, 2));
+    job.set_crop_hint(zencodec::PixelRect::new(0, 0, 4, 2));
     job.set_orientation(OrientationHint::Correct);
     job.set_start_frame_index(0);
     job.try_set_policy(DecodePolicy::permissive()).unwrap();
@@ -614,7 +611,7 @@ fn dyn_encode_job_set_methods() {
 
     let mut job = dyn_config.dyn_job();
     job.set_limits(ResourceLimits::none());
-    job.try_set_policy(EncodePolicy::preserve_all()).unwrap();
+    job.try_set_policy(EncodePolicy::none()).unwrap();
     job.try_set_metadata_policy(meta, MetadataPolicy::PreserveExact)
         .unwrap();
     job.set_canvas_size(4, 4);
@@ -815,7 +812,7 @@ fn encode_policy_on_job() {
     let config = MockEncoderConfig::new();
     let job = config
         .job()
-        .try_with_policy(EncodePolicy::strip_all())
+        .try_with_policy(EncodePolicy::none())
         .unwrap();
     let enc = job.encoder().unwrap();
     let buf = make_rgb8_buffer(2, 2);
@@ -1502,7 +1499,7 @@ fn encode_caps_does_not_support_decode_ops() {
     assert!(caps.supports(UnsupportedOperation::AnimationEncode));
 
     // Decode ops: never supported by encode caps
-    assert!(!caps.supports(UnsupportedOperation::DecodeInto));
+    assert!(!caps.supports(UnsupportedOperation::PushDecode));
     assert!(!caps.supports(UnsupportedOperation::RowLevelDecode));
     assert!(!caps.supports(UnsupportedOperation::AnimationDecode));
     assert!(!caps.supports(UnsupportedOperation::PixelFormat));
@@ -1511,12 +1508,12 @@ fn encode_caps_does_not_support_decode_ops() {
 #[test]
 fn decode_caps_does_not_support_encode_ops() {
     let caps = DecodeCapabilities::new()
-        .with_decode_into(true)
+        .with_push_decoder(true)
         .with_streaming(true)
         .with_animation(true);
 
     // Decode ops: supported
-    assert!(caps.supports(UnsupportedOperation::DecodeInto));
+    assert!(caps.supports(UnsupportedOperation::PushDecode));
     assert!(caps.supports(UnsupportedOperation::RowLevelDecode));
     assert!(caps.supports(UnsupportedOperation::AnimationDecode));
 
@@ -1571,11 +1568,10 @@ fn decode_policy_all_resolvers() {
 }
 
 #[test]
-fn encode_policy_all_resolvers() {
-    let p = EncodePolicy::strip_all();
-    assert!(!p.resolve_icc(true));
-    assert!(!p.resolve_exif(true));
-    assert!(!p.resolve_xmp(true));
+fn encode_policy_color_and_strict() {
+    let p = EncodePolicy::none().with_strict(true);
+    assert!(p.resolve_strict(false));
+    assert!(!EncodePolicy::none().resolve_strict(false));
 }
 
 #[test]
@@ -1590,14 +1586,6 @@ fn decode_policy_permissive_all_resolvers() {
     assert!(!p.resolve_strict(true));
 }
 
-#[test]
-fn encode_policy_preserve_all_resolvers() {
-    let p = EncodePolicy::preserve_all();
-    assert!(p.resolve_icc(false));
-    assert!(p.resolve_exif(false));
-    assert!(p.resolve_xmp(false));
-}
-
 // =========================================================================
 // 28. UnsupportedOperation
 // =========================================================================
@@ -1608,7 +1596,7 @@ fn unsupported_operation_all_names() {
         (UnsupportedOperation::RowLevelEncode, "row_level_encode"),
         (UnsupportedOperation::PullEncode, "pull_encode"),
         (UnsupportedOperation::AnimationEncode, "animation_encode"),
-        (UnsupportedOperation::DecodeInto, "decode_into"),
+        (UnsupportedOperation::PushDecode, "push_decode"),
         (UnsupportedOperation::RowLevelDecode, "row_level_decode"),
         (UnsupportedOperation::AnimationDecode, "animation_decode"),
         (UnsupportedOperation::PixelFormat, "pixel_format"),
@@ -2438,14 +2426,14 @@ fn still_push_reports_the_actual_crop_and_transform() {
                 let mut job = cfg.dyn_job();
                 job.set_orientation(hint);
                 if let Some([x, y, w, h]) = crop {
-                    job.set_crop_hint(zencodec::Rect::new(x, y, w, h));
+                    job.set_crop_hint(zencodec::PixelRect::new(x, y, w, h));
                 }
                 job.push_decode(Cow::Borrowed(&encoded), &mut sink, &[])
                     .unwrap()
             } else {
                 let mut job = MockDecoderConfig.job().with_orientation(hint);
                 if let Some([x, y, w, h]) = crop {
-                    job = job.with_crop_hint(zencodec::Rect::new(x, y, w, h));
+                    job = job.with_crop_hint(zencodec::PixelRect::new(x, y, w, h));
                 }
                 job.push_decoder(Cow::Borrowed(&encoded), &mut sink, &[])
                     .unwrap()

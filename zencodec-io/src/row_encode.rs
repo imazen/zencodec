@@ -44,7 +44,7 @@ use zencodec::{
     },
     operation::{
         OperationPolicy, OperationReport, OutputSchedule, OutputScheduleFacts, OutputScheduleOffer,
-        OutputSource, PolicySet, StagingFacts, StagingKind, resolve_output_schedule,
+        OutputSource, StagingFacts, StagingKind, resolve_output_schedule,
     },
     storage::{OwnedStorage, StorageBudget},
 };
@@ -59,8 +59,8 @@ pub struct Description {
     pub width: u32,
     /// Total rows.
     pub height: u32,
-    /// Complete sample descriptor accepted by the configured encoder.
-    pub descriptor: PixelFormat,
+    /// Complete pixel format accepted by the configured encoder.
+    pub pixel_format: PixelFormat,
     /// Optional assertion about current canonical samples, checked before push.
     /// `Some` is strict: unsupported layouts refuse before startup, including
     /// full-storage CMYK claims. `None` does not restrict sample depth.
@@ -71,11 +71,11 @@ pub struct Description {
 }
 impl Description {
     /// Construct a declaration; execution checks dimensions and size arithmetic.
-    pub const fn new(width: u32, height: u32, descriptor: PixelFormat) -> Self {
+    pub const fn new(width: u32, height: u32, pixel_format: PixelFormat) -> Self {
         Self {
             width,
             height,
-            descriptor,
+            pixel_format,
             exact_depth: None,
             pixel_metadata: None,
         }
@@ -85,7 +85,7 @@ impl Description {
         mut self,
         color: ColorSpace,
     ) -> Result<Self, zenpixels::At<zenpixels::ColorError>> {
-        self.descriptor = PixelFormat::new(self.descriptor.layout(), color)?;
+        self.pixel_format = PixelFormat::new(self.pixel_format.layout(), color)?;
         Ok(self)
     }
 
@@ -106,7 +106,7 @@ impl Description {
 
     fn encode_declaration(&self, access: OutputAccess) -> EncodeDeclaration {
         let mut declaration =
-            EncodeDeclaration::new(self.width, self.height, self.descriptor.clone())
+            EncodeDeclaration::new(self.width, self.height, self.pixel_format.clone())
                 .with_access(access);
         if let Some(metadata) = self.pixel_metadata.clone() {
             declaration = declaration.with_pixel_metadata(metadata);
@@ -800,9 +800,9 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         if desc.width == 0 || desc.height == 0 {
             return Err(Refusal::Empty.into());
         }
-        desc.descriptor.validate()?;
+        desc.pixel_format.validate()?;
         let stride = (desc.width as usize)
-            .checked_mul(desc.descriptor.layout().bytes_per_pixel())
+            .checked_mul(desc.pixel_format.layout().bytes_per_pixel())
             .ok_or(Refusal::Overflow)?;
         let rows = options.batch_rows.get().min(desc.height);
         let len = stride.checked_mul(rows as usize).ok_or(Refusal::Overflow)?;
@@ -847,7 +847,6 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
             OutputScheduleFacts::new(timing, mechanism),
             offers,
             &mut resolver,
-            PolicySet::new(),
             pulse,
         ) {
             Ok(selected) => selected,
@@ -919,7 +918,7 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                 desc.width,
                 count,
                 stride,
-                &desc.descriptor,
+                &desc.pixel_format,
             )?;
             source.read_rows(y, destination, pulse)?;
             check(control)?;
@@ -930,7 +929,7 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                 desc.width,
                 count,
                 stride,
-                &desc.descriptor,
+                &desc.pixel_format,
             )?;
             if let Some(exact) = desc.exact_depth {
                 // Check untagged rows written through the mutable source view.
@@ -1209,7 +1208,7 @@ mod patch_tests {
                     PatchingStart { bad: false },
                     source(),
                     SeekBack::new(&mut writer).unwrap(),
-                    PolicySet::new().require_output_schedule(schedule),
+                    zencodec::operation::PolicySet::new().require_output_schedule(schedule),
                     options(),
                     Some(&pulse),
                 );
@@ -1270,7 +1269,7 @@ mod patch_tests {
                     PatchingStart { bad },
                     source(),
                     SeekBack::new(&mut writer).unwrap(),
-                    PolicySet::new().require_output_schedule(schedule),
+                    zencodec::operation::PolicySet::new().require_output_schedule(schedule),
                     options(),
                     Some(&zencodec::how_far::NoPulse),
                 );

@@ -148,7 +148,7 @@ pub enum SelectionError {
     /// The required region is empty, overflows, or leaves the selected image.
     InvalidRegion {
         /// The original, unclipped request.
-        requested: Rect,
+        requested: PixelRect,
         /// Width of the selected stored image.
         width: u32,
         /// Height of the selected stored image.
@@ -187,7 +187,8 @@ impl fmt::Display for SelectionError {
 }
 impl Error for SelectionError {}
 
-pub use crate::image::{ImageGeometry, Rect};
+pub use crate::image::ImageGeometry;
+pub use zenpixels::PixelRect;
 
 /// Required stored extent, independent of display orientation or layer placement.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,20 +198,20 @@ pub enum RegionRequest {
     #[default]
     Full,
     /// An exact nonempty region; do not clip or substitute the whole image.
-    Stored(Rect),
+    Stored(PixelRect),
 }
 
-impl From<Rect> for RegionRequest {
-    fn from(rect: Rect) -> Self {
+impl From<PixelRect> for RegionRequest {
+    fn from(rect: PixelRect) -> Self {
         Self::Stored(rect)
     }
 }
 
 impl RegionRequest {
     /// Validate the required rectangle against the selected image, without clipping.
-    pub fn resolve(self, width: u32, height: u32) -> Result<Rect, SelectionError> {
+    pub fn resolve(self, width: u32, height: u32) -> Result<PixelRect, SelectionError> {
         let rect = match self {
-            Self::Full => Rect {
+            Self::Full => PixelRect {
                 x: 0,
                 y: 0,
                 width,

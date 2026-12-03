@@ -232,7 +232,6 @@ pub trait EncoderConfig: Clone + Send + Sync {
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error>
     where
         Self: Sized,
-        <Self::Job as EncodeJob>::Enc: Encoder<Error = Self::Error>,
     {
         self.job().encoder()?.encode(pixels)
     }
@@ -245,29 +244,34 @@ pub trait EncoderConfig: Clone + Send + Sync {
 /// Per-operation encode job.
 ///
 /// Created by [`EncoderConfig::job()`]. Binds metadata, limits, and
-/// cancellation for a single encode operation. Produces either an `Enc`
-/// (single image via per-format traits) or a `AnimationFrameEnc` (animation
-/// via full-frame encoder).
+/// cancellation for a single encode operation. Produces a one-shot [`Encoder`],
+/// a streaming [`RowEncoder`], or an [`AnimationFrameEncoder`].
 pub trait EncodeJob: Sized {
     /// The codec-specific error type.
     type Error: core::error::Error + Send + Sync + 'static;
 
-    /// Single-image one-shot encoder type (implements [`Encoder`]).
-    type Enc: Sized + 'static;
+    /// Single-image one-shot encoder type.
+    ///
+    /// Animation-only codecs that do not support still encoding set
+    /// `type Enc = Unsupported<Self::Error>`.
+    type Enc: Encoder<Error = Self::Error> + 'static;
 
-    /// Started row-level / streaming encoder type (implements [`RowEncoder`]).
+    /// Started row-level / streaming encoder type.
     ///
     /// Codecs that do not support row-level encoding set
     /// `type RowEnc = Unsupported<Self::Error>`.
-    type RowEnc: Sized + 'static;
+    type RowEnc: RowEncoder<Error = Self::Error> + 'static;
 
-    /// Full-frame animation encoder type (implements [`AnimationFrameEncoder`]).
+    /// Full-frame animation encoder type.
+    ///
+    /// Codecs that do not support animation encoding set
+    /// `type AnimationFrameEnc = Unsupported<Self::Error>`.
     ///
     /// Must be `'static` and `Send` — frame encoders own their configuration
     /// (clone configs, convert stop tokens to owned form). This lets
     /// callers use the encoder independently of the job's scope and across
     /// thread boundaries (e.g., in pipeline `Sink` implementations).
-    type AnimationFrameEnc: Sized + Send + 'static;
+    type AnimationFrameEnc: AnimationFrameEncoder<Error = Self::Error> + Send + 'static;
 
     /// Retain progress, cancellation, phase planning and sharing for this job.
     /// Codecs must not erase this to a cancellation-only token.
@@ -275,6 +279,14 @@ pub trait EncodeJob: Sized {
 
     /// Override resource limits for this operation.
     fn with_limits(self, limits: ResourceLimits) -> Self;
+
+    /// Configured resource limits, if retained by this job.
+    ///
+    /// Used by [`buffered_row_encoder`](Self::buffered_row_encoder) to cap
+    /// full-raster buffering to [`ResourceLimits::max_memory_bytes`]. Default: `None`.
+    fn resource_limits(&self) -> Option<ResourceLimits> {
+        None
+    }
 
     /// Apply every specified policy field, or reject without changing this job.
     ///
@@ -461,10 +473,7 @@ pub trait EncodeJob: Sized {
     fn with_gain_map_pixels(
         self,
         _gain_map: crate::gainmap::DecodedGainMap,
-    ) -> Result<Self, Self::Error>
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    ) -> Result<Self, Self::Error> {
         Err(<Self::Enc as Encoder>::reject(
             UnsupportedOperation::GainMapEncode,
         ))
@@ -496,10 +505,7 @@ pub trait EncodeJob: Sized {
     fn with_gain_map_encoded(
         self,
         _gain_map: crate::gainmap::GainMapSource,
-    ) -> Result<Self, Self::Error>
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    ) -> Result<Self, Self::Error> {
         Err(<Self::Enc as Encoder>::reject(
             UnsupportedOperation::GainMapEncode,
         ))
@@ -587,21 +593,24 @@ pub trait EncodeJob: Sized {
     /// so rows can be pushed to any codec (including whole-frame formats).
     ///
     /// Buffers the full raster in memory (`OutputTiming::AT_FINISH`) and
-    /// passes it to [`Encoder::encode_in_place`] on completion.
+    /// passes it to [`Encoder::encode_in_place`] on completion. Honors
+    /// [`ResourceLimits::max_memory_bytes`] when reported by
+    /// [`resource_limits`](Self::resource_limits).
     fn buffered_row_encoder(
         self,
         declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<
         crate::encode::BufferedRowEncoder<Self::Enc>,
         crate::encode::BufferedRowError<Self::Error>,
-    >
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    > {
+        let max_bytes = self
+            .resource_limits()
+            .and_then(|l| l.max_memory_bytes)
+            .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
         let enc = self
             .encoder()
             .map_err(crate::encode::BufferedRowError::Encoder)?;
-        crate::encode::BufferedRowEncoder::new(enc, declaration)
+        crate::encode::BufferedRowEncoder::with_max_bytes(enc, declaration, max_bytes)
     }
 
     /// One-shot: encode `pixels` with this job's configuration.
@@ -613,10 +622,7 @@ pub trait EncodeJob: Sized {
     /// For streaming row-push or animation, take the encoder yourself with
     /// [`row_encoder()`](Self::row_encoder) /
     /// [`animation_frame_encoder()`](Self::animation_frame_encoder).
-    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error>
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         self.encoder()?.encode(pixels)
     }
 
@@ -637,8 +643,7 @@ pub trait EncodeJob: Sized {
     ///
     /// The returned job can move to another thread. The job must own its data
     /// and implement `Send`; borrowed or non-`Send` jobs can use typed drivers.
-    /// Codecs without animation use `AnimationFrameEnc = ()` (or `Unsupported<E>`)
-    /// and codecs without row encoding use `RowEnc = Unsupported<E>`.
+    /// Codecs without animation or row encoding use `Unsupported<Self::Error>`.
     /// This allocates one adapter box and does not clone codec configuration.
     ///
     /// Unlike [`dyn_encoder`](Self::dyn_encoder), this leaves encoder creation
@@ -646,9 +651,8 @@ pub trait EncodeJob: Sized {
     fn into_dyn_job(self) -> Box<dyn DynEncodeJob + Send>
     where
         Self: Send + 'static,
-        Self::Enc: Encoder + Send,
-        Self::RowEnc: RowEncoder + Send,
-        Self::AnimationFrameEnc: AnimationFrameEncoder,
+        Self::Enc: Send,
+        Self::RowEnc: Send,
     {
         super::dyn_encoding::erase_send_job(self)
     }
@@ -660,11 +664,9 @@ pub trait EncodeJob: Sized {
     /// both universal ([`EncoderConfig::with_fidelity`]) and
     /// codec-specific (methods on the concrete config type) — is
     /// applied *before* this call.
-    ///
-    /// Only available when `Enc` implements [`Encoder`].
     fn dyn_encoder(self) -> Result<Box<dyn DynEncoder>, BoxedError>
     where
-        Self::Enc: Encoder + Send,
+        Self::Enc: Send,
     {
         let enc = self.encoder().map_err(|e| Box::new(e) as BoxedError)?;
         Ok(Box::new(super::dyn_encoding::EncoderShim(enc)))
@@ -679,7 +681,7 @@ pub trait EncodeJob: Sized {
         declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<Box<dyn DynRowEncoder>, BoxedError>
     where
-        Self::RowEnc: RowEncoder + Send,
+        Self::RowEnc: Send,
     {
         declaration.validate_format()?;
         declaration.validate_exact_depth()?;
@@ -690,8 +692,6 @@ pub trait EncodeJob: Sized {
     }
 
     /// Create a type-erased full-frame animation encoder.
-    ///
-    /// Only available when `AnimationFrameEnc` implements [`AnimationFrameEncoder`].
     ///
     /// # Example
     ///
@@ -704,10 +704,7 @@ pub trait EncodeJob: Sized {
     /// enc.push_frame(frame2_pixels, FrameDuration::from_millis(100), None)?;
     /// let output = enc.finish(None)?;
     /// ```
-    fn dyn_animation_frame_encoder(self) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError>
-    where
-        Self::AnimationFrameEnc: AnimationFrameEncoder + Send,
-    {
+    fn dyn_animation_frame_encoder(self) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError> {
         let enc = self
             .animation_frame_encoder()
             .map_err(|e| Box::new(e) as BoxedError)?;

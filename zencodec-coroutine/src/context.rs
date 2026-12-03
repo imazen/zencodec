@@ -14,7 +14,7 @@ use zencodec::decode::{
     InterpretationFacts, MetadataUpdate, SinkError,
 };
 use zencodec::source::SourceError;
-use zencodec::storage::{OwnedStorage, StorageBudget, StorageError};
+use zencodec::storage::{BudgetError, OwnedStorage, StorageBudget};
 use zenpixels::{PixelFormat, PixelView};
 
 use crate::input::InputStore;
@@ -24,7 +24,7 @@ use crate::input::InputStore;
 #[non_exhaustive]
 pub enum CoroutineError {
     /// Input payload, range index or row staging could not be admitted.
-    Storage(StorageError),
+    Storage(BudgetError),
     /// An absolute byte range overflowed the source address space.
     InputRangeOverflow,
     /// The admitted input range index cannot represent another disjoint span.
@@ -98,8 +98,8 @@ impl core::error::Error for CoroutineError {
     }
 }
 
-impl From<StorageError> for CoroutineError {
-    fn from(e: StorageError) -> Self {
+impl From<BudgetError> for CoroutineError {
+    fn from(e: BudgetError) -> Self {
         Self::Storage(e)
     }
 }

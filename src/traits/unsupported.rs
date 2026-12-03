@@ -12,7 +12,7 @@ use crate::{ImageInfo, OutputInfo};
 use zenpixels::PixelView;
 
 use super::decoder::{AnimationFrameDecoder, StreamingDecode};
-use super::encoder::{AnimationFrameEncoder, RowEncoder};
+use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 
 /// Stub type for codecs that don't support an operation.
 ///
@@ -106,6 +106,18 @@ impl<E: core::error::Error + Send + Sync + 'static> super::incremental::Incremen
 
     fn info(&self) -> Option<&ImageInfo> {
         unreachable!("Unsupported: incremental decode stub should never be constructed")
+    }
+}
+
+impl<E: core::error::Error + Send + Sync + 'static> Encoder for Unsupported<E> {
+    type Error = E;
+
+    fn reject(_op: crate::UnsupportedOperation) -> E {
+        unreachable!("Unsupported: encoder stub should never be constructed")
+    }
+
+    fn encode(self, _pixels: PixelView<'_>) -> Result<crate::EncodeOutput, E> {
+        unreachable!("Unsupported: encoder stub should never be constructed")
     }
 }
 

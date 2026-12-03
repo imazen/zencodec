@@ -898,6 +898,7 @@ impl EncoderConfig for ReferenceEncoderConfig {
         RefEncodeJob {
             metadata: Metadata::none(),
             policy: EncodePolicy::none(),
+            limits: ResourceLimits::none(),
             loop_count: None,
             gain_map: None,
         }
@@ -908,20 +909,12 @@ impl EncoderConfig for ReferenceEncoderConfig {
 pub struct RefEncodeJob {
     metadata: Metadata,
     policy: EncodePolicy,
+    limits: ResourceLimits,
     loop_count: Option<u32>,
     gain_map: Option<GainMapWire>,
 }
 
-fn apply_embed_policy(mut metadata: Metadata, policy: EncodePolicy) -> Metadata {
-    if policy.embed_icc == Some(false) {
-        metadata.icc_profile = None;
-    }
-    if policy.embed_exif == Some(false) {
-        metadata.exif = None;
-    }
-    if policy.embed_xmp == Some(false) {
-        metadata.xmp = None;
-    }
+fn apply_embed_policy(metadata: Metadata, _policy: EncodePolicy) -> Metadata {
     metadata
 }
 
@@ -934,14 +927,15 @@ impl EncodeJob for RefEncodeJob {
     fn with_pulse(self, _stop: SharedPulse) -> Self {
         self
     }
-    fn with_limits(self, _limits: ResourceLimits) -> Self {
+    fn with_limits(mut self, limits: ResourceLimits) -> Self {
+        self.limits = limits;
         self
+    }
+    fn resource_limits(&self) -> Option<ResourceLimits> {
+        Some(self.limits)
     }
     fn try_set_policy(&mut self, policy: EncodePolicy) -> Result<(), UnsupportedOperation> {
         let mut unsupported = policy;
-        unsupported.embed_icc = None;
-        unsupported.embed_exif = None;
-        unsupported.embed_xmp = None;
         if matches!(unsupported.color, Some(zencodec::ColorEmitPolicy::Verbatim)) {
             unsupported.color = None;
         }
@@ -1518,13 +1512,8 @@ impl<'a> DecodeJob<'a> for RefDecodeJob {
         })
     }
 
-    fn push_decoder(
-        self,
-        data: Cow<'a, [u8]>,
-        sink: &mut dyn DecodeRowSink,
-        preferred: &[PixelFormat],
-    ) -> Result<OutputInfo, RefError> {
-        zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, RefError::Sink)
+    fn wrap_sink_error(err: SinkError) -> RefError {
+        RefError::Sink(err)
     }
 
     fn streaming_decoder(

@@ -1107,22 +1107,22 @@ mod tests {
 
     #[test]
     fn ext_find_cause_generic() {
-        let err = TestCodecError::Unsupported(UnsupportedOperation::DecodeInto);
+        let err = TestCodecError::Unsupported(UnsupportedOperation::PushDecode);
         let found: Option<&UnsupportedOperation> = err.find_cause();
-        assert_eq!(found, Some(&UnsupportedOperation::DecodeInto));
+        assert_eq!(found, Some(&UnsupportedOperation::PushDecode));
     }
 
     #[test]
     fn find_native_cause_inside_trace_before_and_after_erasure() {
         let located = At::wrap(TestCodecError::Unsupported(
-            UnsupportedOperation::DecodeInto,
+            UnsupportedOperation::PushDecode,
         ));
         let native = find_cause::<TestCodecError>(&located)
             .expect("the traced codec error must remain inspectable");
         assert!(core::ptr::eq(native, located.error()));
         assert_eq!(
             located.unsupported_operation(),
-            Some(&UnsupportedOperation::DecodeInto)
+            Some(&UnsupportedOperation::PushDecode)
         );
 
         let erased: Box<dyn core::error::Error + Send + Sync> = Box::new(located);
@@ -1135,7 +1135,7 @@ mod tests {
         assert!(core::ptr::eq(native, trace.error()));
         assert_eq!(
             erased.unsupported_operation(),
-            Some(&UnsupportedOperation::DecodeInto)
+            Some(&UnsupportedOperation::PushDecode)
         );
         assert!(erased.find_cause::<LimitExceeded>().is_none());
 

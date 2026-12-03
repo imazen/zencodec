@@ -25,7 +25,7 @@ use zencodec::{
 use zencodec_media::{
     frame::{Frame, OwnedPlane, OwnedPlanes, Presentation},
     packet::Packet,
-    policy::{PolicyDecoder, Stage},
+    policy::{Stage, VideoPolicyDecoder as PolicyDecoder},
     session::{CodecConfig, Receive, SendStatus, SessionError, VideoDecoder, VideoStreamInfo},
     track::CodecId,
 };
@@ -94,7 +94,6 @@ fn frame_route_preset_does_not_trade_required_workspace_for_preferred_fidelity()
             &mut PolicySet::new()
                 .prefer_lossless(true)
                 .with_workspace_limit(limit),
-            PolicySet::new(),
             Some(&NoPulse),
         )
         .unwrap();
@@ -112,7 +111,6 @@ fn frame_route_preset_does_not_trade_required_workspace_for_preferred_fidelity()
             FrameRouteState::default(),
             &offers,
             &mut preset,
-            PolicySet::new(),
             Some(&NoPulse),
         )
         .unwrap_err();
@@ -392,17 +390,12 @@ fn stale_policy_choice_publishes_no_second_frame_and_releases_all_native_owners(
         "only previously published frame survives"
     );
     assert_finished(&mut decoder);
-    assert_eq!(
-        zencodec::image::ComponentCodePlane::new(
-            old.map().unwrap().plane(0).unwrap(),
-            old.interpretation()
-                .uniform_code_encoding()
-                .expect("uniform integer fixture")
-        )
-        .unwrap()
-        .code(2, 0),
-        Some(1023)
-    );
+    let mapped = old.map().unwrap();
+    let zencodec::frame::AnyPlane::U16(plane) = mapped.plane(0).unwrap() else {
+        panic!("expected u16 plane");
+    };
+    assert_eq!(plane.row(0).unwrap()[2], 1023);
+    drop(mapped);
     drop(old);
     assert_eq!(budget.reserved_bytes(), 0);
 }
@@ -587,7 +580,6 @@ fn frame_route_conversion_evidence_controls_range_and_siting_without_confusing_e
             FrameRouteState::default(),
             &offers,
             &mut preset,
-            PolicySet::new(),
             Some(&NoPulse),
         );
         match expected {
@@ -646,7 +638,6 @@ fn frame_route_lossless_preference_first_uses_complete_conversion_and_encoder_ev
             &mut PolicySet::new()
                 .prefer_lossless(prefer)
                 .with_workspace_limit(limit),
-            PolicySet::new(),
             Some(&NoPulse),
         )
         .unwrap();
@@ -661,7 +652,6 @@ fn frame_route_lossless_preference_first_uses_complete_conversion_and_encoder_ev
         FrameRouteState::default(),
         &[preserves_samples, encoder_only],
         &mut PolicySet::new().prefer_lossless(true),
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();

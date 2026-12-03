@@ -1,13 +1,13 @@
 //! Public frame/image interchange must preserve per-plane interpretation and storage.
 use std::sync::Arc;
 use zencodec::{
-    frame::{Frame, FrameGeometry, FrameInterpretation, FrameTiming, Presentation},
-    image::{ImageOutput, Row, Samples},
-    operation::ImageSummary,
+    PixelRect as Rect,
+    frame::{AnyPlane, Frame, FrameGeometry, FrameInterpretation, FrameTiming, Presentation},
+    operation::FrameSummary,
 };
 use zencodec::{
     plane::{FloatEncoding, PlanarLayout, Plane, PlaneEncoding, PlaneRole, PlaneSpec},
-    sample::{ChromaSiting, ChromaSubsampling, SampleEncoding},
+    sample::{ChromaSiting, ChromaSubsampling, CodePlane, SampleEncoding},
 };
 use zencodec_media::frame::{OwnedPlane, OwnedPlanes};
 use zenpixels::SampleType;
@@ -15,11 +15,11 @@ use zenpixels::SampleType;
 fn code(storage: SampleType, bits: u8, shift: u8) -> PlaneEncoding {
     PlaneEncoding::Code(SampleEncoding::new(storage, bits, shift).unwrap())
 }
-fn image(
+fn make_frame(
     planes: Vec<(OwnedPlane, PlaneEncoding)>,
     specs: Vec<PlaneSpec>,
     sub: ChromaSubsampling,
-) -> ImageOutput {
+) -> Frame {
     let layout = PlanarLayout::new(specs, sub, ChromaSiting::Unknown).unwrap();
     let owner = Arc::new(OwnedPlanes::from_encoded_planes(planes).unwrap());
     let has_alpha = layout.roles().any(|role| role == PlaneRole::Alpha);
@@ -27,12 +27,12 @@ fn image(
     if has_alpha {
         interpretation = interpretation.with_alpha_mode(zenpixels::AlphaMode::Straight);
     }
-    ImageOutput::from_frame(Frame::new(
+    Frame::new(
         owner,
         Arc::new(interpretation),
         FrameTiming::default(),
         Presentation::default(),
-    ))
+    )
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn mixed_depth_alpha_keeps_native_words_and_no_false_uniform_depth() {
         1022 << 6,
     ];
     let pointer = data.as_ptr();
-    let output = image(
+    let output = make_frame(
         vec![
             (OwnedPlane::U16(Plane::new(data, 3, 2, 4).unwrap()), y),
             (
@@ -63,27 +63,31 @@ fn mixed_depth_alpha_keeps_native_words_and_no_false_uniform_depth() {
         ],
         ChromaSubsampling::Mono,
     );
-    assert_eq!(ImageSummary::new(&output).frame.unwrap().encoding, None);
+    assert_eq!(
+        FrameSummary::new(output.interpretation(), output.timing()).encoding,
+        None
+    );
     let mapped = output.map().unwrap();
-    let luma = mapped.plane(0).unwrap().unwrap();
-    let Samples::Codes(luma) = luma.samples else {
-        panic!("integer luma")
-    };
-    let Some(Row::Words16(first)) = luma.row(0) else {
+    let AnyPlane::U16(luma) = mapped.plane(0).unwrap() else {
         panic!("u16 luma")
     };
+    let first = luma.row(0).unwrap();
     assert_eq!(first.as_ptr(), pointer);
-    assert_eq!(luma.code(1, 0), Some(512));
-    assert_eq!(luma.code(2, 1), Some(1022));
-    let alpha = mapped.plane(1).unwrap().unwrap();
-    let Some(Row::Bytes(row)) = alpha.samples.row(1) else {
+    let luma_codes = CodePlane::from_u16(
+        luma.into_strided_samples(),
+        luma.width(),
+        luma.height(),
+        luma.stride(),
+        SampleEncoding::new(SampleType::U16, 10, 6).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(luma_codes.code(1, 0), Some(512));
+    assert_eq!(luma_codes.code(2, 1), Some(1022));
+    let AnyPlane::U8(alpha) = mapped.plane(1).unwrap() else {
         panic!("u8 alpha")
     };
-    assert_eq!(row, &[1, 127, 254]);
-    assert_eq!(
-        alpha.samples.code_encoding(),
-        Some(SampleEncoding::new(SampleType::U8, 8, 0).unwrap())
-    );
+    assert_eq!(alpha.row(1).unwrap(), &[1, 127, 254]);
+    assert_eq!(mapped.encoding(1), Some(a));
 }
 
 #[test]
@@ -93,24 +97,22 @@ fn float_mapping_keeps_scale_offset_excursions_and_nan_bits_without_conversion()
     let payload_nan = f32::from_bits(0x7fc01234);
     let data = vec![-128.0, 0.0, 127.0, 777.0, -129.0, 128.0, payload_nan];
     let pointer = data.as_ptr();
-    let output = image(
+    let output = make_frame(
         vec![(OwnedPlane::F32(Plane::new(data, 3, 2, 4).unwrap()), e)],
         vec![PlaneSpec::new(PlaneRole::Luma, e)],
         ChromaSubsampling::Mono,
     );
-    assert!(ImageSummary::new(&output).frame.unwrap().encoding.is_none());
+    assert!(
+        FrameSummary::new(output.interpretation(), output.timing())
+            .encoding
+            .is_none()
+    );
     let mapped = output.map().unwrap();
-    let sample = mapped.plane(0).unwrap().unwrap();
-    assert_eq!(sample.samples.stride_bytes(), 16);
-    assert_eq!(sample.samples.code_encoding(), None);
-    let Samples::Float {
-        plane,
-        encoding: actual,
-    } = sample.samples
-    else {
+    assert_eq!(mapped.encoding(0), Some(PlaneEncoding::Float(encoding)));
+    let AnyPlane::F32(plane) = mapped.plane(0).unwrap() else {
         panic!("float plane")
     };
-    assert_eq!(actual, encoding);
+    assert_eq!(plane.stride() * size_of::<f32>(), 16);
     assert_eq!(plane.row(0).unwrap().as_ptr(), pointer);
     assert_eq!(
         plane
@@ -131,7 +133,7 @@ fn float_mapping_keeps_scale_offset_excursions_and_nan_bits_without_conversion()
 fn odd_width_semiplanar_chroma_counts_components_and_retains_order() {
     for role in [PlaneRole::CbCr, PlaneRole::CrCb] {
         let e = code(SampleType::U8, 8, 0);
-        let output = image(
+        let output = make_frame(
             vec![
                 (OwnedPlane::U8(Plane::new(vec![0; 6], 3, 2, 3).unwrap()), e),
                 (
@@ -143,21 +145,13 @@ fn odd_width_semiplanar_chroma_counts_components_and_retains_order() {
             ChromaSubsampling::Yuv420,
         );
         let mapped = output.map().unwrap();
-        let chroma = mapped.plane(1).unwrap().unwrap();
-        assert_eq!(chroma.meaning, &zencodec::image::Meaning::Component(role));
-        assert_eq!(chroma.samples.dimensions(), (4, 1));
-        let Samples::Codes(codes) = &chroma.samples else {
-            panic!("integer chroma")
+        assert_eq!(output.interpretation().layout.planes()[1].role(), role);
+        let AnyPlane::U8(chroma) = mapped.plane(1).unwrap() else {
+            panic!("u8 chroma")
         };
-        assert_eq!(codes.components(), 2);
-        assert_eq!(codes.code(1, 0), None);
-        assert_eq!(codes.component(0).unwrap().code(1, 0), Some(30));
-        assert_eq!(codes.component(1).unwrap().code(1, 0), Some(40));
-        assert!(codes.component(2).is_err());
-        let Some(Row::Bytes(row)) = chroma.samples.row(0) else {
-            panic!("chroma bytes")
-        };
-        assert_eq!(row, &[10, 20, 30, 40]);
+        assert_eq!((chroma.width(), chroma.height()), (4, 1));
+        assert_eq!(role.components(), 2);
+        assert_eq!(chroma.row(0).unwrap(), &[10, 20, 30, 40]);
     }
 }
 
@@ -165,7 +159,7 @@ fn odd_width_semiplanar_chroma_counts_components_and_retains_order() {
 fn per_plane_owner_encoding_contradiction_is_a_typed_refusal() {
     let actual = code(SampleType::U16, 10, 0);
     let claimed = code(SampleType::U16, 12, 0);
-    let output = image(
+    let output = make_frame(
         vec![(
             OwnedPlane::U16(Plane::new(vec![0; 6], 3, 2, 3).unwrap()),
             actual,
@@ -177,16 +171,16 @@ fn per_plane_owner_encoding_contradiction_is_a_typed_refusal() {
         Err(error) => error,
         Ok(_) => panic!("must refuse contradiction"),
     };
-    let Some(zencodec::frame::MapError::Component {
+    let zencodec::frame::MapError::Component {
         expected_encoding,
         actual_encoding,
         ..
-    }) = zencodec::find_cause::<zencodec::frame::MapError>(&error)
+    } = error
     else {
         panic!("typed component cause")
     };
-    assert_eq!(*expected_encoding, claimed);
-    assert_eq!(*actual_encoding, Some(actual));
+    assert_eq!(expected_encoding, claimed);
+    assert_eq!(actual_encoding, Some(actual));
 }
 
 #[test]
@@ -245,7 +239,7 @@ fn gray_renderer_refuses_alpha_only_before_writing() {
 
 #[test]
 fn gray_renderer_rejects_range_transfer_and_crop_before_touching_destination() {
-    use zencodec::frame::{ColorClaim, Rect};
+    use zencodec::frame::ColorClaim;
     use zencodec_media::adapt::{Gray8, RenderFrame};
     use zenpixels::{Cicp, PixelViewMut};
     let encoding = code(SampleType::U8, 8, 0);

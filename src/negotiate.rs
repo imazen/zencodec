@@ -69,7 +69,7 @@ pub enum FormatMatch {
 
 /// A negotiation result and the decoder's actual available spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NegotiatedFormat<'a> {
+pub struct FormatSelection<'a> {
     /// Actual spec the decoder offers.
     pub spec: &'a PixelFormat,
     /// Match quality.
@@ -80,22 +80,22 @@ pub struct NegotiatedFormat<'a> {
 pub fn negotiate_pixel_format_match<'a>(
     preferred: &[PixelFormat],
     available: &'a [PixelFormat],
-) -> Option<NegotiatedFormat<'a>> {
+) -> Option<FormatSelection<'a>> {
     for pref in preferred {
         if let Some(spec) = available.iter().find(|spec| *spec == pref) {
-            return Some(NegotiatedFormat {
+            return Some(FormatSelection {
                 spec,
                 kind: FormatMatch::Exact,
             });
         }
         if let Some(spec) = available.iter().find(|spec| spec.layout() == pref.layout()) {
-            return Some(NegotiatedFormat {
+            return Some(FormatSelection {
                 spec,
                 kind: FormatMatch::Layout,
             });
         }
     }
-    Some(NegotiatedFormat {
+    Some(FormatSelection {
         spec: available.first()?,
         kind: FormatMatch::Default,
     })

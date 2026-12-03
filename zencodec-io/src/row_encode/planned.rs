@@ -46,7 +46,7 @@ impl<S: Source> Input<'_, S> {
         if let Self::Raster { pixels, .. } = self
             && (pixels.width() != desc.width
                 || pixels.height() != desc.height
-                || pixels.format() != &desc.descriptor
+                || pixels.format() != &desc.pixel_format
                 || pixels.attached_claims().depth.is_some_and(|claim| {
                     desc.exact_depth.is_none_or(|declared| {
                         !claim.color_exact_at(declared.color_bits())
@@ -223,7 +223,7 @@ impl<S: Source> Filler<'_, S> {
         check(self.control)?;
         let count = rows.height();
         if rows.width() != self.desc.width
-            || rows.format() != &self.desc.descriptor
+            || rows.format() != &self.desc.pixel_format
             || count == 0
             || first
                 .checked_add(count)
@@ -248,7 +248,7 @@ impl<S: Source> Filler<'_, S> {
                 self.desc.width,
                 count,
                 stride,
-                &self.desc.descriptor,
+                &self.desc.pixel_format,
             )?;
             self.input
                 .read(first, destination, self.pulse, self.control)?;
@@ -308,7 +308,7 @@ impl<S: Source> Filler<'_, S> {
                     self.desc.width,
                     1,
                     self.row_bytes,
-                    &self.desc.descriptor,
+                    &self.desc.pixel_format,
                 )?;
                 if !exact.holds_for(&pixels)? {
                     return Err(ExactDepthContradiction {
@@ -513,9 +513,9 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         if desc.width == 0 || desc.height == 0 {
             return Err(Refusal::Empty.into());
         }
-        desc.descriptor.validate()?;
+        desc.pixel_format.validate()?;
         let row_bytes = (desc.width as usize)
-            .checked_mul(desc.descriptor.layout().bytes_per_pixel())
+            .checked_mul(desc.pixel_format.layout().bytes_per_pixel())
             .ok_or(Refusal::Overflow)?;
         let raw_bytes = row_bytes
             .checked_mul(desc.height as usize)
@@ -653,7 +653,6 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
             unknown_job_evidence(),
             offers,
             &mut resolver,
-            PolicySet::new(),
             pulse,
         ) {
             Ok(selected) => selected,
@@ -786,7 +785,7 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                     desc.width,
                     count,
                     row_bytes,
-                    &desc.descriptor,
+                    &desc.pixel_format,
                 )?;
                 let _ = filler.fill(RowDemand::new(0, first, rows).with_final_pass(true));
                 if let Some((stage, cause)) = filler.failure.take() {
@@ -798,7 +797,7 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                     desc.width,
                     count,
                     row_bytes,
-                    &desc.descriptor,
+                    &desc.pixel_format,
                 )?;
                 encoder.push_rows(desc.attach_to_verified_rows(pixels))?;
             } else {

@@ -462,7 +462,7 @@ impl ResourceLimits {
         self.threading
     }
 
-    /// Whether any limits are set (including non-default threading).
+    /// Whether any limits are set (including non-default threading or allocation preference).
     pub fn has_any(&self) -> bool {
         self.max_pixels.is_some()
             || self.max_memory_bytes.is_some()
@@ -474,6 +474,10 @@ impl ResourceLimits {
             || self.max_animation_ms.is_some()
             || self.max_total_pixels.is_some()
             || !matches!(self.threading, ThreadingPolicy::Parallel)
+            || !matches!(
+                self.prefer_fallible_allocations,
+                AllocPreference::CodecDefault
+            )
     }
 
     // --- Validation methods ---
@@ -565,7 +569,7 @@ impl ResourceLimits {
         Ok(())
     }
 
-    /// Check [`ImageInfo`](crate::ImageInfo) from `probe_header()` against all
+    /// Check [`ImageInfo`](crate::ImageInfo) from [`DecodeJob::probe`](crate::decode::DecodeJob::probe) against all
     /// applicable limits. This is the fastest rejection point — call it
     /// immediately after probing, before any pixel work.
     ///
@@ -814,6 +818,12 @@ mod tests {
         let l =
             ResourceLimits::none().with_prefer_fallible_allocations(AllocPreference::Infallible);
         assert_eq!(l.prefer_fallible_allocations, AllocPreference::Infallible);
+        assert!(l.has_any());
+        assert!(
+            ResourceLimits::none()
+                .with_prefer_fallible_allocations(AllocPreference::Fallible)
+                .has_any()
+        );
     }
 
     #[test]

@@ -11,7 +11,7 @@ impl EncodeJob for Job {
     type Error = UnsupportedOperation;
     type Enc = Declared;
     type RowEnc = DeclaredRow;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = crate::traits::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
     }
@@ -34,7 +34,7 @@ impl EncodeJob for Job {
             plan: EncodePlan::rows(OutputTiming::AT_FINISH),
         })
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
         panic!("no fallback")
     }
 }
@@ -70,14 +70,14 @@ fn evidence_survives_plain_send_and_send_sync_erased_jobs_and_row_encoders() {
     let declaration = EncodeDeclaration::new(2, 3, codec_spec(zenpixels::SampleLayout::RGB16))
         .with_exact_depth(exact);
     let jobs: [Box<dyn DynEncodeJob>; 3] = [
-        Box::new(EncodeJobShim(Some(Job(exact)))),
+        Box::new(EncodeJobShim::new(Job(exact))),
         {
-            let job: Box<dyn DynEncodeJob + Send> = Box::new(EncodeJobShim(Some(Job(exact))));
+            let job: Box<dyn DynEncodeJob + Send> = Box::new(EncodeJobShim::new(Job(exact)));
             job
         },
         {
             let job: Box<dyn DynEncodeJob + Send + Sync> =
-                Box::new(EncodeJobShim(Some(Job(exact))));
+                Box::new(EncodeJobShim::new(Job(exact)));
             job
         },
     ];

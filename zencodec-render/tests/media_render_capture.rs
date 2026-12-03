@@ -82,7 +82,7 @@ fn video_capture_and_render_roundtrip_p010_and_420_with_budget_accounting() {
 
     let mut renderer = VideoRenderPlan::new(PixelFormat::RGBA8_SRGB);
     assert_eq!(
-        renderer.canvas_descriptor(&track).unwrap(),
+        renderer.canvas_pixel_format(&track).unwrap(),
         PixelFormat::RGBA8_SRGB
     );
     let mut canvas = PixelBuf::new(w, h, PixelFormat::RGBA8_SRGB).unwrap();
@@ -176,14 +176,14 @@ fn video_render_refuses_missing_color_claim_and_unknown_siting() {
 fn renderer_accepts_color_services_strict_no_icc() {
     let storage = StorageBudget::new(1024, 8);
     let r = Renderer::new(storage).with_color_services(ColorServices::strict_no_icc());
-    assert!(r.cms.is_none());
-    assert!(r.color_services.is_frozen());
+    assert!(r.color_services().cms.binding().is_none());
+    assert!(r.color_services().is_frozen());
 }
 
 #[test]
 fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     use zencodec::frame::{
-        ColorClaim, Frame, FrameGeometry, FrameInterpretation, Presentation, Rect,
+        ColorClaim, Frame, FrameGeometry, FrameInterpretation, PixelRect as Rect, Presentation,
     };
     use zencodec::plane::{
         PlanarLayout, PlaneBuf, PlaneEncoding, PlaneRole as MediaPlaneRole, PlaneSpec,

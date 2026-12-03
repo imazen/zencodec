@@ -3,16 +3,15 @@ use core::fmt;
 use zencodec::{
     At, CodecError,
     collection::{Cause, Collection, ImageId, ImageRequest},
-    image::{ImageOutput, OutputError, PackedImageOwner, Rect},
+    image::{ImageOutput, OutputError, PackedImageOwner},
     operation::{
-        CheckedCollection, CollectionOperationError, OperationPolicy, Outcome, PolicySet,
-        resolve_image,
+        CheckedCollection, CollectionOperationError, OperationPolicy, Outcome, resolve_image,
     },
-    storage::{SharedStorage, StorageBudget, StorageError},
+    storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenpixels::{
-    Cicp, ColorOrigin, ColorSpace, FormatCow, HdrMetadata, PixelFormat, PixelView, Primaries,
-    RenderingIntent, SignalRange, Transfer,
+    Cicp, ColorOrigin, ColorSpace, FormatCow, HdrMetadata, PixelFormat, PixelRect, PixelView,
+    Primaries, RenderingIntent, SignalRange, Transfer,
 };
 use zenpixels_convert::{
     CmsBackend, CmsBinding, CmsChoice, CmsQuote, ColorServices, ConvertError, ConvertPolicy,
@@ -38,7 +37,7 @@ pub struct RenderRequest {
     /// Required packed pixel format, including layout and alpha interpretation.
     pub required: PixelFormat,
     /// Oriented canvas coordinates. None requests the full oriented canvas.
-    pub region: Option<Rect>,
+    pub region: Option<PixelRect>,
     /// Explicit conversion behavior, including clipping and channel loss.
     pub conversion: ConvertPolicy,
 }
@@ -68,7 +67,7 @@ impl RenderRequest {
         self
     }
     /// Select an oriented-canvas rectangle; None means the complete canvas.
-    pub fn with_region(mut self, region: Option<Rect>) -> Self {
+    pub fn with_region(mut self, region: Option<PixelRect>) -> Self {
         self.region = region;
         self
     }
@@ -160,15 +159,9 @@ impl PackedImageOwner for Color {
 /// RenderRequest configuration and the admitted destination pool can be reused; a
 /// fresh RowPlan binds each exact held source. Never cache by item/epoch alone.
 pub struct Renderer {
-    /// Reusable requested presentation.
-    pub request: RenderRequest,
-    /// Managed output budget; excludes native codec and CMS workspace.
-    pub storage: StorageBudget,
-    /// Optional legacy CMS handle. Prefer [`color_services`](Self::color_services) for
-    /// named CMS bindings, strict no-ICC mode, and shared tone mapping.
-    pub cms: Option<Arc<dyn CmsBackend>>,
-    /// Shared color-management and tone-mapping service bundle.
-    pub color_services: ColorServices,
+    request: RenderRequest,
+    storage: StorageBudget,
+    color_services: ColorServices,
 }
 impl Renderer {
     /// Render to sRGB RGBA8 over the full oriented canvas by default.
@@ -178,9 +171,20 @@ impl Renderer {
         Self {
             request: RenderRequest::default(),
             storage,
-            cms: None,
             color_services: ColorServices::inherit(),
         }
+    }
+    /// Reusable requested presentation.
+    pub const fn request(&self) -> &RenderRequest {
+        &self.request
+    }
+    /// Managed output budget; excludes native codec and CMS workspace.
+    pub const fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+    /// Shared color-management and tone-mapping service bundle.
+    pub const fn color_services(&self) -> &ColorServices {
+        &self.color_services
     }
     /// Replace the reusable output requirements.
     pub fn with_request(mut self, request: RenderRequest) -> Self {
@@ -189,14 +193,12 @@ impl Renderer {
     }
     /// Supply a CMS for profile conversions that require one.
     pub fn with_cms(mut self, cms: Arc<dyn CmsBackend>) -> Self {
-        let binding = CmsBinding::new("custom.cms", "unknown", cms.clone(), CmsQuote::new());
+        let binding = CmsBinding::new("custom.cms", "unknown", cms, CmsQuote::new());
         self.color_services = self.color_services.with_cms(CmsChoice::Use(binding));
-        self.cms = Some(cms);
         self
     }
     /// Supply explicit [`ColorServices`] (named CMS binding, `StrictNoIcc`, and/or tone mapper).
     pub fn with_color_services(mut self, services: ColorServices) -> Self {
-        self.cms = services.cms.binding().map(|b| b.backend().clone());
         self.color_services = services;
         self
     }
@@ -240,7 +242,7 @@ impl Renderer {
     ) -> Result<Outcome<ImageOutput>, At<RenderFailure>> {
         self.admit(policy, pulse)?;
         let output = self.apply(image, pulse)?;
-        resolve_image(output, policy, PolicySet::new(), pulse)
+        resolve_image(output, policy, pulse)
             .map_err(|e| fail(RenderStage::Publication, e))
     }
 
@@ -311,16 +313,11 @@ impl Renderer {
     ) -> Result<ImageOutput, At<RenderFailure>> {
         let control = pulse.unwrap_or(&zencodec::NoPulse);
         check(control).map_err(|e| fail(RenderStage::ColorPlan, e))?;
-        let mut policy = self
+        let policy = self
             .request
             .conversion
             .clone()
             .with_color_services(&self.color_services);
-        if matches!(self.color_services.cms, CmsChoice::Inherit)
-            && let Some(cms) = &self.cms
-        {
-            policy = policy.with_cms(cms.clone());
-        }
         // Prepare the actual transform before allocating projected samples.
         let (target_format, plan) = image
             .with_pixels(|pixels| -> Result<(PixelFormat, RowPlan), Cause> {
@@ -361,26 +358,21 @@ impl Renderer {
     ) -> Result<Color, Cause> {
         let (width, rows) = (source.width(), source.height());
         let bpp = target_format.layout().bytes_per_pixel();
-        let row_bytes = (width as usize)
-            .checked_mul(bpp)
-            .ok_or(StorageError::SizeOverflow)?;
         let stride = (width as usize)
-            .checked_add(8)
-            .map(|n| n & !7)
-            .and_then(|n| n.checked_mul(bpp))
-            .ok_or(StorageError::SizeOverflow)?;
+            .checked_mul(bpp)
+            .ok_or(BudgetError::SizeOverflow)?;
         let bytes = stride
             .checked_mul(rows as usize)
-            .ok_or(StorageError::SizeOverflow)?;
+            .ok_or(BudgetError::SizeOverflow)?;
         check(pulse)?;
-        let mut data = self.storage.filled(bytes / 8, 0xa5a5_a5a5_a5a5_a5a5u64)?;
+        let mut data = self.storage.filled(bytes.div_ceil(8), 0u64)?;
         // Check cancellation between rows. Partially written storage remains
         // private and drops on failure; no resolver observes a partial image.
         for y in 0..rows {
             check(pulse)?;
             let offset = y as usize * stride;
             let dst_row =
-                &mut bytemuck::cast_slice_mut(data.as_mut_slice())[offset..offset + row_bytes];
+                &mut bytemuck::cast_slice_mut(data.as_mut_slice())[offset..offset + stride];
             plan.convert_row_at(y, source.row(y), dst_row, width)?;
         }
         check(pulse)?;

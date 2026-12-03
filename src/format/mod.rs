@@ -340,10 +340,11 @@ pub struct ImageFormatRegistry {
 impl ImageFormatRegistry {
     /// Registry containing all built-in format definitions.
     ///
-    /// Detection order follows priority: JPEG, PNG, GIF, WebP, AVIF, JXL,
-    /// HEIC, BMP, farbfeld, PNM, TIFF, ICO, QOI. AVIF is checked before
-    /// HEIC so that ambiguous ISOBMFF containers (mif1/msf1 with both
-    /// brands) resolve to AVIF.
+    /// Detection order follows priority across all 21 built-in formats:
+    /// JPEG, PNG, GIF, WebP, AVIF, JXL, HEIC, JP2, BMP, Farbfeld, PNM,
+    /// DNG, RAW, TIFF, ICO, QOI, EXR, HDR, TGA, DDS, SVG. AVIF is checked
+    /// before HEIC so ambiguous ISOBMFF containers resolve to AVIF, and
+    /// DNG/RAW before TIFF so TIFF-based camera raws are not misclassified.
     ///
     /// Zero allocation — backed by a static slice.
     pub fn common() -> Self {

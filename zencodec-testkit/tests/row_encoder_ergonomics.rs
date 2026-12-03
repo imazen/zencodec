@@ -144,7 +144,7 @@ fn buffered_row_encoder_adapts_whole_frame_codec_and_enforces_max_bytes() {
         .job()
         .buffered_row_encoder(&decl)
         .unwrap();
-    assert_eq!(row_enc.output_timing(), OutputTiming::AT_FINISH);
+    assert_eq!(row_enc.plan().timing, OutputTiming::AT_FINISH);
     for y in (0..view.height()).step_by(4) {
         row_enc.push_rows(view.sub_rows(y, 4).unwrap()).unwrap();
         assert!(row_enc.pending_output().is_empty());
@@ -169,7 +169,7 @@ fn codec_set_row_encoder_strict_and_or_buffered_work_for_both_codec_shapes() {
 
     // Strict native: succeeds on streaming codec, refuses RowLevelEncode on whole-frame codec.
     let mut native = streaming_set.row_encoder(ImageFormat::Pnm, &decl).unwrap();
-    assert_eq!(native.output_timing(), OutputTiming::streaming(0));
+    assert_eq!(native.plan().timing, OutputTiming::streaming(0));
     let mut drained = Vec::new();
     write_pending_dyn(&mut *native, &mut drained).unwrap();
     assert!(!drained.is_empty(), "header streamed immediately");
@@ -192,11 +192,11 @@ fn codec_set_row_encoder_strict_and_or_buffered_work_for_both_codec_shapes() {
     let mut auto_stream = streaming_set
         .row_encoder_or_buffered(ImageFormat::Pnm, &decl)
         .unwrap();
-    assert_eq!(auto_stream.output_timing(), OutputTiming::streaming(0));
+    assert_eq!(auto_stream.plan().timing, OutputTiming::streaming(0));
     let mut auto_buf = whole_frame_set
         .row_encoder_or_buffered(ImageFormat::Pnm, &decl)
         .unwrap();
-    assert_eq!(auto_buf.output_timing(), OutputTiming::AT_FINISH);
+    assert_eq!(auto_buf.plan().timing, OutputTiming::AT_FINISH);
 
     let mut out_stream = Vec::new();
     for y in (0..view.height()).step_by(4) {
@@ -226,7 +226,7 @@ fn codec_set_row_encoder_strict_and_or_buffered_work_for_both_codec_shapes() {
     ));
     let send_job = streaming_set.encode_job_send(ImageFormat::Pnm).unwrap();
     let enc = send_job.into_row_encoder(&decl).unwrap();
-    assert_eq!(enc.output_timing(), OutputTiming::streaming(0));
+    assert_eq!(enc.plan().timing, OutputTiming::streaming(0));
 }
 
 #[test]

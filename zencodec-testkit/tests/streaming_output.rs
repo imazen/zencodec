@@ -85,7 +85,7 @@ impl<const F: u8> EncodeJob for LiarJob<F> {
     type Error = RefError;
     type Enc = RefEnc;
     type RowEnc = LiarRowEnc<F>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<RefError>;
     fn with_pulse(self, stop: SharedPulse) -> Self {
         Self(self.0.with_pulse(stop))
     }
@@ -114,7 +114,7 @@ impl<const F: u8> EncodeJob for LiarJob<F> {
             });
         }
         let inner = self.0.row_encoder(declaration)?;
-        let real = inner.output_timing();
+        let real = inner.plan().timing;
         assert_eq!(real, OutputTiming::streaming(0));
         let lag = 8;
         let timing = match F {
@@ -135,7 +135,9 @@ impl<const F: u8> EncodeJob for LiarJob<F> {
         enc.take(true); // the header
         Ok(enc)
     }
-    fn animation_frame_encoder(self) -> Result<(), RefError> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<RefError>, RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::AnimationEncode))
     }
 }
@@ -238,7 +240,7 @@ fn the_reference_encoder_streams_and_says_so() {
         .job()
         .row_encoder(&decl)
         .unwrap();
-    let timing = enc.output_timing();
+    let timing = enc.plan().timing;
     assert_eq!(timing, OutputTiming::streaming(0));
     assert!(timing.streams());
     assert!(!enc.pending_output().is_empty(), "header at row_encoder");

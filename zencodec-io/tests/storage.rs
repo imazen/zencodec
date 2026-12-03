@@ -1,4 +1,4 @@
-use zencodec_io::storage::{StorageBudget, StorageError};
+use zencodec::storage::{BudgetError as StorageError, StorageBudget};
 
 #[test]
 fn subviews_keep_the_backing_charge_until_the_last_owner_drops() {

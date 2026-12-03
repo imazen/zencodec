@@ -40,7 +40,6 @@ impl Workload {
             &interpretation,
             Self::timing(0),
             &mut PolicySet::new(),
-            PolicySet::new(),
             Some(&zencodec::how_far::NoPulse),
         )
         .unwrap();
@@ -72,7 +71,6 @@ impl Workload {
             black_box(&self.interpretation),
             Self::timing(i),
             &mut PolicySet::new(),
-            PolicySet::new(),
             Some(&zencodec::how_far::NoPulse),
         )
         .unwrap()

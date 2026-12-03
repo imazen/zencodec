@@ -7,9 +7,9 @@ use zencodec::{
     collection::{Cause, Composition},
     image::{
         Auxiliary, AuxiliaryGrid, AuxiliaryImageOwner, ImageGeometry, ImageOutput, Meaning,
-        OutputError, PackedImageOwner, Rect, Samples, ValueSlice,
+        OutputError, PackedImageOwner, Samples, ValueSlice,
     },
-    storage::{SharedStorage, StorageBudget, StorageError},
+    storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenpixels::{
     ChannelOrder, ColorOrigin, FormatCow, HdrMetadata, Orientation, PixelFormat, PixelRect,
@@ -30,9 +30,9 @@ pub enum Refusal {
     /// The decoded source does not cover all requested samples.
     MissingStoredRegion {
         /// Required source-coordinate rectangle.
-        required: Rect,
+        required: PixelRect,
         /// Actually stored source rectangle.
-        available: Rect,
+        available: PixelRect,
     },
     /// An auxiliary plane lacks qualified alignment with color samples.
     AuxiliaryGrid {
@@ -140,7 +140,7 @@ fn check(pulse: &dyn zencodec::Pulse) -> Result<(), Cause> {
 /// `None` adds no per-call control; geometry and storage checks still apply.
 pub fn project(
     image: &ImageOutput,
-    region: Option<Rect>,
+    region: Option<PixelRect>,
     storage: &StorageBudget,
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<ImageOutput, Cause> {
@@ -153,14 +153,11 @@ pub fn project(
     if source.placement.is_some() {
         return Err(Refusal::Placement.into());
     }
-    if source.signal.is_some() || source.presentation.is_some() {
-        return Err(Refusal::Interpretation.into());
-    }
     let orientation = source.orientation.ok_or(Refusal::Interpretation)?;
     source.geometry.validate()?;
     let (canvas_width, canvas_height) =
         orientation.output_dimensions(source.geometry.canvas_width, source.geometry.canvas_height);
-    let region = region.unwrap_or(Rect {
+    let region = region.unwrap_or(PixelRect {
         x: 0,
         y: 0,
         width: canvas_width,
@@ -181,7 +178,7 @@ pub fn project(
         (region.x + region.width - 1, region.y + region.height - 1),
         (canvas_width, canvas_height),
     );
-    let required = Rect {
+    let required = PixelRect {
         x: ax.min(bx),
         y: ay.min(by),
         width: ax.abs_diff(bx) + 1,
@@ -250,22 +247,15 @@ pub fn project(
     for (pixels, auxiliary) in views {
         check(pulse)?;
         let format = pixels.format().clone();
-        // Deliberately padded output exercises the same strided kernel contract
-        // for color and every auxiliary sample width, including 64-bit scalars.
-        // PixelViewMut requires a whole-pixel stride as well as scalar alignment.
-        // Round the pixel count to the next multiple of eight: every row is
-        // also u64-aligned without splitting RGB or 16-byte pixels in padding.
         let stride = (region.width as usize)
-            .checked_add(8)
-            .map(|n| n & !7)
-            .and_then(|n| n.checked_mul(format.layout().bytes_per_pixel()))
-            .ok_or(StorageError::SizeOverflow)?;
+            .checked_mul(format.layout().bytes_per_pixel())
+            .ok_or(BudgetError::SizeOverflow)?;
         let bytes = stride
             .checked_mul(region.height as usize)
-            .ok_or(StorageError::SizeOverflow)?;
-        let mut data = storage.filled(bytes / 8, 0xa5a5_a5a5_a5a5_a5a5u64)?;
+            .ok_or(BudgetError::SizeOverflow)?;
+        let mut data = storage.filled(bytes.div_ceil(8), 0u64)?;
         let mut dst = PixelViewMut::new_with_format_cow(
-            bytemuck::cast_slice_mut(data.as_mut_slice()),
+            &mut bytemuck::cast_slice_mut(data.as_mut_slice())[..bytes],
             region.width,
             region.height,
             stride,

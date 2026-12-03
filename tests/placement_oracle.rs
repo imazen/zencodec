@@ -1,5 +1,6 @@
 //! Independent point-membership oracle for local crop/presentation coordinates.
-use zencodec::image::{ImageGeometry, Placement, PlacementError, Rect};
+use zencodec::PixelRect;
+use zencodec::image::{ImageGeometry, Placement, PlacementError};
 
 #[test]
 fn every_visible_sample_matches_independent_canvas_membership() {
@@ -11,7 +12,7 @@ fn every_visible_sample_matches_independent_canvas_membership() {
                 let geometry = ImageGeometry {
                     canvas_width: width,
                     canvas_height: height,
-                    region: Rect {
+                    region: PixelRect {
                         x,
                         y,
                         width: width - x,
@@ -75,7 +76,7 @@ fn coordinate_limits_validate_the_whole_layer_even_for_a_small_crop() {
     let geometry = ImageGeometry {
         canvas_width: u32::MAX,
         canvas_height: u32::MAX,
-        region: Rect {
+        region: PixelRect {
             x: 0,
             y: 0,
             width: 1,

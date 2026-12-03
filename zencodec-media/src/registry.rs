@@ -18,7 +18,7 @@ use zencodec::advanced::FactoryRole;
 use zencodec::decode::{BoxedError, ErasedError, Input};
 use zencodec::encode::Fidelity;
 use zencodec::plane::PlanarLayout;
-use zencodec::resources::JobResources;
+use crate::resources::JobResources;
 use zencodec::source::{AccessPattern, NativeBound, SourceAccess};
 use zencodec::time::TimeBase;
 

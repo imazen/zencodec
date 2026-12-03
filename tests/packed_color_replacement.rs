@@ -3,19 +3,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
 };
-use zencodec::sample::SampleEncoding;
-use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 use zencodec::{
-    At,
+    At, PixelRect as Rect,
     frame::MapError,
     image::{
         Auxiliary, AuxiliaryImageOwner, AuxiliaryKind, ImageGeometry, ImageInterpretation,
-        ImageOutput, Meaning, OutputError, PackedImageOwner, Rect, Samples, SourceSampleFormat,
+        ImageOutput, Meaning, OutputError, PackedImageOwner, Samples, SourceSampleFormat,
         ValueSlice,
     },
-    operation::{
-        Decision, Decline, ImageSummary, PolicySet, PublicationOffer, Question, resolve_image,
-    },
+    operation::{Decision, Decline, ImageSummary, PublicationOffer, Question, resolve_image},
     storage::{SharedStorage, StorageBudget},
 };
 use zenpixels::{ColorSpace, Orientation, PixelFormat, PixelView, SampleType};
@@ -392,50 +388,6 @@ fn packed_color_replacement_without_auxiliaries_releases_source_payload() {
 }
 
 #[test]
-fn packed_color_replacement_refuses_component_codes_without_mapping_them() {
-    use zencodec::frame::{
-        Frame, FrameGeometry, FrameInterpretation, FrameTiming, MappedPlanes, Picture, PlaneRole,
-        Presentation,
-    };
-    struct Unmapped;
-    impl Picture for Unmapped {
-        fn map(&self) -> Result<Box<dyn MappedPlanes + '_>, MapError> {
-            panic!("component-code replacement must refuse before native mapping")
-        }
-    }
-    let interpretation = FrameInterpretation::new(
-        FrameGeometry::full(2, 2),
-        zencodec::plane::PlanarLayout::new(
-            (vec![PlaneRole::Luma])
-                .into_iter()
-                .map(|role| {
-                    zencodec::plane::PlaneSpec::new(
-                        role,
-                        zencodec::plane::PlaneEncoding::Code(
-                            SampleEncoding::new(SampleType::U8, 8, 0).unwrap(),
-                        ),
-                    )
-                })
-                .collect(),
-            ChromaSubsampling::Mono,
-            ChromaSiting::Unknown,
-        )
-        .expect("valid fixture layout"),
-    );
-    let source = ImageOutput::from_frame(Frame::new(
-        Arc::new(Unmapped),
-        Arc::new(interpretation),
-        FrameTiming::default(),
-        Presentation::default(),
-    ));
-    let pool = StorageBudget::new(18, 1);
-    let (color, _) = owner(&pool, false, 19);
-    let error = source.replace_packed_color(color).unwrap_err();
-    assert!(matches!(error.error(), OutputError::NotPackedColor));
-    assert_eq!(charges(&pool), (0, 0));
-}
-
-#[test]
 fn packed_color_replacement_checks_both_owners_and_preserves_late_native_causes() {
     let source_pool = StorageBudget::new(24, 2);
     let color_pool = StorageBudget::new(18, 1);
@@ -516,7 +468,6 @@ fn packed_color_replacement_remains_subject_to_publication_refusal_and_unwind() 
                     assert!(!panic, "publication unwind control");
                     Ok(Decision::decline(Decline::ApplicationRule))
                 },
-                PolicySet::new(),
                 Some(&zencodec::NoPulse),
             )
         }));

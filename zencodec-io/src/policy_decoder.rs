@@ -7,7 +7,7 @@ use zencodec::decode::{
     IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress, StepError,
 };
 use zencodec::operation::{
-    OperationPolicy, OperationReport, PolicyFailure, PolicySet, UnmetRequirements, resolve_boundary,
+    OperationPolicy, OperationReport, PolicyFailure, UnmetRequirements, resolve_boundary,
 };
 use zencodec::source::AccessPattern;
 use zencodec::{At, ImageInfo};
@@ -167,7 +167,7 @@ impl<D: ControlledIncrementalDecode, R: OperationPolicy> IncrementalDecode for P
             ControlledProgress::Suspended { consumed, boundary } => {
                 let id = boundary.id();
                 let (action, record) =
-                    match resolve_boundary(boundary, &mut self.resolver, PolicySet::new(), pulse) {
+                    match resolve_boundary(boundary, &mut self.resolver, pulse) {
                         Ok(answer) => answer,
                         Err(error) => {
                             self.report.record(error.error().record());

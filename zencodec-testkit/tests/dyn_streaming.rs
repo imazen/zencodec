@@ -40,7 +40,7 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
         .job()
         .row_encoder(&decl)
         .unwrap();
-    assert_eq!(typed.output_timing(), OutputTiming::streaming(0));
+    assert_eq!(typed.plan().timing, OutputTiming::streaming(0));
     let mut want = Vec::new();
     for y in (0..h).step_by(strip as usize) {
         typed.take_output(&mut want);
@@ -53,7 +53,7 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
         let cfg = ReferenceEncoderConfig::new();
         let dynamic: &dyn DynEncoderConfig = &cfg;
         let mut enc = dynamic.dyn_job().into_row_encoder(&decl).unwrap();
-        assert_eq!(enc.output_timing(), OutputTiming::streaming(0));
+        assert_eq!(enc.plan().timing, OutputTiming::streaming(0));
         assert!(
             !enc.pending_output().is_empty(),
             "the header is pending after row_encoder"

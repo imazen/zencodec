@@ -103,7 +103,7 @@ impl EncodeJob for PnmEncodeJob {
     type Error = At<PnmError>;
     type Enc = PnmEnc;
     type RowEnc = Unsupported<At<PnmError>>;
-    type AnimationFrameEnc = (); // no animation
+    type AnimationFrameEnc = Unsupported<At<PnmError>>; // no animation
 
     fn with_pulse(mut self, stop: zencodec::SharedPulse) -> Self {
         self.stop = Some(stop);
@@ -134,7 +134,7 @@ impl EncodeJob for PnmEncodeJob {
         Err(PnmError::from(UnsupportedOperation::RowLevelEncode).start_at())
     }
 
-    fn animation_frame_encoder(self) -> Result<(), At<PnmError>> {
+    fn animation_frame_encoder(self) -> Result<Unsupported<At<PnmError>>, At<PnmError>> {
         Err(PnmError::from(UnsupportedOperation::AnimationEncode).start_at())
     }
 }
@@ -272,6 +272,10 @@ impl<'a> DecodeJob<'a> for PnmDecodeJob {
             PixelFormat::RGB8_SRGB
         };
         Ok(OutputInfo::full_decode(w, h, desc))
+    }
+
+    fn wrap_sink_error(err: zencodec::decode::SinkError) -> At<PnmError> {
+        PnmError::InvalidData(err.to_string()).start_at()
     }
 
     fn decoder(

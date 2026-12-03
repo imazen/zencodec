@@ -1,7 +1,7 @@
 //! Typed multi-provider factory role registry for [`CodecSet`](super::CodecSet).
 //!
 //! `zencodec` owns the generic role storage (`FactoryRole`, `NamedFactory`,
-//! `RegistrationId`, `RegistrationError`) and the still-image/encoded-transform roles,
+//! `RegistrationId`, `RegistrationError`) and the still-image roles,
 //! while downstream crates such as `zencodec-media` define their own roles (`DemuxRole`,
 //! `MuxRole`, `VideoDecodeRole`, `VideoEncodeRole`) without any dependency cycle.
 
@@ -13,7 +13,7 @@ use core::any::{Any, TypeId};
 use core::fmt;
 
 use crate::format::ImageFormat;
-use crate::traits::{BoxedError, DynDecoderConfig, DynEncoderConfig};
+use crate::traits::{DynDecoderConfig, DynEncoderConfig};
 
 /// Maximum length of a [`RegistrationId`] in ASCII bytes.
 pub const MAX_REGISTRATION_ID_LEN: usize = 128;
@@ -210,31 +210,6 @@ pub enum ImageEncodeRole {}
 impl FactoryRole for ImageEncodeRole {
     type Key = ImageFormat;
     type Factory = dyn ImageEncodeFactory;
-}
-
-/// Provisional provider contract for lossless/encoded-domain transforms (e.g.,
-/// lossless JPEG orientation/crop or container packet remuxing) between
-/// `(source_format, target_format)`.
-///
-/// This trait is provisional and will be extended to carry a prepared effect offer
-/// and the run's [`JobResources`](crate::resources::JobResources) controls before stabilization.
-pub trait EncodedTransformFactory: Send + Sync {
-    /// Human-readable transform capability summary.
-    fn describe(&self) -> &'static str;
-
-    /// Apply a lossless encoded-domain byte transform when supported.
-    fn transform_bytes(
-        &self,
-        input: &[u8],
-        pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<Vec<u8>, BoxedError>;
-}
-
-/// Typed role for encoded-domain transforms keyed by `(source_format, target_format)`.
-pub enum EncodedTransformRole {}
-impl FactoryRole for EncodedTransformRole {
-    type Key = (ImageFormat, ImageFormat);
-    type Factory = dyn EncodedTransformFactory;
 }
 
 /// Internal copy-on-write per-role table stored type-erased inside `CodecSet`.

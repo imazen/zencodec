@@ -1,7 +1,9 @@
 //! Media contracts for zen codecs: what a video (and later audio) codec, a
 //! container and a pipeline say to each other.
 //!
-//! `no_std + alloc`, no I/O, no async, no codec implementations. The image
+//! `no_std + alloc` core (no async, no codec implementations), with optional
+//! `std`-gated synchronous output and compressed-packet staging modules
+//! ([`output`], [`staged`], [`staging`]). The image
 //! contract in [`zencodec`] stays as it is; this crate adds the pieces video
 //! needs and reuses the image side's shapes wherever they fit:
 //!
@@ -40,6 +42,7 @@ pub mod output;
 pub mod packet;
 pub mod policy;
 pub mod registry;
+pub mod resources;
 pub mod session;
 /// Owned finite video encoding with admitted compressed staging (requires `std`).
 #[cfg(feature = "std")]

@@ -83,11 +83,8 @@ fn explicit_duration_oracle_catches_lost_timing_and_extra_frames() {
 fn checked_encode_policy_verifies_delivery_and_atomic_rejection() {
     let image = TestImage::rgb8_gradient(4, 3);
     let meta = Metadata::none().with_xmp(b"private".as_slice());
-    let strip = EncodePolicy::none().with_embed_xmp(false);
-    for request in [
-        EncodePolicy::none(),
-        EncodePolicy::none().with_embed_xmp(true),
-    ] {
+    let verbatim = EncodePolicy::none().with_color(ColorEmitPolicy::Verbatim);
+    for request in [EncodePolicy::none(), verbatim] {
         tk::check_encode_policy_admission(
             E::new(),
             D,
@@ -100,29 +97,18 @@ fn checked_encode_policy_verifies_delivery_and_atomic_rejection() {
         )
         .unwrap();
     }
-    tk::check_encode_policy_admission(
-        E::new(),
-        D,
-        image.as_slice(),
-        meta.clone(),
-        EncodePolicy::none(),
-        strip,
-        true,
-        &Metadata::none(),
-    )
-    .unwrap();
     let mixed = EncodePolicy::none()
-        .with_embed_xmp(true)
-        .with_color(ColorEmitPolicy::Compact);
+        .with_color(ColorEmitPolicy::Compact)
+        .with_strict(true);
     tk::check_encode_policy_admission(
         E::new(),
         D,
         image.as_slice(),
         meta.clone(),
-        strip,
+        verbatim,
         mixed,
         false,
-        &Metadata::none(),
+        &meta,
     )
     .unwrap();
     assert!(
@@ -131,10 +117,10 @@ fn checked_encode_policy_verifies_delivery_and_atomic_rejection() {
             D,
             image.as_slice(),
             meta.clone(),
-            strip,
+            verbatim,
             mixed,
             false,
-            &meta
+            &Metadata::none()
         )
         .is_err()
     );
@@ -144,7 +130,7 @@ fn checked_encode_policy_verifies_delivery_and_atomic_rejection() {
             D,
             image.as_slice(),
             meta.clone(),
-            strip,
+            verbatim,
             mixed,
             true,
             &meta
@@ -271,43 +257,34 @@ fn undeclared_timing_check_rejects_a_timing_enabled_adapter() {
 }
 
 #[test]
-fn every_metadata_embed_gate_preserves_or_denies_its_own_field() {
+fn encode_policy_color_and_strict_gates_admit_or_reject() {
     let image = TestImage::rgb8_gradient(4, 3);
     let metadata = Metadata::none()
         .with_icc(b"profile".as_slice())
         .with_exif([b'I', b'I', 42, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0].to_vec())
         .with_xmp(b"private".as_slice());
-    for icc in [None, Some(false), Some(true)] {
-        for exif in [None, Some(false), Some(true)] {
-            for xmp in [None, Some(false), Some(true)] {
-                let mut policy = EncodePolicy::none();
-                policy.embed_icc = icc;
-                policy.embed_exif = exif;
-                policy.embed_xmp = xmp;
-                let mut expected = metadata.clone();
-                if icc == Some(false) {
-                    expected.icc_profile = None;
-                }
-                if exif == Some(false) {
-                    expected.exif = None;
-                }
-                if xmp == Some(false) {
-                    expected.xmp = None;
-                }
-                tk::check_encode_policy_admission(
-                    E::new(),
-                    D,
-                    image.as_slice(),
-                    metadata.clone(),
-                    EncodePolicy::none(),
-                    policy,
-                    true,
-                    &expected,
-                )
-                .unwrap();
-            }
-        }
-    }
+    tk::check_encode_policy_admission(
+        E::new(),
+        D,
+        image.as_slice(),
+        metadata.clone(),
+        EncodePolicy::none(),
+        EncodePolicy::none().with_color(ColorEmitPolicy::Verbatim),
+        true,
+        &metadata,
+    )
+    .unwrap();
+    tk::check_encode_policy_admission(
+        E::new(),
+        D,
+        image.as_slice(),
+        metadata.clone(),
+        EncodePolicy::none(),
+        EncodePolicy::none().with_strict(true),
+        false,
+        &metadata,
+    )
+    .unwrap();
 }
 
 #[test]

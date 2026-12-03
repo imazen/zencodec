@@ -27,14 +27,14 @@ use core::fmt;
 
 use zenpixels::{ColorError, PixelView};
 
-use crate::buffered_row_encoder::{BufferedRowEncoder, BufferedRowError, DynOneShotAdapter};
+use crate::buffered_row_encoder::{BufferedRowEncoder, BufferedRowError};
 use crate::encode::{
     EncodeDeclaration, EncodeJob, EncodeOutput, EncodePlan, EncodePlanError, EncodeRows, Encoder,
-    OutputTiming, PullProgress, RowEncoder,
+    PullProgress, RowEncoder,
 };
 use crate::output_patch::OutputFinish;
 use crate::sample::ExactDepthError;
-use crate::traits::{DynEncodeJob, DynRowEncoder, ErasedError, RowEncoderShim};
+use crate::traits::{DynEncodeJob, DynRowEncoder, ErasedError};
 use crate::{Pulse, UnsupportedOperation};
 
 /// Anything that can start a [`RowEncoder`] once an image's
@@ -108,10 +108,6 @@ impl RowEncoder for DynRowAdapter {
         self.0.plan()
     }
 
-    fn output_timing(&self) -> OutputTiming {
-        self.0.output_timing()
-    }
-
     fn preferred_strip_height(&self) -> u32 {
         self.0.preferred_strip_height()
     }
@@ -153,11 +149,7 @@ impl RowEncoder for DynRowAdapter {
 // Built-in RowEncodeStart impls for EncodeJob and DynEncodeJob
 // ===========================================================================
 
-impl<J> RowEncodeStart for J
-where
-    J: EncodeJob,
-    J::RowEnc: RowEncoder,
-{
+impl<J: EncodeJob> RowEncodeStart for J {
     type RowEnc = J::RowEnc;
     type Error = J::Error;
 
@@ -254,53 +246,43 @@ impl<J> BufferedEncodeJob<J> {
     }
 }
 
-impl<J> RowEncodeStart for BufferedEncodeJob<J>
-where
-    J: EncodeJob,
-    J::Enc: Encoder<Error = J::Error>,
-{
+impl<J: EncodeJob> RowEncodeStart for BufferedEncodeJob<J> {
     type RowEnc = BufferedRowEncoder<J::Enc>;
     type Error = BufferedRowError<J::Error>;
 
     fn start(self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
+        let job_limit = self
+            .job
+            .resource_limits()
+            .and_then(|l| l.max_memory_bytes)
+            .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
+        let cap = self.max_bytes.min(job_limit);
         let enc = self.job.encoder().map_err(BufferedRowError::Encoder)?;
-        BufferedRowEncoder::with_max_bytes(enc, declaration, self.max_bytes)
+        BufferedRowEncoder::with_max_bytes(enc, declaration, cap)
     }
 }
 
 impl RowEncodeStart for BufferedEncodeJob<Box<dyn DynEncodeJob>> {
     type RowEnc = DynRowAdapter;
-    type Error = BufferedRowError<ErasedError>;
+    type Error = ErasedError;
 
     fn start(self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
-        let enc = self
-            .job
-            .into_encoder()
-            .map_err(|e| BufferedRowError::Encoder(ErasedError::new(e)))?;
-        let buffered = BufferedRowEncoder::with_max_bytes(
-            DynOneShotAdapter(enc),
-            declaration,
-            self.max_bytes,
-        )?;
-        Ok(DynRowAdapter(Box::new(RowEncoderShim(buffered))))
+        self.job
+            .into_buffered_row_encoder_with_max_bytes(declaration, self.max_bytes)
+            .map(DynRowAdapter)
+            .map_err(ErasedError::new)
     }
 }
 
 impl RowEncodeStart for BufferedEncodeJob<Box<dyn DynEncodeJob + Send>> {
     type RowEnc = DynRowAdapter;
-    type Error = BufferedRowError<ErasedError>;
+    type Error = ErasedError;
 
     fn start(self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
-        let enc = self
-            .job
-            .into_encoder()
-            .map_err(|e| BufferedRowError::Encoder(ErasedError::new(e)))?;
-        let buffered = BufferedRowEncoder::with_max_bytes(
-            DynOneShotAdapter(enc),
-            declaration,
-            self.max_bytes,
-        )?;
-        Ok(DynRowAdapter(Box::new(RowEncoderShim(buffered))))
+        self.job
+            .into_buffered_row_encoder_with_max_bytes(declaration, self.max_bytes)
+            .map(DynRowAdapter)
+            .map_err(ErasedError::new)
     }
 }
 

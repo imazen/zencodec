@@ -46,8 +46,8 @@ impl CollectSink {
         self.height
     }
 
-    /// Output descriptor, once `begin` has been called.
-    pub fn descriptor(&self) -> Option<PixelFormat> {
+    /// Output pixel format, once `begin` has been called.
+    pub fn pixel_format(&self) -> Option<PixelFormat> {
         self.data.as_ref().map(|parts| parts.format.clone())
     }
 
@@ -69,7 +69,7 @@ impl CollectSink {
     }
 
     /// A zero-copy view of the collected image.
-    pub fn as_pixel_slice(&self) -> Option<PixelView<'_>> {
+    pub fn as_pixel_view(&self) -> Option<PixelView<'_>> {
         let parts = self.data.as_ref()?;
         let view = PixelView::new(
             &parts.storage.as_bytes()[parts.byte_offset..],
@@ -99,7 +99,7 @@ impl CollectSink {
 
     /// Copy the collected image into an owned [`PixelBuf`].
     pub fn to_buffer(&self) -> Option<PixelBuf> {
-        self.as_pixel_slice()?.to_tight_buf().ok()
+        self.as_pixel_view()?.to_tight_buf().ok()
     }
 }
 
@@ -327,7 +327,7 @@ mod tests {
             sink.begin(u32::MAX, u32::MAX, PixelFormat::GRAY8_SRGB)
                 .is_err()
         );
-        assert_eq!(sink.descriptor(), None);
+        assert_eq!(sink.pixel_format(), None);
         assert_eq!((sink.width(), sink.height()), (0, 0));
         assert!(sink.bytes().is_empty());
         assert!(!sink.finished());
@@ -352,7 +352,7 @@ mod tests {
                 .is_err()
         );
         assert!(sink.bytes().is_empty());
-        assert_eq!(sink.descriptor(), None);
+        assert_eq!(sink.pixel_format(), None);
     }
 }
 
@@ -387,11 +387,11 @@ mod metadata_tests {
             .unwrap();
         }
         assert_eq!(
-            sink.as_pixel_slice().unwrap().attached_claims(),
+            sink.as_pixel_view().unwrap().attached_claims(),
             SampleClaims::NONE
         );
         sink.finish().unwrap();
-        let view = sink.as_pixel_slice().unwrap();
+        let view = sink.as_pixel_view().unwrap();
         let depth = view.attached_claims().depth.unwrap();
         assert_eq!((depth.color_bits(), depth.alpha_bits()), (15, 16));
         assert!(depth.holds_for(&view).unwrap());

@@ -42,7 +42,7 @@ impl EncodeJob for Job {
     type Error = RefError;
     type Enc = RefEnc;
     type RowEnc = zencodec::advanced::Unsupported<RefError>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<RefError>;
     fn with_pulse(mut self, stop: SharedPulse) -> Self {
         self.inner = self.inner.with_pulse(stop);
         self
@@ -68,7 +68,9 @@ impl EncodeJob for Job {
     ) -> Result<zencodec::advanced::Unsupported<RefError>, RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::RowLevelEncode))
     }
-    fn animation_frame_encoder(self) -> Result<(), RefError> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<RefError>, RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::AnimationEncode))
     }
 }
@@ -76,8 +78,8 @@ impl EncodeJob for Job {
 #[test]
 fn required_fields_win_for_local_and_transferable_jobs() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let inherited = EncodePolicy::none().with_embed_icc(false).with_strict(true);
-    let defaults = EncodePolicy::preserve_all()
+    let inherited = EncodePolicy::none().with_strict(true);
+    let defaults = EncodePolicy::none()
         .with_color(ColorEmitPolicy::Verbatim)
         .with_strict(false);
     let set = CodecSet::new()
@@ -86,22 +88,18 @@ fn required_fields_win_for_local_and_transferable_jobs() {
     let request = EncodeOptions::new(ImageFormat::Pnm).with_policy_defaults(defaults);
     request.prepare(&set).unwrap();
     request.prepare_send(&set.clone()).unwrap();
-    let expected = EncodePolicy::preserve_all()
-        .with_embed_icc(false)
+    let expected = EncodePolicy::none()
         .with_color(ColorEmitPolicy::Verbatim)
         .with_strict(true);
     assert_eq!(*seen.lock().unwrap(), vec![expected, expected]);
 
     // The explicit request replaces the inherited policy, then fills holes.
-    let explicit = EncodePolicy::none()
-        .with_color(ColorEmitPolicy::Compact)
-        .with_embed_exif(false);
+    let explicit = EncodePolicy::none().with_color(ColorEmitPolicy::Compact);
     let request = request.require_policy(explicit);
     request.prepare(&set).unwrap();
     request.prepare_send(&set).unwrap();
-    let expected = EncodePolicy::preserve_all()
+    let expected = EncodePolicy::none()
         .with_color(ColorEmitPolicy::Compact)
-        .with_embed_exif(false)
         .with_strict(false);
     assert_eq!(&seen.lock().unwrap()[2..], &[expected, expected]);
 }

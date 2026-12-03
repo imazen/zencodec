@@ -964,7 +964,7 @@ fn no_per_call_control_during_resume_keeps_a_retained_stop_terminal() {
             other => panic!("expected mandatory suspension: {other:?}"),
         }
     };
-    assert!(stage.sink().descriptor().is_none());
+    assert!(stage.sink().pixel_format().is_none());
     pulse.cancel();
     assert!(matches!(
         stage.resume(boundary.id(), BoundaryAction::AdoptInterpretation, None),
@@ -974,7 +974,7 @@ fn no_per_call_control_during_resume_keeps_a_retained_stop_terminal() {
         stage.step(Input::empty(), None),
         Err(StepError::Finished)
     ));
-    assert!(stage.sink().descriptor().is_none());
+    assert!(stage.sink().pixel_format().is_none());
     assert_eq!(stage.sink().rows_written(), 0);
 }
 
@@ -1022,7 +1022,7 @@ fn none_preserves_absence_and_retained_cancellation_in_every_sync_image_driver()
                     result,
                     Err(StepError::Cancelled(enough::StopReason::Cancelled))
                 ));
-                assert!(sink.descriptor().is_none());
+                assert!(sink.pixel_format().is_none());
                 assert_eq!(sink.rows_written(), 0);
                 assert!(!sink.finished());
             } else {

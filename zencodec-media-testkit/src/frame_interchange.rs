@@ -1,11 +1,7 @@
 //! Reusable native-frame interchange checks, independent of a codec factory.
 use crate::{Conformance, Failure};
 use alloc::{string::ToString, vec::Vec};
-use zencodec::{
-    frame::Frame,
-    image::{ImageOutput, Meaning, Row},
-    plane::AnyPlane,
-};
+use zencodec::{frame::Frame, plane::AnyPlane};
 
 fn fail(detail: &str) -> Failure {
     Failure {
@@ -14,7 +10,7 @@ fn fail(detail: &str) -> Failure {
     }
 }
 
-/// Compare direct mapping, selected-image access and canonical planar lending.
+/// Compare direct mapping and canonical planar lending.
 /// Checks every active sample bit, per-plane extent/stride/encoding/role, current
 /// color/alpha, timing and interpretation retention. Padding is not pixel data.
 ///
@@ -65,51 +61,6 @@ pub fn check_frame_interchange(frame: &Frame) -> Conformance {
             Ok(())
         })
         .map_err(|e| fail(&e.to_string()))??;
-    let image = ImageOutput::from_frame(frame.clone());
-    let interpretation = image.interpretation();
-    if interpretation.signal.as_deref() != Some(frame.interpretation().as_ref())
-        || interpretation.timing != Some(frame.timing())
-        || interpretation.presentation != Some(frame.presentation())
-    {
-        return Err(fail("image projection lost interpretation or timing"));
-    }
-    let mapped = image.map().map_err(|e| fail(&e.to_string()))?;
-    if mapped.plane_count() != expected.len() {
-        return Err(fail("image projection lost a plane"));
-    }
-    for (index, (w, h, stride, _, data)) in expected.iter().enumerate() {
-        let plane = mapped
-            .plane(index)
-            .map_err(|e| fail(&e.to_string()))?
-            .ok_or_else(|| fail("image plane disappeared"))?;
-        if plane.meaning
-            != &Meaning::Component(frame.interpretation().layout.planes()[index].role())
-            || plane.samples.dimensions() != (*w, *h)
-            || plane.samples.stride_bytes() != *stride
-        {
-            return Err(fail("image projection changed role or geometry"));
-        }
-        let mut actual = Vec::new();
-        for y in 0..*h {
-            match plane
-                .samples
-                .row(y)
-                .ok_or_else(|| fail("image row disappeared"))?
-            {
-                Row::Bytes(row) => actual.extend_from_slice(row),
-                Row::Words16(row) => row
-                    .iter()
-                    .for_each(|v| actual.extend_from_slice(&v.to_le_bytes())),
-                Row::Floats(row) => row
-                    .iter()
-                    .for_each(|v| actual.extend_from_slice(&v.to_bits().to_le_bytes())),
-                _ => return Err(fail("unqualified image row type")),
-            }
-        }
-        if actual != *data {
-            return Err(fail("image projection changed active sample bits"));
-        }
-    }
     Ok(())
 }
 

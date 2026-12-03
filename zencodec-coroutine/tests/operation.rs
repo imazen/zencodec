@@ -82,6 +82,9 @@ impl<'a> DecodeJob<'a> for Config {
     fn output_info(&self, _: &[u8]) -> Result<OutputInfo, Self::Error> {
         Ok(OutputInfo::full_decode(2, 2, RGBA))
     }
+    fn wrap_sink_error(err: zencodec::decode::SinkError) -> Self::Error {
+        CoroutineError::Sink(err)
+    }
     fn decoder(self, _: Cow<'a, [u8]>, _: &[PixelFormat]) -> Result<Self::Dec, Self::Error> {
         panic!("no silent one-shot fallback")
     }
@@ -226,7 +229,7 @@ fn required_descriptor_refuses_before_policy_adoption_and_pixel_work() {
         zencodec::find_cause::<OperationError>(&error),
         Some(OperationError::OutputPixelFormat { .. })
     ));
-    assert!(sink.as_pixel_slice().is_none());
+    assert!(sink.as_pixel_view().is_none());
     assert_eq!(work.load(Ordering::SeqCst), 0);
     let preferred = DecodeOptions::new().prefer_pixel_formats(vec![PixelFormat::RGB8_SRGB]);
     let mut decoder = PolicyDecoder::new(
@@ -234,7 +237,7 @@ fn required_descriptor_refuses_before_policy_adoption_and_pixel_work() {
         PolicySet::new(),
     );
     drive_from_slice(&mut decoder, &input(), &mut sink, None, 7).unwrap();
-    assert_eq!(sink.as_pixel_slice().unwrap().format().clone(), RGBA);
+    assert_eq!(sink.as_pixel_view().unwrap().format().clone(), RGBA);
 }
 
 #[test]

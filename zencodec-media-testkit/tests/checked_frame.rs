@@ -4,12 +4,11 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use zencodec::{
-    CodecErrorExt, ErrorCategory,
+    CodecErrorExt, ErrorCategory, PixelRect as Rect,
     frame::{
         Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, MappedPlanes, Picture,
-        Presentation, Rect,
+        Presentation,
     },
-    image::ImageOutput,
     plane::{
         AnyPlane, FloatEncoding, LayoutError, PlanarLayout, Plane, PlaneEncoding, PlaneRef,
         PlaneRole, PlaneSpec,
@@ -133,8 +132,7 @@ fn context_and_alpha_lending_preserve_odd_coded_geometry_strides_and_payloads() 
     .unwrap();
     assert_eq!(f.interpretation().geometry, geometry);
     zencodec_media_testkit::check_frame_interchange(&f).unwrap();
-    let image = ImageOutput::from_frame(f.clone());
-    assert_eq!(image.map().unwrap().plane_count(), 3);
+    assert_eq!(f.map().unwrap().plane_count(), 3);
     let replay = f.represent(FrameTiming::default(), Presentation::SHOW_EXISTING);
     assert!(f.shares_picture(&replay));
     assert!(Arc::ptr_eq(f.interpretation(), replay.interpretation()));
@@ -217,7 +215,6 @@ fn missing_and_contradictory_encoding_refuse_before_any_consumer_callback() {
             }) if actual_encoding == actual
         ));
         assert!(f.map().is_err());
-        assert!(ImageOutput::from_frame(f).map().is_err());
     }
 }
 

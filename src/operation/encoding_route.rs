@@ -1,7 +1,7 @@
 //! Joint admission for one retained configured job and its executable routes.
 use super::{
     DecisionContext, DecisionRecord, EncodeFacts, EncodeOffer, MetadataTransfer, OperationPolicy,
-    OutputSchedule, OutputScheduleOffer, PolicyFailure, PolicySet, Question, Selection, policy,
+    OutputSchedule, OutputScheduleOffer, PolicyFailure, Question, Selection, policy,
 };
 use crate::{
     At,
@@ -246,7 +246,6 @@ pub fn resolve_encode_route<R: OperationPolicy + ?Sized>(
     evidence: EncodeEvidence,
     offers: &[EncodeRouteOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -262,7 +261,6 @@ pub fn resolve_encode_route<R: OperationPolicy + ?Sized>(
         },
         Selection::EncodeRoute,
         resolver,
-        preset,
         pulse,
     )
 }

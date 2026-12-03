@@ -17,7 +17,6 @@ use zenpixels::{PixelFormat, PixelView};
 
 mod binding;
 mod collection;
-mod conversion;
 mod decoding;
 mod encoding_route;
 mod frame;
@@ -28,7 +27,6 @@ mod transcode;
 mod transition;
 pub use binding::{BoundPolicy, OperationPolicy};
 pub use collection::{CheckedCollection, CollectionOperationError, CollectionStage};
-pub use conversion::{ImageConversionOffer, resolve_image_conversion};
 pub use encoding_route::{
     EncodeEvidence, EncodeRouteFacts, EncodeRouteOffer, InputAcquisition, ReplayEvidence,
     resolve_encode_route,
@@ -285,7 +283,7 @@ impl DecodeOptions {
         &self,
         codecs: &CodecSet,
         input: &[u8],
-    ) -> Result<Outcome<DecodeOutput>, At<OperationError>> {
+    ) -> Result<DecodeOutput, At<OperationError>> {
         let run = || -> Result<DecodeOutput, OperationError> {
             codecs
                 .operation_pulse()
@@ -315,12 +313,7 @@ impl DecodeOptions {
             };
             decoding::decode_owned(decoder, required, codecs.operation_pulse())
         };
-        run()
-            .map(|output| Outcome {
-                output,
-                report: OperationReport::default(),
-            })
-            .map_err(|e| At::wrap(e).at_named("checked image decode"))
+        run().map_err(|e| At::wrap(e).at_named("checked image decode"))
     }
 }
 
@@ -492,9 +485,6 @@ impl EncodeOptions {
         }
         let mut policy = required.unwrap_or_else(EncodePolicy::none);
         policy.color = policy.color.or(self.policy_defaults.color);
-        policy.embed_icc = policy.embed_icc.or(self.policy_defaults.embed_icc);
-        policy.embed_exif = policy.embed_exif.or(self.policy_defaults.embed_exif);
-        policy.embed_xmp = policy.embed_xmp.or(self.policy_defaults.embed_xmp);
         policy.strict = policy.strict.or(self.policy_defaults.strict);
         Some(policy)
     }
@@ -658,18 +648,14 @@ impl EncodeOptions {
             height: pixels.height(),
             pixel_format: pixels.format().clone(),
         };
-        let (selected, record) = policy::choose_encode(
-            facts,
-            &offers,
-            resolver,
-            PolicySet::new(),
-            codecs.operation_pulse(),
-        )
-        .map_err(|error| {
-            error
-                .map_error(OperationError::Policy)
-                .at_named("resolve encode route")
-        })?;
+        let (selected, record) =
+            policy::choose_encode(facts, &offers, resolver, codecs.operation_pulse()).map_err(
+                |error| {
+                    error
+                        .map_error(OperationError::Policy)
+                        .at_named("resolve encode route")
+                },
+            )?;
         let mut report = OperationReport::default();
         report.record(record);
         let job = jobs.swap_remove(selected).into_job();

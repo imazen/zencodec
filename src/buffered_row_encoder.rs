@@ -20,7 +20,7 @@ use crate::encode::{
     EncodeDeclaration, EncodeOutput, EncodePlan, Encoder, OutputTiming, RowEncoder,
 };
 use crate::output_patch::OutputFinish;
-use crate::sample::ExactDepthError;
+use crate::sample::{ExactDepth, ExactDepthError};
 
 /// Failure returned by [`BufferedRowEncoder`].
 #[derive(Debug)]
@@ -36,6 +36,13 @@ pub enum BufferedRowError<E> {
     Color(whereat::At<ColorError>),
     /// Invalid declared exact-depth claim.
     ExactDepth(ExactDepthError),
+    /// A pushed row contained samples that contradicted the declared `exact_depth`.
+    ExactDepthContradiction {
+        /// First row index (0-based in the image) where the contradiction was found.
+        first_row: u32,
+        /// The exact-depth claim that did not hold.
+        claim: ExactDepth,
+    },
     /// The declared raster exceeds the configured byte limit.
     BufferLimitExceeded {
         /// Bytes required for the full raster.
@@ -74,6 +81,10 @@ impl<E: fmt::Display> fmt::Display for BufferedRowError<E> {
             Self::Buffer(e) => write!(f, "buffered row encoder buffer error: {e}"),
             Self::Color(e) => write!(f, "buffered row encoder color error: {e}"),
             Self::ExactDepth(e) => write!(f, "buffered row encoder exact depth error: {e}"),
+            Self::ExactDepthContradiction { first_row, claim } => write!(
+                f,
+                "buffered row encoder row {first_row} contradicted declared exact depth {claim:?}"
+            ),
             Self::BufferLimitExceeded { required, max } => write!(
                 f,
                 "buffered row encoder requires {required} bytes, exceeding limit of {max} bytes"
@@ -108,7 +119,8 @@ impl<E: core::error::Error + 'static> core::error::Error for BufferedRowError<E>
             Self::BufferLimitExceeded { .. }
             | Self::WidthMismatch { .. }
             | Self::FormatMismatch { .. }
-            | Self::RowCountMismatch { .. } => None,
+            | Self::RowCountMismatch { .. }
+            | Self::ExactDepthContradiction { .. } => None,
         }
     }
 }
@@ -234,6 +246,25 @@ impl<E: Encoder> RowEncoder for BufferedRowEncoder<E> {
                 actual: next,
             });
         }
+        if let Some(exact) = self.declaration.exact_depth {
+            for y in 0..h {
+                let row_view = rows.sub_rows(y, 1).map_err(|_| {
+                    BufferedRowError::RowCountMismatch {
+                        expected: self.declaration.height,
+                        actual: self.rows_pushed.saturating_add(y),
+                    }
+                })?;
+                if !exact
+                    .holds_for(&row_view)
+                    .map_err(BufferedRowError::ExactDepth)?
+                {
+                    return Err(BufferedRowError::ExactDepthContradiction {
+                        first_row: self.rows_pushed + y,
+                        claim: exact,
+                    });
+                }
+            }
+        }
         let mut dst = self.buf.as_view_mut();
         for y in 0..h {
             dst.row_mut(self.rows_pushed + y)
@@ -243,24 +274,63 @@ impl<E: Encoder> RowEncoder for BufferedRowEncoder<E> {
         Ok(())
     }
 
-    fn finish_output(mut self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
         if self.rows_pushed != self.declaration.height {
             return Err(BufferedRowError::RowCountMismatch {
                 expected: self.declaration.height,
                 actual: self.rows_pushed,
             });
         }
-        let output = self
-            .encoder
-            .encode_in_place(self.buf.as_view_mut())
-            .map_err(BufferedRowError::Encoder)?;
+        let mut buf = self.buf;
+        let has_view_metadata =
+            self.declaration.pixel_metadata.is_some() || self.declaration.exact_depth.is_some();
+        if let Some(meta) = self.declaration.pixel_metadata {
+            buf = meta.attach_owned(buf);
+        }
+        if let Some(exact) = self.declaration.exact_depth {
+            let mut claims = buf.as_view().attached_claims();
+            claims.depth = Some(exact);
+            buf.assume_claims(claims);
+        }
+        // `PixelViewMut` clears sample claims and does not carry `ColorOrigin`,
+        // so when provenance or exact-depth claims are present we dispatch via
+        // `encode(buf.as_view())` to preserve them verbatim; otherwise we use
+        // `encode_in_place(buf.as_view_mut())` to allow zero-copy in-place swizzles.
+        let output = if has_view_metadata {
+            self.encoder
+                .encode(buf.as_view())
+                .map_err(BufferedRowError::Encoder)?
+        } else {
+            self.encoder
+                .encode_in_place(buf.as_view_mut())
+                .map_err(BufferedRowError::Encoder)?
+        };
         Ok(OutputFinish::forward(output))
     }
 }
 
-/// Internal adapter so `Box<dyn DynEncoder>` can also be wrapped by
-/// [`BufferedRowEncoder`].
-pub(crate) struct DynOneShotAdapter(pub(crate) Box<dyn crate::traits::DynEncoder>);
+/// Concrete [`Encoder`] adapter around `Box<dyn DynEncoder>`, allowing callers
+/// holding a type-erased one-shot encoder to wrap it in [`BufferedRowEncoder`]
+/// or [`BufferedEncode`](crate::encode::BufferedEncode).
+pub struct DynOneShotAdapter(pub Box<dyn crate::traits::DynEncoder>);
+
+impl DynOneShotAdapter {
+    /// Wrap a boxed [`DynEncoder`](crate::encode::DynEncoder).
+    pub fn new(inner: Box<dyn crate::traits::DynEncoder>) -> Self {
+        Self(inner)
+    }
+
+    /// Unwrap the underlying boxed [`DynEncoder`](crate::encode::DynEncoder).
+    pub fn into_inner(self) -> Box<dyn crate::traits::DynEncoder> {
+        self.0
+    }
+}
+
+impl fmt::Debug for DynOneShotAdapter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DynOneShotAdapter").finish_non_exhaustive()
+    }
+}
 
 impl Encoder for DynOneShotAdapter {
     type Error = crate::traits::ErasedError;
@@ -282,5 +352,126 @@ impl Encoder for DynOneShotAdapter {
         self.0
             .encode_in_place(pixels)
             .map_err(crate::traits::ErasedError::new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ImageFormat;
+    use crate::decode::RowMetadata;
+    use crate::encode::EncodeDeclaration;
+    use alloc::{vec, vec::Vec};
+    use zenpixels::{
+        Cicp, ColorOrigin, ContentLightLevel, ExactDepth, HdrMetadata, PixelBuf, PixelFormat,
+        PixelViewMut, SampleType, SignalRange,
+    };
+
+    #[derive(Debug)]
+    struct InspectingEncoder {
+        expected_origin: Option<ColorOrigin>,
+        expected_cll: Option<ContentLightLevel>,
+        expected_depth: Option<ExactDepth>,
+    }
+
+    impl Encoder for InspectingEncoder {
+        type Error = UnsupportedOperation;
+
+        fn reject(op: UnsupportedOperation) -> Self::Error {
+            op
+        }
+
+        fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+            assert_eq!(pixels.origin(), self.expected_origin.as_ref());
+            assert_eq!(pixels.hdr().content_light_level, self.expected_cll);
+            assert_eq!(pixels.attached_claims().depth, self.expected_depth);
+            Ok(EncodeOutput::new(vec![1, 2, 3], ImageFormat::Png))
+        }
+
+        fn encode_in_place(self, pixels: PixelViewMut<'_>) -> Result<EncodeOutput, Self::Error> {
+            self.encode(pixels.as_view())
+        }
+    }
+
+    #[test]
+    fn buffered_row_encoder_attaches_metadata_and_exact_depth_and_checks_contradiction() {
+        let cll = ContentLightLevel::new(1000, 400);
+        let mut hdr = HdrMetadata::default();
+        hdr.content_light_level = Some(cll);
+        let meta = RowMetadata {
+            origin: Some(ColorOrigin::from_cicp(Cicp::SRGB)),
+            hdr,
+            ..RowMetadata::default()
+        };
+        let exact = ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 16).unwrap();
+        let decl = EncodeDeclaration::new(2, 2, PixelFormat::RGBA16_SRGB)
+            .with_pixel_metadata(meta.clone())
+            .with_exact_depth(exact);
+
+        let mut enc = BufferedRowEncoder::new(
+            InspectingEncoder {
+                expected_origin: meta.origin,
+                expected_cll: Some(cll),
+                expected_depth: Some(exact),
+            },
+            &decl,
+        )
+        .unwrap();
+
+        // Valid 8-in-16 replicated values (v * 257: 0, 257, 0x8080, 0xffff)
+        let row_bytes: Vec<u8> = [0u16, 257, 0x8080, 0xffff, 0x0101, 0x0202, 0x0303, 0xffff]
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect();
+        let row = PixelBuf::from_bytes(row_bytes, 2, 1, PixelFormat::RGBA16_SRGB).unwrap();
+        enc.push_rows(row.as_view()).unwrap();
+        enc.push_rows(row.as_view()).unwrap();
+        let output = enc.finish().unwrap();
+        assert_eq!(output.data(), &[1, 2, 3]);
+
+        // Row with non-replicated 16-bit value (1 is not on the 8-in-16 grid) must fail.
+        let mut enc2 = BufferedRowEncoder::new(
+            InspectingEncoder {
+                expected_origin: None,
+                expected_cll: None,
+                expected_depth: None,
+            },
+            &decl,
+        )
+        .unwrap();
+        enc2.push_rows(row.as_view()).unwrap();
+        let bad_bytes: Vec<u8> = [0u16, 1, 0x8080, 0xffff, 0x0101, 0x0202, 0x0303, 0xffff]
+            .iter()
+            .flat_map(|v| v.to_ne_bytes())
+            .collect();
+        let bad_row = PixelBuf::from_bytes(bad_bytes, 2, 1, PixelFormat::RGBA16_SRGB).unwrap();
+        let err = enc2.push_rows(bad_row.as_view()).unwrap_err();
+        assert!(matches!(
+            err,
+            BufferedRowError::ExactDepthContradiction { first_row: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn buffered_row_encoder_enforces_max_bytes() {
+        let decl = EncodeDeclaration::new(10, 10, PixelFormat::RGBA8_SRGB);
+        // 10 * 10 * 4 = 400 bytes; cap at 399 bytes must fail with BufferLimitExceeded.
+        let err = BufferedRowEncoder::with_max_bytes(
+            InspectingEncoder {
+                expected_origin: None,
+                expected_cll: None,
+                expected_depth: None,
+            },
+            &decl,
+            399,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            BufferedRowError::BufferLimitExceeded {
+                required: 400,
+                max: 399
+            }
+        ));
     }
 }

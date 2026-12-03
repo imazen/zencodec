@@ -258,7 +258,7 @@ pub trait DynDecodeJob<'a> {
     }
 
     /// Hint: crop to this region in source coordinates.
-    fn set_crop_hint(&mut self, crop: crate::image::Rect);
+    fn set_crop_hint(&mut self, crop: zenpixels::PixelRect);
 
     /// Set orientation handling strategy.
     fn set_orientation(&mut self, hint: OrientationHint);
@@ -433,7 +433,7 @@ where
             .map_err(|e| Box::new(e) as BoxedError)
     }
 
-    fn set_crop_hint(&mut self, crop: crate::image::Rect) {
+    fn set_crop_hint(&mut self, crop: zenpixels::PixelRect) {
         self.try_apply(|job| job.with_crop_hint(crop));
     }
 

@@ -49,7 +49,7 @@ impl EncodeJob for PullJob {
     type Error = io::Error;
     type Enc = OneShotEnc;
     type RowEnc = PullEncoder;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<io::Error>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }
@@ -89,7 +89,9 @@ impl EncodeJob for PullJob {
             pending: vec![],
         })
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<io::Error>, Self::Error> {
         panic!("no fallback")
     }
 }
@@ -145,8 +147,8 @@ impl RowEncoder for PullEncoder {
         }
         let desc = &self.description;
         let count = 2.min(desc.height - self.first);
-        let row_bytes = desc.width as usize * desc.descriptor.layout().bytes_per_pixel();
-        let padding = 3 * desc.descriptor.layout().bytes_per_pixel();
+        let row_bytes = desc.width as usize * desc.pixel_format.layout().bytes_per_pixel();
+        let padding = 3 * desc.pixel_format.layout().bytes_per_pixel();
         let stride = row_bytes + padding;
         let mut bytes = vec![0xc3; stride * count as usize];
         let repeats = if self.job.behavior == Behavior::DoubleFill {
@@ -160,7 +162,7 @@ impl RowEncoder for PullEncoder {
                 desc.width,
                 count,
                 stride,
-                zenpixels::FormatCow::from_owned(desc.descriptor.clone()),
+                zenpixels::FormatCow::from_owned(desc.pixel_format.clone()),
             )
             .unwrap();
             let first = if self.job.behavior == Behavior::SkipRow {
@@ -662,7 +664,7 @@ fn exact_depth_is_verified_before_successful_fill_for_every_native_strip() {
             let claim = ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 16).unwrap();
             {
                 let mut desc = s.description.lock().unwrap();
-                desc.descriptor = codec_spec(zenpixels::SampleLayout::RGB16);
+                desc.pixel_format = codec_spec(zenpixels::SampleLayout::RGB16);
                 desc.exact_depth = Some(claim);
             }
             let mut source = ReplaySource::new(&s, false);

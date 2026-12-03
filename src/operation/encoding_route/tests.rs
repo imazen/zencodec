@@ -3,8 +3,8 @@ use crate::{
     ImageFormat,
     encode::{ColorCarriers, EncodePlanError, Fidelity},
     operation::{
-        BoundPolicy, Decision, DecisionCode, PolicyRequirement, RequirementEvidence, StagingFacts,
-        StagingKind,
+        BoundPolicy, Decision, DecisionCode, PolicyRequirement, PolicySet, RequirementEvidence,
+        StagingFacts, StagingKind,
     },
 };
 use alloc::{sync::Arc, vec::Vec};
@@ -46,7 +46,6 @@ fn resolve(
         job_evidence(),
         offers,
         &mut { requirements },
-        PolicySet::new(),
         Some(&crate::how_far::NoPulse),
     )
 }
@@ -162,12 +161,9 @@ fn callback_cannot_bypass_requirements_and_only_sees_original_admitted_slots() {
         .with_max_source_passes(1)
         .require_exact_replay(true);
     let mut calls = 0;
-    let (selected, record) = resolve_encode_route(
-        &declaration(),
-        &plan,
-        job_evidence(),
-        &offers,
-        &mut |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+    let mut bound = BoundPolicy::new(
+        requirements,
+        |q: Question<'_>| -> Result<Decision, At<Infallible>> {
             calls += 1;
             let Question::EncodeRoute { choices, .. } = q else {
                 panic!()
@@ -177,7 +173,13 @@ fn callback_cannot_bypass_requirements_and_only_sees_original_admitted_slots() {
             assert!(core::ptr::eq(choice.value(), &offers[63]));
             Ok(Decision::choose(choice))
         },
-        requirements,
+    );
+    let (selected, record) = resolve_encode_route(
+        &declaration(),
+        &plan,
+        job_evidence(),
+        &offers,
+        &mut bound,
         Some(&crate::how_far::NoPulse),
     )
     .unwrap();
@@ -186,15 +188,18 @@ fn callback_cannot_bypass_requirements_and_only_sees_original_admitted_slots() {
     assert_eq!((record.offered, record.admitted), (64, 1));
     assert!(!record.used_preset);
     for requirements in [requirements, PolicySet::new().with_max_source_passes(0)] {
+        let mut bound = BoundPolicy::new(
+            requirements,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("mandatory refusal must precede callback")
+            },
+        );
         let error = resolve_encode_route(
             &declaration(),
             &plan,
             job_evidence(),
             &offers[..63],
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                panic!("mandatory refusal must precede callback")
-            },
-            requirements,
+            &mut bound,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -204,7 +209,7 @@ fn callback_cannot_bypass_requirements_and_only_sees_original_admitted_slots() {
 }
 
 #[test]
-fn input_and_output_are_selected_together_under_bound_and_legacy_conjunction() {
+fn input_and_output_are_selected_together_under_bound_policy() {
     let plan = plan(Some(2));
     let mut candidates = [
         offer(InputAcquisition::DirectRows),
@@ -214,8 +219,8 @@ fn input_and_output_are_selected_together_under_bound_and_legacy_conjunction() {
     candidates[1].output = OutputScheduleOffer::new(OutputSchedule::Live);
     candidates[1].replay = ReplayEvidence::PrivateSnapshot;
     candidates[2].replay = ReplayEvidence::PrivateSnapshot;
-    let legacy = PolicySet::new().with_max_source_passes(1);
     let required = PolicySet::new()
+        .with_max_source_passes(1)
         .require_exact_replay(true)
         .require_output_schedule(OutputSchedule::FinishFirst);
     for delegate in [false, true] {
@@ -239,7 +244,6 @@ fn input_and_output_are_selected_together_under_bound_and_legacy_conjunction() {
             job_evidence(),
             &candidates,
             &mut bound,
-            legacy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -259,7 +263,6 @@ fn input_and_output_are_selected_together_under_bound_and_legacy_conjunction() {
         job_evidence(),
         &candidates,
         &mut bound,
-        legacy,
         Some(&crate::how_far::NoPulse),
     )
     .unwrap_err();
@@ -305,7 +308,6 @@ fn metadata_workspace_profile_and_range_require_evidence_from_the_same_job() {
             evidence,
             &[candidate],
             &mut { requirements },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
     };
@@ -362,12 +364,9 @@ fn final_pass_timing_is_not_wait_retention_and_the_plan_is_borrowed() {
         [(PolicyRequirement::OutputWait, RequirementEvidence::Unknown)]
     );
     candidate.output.wait_retained_upper_bound = Some(0);
-    let (_, record) = resolve_encode_route(
-        &declaration(),
-        &plan,
-        job_evidence(),
-        &[candidate],
-        &mut |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+    let mut bound = BoundPolicy::new(
+        requirements,
+        |q: Question<'_>| -> Result<Decision, At<Infallible>> {
             let Question::EncodeRoute {
                 plan: borrowed,
                 facts,
@@ -387,7 +386,13 @@ fn final_pass_timing_is_not_wait_retention_and_the_plan_is_borrowed() {
             assert_eq!(facts.evidence.encoder.preference_index, 5);
             Ok(Decision::choose(choices.first().unwrap()))
         },
-        requirements,
+    );
+    let (_, record) = resolve_encode_route(
+        &declaration(),
+        &plan,
+        job_evidence(),
+        &[candidate],
+        &mut bound,
         Some(&crate::how_far::NoPulse),
     )
     .unwrap();
@@ -425,7 +430,6 @@ fn incompatible_routes_are_filtered_before_callback_even_without_requirements() 
             assert_eq!(choices.len(), 1);
             Ok(Decision::choose(choices.first().unwrap()))
         },
-        PolicySet::new(),
         Some(&crate::how_far::NoPulse),
     )
     .unwrap();
@@ -446,7 +450,6 @@ fn incompatible_routes_are_filtered_before_callback_even_without_requirements() 
         job_evidence(),
         &candidates,
         &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> { panic!("invalid plan") },
-        PolicySet::new(),
         Some(&crate::how_far::NoPulse),
     )
     .unwrap_err();
@@ -460,16 +463,19 @@ fn unrelated_domains_do_not_discharge_new_requirements() {
         PolicySet::new().require_exact_replay(true),
         PolicySet::new().allow_raw_memory_staging(false),
     ] {
+        let mut bound = BoundPolicy::new(
+            required,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("wrong-domain evidence")
+            },
+        );
         let error = crate::operation::resolve_output_schedule(
             crate::operation::OutputScheduleFacts::new(
                 OutputTiming::streaming(0),
                 crate::operation::OutputSource::BorrowedRaster,
             ),
             &[OutputScheduleOffer::new(OutputSchedule::FinishFirst)],
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                panic!("wrong-domain evidence")
-            },
-            required,
+            &mut bound,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -497,7 +503,6 @@ fn callback_errors_keep_their_original_cause_and_tokens_cannot_cross_questions()
         &mut |_: Question<'_>| -> Result<Decision, At<ApplicationFailure>> {
             Err(At::wrap(ApplicationFailure))
         },
-        PolicySet::new(),
         Some(&crate::how_far::NoPulse),
     )
     .unwrap_err();
@@ -521,7 +526,6 @@ fn callback_errors_keep_their_original_cause_and_tokens_cannot_cross_questions()
             token = Some(choices.first().unwrap().id());
             Ok(Decision::UsePreset)
         },
-        PolicySet::new(),
         Some(&crate::how_far::NoPulse),
     )
     .unwrap();
@@ -533,7 +537,6 @@ fn callback_errors_keep_their_original_cause_and_tokens_cannot_cross_questions()
         &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
             Ok(Decision::Choose(token.unwrap()))
         },
-        PolicySet::new(),
         Some(&crate::how_far::NoPulse),
     )
     .unwrap_err();
@@ -557,16 +560,19 @@ fn discovery_may_continue_but_final_adoption_cannot_bypass_replay_obligations() 
             ))
             .unwrap();
             let mut calls = 0;
-            let result = crate::operation::resolve_boundary(
-                boundary,
-                &mut |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+            let mut bound = BoundPolicy::new(
+                requirements,
+                |q: Question<'_>| -> Result<Decision, At<Infallible>> {
                     calls += 1;
                     let Question::Boundary { choices, .. } = q else {
                         panic!()
                     };
                     Ok(Decision::choose(choices.first().unwrap()))
                 },
-                requirements,
+            );
+            let result = crate::operation::resolve_boundary(
+                boundary,
+                &mut bound,
                 Some(&crate::how_far::NoPulse),
             );
             if state == InterpretationState::Final {
@@ -631,7 +637,6 @@ fn proven_single_native_pass_needs_no_replay_evidence_or_raw_snapshot() {
                     job_evidence(),
                     &[candidate],
                     &mut bound,
-                    required,
                     Some(&crate::how_far::NoPulse),
                 )
                 .unwrap();
@@ -640,15 +645,18 @@ fn proven_single_native_pass_needs_no_replay_evidence_or_raw_snapshot() {
                     matches!(record.selected, Some(Selection::EncodeRoute(o)) if o.replay == replay)
                 );
             }
+            let mut zero_bound = BoundPolicy::new(
+                required.with_max_source_passes(0),
+                |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                    panic!("zero cap still forbids source reads")
+                },
+            );
             let error = resolve_encode_route(
                 &declaration(),
                 &plan,
                 job_evidence(),
                 &[candidate],
-                &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                    panic!("zero cap still forbids source reads")
-                },
-                required.with_max_source_passes(0),
+                &mut zero_bound,
                 Some(&crate::how_far::NoPulse),
             )
             .unwrap_err();
@@ -679,15 +687,18 @@ fn one_external_staging_pass_does_not_exempt_unknown_or_multiple_native_passes()
             ] {
                 let mut candidate = offer(acquisition);
                 candidate.replay = replay;
+                let mut bound = BoundPolicy::new(
+                    PolicySet::new().require_exact_replay(true),
+                    |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                        panic!("native replay remains unqualified")
+                    },
+                );
                 let error = resolve_encode_route(
                     &declaration(),
                     &plan(max),
                     job_evidence(),
                     &[candidate],
-                    &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                        panic!("native replay remains unqualified")
-                    },
-                    PolicySet::new().require_exact_replay(true),
+                    &mut bound,
                     Some(&crate::how_far::NoPulse),
                 )
                 .unwrap_err();
@@ -747,15 +758,16 @@ fn single_pass_exemption_does_not_admit_incompatible_routes_or_metadata() {
         ),
         (EncodePlan::whole_raster(), live),
     ] {
+        let mut bound = BoundPolicy::new(
+            PolicySet::new().require_exact_replay(true),
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> { panic!("incompatible route") },
+        );
         let error = resolve_encode_route(
             &declaration(),
             &plan,
             job_evidence(),
             &[candidate],
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                panic!("incompatible route")
-            },
-            PolicySet::new().require_exact_replay(true),
+            &mut bound,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -807,15 +819,16 @@ fn invalid_shared_plans_keep_typed_causes_including_with_no_offers() {
     ];
     for (declaration, plan, cause) in cases {
         for offers in [&[][..], &[offer(InputAcquisition::BorrowedRaster)][..]] {
+            let mut bound = BoundPolicy::new(
+                PolicySet::new().require_exact_replay(true),
+                |_: Question<'_>| -> Result<Decision, At<Infallible>> { panic!("invalid plan") },
+            );
             let error = resolve_encode_route(
                 &declaration,
                 &plan,
                 job_evidence(),
                 offers,
-                &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                    panic!("invalid plan")
-                },
-                PolicySet::new().require_exact_replay(true),
+                &mut bound,
                 Some(&crate::how_far::NoPulse),
             )
             .unwrap_err();
@@ -856,12 +869,9 @@ fn shared_job_metadata_applies_to_every_route_and_survives_in_context() {
         .require_exact_replay(true)
         .with_workspace_limit(8)
         .require_extended_range(true);
-    let (index, record) = resolve_encode_route(
-        &declaration(),
-        &plan(Some(1)),
-        evidence,
-        &routes,
-        &mut |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+    let mut bound = BoundPolicy::new(
+        required,
+        |q: Question<'_>| -> Result<Decision, At<Infallible>> {
             let Question::EncodeRoute { facts, choices, .. } = q else {
                 panic!()
             };
@@ -874,7 +884,13 @@ fn shared_job_metadata_applies_to_every_route_and_survives_in_context() {
             assert!(core::ptr::eq(choices.first().unwrap().value(), &routes[1]));
             Ok(Decision::choose(choices.first().unwrap()))
         },
-        required,
+    );
+    let (index, record) = resolve_encode_route(
+        &declaration(),
+        &plan(Some(1)),
+        evidence,
+        &routes,
+        &mut bound,
         Some(&crate::how_far::NoPulse),
     )
     .unwrap();
@@ -916,15 +932,18 @@ fn shared_job_metadata_applies_to_every_route_and_survives_in_context() {
                 )
             }
         };
+        let mut bound = BoundPolicy::new(
+            required,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("shared job evidence applies to every route")
+            },
+        );
         let error = resolve_encode_route(
             &declaration(),
             &plan(Some(1)),
             job,
             &routes,
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                panic!("shared job evidence applies to every route")
-            },
-            required,
+            &mut bound,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -949,22 +968,24 @@ fn no_pulse_keeps_default_success_and_mandatory_admission_distinct() {
         job_evidence(),
         &offers,
         &mut PolicySet::new(),
-        PolicySet::new(),
         None,
     )
     .unwrap();
     assert_eq!(result.0, 0);
     assert_eq!(result.1.admitted, 1);
 
+    let mut bound = BoundPolicy::new(
+        PolicySet::new().require_metadata(MetadataTransfer::DiscardDescriptive),
+        |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+            panic!("a callback cannot bypass mandatory metadata evidence")
+        },
+    );
     let error = resolve_encode_route(
         &declaration(),
         &plan(Some(1)),
         job_evidence(),
         &offers,
-        &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-            panic!("a callback cannot bypass mandatory metadata evidence")
-        },
-        PolicySet::new().require_metadata(MetadataTransfer::DiscardDescriptive),
+        &mut bound,
         None,
     )
     .unwrap_err();
@@ -990,7 +1011,6 @@ fn contradictory_orientation_refuses_before_callback() {
         job_evidence(),
         &[offer(InputAcquisition::BorrowedRaster)],
         &mut resolver,
-        PolicySet::new(),
         None,
     )
     .unwrap_err();

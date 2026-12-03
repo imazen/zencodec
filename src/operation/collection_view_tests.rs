@@ -3,9 +3,10 @@ extern crate std;
 use super::*;
 use crate::helpers::codec_spec;
 use crate::{
+    PixelRect,
     collection::{CollectionError, Origin, SelectionError},
-    image::{ImageGeometry, ImageInterpretation, Rect},
-    operation::{Decision, ImageSummary, Question},
+    image::{ImageGeometry, ImageInterpretation},
+    operation::{Decision, ImageSummary, PolicySet, Question},
 };
 use alloc::{rc::Rc, vec};
 use core::{cell::Cell, convert::Infallible};
@@ -16,7 +17,7 @@ fn image(composition: Option<Composition>) -> ImageOutput {
         ImageGeometry {
             canvas_width: 2,
             canvas_height: 1,
-            region: Rect {
+            region: PixelRect {
                 x: 0,
                 y: 0,
                 width: 2,

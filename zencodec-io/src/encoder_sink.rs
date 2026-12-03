@@ -285,7 +285,7 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
                 return Err(Box::new(e));
             }
         };
-        let timing = enc.output_timing();
+        let timing = enc.plan().timing;
         self.declaration = Some(declaration);
         self.timing = Some(timing);
         self.state = SinkEncoder::Running(enc);

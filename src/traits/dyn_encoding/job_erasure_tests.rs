@@ -23,7 +23,7 @@ impl EncodeJob for Job {
     type Error = UnsupportedOperation;
     type Enc = Started;
     type RowEnc = crate::traits::Unsupported<UnsupportedOperation>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = crate::traits::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
     }
@@ -50,7 +50,7 @@ impl EncodeJob for Job {
     ) -> Result<crate::traits::Unsupported<UnsupportedOperation>, Self::Error> {
         Err(UnsupportedOperation::RowLevelEncode)
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
         Err(UnsupportedOperation::AnimationEncode)
     }
 }
@@ -203,7 +203,7 @@ impl EncodeJob for CheckedMetadataJob {
     type Error = UnsupportedOperation;
     type Enc = Started;
     type RowEnc = crate::traits::Unsupported<UnsupportedOperation>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = crate::traits::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
     }
@@ -239,7 +239,7 @@ impl EncodeJob for CheckedMetadataJob {
     ) -> Result<crate::traits::Unsupported<UnsupportedOperation>, Self::Error> {
         Err(UnsupportedOperation::RowLevelEncode)
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
         Err(UnsupportedOperation::AnimationEncode)
     }
 }

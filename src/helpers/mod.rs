@@ -14,7 +14,7 @@ use alloc::borrow::Cow;
 
 use zenpixels::PixelFormat;
 
-use crate::cost::OutputInfo;
+use crate::output_info::OutputInfo;
 use crate::sink::SinkError;
 use crate::traits::{AnimationFrameDecoder, Decode, DecodeJob};
 
@@ -100,6 +100,9 @@ pub fn copy_decode_to_sink<'a, J>(
 where
     J: DecodeJob<'a>,
 {
+    // Query `output_info` before decoding so hint-applied metadata
+    // (`orientation_applied`, `crop_applied`) is preserved in the returned
+    // `OutputInfo`, since `DecodeOutput` does not carry those fields.
     let mut completion = job.output_info(&data)?;
     let dec = job.decoder(data, preferred)?;
     let output = dec.decode()?;

@@ -26,8 +26,10 @@ pub enum PolicyRequirement {
     RawMemoryStaging,
     /// Executable route consistent with the retained declaration and plan.
     EncodeRoute,
+    /// Prohibition on assuming an undeclared chroma siting location.
+    AssumedChromaSiting,
 }
-const REQUIREMENTS: [PolicyRequirement; 10] = [
+const REQUIREMENTS: [PolicyRequirement; 11] = [
     PolicyRequirement::Metadata,
     PolicyRequirement::OpaqueProfiles,
     PolicyRequirement::Workspace,
@@ -38,6 +40,7 @@ const REQUIREMENTS: [PolicyRequirement; 10] = [
     PolicyRequirement::ExactReplay,
     PolicyRequirement::RawMemoryStaging,
     PolicyRequirement::EncodeRoute,
+    PolicyRequirement::AssumedChromaSiting,
 ];
 
 /// Why an alternative cannot establish a requirement. No payloads are retained.
@@ -162,6 +165,9 @@ impl PolicySet {
         let mut exact = None;
         let mut no_raw_staging = None;
         let mut route = None;
+        let mut assumed_siting_ok = None;
+        let check_assumed_siting =
+            !self.allow_assumed_siting && matches!(question, Question::FrameRoute { .. });
         match question {
             Question::EncodeRoute {
                 plan,
@@ -200,18 +206,21 @@ impl PolicySet {
                 opaque = offer.retains_opaque_profile.map(|retained| !retained);
                 workspace = offer.workspace_upper_bound;
             }
-            Question::ImageConversion { choices, .. } => {
-                let offer = choices.first().expect("one admission candidate").value();
-                workspace = offer.workspace_upper_bound;
-                range = offer.preserves_extended_range.then_some(true);
-            }
             Question::FrameRoute { choices, .. } => {
                 let offer = choices.first().expect("one admission candidate").value();
                 workspace = offer.workspace_upper_bound;
-                range = offer
-                    .conversion
-                    .filter(|c| c.preserves_extended_range)
-                    .and_then(|_| offer.fidelity.map(|f| f == Fidelity::Lossless));
+                range = offer.conversion.and_then(|c| {
+                    if c.preserves_extended_range {
+                        offer.fidelity.map(|f| f == Fidelity::Lossless)
+                    } else {
+                        Some(false)
+                    }
+                });
+                assumed_siting_ok = Some(
+                    offer
+                        .conversion
+                        .is_none_or(|c| c.assumed_chroma_siting.is_none()),
+                );
                 schedule = offer.output_schedule;
             }
             Question::OutputSchedule { choices, .. } => {
@@ -265,6 +274,7 @@ impl PolicySet {
         unmet.check(7, self.exact_replay, exact);
         unmet.check(8, !self.allow_raw_memory_staging, no_raw_staging);
         unmet.check(9, route.is_some(), route);
+        unmet.check(10, check_assumed_siting, assumed_siting_ok);
         unmet
     }
 }
@@ -275,7 +285,9 @@ mod tests {
     use crate::{
         At, ImageFormat,
         decode::{DecodeBoundary, InterpretationFacts, InterpretationState},
-        operation::{Decision, EncodeOffer, MetadataTransfer, TranscodeOffer, resolve_transcode},
+        operation::{
+            BoundPolicy, Decision, EncodeOffer, MetadataTransfer, TranscodeOffer, resolve_transcode,
+        },
     };
     use core::convert::Infallible;
     use zenpixels::PixelFormat;
@@ -322,10 +334,9 @@ mod tests {
                 candidate.workspace_upper_bound = bound;
                 for use_preset in [false, true] {
                     let mut callbacks = 0;
-                    let joint = resolve_transcode(
-                        boundary(),
-                        &[candidate.clone()],
-                        &mut |question: Question<'_>| -> Result<Decision, At<Infallible>> {
+                    let mut policy = BoundPolicy::new(
+                        preset,
+                        |question: Question<'_>| -> Result<Decision, At<Infallible>> {
                             callbacks += 1;
                             let Question::Transcode { choices, .. } = question else {
                                 panic!()
@@ -336,7 +347,11 @@ mod tests {
                                 Decision::choose(choices.first().unwrap())
                             })
                         },
-                        preset,
+                    );
+                    let joint = resolve_transcode(
+                        boundary(),
+                        &[candidate.clone()],
+                        &mut policy,
                         Some(&crate::how_far::NoPulse),
                     );
                     match (early, joint) {
@@ -377,13 +392,16 @@ mod tests {
         preset.check_workspace(Some(8)).unwrap();
         let mut candidate = offer();
         candidate.metadata = MetadataTransfer::PreserveReported;
+        let mut policy = BoundPolicy::new(
+            preset,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("workspace success must not clear metadata requirements")
+            },
+        );
         let error = resolve_transcode(
             boundary(),
             &[candidate.clone()],
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                panic!("workspace success must not clear metadata requirements")
-            },
-            preset,
+            &mut policy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -399,12 +417,15 @@ mod tests {
                 RequirementEvidence::Contradicted
             )]
         );
-        let error = super::super::super::resolve_boundary(
-            boundary(),
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+        let mut boundary_policy = BoundPolicy::new(
+            preset,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
                 panic!("standalone final adoption must remain refused")
             },
-            preset,
+        );
+        let error = super::super::super::resolve_boundary(
+            boundary(),
+            &mut boundary_policy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -438,10 +459,9 @@ mod tests {
         for offer in &mut offers[..63] {
             offer.retains_opaque_profile = None;
         }
-        let (index, record) = resolve_transcode(
-            boundary(),
-            &offers,
-            &mut |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+        let mut policy = BoundPolicy::new(
+            requirements(),
+            |q: Question<'_>| -> Result<Decision, At<Infallible>> {
                 let Question::Transcode { choices, .. } = q else {
                     panic!()
                 };
@@ -454,7 +474,11 @@ mod tests {
                 assert!(core::ptr::eq(choice.value(), &offers[63]));
                 Ok(Decision::choose(choice))
             },
-            requirements(),
+        );
+        let (index, record) = resolve_transcode(
+            boundary(),
+            &offers,
+            &mut policy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -479,13 +503,16 @@ mod tests {
         offers[0].workspace_upper_bound = None;
         offers[1].retains_opaque_profile = None;
         offers[1].workspace_upper_bound = Some(9);
+        let mut policy = BoundPolicy::new(
+            requirements(),
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("requirements must precede callback")
+            },
+        );
         let error = resolve_transcode(
             boundary(),
             &offers,
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                panic!("requirements must precede callback")
-            },
-            requirements(),
+            &mut policy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -522,28 +549,124 @@ mod tests {
         let mut offers: [_; 2] = core::array::from_fn(|_| offer());
         offers[0].encoder.fidelity = Some(Fidelity::codec_quality(80.0));
         let preset = requirements().prefer_lossless(true);
-        let (index, _) = resolve_transcode(
-            boundary(),
-            &offers,
-            &mut |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+        let mut direct_policy = BoundPolicy::new(
+            preset,
+            |q: Question<'_>| -> Result<Decision, At<Infallible>> {
                 let Question::Transcode { choices, .. } = q else {
                     panic!()
                 };
                 Ok(Decision::choose(choices.first().unwrap()))
             },
-            preset,
+        );
+        let (index, _) = resolve_transcode(
+            boundary(),
+            &offers,
+            &mut direct_policy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
         assert_eq!(index, 0);
+        let mut preset_policy = BoundPolicy::new(
+            preset,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) },
+        );
         let (index, _) = resolve_transcode(
             boundary(),
             &offers,
-            &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) },
-            preset,
+            &mut preset_policy,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
         assert_eq!(index, 1);
+    }
+
+    #[test]
+    fn allow_assumed_chroma_siting_false_excludes_before_callback_and_extended_range_reports_contradicted()
+    {
+        use crate::frame::{FrameGeometry, FrameInterpretation, FrameTiming};
+        use crate::operation::{
+            FrameConversionOffer, FrameRoute, FrameRouteOffer, FrameRouteState, FrameSummary,
+            resolve_frame_route,
+        };
+        use crate::plane::{PlanarLayout, PlaneEncoding, PlaneRole, PlaneSpec};
+        use crate::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
+        use zenpixels::SampleType;
+
+        let u8_codes = PlaneEncoding::Code(SampleEncoding::new(SampleType::U8, 8, 0).unwrap());
+        let layout = PlanarLayout::new(
+            alloc::vec![
+                PlaneSpec::new(PlaneRole::Luma, u8_codes),
+                PlaneSpec::new(PlaneRole::Cb, u8_codes),
+                PlaneSpec::new(PlaneRole::Cr, u8_codes),
+            ],
+            ChromaSubsampling::Yuv420,
+            ChromaSiting::Unknown,
+        )
+        .unwrap();
+        let interpretation = FrameInterpretation::new(FrameGeometry::full(4, 4), layout);
+        let timing = FrameTiming::default();
+        let mut conv = FrameConversionOffer::new(FrameSummary::new(&interpretation, timing));
+        conv.assumed_chroma_siting = Some(ChromaSiting::Center);
+        conv.preserves_extended_range = false;
+        let mut offer = FrameRouteOffer::new(FrameRoute::Continue);
+        offer.conversion = Some(conv);
+
+        // 1. allow_assumed_chroma_siting(false) must exclude BEFORE callback runs.
+        let mut strict_siting = BoundPolicy::new(
+            PolicySet::new().allow_assumed_chroma_siting(false),
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("assumed siting must be filtered before callback")
+            },
+        );
+        let err = resolve_frame_route(
+            &interpretation,
+            timing,
+            FrameRouteState::default(),
+            &[offer],
+            &mut strict_siting,
+            Some(&crate::how_far::NoPulse),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.error()
+                .record()
+                .unmet_requirements
+                .iter()
+                .collect::<alloc::vec::Vec<_>>(),
+            [(
+                PolicyRequirement::AssumedChromaSiting,
+                RequirementEvidence::Contradicted
+            )]
+        );
+
+        // 2. require_extended_range(true) with preserves_extended_range = false must report Contradicted (not Unknown).
+        let mut strict_range = BoundPolicy::new(
+            PolicySet::new()
+                .allow_assumed_chroma_siting(true)
+                .require_extended_range(true),
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("clipped range must be filtered before callback")
+            },
+        );
+        let err = resolve_frame_route(
+            &interpretation,
+            timing,
+            FrameRouteState::default(),
+            &[offer],
+            &mut strict_range,
+            Some(&crate::how_far::NoPulse),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.error()
+                .record()
+                .unmet_requirements
+                .iter()
+                .collect::<alloc::vec::Vec<_>>(),
+            [(
+                PolicyRequirement::ExtendedRange,
+                RequirementEvidence::Contradicted
+            )]
+        );
     }
 }

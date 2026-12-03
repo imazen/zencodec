@@ -1,13 +1,13 @@
 //! Optional calls preserve sample, publication, storage and stop contracts.
 use std::{cell::Cell, convert::Infallible};
 use zencodec::{
-    At, CodecError, ErrorCategory,
+    At, CodecError, ErrorCategory, PixelRect as Rect,
     collection::Composition,
     enough::{Stop, StopReason},
     how_far::StopOnly,
-    image::{ImageGeometry, ImageInterpretation, ImageOutput, Rect},
+    image::{ImageGeometry, ImageInterpretation, ImageOutput},
     operation::{Decision, PolicySet, Question},
-    storage::{StorageBudget, StorageError},
+    storage::{BudgetError as StorageError, StorageBudget},
 };
 use zencodec_render::{RenderRequest, RenderStage, Renderer, geometry};
 use zenpixels::{Orientation, PixelBuf, PixelFormat};

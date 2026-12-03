@@ -20,11 +20,12 @@
 //! The codec answers via
 //! [`EncoderConfig::estimate_encode_resources`](crate::encode::EncoderConfig::estimate_encode_resources)
 //! (and the decode counterpart), returning a [`ResourceEstimate`]. Codecs with
-//! a calibrated `heuristics` model override the default; the rest get a
-//! conservative content-blind fallback.
+//! a calibrated `heuristics` model override the default; the default returns
+//! [`ResourceEstimate::unknown`] (codecs can also construct
+//! [`ResourceEstimate::conservative`] explicitly).
 //!
 //! Wall time does **not** scale as `1/cores`: each codec carries a
-//! [`ThreadingInformation`] (measured Amdahl fraction + the thread count beyond
+//! [`ThreadingInformation`] (scaling model + the thread count beyond
 //! which there is no further speedup), and [`ResourceEstimate::at_cores`] folds
 //! it in.
 
@@ -193,11 +194,11 @@ pub struct ImageCharacteristics {
 impl ImageCharacteristics {
     /// A still image of `width` × `height` with the given pixel format.
     #[must_use]
-    pub fn new(width: u32, height: u32, descriptor: PixelFormat) -> Self {
+    pub fn new(width: u32, height: u32, pixel_format: PixelFormat) -> Self {
         Self {
             width,
             height,
-            descriptor,
+            descriptor: pixel_format,
             frame_count: 1,
         }
     }

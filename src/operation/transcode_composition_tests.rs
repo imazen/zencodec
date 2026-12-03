@@ -6,7 +6,8 @@ use crate::{
     encode::Fidelity,
     how_far::NoPulse,
     operation::{
-        BoundPolicy, Decision, OutputSchedule, OutputScheduleOffer, Question, resolve_boundary,
+        BoundPolicy, Decision, OutputSchedule, OutputScheduleOffer, PolicySet, Question,
+        resolve_boundary,
     },
 };
 use core::convert::Infallible;
@@ -77,7 +78,6 @@ fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
         boundary(InterpretationState::Final),
         &offers,
         &mut callback,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
@@ -89,7 +89,6 @@ fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
             boundary(InterpretationState::Final),
             &offers,
             &mut builtin,
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .unwrap()
@@ -105,7 +104,6 @@ fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
             boundary(InterpretationState::Final),
             &offers,
             &mut delegated,
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .unwrap()
@@ -120,7 +118,6 @@ fn complete_route_does_not_authorize_bare_decode_or_unqualified_workspace() {
     resolve_boundary(
         boundary(InterpretationState::Pending),
         &mut policy,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
@@ -129,28 +126,18 @@ fn complete_route_does_not_authorize_bare_decode_or_unqualified_workspace() {
         final_boundary.clone(),
         &[offer()],
         &mut policy,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
     // Only the executing adapter directly resumes the held boundary, with its
     // private sink installed. A separate native-sink question remains unproven.
-    assert!(
-        resolve_boundary(
-            final_boundary.clone(),
-            &mut policy,
-            PolicySet::new(),
-            Some(&NoPulse)
-        )
-        .is_err()
-    );
+    assert!(resolve_boundary(final_boundary.clone(), &mut policy, Some(&NoPulse)).is_err());
     let mut workspace = requirements().with_workspace_limit(u64::MAX);
     assert!(
         resolve_transcode(
             final_boundary.clone(),
             &[offer()],
             &mut workspace,
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .is_err()
@@ -169,7 +156,6 @@ fn finish_first_without_wait_evidence_stays_unknown() {
             boundary(InterpretationState::Final),
             &[o.clone()],
             &mut requirements(),
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .is_err()
@@ -181,7 +167,6 @@ fn finish_first_without_wait_evidence_stays_unknown() {
         boundary(InterpretationState::Final),
         &[o.clone()],
         &mut policy,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
@@ -217,7 +202,6 @@ fn missing_or_contradictory_publication_evidence_names_both_requirements() {
             boundary(InterpretationState::Final),
             &[candidate.clone()],
             &mut policy,
-            PolicySet::new(),
             Some(&NoPulse),
         )
         .unwrap_err();

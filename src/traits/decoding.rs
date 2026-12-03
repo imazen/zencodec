@@ -143,7 +143,8 @@ pub trait DecodeJob<'a>: Sized {
     /// Streaming decoder type.
     ///
     /// Implements [`StreamingDecode`] for batch/scanline-level decode.
-    /// Set to `()` if the codec does not support streaming decode.
+    /// Set to [`Unsupported<Self::Error>`](super::Unsupported) if the codec does
+    /// not support streaming decode.
     type StreamDec: StreamingDecode<Error = Self::Error> + Send;
 
     /// Full-frame animation decoder type.
@@ -243,7 +244,7 @@ pub trait DecodeJob<'a>: Sized {
     /// Hint: crop to this region in source coordinates.
     ///
     /// The decoder may adjust for block alignment (JPEG MCU boundaries).
-    fn with_crop_hint(self, _crop: crate::image::Rect) -> Self {
+    fn with_crop_hint(self, _crop: zenpixels::PixelRect) -> Self {
         self
     }
 
@@ -347,6 +348,10 @@ pub trait DecodeJob<'a>: Sized {
         preferred: &[PixelFormat],
     ) -> Result<Self::Dec, Self::Error>;
 
+    /// Convert a [`SinkError`](crate::decode::SinkError) from the default
+    /// [`push_decoder`](Self::push_decoder) bridge into this codec's error type.
+    fn wrap_sink_error(err: crate::sink::SinkError) -> Self::Error;
+
     /// Decode directly into a caller-owned sink (push model).
     ///
     /// Calls [`begin()`](crate::DecodeRowSink::begin) once, then pushes
@@ -356,15 +361,17 @@ pub trait DecodeJob<'a>: Sized {
     ///
     /// `preferred` is a ranked list of desired output formats.
     ///
-    /// Codecs with native row/strip streaming should write decoded rows
-    /// directly into the sink. Codecs that can only do one-shot decode
-    /// should call [`zencodec::helpers::copy_decode_to_sink()`](crate::helpers::copy_decode_to_sink) as a fallback.
+    /// Codecs with native row/strip streaming override this to write decoded rows
+    /// directly into the sink. The default delegates to
+    /// [`helpers::copy_decode_to_sink`](crate::helpers::copy_decode_to_sink).
     fn push_decoder(
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn crate::DecodeRowSink,
         preferred: &[PixelFormat],
-    ) -> Result<OutputInfo, Self::Error>;
+    ) -> Result<OutputInfo, Self::Error> {
+        crate::helpers::copy_decode_to_sink(self, data, sink, preferred, Self::wrap_sink_error)
+    }
 
     /// Create a streaming decoder that yields scanline batches.
     ///
@@ -404,8 +411,8 @@ pub trait DecodeJob<'a>: Sized {
     ///
     /// ```rust,ignore
     /// let decode = config.job()
-    ///     .with_crop_hint(0, 0, 800, 600)
-    ///     .dyn_decoder(data, &[PixelFormat::rgb8()])?;
+    ///     .with_crop_hint(zenpixels::PixelRect::new(0, 0, 800, 600))
+    ///     .dyn_decoder(data, &[PixelFormat::RGB8_SRGB])?;
     ///
     /// let output: DecodeOutput = decode.decode()?;
     /// ```

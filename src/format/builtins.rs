@@ -579,14 +579,9 @@ fn has_ifd0_tag(data: &[u8], target_tag: u16) -> bool {
     false
 }
 
-/// Detect SVG or SVGZ from byte content.
+/// Detect uncompressed SVG from byte content (SVGZ / gzip is intentionally
+/// excluded to avoid false positives on arbitrary gzip streams).
 fn detect_svg(data: &[u8]) -> bool {
-    // SVGZ: gzip magic
-    if data.len() >= 2 && data[0] == 0x1f && data[1] == 0x8b {
-        // Could be any gzip file — check is imprecise but acceptable
-        // since SVG is low in the priority order.
-        return false; // Too many false positives; require uncompressed SVG
-    }
     // Plain SVG: scan for <svg near the start
     let search_len = data.len().min(1024);
     let search = &data[..search_len];

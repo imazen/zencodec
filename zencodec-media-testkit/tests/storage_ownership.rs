@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use zencodec::sample::SampleEncoding;
 use zencodec::sample::{ChromaSiting, ChromaSubsampling};
-use zencodec_io::storage::{StorageBudget, StorageError};
+use zencodec::storage::{BudgetError as StorageError, StorageBudget};
 use zencodec_media::{
     frame::{
         Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlane, OwnedPlanes, PlaneRole,
@@ -73,8 +73,8 @@ fn ten_gib_reservation_can_be_declined_without_materializing_pixels() {
 
 /// Accounted storage handed to [`frame`]; planes are 3x2 with stride 4.
 enum Data {
-    AccountedU8(zencodec_io::storage::SharedStorage<u8>),
-    AccountedU16(zencodec_io::storage::SharedStorage<u16>),
+    AccountedU8(zencodec::storage::SharedStorage<u8>),
+    AccountedU16(zencodec::storage::SharedStorage<u16>),
 }
 
 fn frame(data: Data, encoding: SampleEncoding, epoch: u32) -> Frame {

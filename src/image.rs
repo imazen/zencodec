@@ -1,19 +1,14 @@
 //! Owned selected-image output with immutable interpretation and borrowed planes.
 //!
-//! Packed color uses `zenpixels`; auxiliary values and native component codes
-//! remain distinct. Retaining source facts does not authorize metadata copying,
-//! display conversion, auxiliary rendering or publication under a privacy policy.
+//! Packed color uses `zenpixels`; auxiliary scalar values remain distinct.
+//! Retaining source facts does not authorize metadata copying, display
+//! conversion, auxiliary rendering or publication under a privacy policy.
 //! The collection/discovery adapter is separate from this output contract.
 use crate::At;
-use crate::frame::{
-    Frame, FrameInterpretation, FrameTiming, MappedPlanes, PlaneRole, Presentation,
-};
-use crate::plane::AnyPlane;
-use crate::plane::{FloatEncoding, PlaneEncoding, PlaneRef};
-use crate::sample::SampleEncoding;
+use crate::frame::FrameTiming;
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::fmt;
-use zenpixels::{AlphaMode, Orientation, PixelBuf, PixelView, SampleType};
+use zenpixels::{AlphaMode, Orientation, PixelBuf, PixelRect, PixelView, SampleType};
 type Failure = At<OutputError>;
 
 mod placement;
@@ -21,31 +16,6 @@ pub use placement::{Placement, PlacementError, PlacementOverlap};
 mod owner;
 pub use owner::{AuxiliaryImageOwner, PackedImageOwner};
 mod replace;
-
-/// A rectangle in stored coordinates, before orientation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Rect {
-    /// Horizontal origin.
-    pub x: u32,
-    /// Vertical origin.
-    pub y: u32,
-    /// Width in samples.
-    pub width: u32,
-    /// Height in rows.
-    pub height: u32,
-}
-
-impl Rect {
-    /// Construct a rectangle at `(x, y)` with `width` and `height`.
-    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-}
 
 /// Position of returned samples within the selected image's stored canvas.
 /// This does not claim efficient native region reconstruction.
@@ -56,7 +26,7 @@ pub struct ImageGeometry {
     /// Full selected-image height, before orientation.
     pub canvas_height: u32,
     /// Actual returned region; it must be nonempty and wholly inside the canvas.
-    pub region: Rect,
+    pub region: PixelRect,
 }
 impl ImageGeometry {
     /// Validate the active extent without clipping or overflowing coordinates.
@@ -180,8 +150,6 @@ pub struct Auxiliary {
 pub enum Meaning {
     /// Packed color whose descriptor/context travels with its pixels.
     Color,
-    /// Native component role interpreted by the enclosing frame signal.
-    Component(PlaneRole),
     /// Auxiliary values with no implied grayscale color interpretation.
     Auxiliary(Auxiliary),
 }
@@ -341,173 +309,21 @@ pub enum Samples<'a> {
     Pixels(PixelView<'a>),
     /// Strided auxiliary scalar values.
     Values(ValueSlice<'a>),
-    /// Native component words with significant code depth and placement.
-    Codes(ComponentCodePlane<'a>),
-    /// Floating component samples with their explicit value mapping.
-    Float {
-        /// Native-endian strided samples.
-        plane: PlaneRef<'a, f32>,
-        /// Value scale and offset, independent of color signaling.
-        encoding: FloatEncoding,
-    },
-}
-/// A mapped native component plane with the code encoding its words carry. Built on
-/// [`crate::plane::AnyPlane`]; the storage type is checked against the
-/// encoding at construction.
-#[derive(Clone, Copy, Debug)]
-pub struct ComponentCodePlane<'a> {
-    plane: AnyPlane<'a>,
-    encoding: SampleEncoding,
-    components: usize,
-}
-
-impl<'a> ComponentCodePlane<'a> {
-    /// Codes of `encoding` stored in `plane`.
-    ///
-    /// # Errors
-    ///
-    /// When the plane's storage type disagrees with `encoding`.
-    pub fn new(
-        plane: AnyPlane<'a>,
-        encoding: SampleEncoding,
-    ) -> Result<Self, crate::sample::CodePlaneError> {
-        let mapped = Self {
-            plane,
-            encoding,
-            components: 1,
-        };
-        mapped.component(0)?;
-        Ok(mapped)
-    }
-
-    /// The native plane.
-    pub fn plane(&self) -> AnyPlane<'a> {
-        self.plane
-    }
-
-    /// Width in samples.
-    pub fn width(&self) -> usize {
-        self.plane.width()
-    }
-
-    /// Height in rows.
-    pub fn height(&self) -> usize {
-        self.plane.height()
-    }
-
-    /// The code encoding.
-    pub fn encoding(&self) -> SampleEncoding {
-        self.encoding
-    }
-
-    /// Distance between row starts in bytes.
-    pub fn stride_bytes(&self) -> usize {
-        match self.plane {
-            AnyPlane::U8(p) => p.stride(),
-            AnyPlane::U16(p) => p.stride() * 2,
-            AnyPlane::F32(p) => p.stride() * 4,
-        }
-    }
-
-    /// Active row `y`, without padding.
-    pub fn row(&self, y: usize) -> Option<Row<'a>> {
-        fn span<T>(s: &[T], y: usize, width: usize, stride: usize) -> &[T] {
-            if width == 0 {
-                return &[];
-            }
-            &s[y * stride..y * stride + width]
-        }
-        if y >= self.height() {
-            return None;
-        }
-        match self.plane {
-            AnyPlane::U8(p) => Some(Row::Bytes(span(
-                p.into_strided_samples(),
-                y,
-                p.width(),
-                p.stride(),
-            ))),
-            AnyPlane::U16(p) => Some(Row::Words16(span(
-                p.into_strided_samples(),
-                y,
-                p.width(),
-                p.stride(),
-            ))),
-            _ => None,
-        }
-    }
-
-    /// Number of component words stored at each spatial position.
-    pub fn components(&self) -> usize {
-        self.components
-    }
-
-    /// Borrow one component using spatial coordinates, without copying.
-    /// Component order is the enclosing plane role's order (CbCr or CrCb).
-    pub fn component(
-        &self,
-        index: usize,
-    ) -> Result<crate::sample::CodePlane<'a>, crate::sample::CodePlaneError> {
-        use crate::sample::{CodePlane, CodePlaneError};
-        use zenpixels::sample::InterleavedCodeLayout;
-
-        match self.plane {
-            AnyPlane::U8(p) => CodePlane::component_from_u8(
-                p.into_strided_samples(),
-                InterleavedCodeLayout {
-                    width_words: p.width(),
-                    height: p.height(),
-                    stride_words: p.stride(),
-                    component_count: self.components,
-                    component_index: index,
-                },
-                self.encoding,
-            ),
-            AnyPlane::U16(p) => CodePlane::component_from_u16(
-                p.into_strided_samples(),
-                InterleavedCodeLayout {
-                    width_words: p.width(),
-                    height: p.height(),
-                    stride_words: p.stride(),
-                    component_count: self.components,
-                    component_index: index,
-                },
-                self.encoding,
-            ),
-            AnyPlane::F32(_) => Err(CodePlaneError::StorageMismatch),
-        }
-    }
-
-    /// Read a single-component plane at spatial `(x, y)`.
-    /// Interleaved planes return `None`: select `component(index)` explicitly.
-    pub fn code(&self, x: usize, y: usize) -> Option<u16> {
-        if self.components != 1 {
-            return None;
-        }
-        self.component(0).ok()?.code(x, y)
-    }
 }
 
 /// Active row storage, excluding padding. Read its type from the plane.
 #[non_exhaustive]
 pub enum Row<'a> {
-    /// Bytes of packed pixels or values, or eight-bit component words.
+    /// Bytes of packed pixels or values.
     Bytes(&'a [u8]),
-    /// Native-endian sixteen-bit component words; retain their code encoding.
-    Words16(&'a [u16]),
-    /// Native-endian floating component samples.
-    Floats(&'a [f32]),
 }
 impl Samples<'_> {
     /// Width and height excluding padding: pixels for packed color, scalar
-    /// sample words for values and component planes. Semiplanar chroma has
-    /// two words per spatial position; its role records the order.
+    /// sample words for auxiliary values.
     pub fn dimensions(&self) -> (usize, usize) {
         match self {
             Self::Pixels(p) => (p.width() as usize, p.height() as usize),
             Self::Values(p) => (p.width as usize, p.height as usize),
-            Self::Codes(p) => (p.width(), p.height()),
-            Self::Float { plane, .. } => (plane.width(), plane.height()),
         }
     }
     /// Storage sample type, not original precision or code depth.
@@ -515,15 +331,6 @@ impl Samples<'_> {
         match self {
             Self::Pixels(p) => p.format().layout().sample(),
             Self::Values(p) => p.channel,
-            Self::Codes(p) => p.encoding().storage(),
-            Self::Float { .. } => SampleType::F32,
-        }
-    }
-    /// Significant code bits for component words; absent for pixels/values.
-    pub fn code_encoding(&self) -> Option<SampleEncoding> {
-        match self {
-            Self::Codes(p) => Some(p.encoding()),
-            _ => None,
         }
     }
     /// Distance between row starts in bytes.
@@ -531,8 +338,6 @@ impl Samples<'_> {
         match self {
             Self::Pixels(p) => p.stride_bytes(),
             Self::Values(p) => p.stride,
-            Self::Codes(p) => p.stride_bytes(),
-            Self::Float { plane, .. } => plane.stride() * core::mem::size_of::<f32>(),
         }
     }
     /// Active row, or `None` past the plane height.
@@ -545,15 +350,6 @@ impl Samples<'_> {
             Self::Values(p) => Row::Bytes(
                 &p.bytes[y * p.stride..y * p.stride + p.width as usize * p.channel.byte_size()],
             ),
-            Self::Codes(p) => p.row(y)?,
-            Self::Float { plane, .. } => {
-                let start = if plane.width() == 0 {
-                    0
-                } else {
-                    y * plane.stride()
-                };
-                Row::Floats(&plane.strided_samples()[start..start + plane.width()])
-            }
         })
     }
 }
@@ -614,33 +410,21 @@ pub struct ImageInterpretation {
     pub placement: Option<Placement>,
     /// None means that this adapter does not establish an orientation contract.
     pub orientation: Option<Orientation>,
-    /// Retains native component roles, code depth, siting, crop, color and epoch.
-    pub signal: Option<Arc<FrameInterpretation>>,
-    /// Original component interpretation after explicit conversion to packed
-    /// color. This never describes current packed samples or retains pixels.
-    /// Keep it when cloning interpretation for a later crop/color transform;
-    /// current geometry, descriptor and context describe the transformed output.
-    pub source_frame: Option<Arc<FrameInterpretation>>,
     /// Presentation timing, when established; never inferred from item order.
     pub timing: Option<FrameTiming>,
-    /// Native temporal presentation facts, if supplied by a frame adapter.
-    pub presentation: Option<Presentation>,
     /// Unmodified source facts, not instructions for interpreting transformed
     /// output and not permission to copy opaque metadata into a derivative.
     pub source_details: crate::Extensions,
 }
 impl ImageInterpretation {
-    /// Describe stored packed pixels without native component-code claims.
+    /// Describe stored packed pixels.
     pub fn packed(geometry: ImageGeometry, orientation: Orientation) -> Self {
         Self {
             geometry,
             composition: None,
             placement: None,
             orientation: Some(orientation),
-            signal: None,
-            source_frame: None,
             timing: None,
-            presentation: None,
             source_details: crate::Extensions::new(),
         }
     }
@@ -697,10 +481,7 @@ impl ImageOutput {
         if (pixels.width(), pixels.height()) != (g.region.width, g.region.height) {
             return Err(fail(OutputError::Geometry));
         }
-        if interpretation.orientation.is_none()
-            || interpretation.signal.is_some()
-            || (interpretation.presentation.is_some() && interpretation.source_frame.is_none())
-        {
+        if interpretation.orientation.is_none() {
             return Err(fail(OutputError::Interpretation));
         }
         for (index, (_, values)) in extras.iter().enumerate() {
@@ -717,58 +498,9 @@ impl ImageOutput {
             interpretation: Arc::new(interpretation),
         })
     }
-    /// Retain an existing native component frame without copying samples.
-    /// The frame adapter remains responsible for its interpretation claims;
-    /// mapping checks the active region, role count, sample encoding and plane
-    /// geometry. It does not parse or certify color profiles.
-    pub fn from_frame(frame: Frame) -> Self {
-        let signal = frame.interpretation().clone();
-        let g = signal.geometry;
-        let interpretation = ImageInterpretation {
-            composition: None,
-            geometry: ImageGeometry {
-                canvas_width: g.coded_width,
-                canvas_height: g.coded_height,
-                region: Rect {
-                    x: 0,
-                    y: 0,
-                    width: g.coded_width,
-                    height: g.coded_height,
-                },
-            },
-            orientation: None,
-            placement: None,
-            timing: Some(frame.timing()),
-            presentation: Some(frame.presentation()),
-            signal: Some(signal.clone()),
-            source_frame: None,
-            source_details: crate::Extensions::new(),
-        };
-        Self {
-            storage: Arc::new(Components {
-                roles: signal
-                    .layout
-                    .planes()
-                    .iter()
-                    .map(|p| Meaning::Component(p.role()))
-                    .collect(),
-                frame,
-            }),
-            interpretation: Arc::new(interpretation),
-        }
-    }
     /// Frozen facts belonging to these samples, not a mutable relabeling API.
     pub fn interpretation(&self) -> &ImageInterpretation {
         &self.interpretation
-    }
-    /// Original component interpretation retained after explicit conversion.
-    ///
-    /// This is source evidence, not the interpretation of current packed pixels.
-    /// Current color/precision comes from their descriptor and context. Native
-    /// component output instead uses [`ImageInterpretation::signal`]. This does
-    /// not retain source pixels or grant permission to copy source metadata.
-    pub fn source_frame(&self) -> Option<&Arc<FrameInterpretation>> {
-        self.interpretation.source_frame.as_ref()
     }
     /// Borrow the output storage. Native mapping failures preserve their cause.
     pub fn map(&self) -> Result<Box<dyn MappedImage + '_>, At<OutputError>> {
@@ -806,20 +538,7 @@ pub enum OutputError {
     Interpretation,
     /// A native mapping omitted a declared plane.
     MissingPlane,
-    /// A mapped component disagrees with the held interpretation.
-    Component {
-        /// Plane index in the held interpretation.
-        index: usize,
-        /// Width and height required by the role and subsampling.
-        expected_dimensions: (usize, usize),
-        /// Actual dimensions supplied by the native mapping.
-        actual_dimensions: (usize, usize),
-        /// Code encoding captured with the frame.
-        expected_encoding: PlaneEncoding,
-        /// Code encoding supplied by the mapping.
-        actual_encoding: PlaneEncoding,
-    },
-    /// The packed-color convenience was requested for component codes.
+    /// The packed-color convenience was requested for non-color samples.
     NotPackedColor,
     /// Separate presentation placement is invalid for these local samples.
     Placement(PlacementError),
@@ -855,20 +574,6 @@ impl fmt::Debug for OutputError {
             Self::Geometry => f.write_str("Geometry"),
             Self::Interpretation => f.write_str("Interpretation"),
             Self::MissingPlane => f.write_str("MissingPlane"),
-            Self::Component {
-                index,
-                expected_dimensions,
-                actual_dimensions,
-                expected_encoding,
-                actual_encoding,
-            } => f
-                .debug_struct("Component")
-                .field("index", index)
-                .field("expected_dimensions", expected_dimensions)
-                .field("actual_dimensions", actual_dimensions)
-                .field("expected_encoding", expected_encoding)
-                .field("actual_encoding", actual_encoding)
-                .finish(),
             Self::NotPackedColor => f.write_str("NotPackedColor"),
             Self::Placement(e) => f.debug_tuple("Placement").field(e).finish(),
             Self::Composition { expected, actual } => f
@@ -930,7 +635,6 @@ impl fmt::Display for OutputError {
             Self::Geometry => "invalid sample plane geometry",
             Self::Interpretation => "packed samples have an incompatible interpretation",
             Self::MissingPlane => "mapped storage does not supply a declared plane",
-            Self::Component { .. } => "mapped component disagrees with its held interpretation",
             Self::NotPackedColor => "samples are not qualified packed color pixels",
         })
     }
@@ -998,85 +702,5 @@ impl MappedImage for PackedMap<'_> {
                 meaning,
                 samples: Samples::Values(samples.as_slice()),
             }))
-    }
-}
-
-struct Components {
-    frame: Frame,
-    roles: Vec<Meaning>,
-}
-struct ComponentMap<'a> {
-    native: Box<dyn MappedPlanes + 'a>,
-    roles: &'a [Meaning],
-    signal: &'a FrameInterpretation,
-}
-impl ImageStorage for Components {
-    fn facts(&self) -> SampleFacts {
-        SampleFacts {
-            packed: None,
-            planes: self.roles.len(),
-            auxiliaries: 0,
-            applied_spot_colors: 0,
-        }
-    }
-    fn map(&self) -> Result<Box<dyn MappedImage + '_>, Failure> {
-        let signal = self.frame.interpretation();
-        let g = signal.geometry;
-        ImageGeometry {
-            canvas_width: g.coded_width,
-            canvas_height: g.coded_height,
-            region: Rect {
-                x: g.crop.x,
-                y: g.crop.y,
-                width: g.crop.width,
-                height: g.crop.height,
-            },
-        }
-        .validate()
-        .map_err(|e| fail(OutputError::Region(e)))?;
-        if g.render.is_some_and(|(w, h)| w == 0 || h == 0) {
-            return Err(fail(OutputError::Interpretation));
-        }
-        let native = self
-            .frame
-            .map()
-            .map_err(|e| fail(OutputError::Mapping(e)))?;
-        if native.plane_count() != self.roles.len() {
-            return Err(fail(OutputError::MissingPlane));
-        }
-        Ok(Box::new(ComponentMap {
-            native,
-            roles: &self.roles,
-            signal,
-        }))
-    }
-}
-impl MappedImage for ComponentMap<'_> {
-    fn plane_count(&self) -> usize {
-        self.roles.len()
-    }
-    fn plane(&self, index: usize) -> Result<Option<Plane<'_>>, Failure> {
-        let Some(meaning) = self.roles.get(index) else {
-            return Ok(None);
-        };
-        let samples = self
-            .native
-            .plane(index)
-            .ok_or_else(|| fail(OutputError::MissingPlane))?;
-        let spec = self.signal.layout.planes()[index];
-        let expected_encoding = spec.encoding();
-        let mismatch = || fail(OutputError::Interpretation);
-        let samples = match (samples, expected_encoding) {
-            (plane, PlaneEncoding::Code(encoding)) => Samples::Codes({
-                let mut codes = ComponentCodePlane::new(plane, encoding).map_err(|_| mismatch())?;
-                codes.components = spec.role().components();
-                codes
-            }),
-            (crate::plane::AnyPlane::F32(plane), PlaneEncoding::Float(encoding)) => {
-                Samples::Float { plane, encoding }
-            }
-            _ => return Err(fail(OutputError::Interpretation)),
-        };
-        Ok(Some(Plane { meaning, samples }))
     }
 }

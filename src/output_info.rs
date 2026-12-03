@@ -19,7 +19,7 @@ pub struct FrameCompletion {
 /// Predicted output from a decode operation.
 ///
 /// Returned by [`DecodeJob::output_info()`](crate::decode::DecodeJob::output_info).
-/// Describes what `decode()` or `decode_into()` will produce given the
+/// Describes what `decode()` or `push_decoder()` will produce given the
 /// current decode hints (crop, scale, orientation).
 ///
 /// Use this to allocate destination buffers — the `width` and `height`
@@ -27,12 +27,12 @@ pub struct FrameCompletion {
 ///
 /// # Natural info vs output info
 ///
-/// [`ImageInfo`](crate::ImageInfo) from `probe_header()` describes the file as stored:
+/// [`ImageInfo`](crate::ImageInfo) from [`DecodeJob::probe()`](crate::decode::DecodeJob::probe) describes the file as stored:
 /// original dimensions, original orientation, embedded metadata.
 ///
 /// `OutputInfo` describes the decoder's output: post-crop, post-scale,
 /// post-orientation dimensions and native pixel format. Format preferences
-/// supplied when creating an executor can select another descriptor;
+/// supplied when creating an executor can select another format;
 /// `native_format` does not reject or admit that negotiated choice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -43,7 +43,7 @@ pub struct OutputInfo {
     pub height: u32,
     /// Pixel format the decoder will produce natively (for `decode()`).
     ///
-    /// For `decode_into()`, use any format from
+    /// For `push_decoder()`, use any format from
     /// [`supported_pixel_formats()`](crate::decode::DecoderConfig::supported_pixel_formats) —
     /// this field tells you what the codec would pick if you let it choose.
     pub native_format: PixelFormat,

@@ -18,7 +18,7 @@ use core::{
 /// Storage could not be admitted or a requested view was invalid.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum StorageError {
+pub enum BudgetError {
     /// The requested capacity exceeds the remaining managed byte allowance.
     Bytes {
         /// Bytes requested by this allocation.
@@ -46,7 +46,7 @@ pub enum StorageError {
     /// A subview lies outside its parent view.
     Range,
 }
-impl fmt::Display for StorageError {
+impl fmt::Display for BudgetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Bytes { requested, limit } => write!(
@@ -66,7 +66,7 @@ impl fmt::Display for StorageError {
         }
     }
 }
-impl core::error::Error for StorageError {
+impl core::error::Error for BudgetError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Allocation(error) => Some(error),
@@ -118,22 +118,22 @@ impl StorageBudget {
     }
 
     /// Allocate zeroed bytes after admission. Mutation cannot resize the buffer.
-    pub fn bytes(&self, len: usize) -> Result<OwnedStorage<u8>, StorageError> {
+    pub fn bytes(&self, len: usize) -> Result<OwnedStorage<u8>, BudgetError> {
         self.filled(len, 0)
     }
     /// Allocate zeroed 16-bit words, charging two bytes per word.
-    pub fn words(&self, len: usize) -> Result<OwnedStorage<u16>, StorageError> {
+    pub fn words(&self, len: usize) -> Result<OwnedStorage<u16>, BudgetError> {
         self.filled(len, 0)
     }
     /// Allocate zeroed 32-bit floating-point samples, charging four bytes each.
-    pub fn floats(&self, len: usize) -> Result<OwnedStorage<f32>, StorageError> {
+    pub fn floats(&self, len: usize) -> Result<OwnedStorage<f32>, BudgetError> {
         self.filled(len, 0.0)
     }
 
     /// Allocate a fixed array of copyable values after byte/object admission.
     /// This also admits bounded codec tables and range indexes. Any storage
     /// referenced by a value is separate; only this array's capacity is charged.
-    pub fn filled<T: Copy>(&self, len: usize, value: T) -> Result<OwnedStorage<T>, StorageError> {
+    pub fn filled<T: Copy>(&self, len: usize, value: T) -> Result<OwnedStorage<T>, BudgetError> {
         self.prepare_filled(len, value)?.allocate()
     }
 
@@ -147,11 +147,11 @@ impl StorageBudget {
         &self,
         len: usize,
         value: T,
-    ) -> Result<PreparedStorage<T>, StorageError> {
+    ) -> Result<PreparedStorage<T>, BudgetError> {
         let bytes = len
             .checked_mul(size_of::<T>())
             .filter(|n| *n <= isize::MAX as usize)
-            .ok_or(StorageError::SizeOverflow)?;
+            .ok_or(BudgetError::SizeOverflow)?;
         Ok(PreparedStorage {
             len,
             value,
@@ -169,16 +169,14 @@ impl StorageBudget {
         &self,
         bytes: usize,
         objects: NonZeroUsize,
-    ) -> Result<StorageReservation, StorageError> {
+    ) -> Result<StorageReservation, BudgetError> {
         let obj_count = objects.get();
-        add_bounded(&self.0.objects, obj_count, self.0.max_objects).ok_or(
-            StorageError::Objects {
-                limit: self.0.max_objects,
-            },
-        )?;
+        add_bounded(&self.0.objects, obj_count, self.0.max_objects).ok_or(BudgetError::Objects {
+            limit: self.0.max_objects,
+        })?;
         if add_bounded(&self.0.bytes, bytes, self.0.max_bytes).is_none() {
             self.0.objects.fetch_sub(obj_count, Ordering::Release);
-            return Err(StorageError::Bytes {
+            return Err(BudgetError::Bytes {
                 requested: bytes,
                 limit: self.0.max_bytes,
             });
@@ -190,13 +188,13 @@ impl StorageBudget {
         })
     }
 
-    fn reserve(&self, bytes: usize) -> Result<Reservation, StorageError> {
-        add_bounded(&self.0.objects, 1, self.0.max_objects).ok_or(StorageError::Objects {
+    fn reserve(&self, bytes: usize) -> Result<Reservation, BudgetError> {
+        add_bounded(&self.0.objects, 1, self.0.max_objects).ok_or(BudgetError::Objects {
             limit: self.0.max_objects,
         })?;
         if add_bounded(&self.0.bytes, bytes, self.0.max_bytes).is_none() {
             self.0.objects.fetch_sub(1, Ordering::Release);
-            return Err(StorageError::Bytes {
+            return Err(BudgetError::Bytes {
                 requested: bytes,
                 limit: self.0.max_bytes,
             });
@@ -310,7 +308,7 @@ impl<T> PreparedStorage<T> {
 impl<T: Copy> PreparedStorage<T> {
     /// Allocate and initialize the admitted array, retaining its reservation.
     /// On failure both the temporary payload and reservation are released.
-    pub fn allocate(self) -> Result<OwnedStorage<T>, StorageError> {
+    pub fn allocate(self) -> Result<OwnedStorage<T>, BudgetError> {
         let Self {
             len,
             value,
@@ -318,13 +316,13 @@ impl<T: Copy> PreparedStorage<T> {
         } = self;
         let mut data = Vec::new();
         data.try_reserve_exact(len)
-            .map_err(StorageError::Allocation)?;
+            .map_err(BudgetError::Allocation)?;
         let actual = data
             .capacity()
             .checked_mul(size_of::<T>())
-            .ok_or(StorageError::SizeOverflow)?;
+            .ok_or(BudgetError::SizeOverflow)?;
         if actual > reservation.bytes {
-            return Err(StorageError::Capacity {
+            return Err(BudgetError::Capacity {
                 admitted: reservation.bytes,
                 actual,
             });
@@ -412,9 +410,9 @@ impl<T> SharedStorage<T> {
         self.range.is_empty()
     }
     /// A subview in this view's coordinates. Empty views keep the backing charge.
-    pub fn slice(&self, range: Range<usize>) -> Result<Self, StorageError> {
+    pub fn slice(&self, range: Range<usize>) -> Result<Self, BudgetError> {
         if range.start > range.end || range.end > self.len() {
-            return Err(StorageError::Range);
+            return Err(BudgetError::Range);
         }
         Ok(Self {
             allocation: self.allocation.clone(),
@@ -435,9 +433,55 @@ impl<T> fmt::Debug for SharedStorage<T> {
     }
 }
 
+impl<T: bytemuck::Pod> zenpixels::ByteStorage for OwnedStorage<T> {
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(self.as_slice())
+    }
+}
+
+impl<T: bytemuck::Pod> zenpixels::ByteStorageMut for OwnedStorage<T> {
+    #[inline]
+    fn as_bytes_mut(&mut self) -> &mut [u8] {
+        bytemuck::cast_slice_mut(self.as_mut_slice())
+    }
+}
+
+impl<T: bytemuck::Pod> zenpixels::ByteStorage for SharedStorage<T> {
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(self.as_slice())
+    }
+}
+
 impl<T: crate::plane::PlaneSample> crate::plane::SampleStorage for SharedStorage<T> {
     type Sample = T;
     fn samples(&self) -> &[T] {
         self.as_slice()
+    }
+}
+
+#[cfg(test)]
+mod byte_storage_tests {
+    use super::*;
+    use zenpixels::{PixelBuf, PixelFormat};
+
+    #[test]
+    fn owned_storage_backs_pixel_buf_zero_copy_and_releases_budget_on_drop() {
+        let budget = StorageBudget::new(64, 2);
+        let mut owned = budget.bytes(16).unwrap();
+        owned.as_mut_slice().copy_from_slice(&(0u8..16).collect::<Vec<_>>());
+        let ptr = owned.as_slice().as_ptr();
+        assert_eq!(budget.reserved_bytes(), 16);
+        assert_eq!(budget.reserved_objects(), 1);
+
+        let buf = PixelBuf::from_external(owned, 2, 2, 8, PixelFormat::RGBA8_SRGB).unwrap();
+        assert_eq!(buf.as_view().row(0).as_ptr(), ptr);
+        assert_eq!(buf.as_view().row(1), &[8, 9, 10, 11, 12, 13, 14, 15]);
+        assert_eq!(budget.reserved_bytes(), 16);
+
+        drop(buf);
+        assert_eq!(budget.reserved_bytes(), 0);
+        assert_eq!(budget.reserved_objects(), 0);
     }
 }

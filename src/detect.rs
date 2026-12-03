@@ -14,7 +14,7 @@
 //! let output: DecodeOutput = /* decode an image */;
 //!
 //! if let Some(details) = output.source_encoding_details() {
-//!     // Generic quality (0-100, same scale as Fidelity::codec_quality)
+//!     // Estimated source quality (codec-specific numeric quality, matching Fidelity::codec_quality)
 //!     if let Some(q) = details.source_generic_quality() {
 //!         println!("Source quality: {:.0}", q);
 //!     }
@@ -31,9 +31,10 @@ use core::any::Any;
 /// Codec-agnostic interface for source encoding properties.
 ///
 /// Implemented by each codec's probe/detect type to provide both a
-/// generic quality number and codec-specific details. The generic
-/// quality uses the same 0.0–100.0 scale as
-/// [`Fidelity::codec_quality`](crate::encode::Fidelity::codec_quality).
+/// codec-specific estimated quality number and full codec-specific details.
+/// The returned number is expressed on the codec's native numeric quality
+/// scale, matching [`Fidelity::codec_quality`](crate::encode::Fidelity::codec_quality)
+/// (typically 0.0–100.0 for JPEG/WebP/AVIF, not directly comparable across codecs).
 ///
 /// # Downcasting
 ///
@@ -46,7 +47,8 @@ use core::any::Any;
 /// }
 /// ```
 pub trait SourceEncodingDetails: Any + Send + Sync {
-    /// Estimated source quality on the generic 0.0–100.0 scale.
+    /// Estimated source quality on this codec's native numeric quality scale
+    /// (matching [`Fidelity::codec_quality`](crate::encode::Fidelity::codec_quality)).
     ///
     /// Returns `None` for lossless formats (PNG, lossless WebP) or when
     /// quality cannot be determined from the bitstream headers.

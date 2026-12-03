@@ -57,10 +57,10 @@ pub trait RenderFrame {
     /// # Errors
     ///
     /// When this renderer cannot produce a canvas for the track.
-    fn canvas_descriptor(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError>;
+    fn canvas_pixel_format(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError>;
 
     /// Write `frame`'s pixels into `canvas`, which has the track's coded size
-    /// and [`canvas_descriptor`](Self::canvas_descriptor).
+    /// and [`canvas_pixel_format`](Self::canvas_pixel_format).
     ///
     /// # Errors
     ///
@@ -111,7 +111,7 @@ fn convert_error(msg: &'static str) -> BoxedError {
 }
 
 impl RenderFrame for Gray8 {
-    fn canvas_descriptor(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError> {
+    fn canvas_pixel_format(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError> {
         if track.video_info().is_none() {
             return Err(convert_error("Gray8 renders video tracks only"));
         }
@@ -397,7 +397,7 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
         let video = track.video_info().ok_or(AdaptError::Shape)?;
         let desc = self
             .render
-            .canvas_descriptor(track)
+            .canvas_pixel_format(track)
             .map_err(AdaptError::Convert)?;
         self.canvas = Some(
             PixelBuf::new(video.coded_width, video.coded_height, desc)

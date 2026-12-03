@@ -1,7 +1,7 @@
 //! Decide on an actual prepared frame-encoding route before accepting its input.
 use super::{
-    DecisionContext, DecisionRecord, FrameSummary, OperationPolicy, PolicyFailure, PolicySet,
-    Question, Selection, policy,
+    DecisionContext, DecisionRecord, FrameSummary, OperationPolicy, PolicyFailure, Question,
+    Selection, policy,
 };
 use crate::sample::ChromaSiting;
 use crate::{
@@ -210,7 +210,6 @@ pub fn resolve_frame_route<R: OperationPolicy + ?Sized>(
     output: FrameRouteState,
     offers: &[FrameRouteOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -228,7 +227,6 @@ pub fn resolve_frame_route<R: OperationPolicy + ?Sized>(
         },
         Selection::FrameRoute,
         resolver,
-        preset,
         pulse,
     )
 }

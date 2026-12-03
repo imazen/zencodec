@@ -87,11 +87,6 @@ pub trait RowEncoder: Sized {
     /// before reading source rows or publishing bytes.
     fn plan(&self) -> &crate::encode::EncodePlan;
 
-    /// Output timing committed by [`plan()`](Self::plan).
-    fn output_timing(&self) -> crate::encode::OutputTiming {
-        self.plan().timing
-    }
-
     /// Suggested strip height for optimal row-level encoding.
     ///
     /// For JPEG, typically the MCU height (8 or 16 rows).
@@ -195,8 +190,7 @@ pub trait RowEncoder: Sized {
 /// cancellation. Because `AnimationFrameEnc: 'static`, the encoder cannot
 /// borrow the job's pulse token. Instead, the caller passes a pulse
 /// token per call. Codecs that also stored an owned pulse at
-/// construction time can combine the two with
-/// [`OrStop`](https://docs.rs/almost-enough/latest/almost_enough/struct.OrStop.html).
+/// construction time can combine the two with [`how_far::WithStop`].
 /// Pass `None` when cancellation is not needed.
 pub trait AnimationFrameEncoder: Sized {
     /// The codec-specific error type.
@@ -305,27 +299,4 @@ pub trait AnimationFrameEncoder: Sized {
     ///
     /// Pass `None` if cancellation is not needed.
     fn finish(self, pulse: Option<&dyn crate::Pulse>) -> Result<EncodeOutput, Self::Error>;
-}
-
-/// Trivial rejection impl — codecs that don't support animation set
-/// `type AnimationFrameEnc = ()` and `animation_frame_encoder()` returns an error.
-impl AnimationFrameEncoder for () {
-    type Error = crate::UnsupportedOperation;
-
-    fn reject(op: crate::UnsupportedOperation) -> Self::Error {
-        op
-    }
-
-    fn push_frame(
-        &mut self,
-        _: PixelView<'_>,
-        _: crate::animation::FrameDuration,
-        _: Option<&dyn crate::Pulse>,
-    ) -> Result<crate::animation::FrameDuration, Self::Error> {
-        Err(crate::UnsupportedOperation::AnimationEncode)
-    }
-
-    fn finish(self, _: Option<&dyn crate::Pulse>) -> Result<EncodeOutput, Self::Error> {
-        Err(crate::UnsupportedOperation::AnimationEncode)
-    }
 }

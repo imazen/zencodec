@@ -8,12 +8,12 @@
 //! Every method from the generic traits is exposed.
 //!
 //! ```rust,ignore
-//! fn save(config: &dyn DynEncoderConfig, data: &[u8], w: u32, h: u32) -> Result<Vec<u8>, BoxedError> {
+//! fn save(config: &dyn DynEncoderConfig, pixels: PixelView<'_>) -> Result<Vec<u8>, BoxedError> {
 //!     let mut job = config.dyn_job();
 //!     job.try_set_metadata_policy(meta, MetadataPolicy::Web)?;
 //!     job.set_limits(limits);
 //!     let encoder = job.into_encoder()?;
-//!     let output = encoder.encode_srgba8(data, true, w, h, w)?;
+//!     let output = encoder.encode(pixels)?;
 //!     Ok(output.into_vec())
 //! }
 //! ```
@@ -98,11 +98,6 @@ pub trait DynRowEncoder: Send {
     /// Committed [`EncodePlan`](crate::encode::EncodePlan) for this started row encoder.
     fn plan(&self) -> &crate::encode::EncodePlan;
 
-    /// Output timing committed by [`plan()`](Self::plan).
-    fn output_timing(&self) -> crate::encode::OutputTiming {
-        self.plan().timing
-    }
-
     /// Suggested strip height for optimal row-level encoding.
     fn preferred_strip_height(&self) -> u32 {
         0
@@ -168,10 +163,6 @@ pub(crate) struct RowEncoderShim<R>(pub(crate) R);
 impl<R: RowEncoder + Send> DynRowEncoder for RowEncoderShim<R> {
     fn plan(&self) -> &crate::encode::EncodePlan {
         self.0.plan()
-    }
-
-    fn output_timing(&self) -> crate::encode::OutputTiming {
-        self.0.output_timing()
     }
 
     fn preferred_strip_height(&self) -> u32 {
@@ -460,6 +451,34 @@ pub trait DynEncodeJob {
     /// Set animation loop count.
     fn set_loop_count(&mut self, count: Option<u32>);
 
+    /// Embed a gain map supplied as decoded pixels; see
+    /// [`EncodeJob::with_gain_map_pixels`](crate::encode::EncodeJob::with_gain_map_pixels).
+    ///
+    /// Because the underlying generic setter consumes `self`, a failure from a
+    /// shim-wrapped job may consume the inner job; check
+    /// [`EncodeCapabilities::gain_map`](crate::EncodeCapabilities::gain_map)
+    /// beforehand when the job must remain usable on refusal.
+    fn try_set_gain_map_pixels(
+        &mut self,
+        _gain_map: crate::gainmap::DecodedGainMap,
+    ) -> Result<(), BoxedError> {
+        Err(Box::new(crate::UnsupportedOperation::GainMapEncode))
+    }
+
+    /// Embed an already-encoded gain map bitstream; see
+    /// [`EncodeJob::with_gain_map_encoded`](crate::encode::EncodeJob::with_gain_map_encoded).
+    ///
+    /// Because the underlying generic setter consumes `self`, a failure from a
+    /// shim-wrapped job may consume the inner job; check
+    /// [`EncodeCapabilities::gain_map`](crate::EncodeCapabilities::gain_map)
+    /// beforehand when the job must remain usable on refusal.
+    fn try_set_gain_map_encoded(
+        &mut self,
+        _gain_map: crate::gainmap::GainMapSource,
+    ) -> Result<(), BoxedError> {
+        Err(Box::new(crate::UnsupportedOperation::GainMapEncode))
+    }
+
     /// Access codec-specific extensions for this job.
     ///
     /// Returns a reference to a `'static` extension type stored inside the
@@ -471,12 +490,12 @@ pub trait DynEncodeJob {
     fn extensions_mut(&mut self) -> Option<&mut dyn Any>;
 
     /// One-shot: encode `pixels` with this job's configuration and return the
-    /// output — the common tail after `set_metadata_policy` / `set_limits` /
-    /// `set_policy`. Equivalent to `self.into_encoder()?.encode(pixels)`.
+    /// output — the common tail after `try_set_metadata_policy` / `set_limits` /
+    /// `try_set_policy`. Equivalent to `self.into_encoder()?.encode(pixels)`.
     ///
     /// Provided method (adding it broke no implementor). For streaming row-push
     /// or animation, take the encoder yourself with
-    /// [`into_encoder`](Self::into_encoder) /
+    /// [`into_row_encoder`](Self::into_row_encoder) /
     /// [`into_animation_frame_encoder`](Self::into_animation_frame_encoder).
     fn encode(self: Box<Self>, pixels: PixelView<'_>) -> Result<EncodeOutput, BoxedError> {
         self.into_encoder()?.encode(pixels)
@@ -497,14 +516,28 @@ pub trait DynEncodeJob {
     /// Buffers the full raster in memory (`OutputTiming::AT_FINISH`) and
     /// encodes via [`DynEncoder::encode_in_place`] on finish. Works for any
     /// codec, including whole-frame formats without native row encoding.
+    /// Shim-wrapped jobs honor [`ResourceLimits::max_memory_bytes`] set via
+    /// [`set_limits`](Self::set_limits) or [`EncodeJob::resource_limits`].
     fn into_buffered_row_encoder(
         self: Box<Self>,
         declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<Box<dyn DynRowEncoder>, BoxedError> {
+        self.into_buffered_row_encoder_with_max_bytes(declaration, usize::MAX)
+    }
+
+    /// Like [`into_buffered_row_encoder`](Self::into_buffered_row_encoder),
+    /// capping the full-raster allocation to `max_bytes` (intersected with any
+    /// `ResourceLimits::max_memory_bytes` configured on the job).
+    fn into_buffered_row_encoder_with_max_bytes(
+        self: Box<Self>,
+        declaration: &crate::encode::EncodeDeclaration,
+        max_bytes: usize,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError> {
         let enc = self.into_encoder()?;
-        let buffered = crate::buffered_row_encoder::BufferedRowEncoder::new(
+        let buffered = crate::buffered_row_encoder::BufferedRowEncoder::with_max_bytes(
             crate::buffered_row_encoder::DynOneShotAdapter(enc),
             declaration,
+            max_bytes,
         )
         .map_err(|e| Box::new(e) as BoxedError)?;
         Ok(Box::new(RowEncoderShim(buffered)))
@@ -521,18 +554,27 @@ pub trait DynEncodeJob {
 pub(crate) fn erase_send_job<J>(job: J) -> Box<dyn DynEncodeJob + Send>
 where
     J: EncodeJob + Send + 'static,
-    J::Enc: Encoder + Send,
-    J::RowEnc: RowEncoder + Send,
-    J::AnimationFrameEnc: AnimationFrameEncoder,
+    J::Enc: Send,
+    J::RowEnc: Send,
 {
-    Box::new(EncodeJobShim(Some(job)))
+    Box::new(EncodeJobShim::new(job))
 }
 
-struct EncodeJobShim<J>(Option<J>);
+struct EncodeJobShim<J> {
+    job: Option<J>,
+    max_memory_bytes: Option<u64>,
+}
 
 impl<J> EncodeJobShim<J> {
+    fn new(job: J) -> Self {
+        Self {
+            job: Some(job),
+            max_memory_bytes: None,
+        }
+    }
+
     fn take(&mut self) -> Result<J, BoxedError> {
-        self.0
+        self.job
             .take()
             .ok_or_else(|| "EncodeJobShim: job already consumed (double take)".into())
     }
@@ -547,8 +589,8 @@ impl<J> EncodeJobShim<J> {
     /// `into_*` call will return the "job already consumed" error so the
     /// problem surfaces at the next observable boundary.
     fn try_apply<F: FnOnce(J) -> J>(&mut self, f: F) {
-        match self.0.take() {
-            Some(job) => self.0 = Some(f(job)),
+        match self.job.take() {
+            Some(job) => self.job = Some(f(job)),
             None => {
                 debug_assert!(
                     false,
@@ -562,9 +604,8 @@ impl<J> EncodeJobShim<J> {
 impl<J> DynEncodeJob for EncodeJobShim<J>
 where
     J: EncodeJob,
-    J::Enc: Encoder + Send,
-    J::RowEnc: RowEncoder + Send,
-    J::AnimationFrameEnc: AnimationFrameEncoder,
+    J::Enc: Send,
+    J::RowEnc: Send,
 {
     fn plan_encode(
         &self,
@@ -572,7 +613,7 @@ where
     ) -> Result<crate::encode::EncodePlan, BoxedError> {
         declaration.validate_format()?;
         declaration.validate_exact_depth()?;
-        let Some(job) = self.0.as_ref() else {
+        let Some(job) = self.job.as_ref() else {
             return Err("EncodeJobShim: job already consumed (double take)".into());
         };
         job.plan_encode(declaration)
@@ -583,11 +624,12 @@ where
     }
 
     fn set_limits(&mut self, limits: ResourceLimits) {
+        self.max_memory_bytes = limits.max_memory_bytes;
         self.try_apply(|job| job.with_limits(limits));
     }
 
     fn try_set_policy(&mut self, policy: crate::EncodePolicy) -> Result<(), BoxedError> {
-        let Some(job) = self.0.as_mut() else {
+        let Some(job) = self.job.as_mut() else {
             return Err("EncodeJobShim: job already consumed (double take)".into());
         };
         job.try_set_policy(policy)
@@ -598,7 +640,7 @@ where
         &mut self,
         mode: crate::encode::EncodeOrientation,
     ) -> Result<(), BoxedError> {
-        let Some(job) = self.0.as_mut() else {
+        let Some(job) = self.job.as_mut() else {
             return Err("EncodeJobShim: job already consumed (double take)".into());
         };
         job.try_set_orientation_mode(mode)
@@ -610,14 +652,14 @@ where
         meta: Metadata,
         policy: crate::MetadataPolicy,
     ) -> Result<(), BoxedError> {
-        let Some(job) = self.0.as_mut() else {
+        let Some(job) = self.job.as_mut() else {
             return Err("EncodeJobShim: job already consumed (double take)".into());
         };
         job.try_set_metadata_policy(meta, policy)
     }
 
     fn try_set_resolution(&mut self, resolution: crate::Resolution) -> Result<(), BoxedError> {
-        let Some(job) = self.0.as_mut() else {
+        let Some(job) = self.job.as_mut() else {
             return Err("EncodeJobShim: job already consumed (double take)".into());
         };
         job.try_set_resolution(resolution)
@@ -636,12 +678,40 @@ where
         self.try_apply(|job| job.with_loop_count(count));
     }
 
+    fn try_set_gain_map_pixels(
+        &mut self,
+        gain_map: crate::gainmap::DecodedGainMap,
+    ) -> Result<(), BoxedError> {
+        let job = self.take()?;
+        match job.with_gain_map_pixels(gain_map) {
+            Ok(job) => {
+                self.job = Some(job);
+                Ok(())
+            }
+            Err(e) => Err(Box::new(e)),
+        }
+    }
+
+    fn try_set_gain_map_encoded(
+        &mut self,
+        gain_map: crate::gainmap::GainMapSource,
+    ) -> Result<(), BoxedError> {
+        let job = self.take()?;
+        match job.with_gain_map_encoded(gain_map) {
+            Ok(job) => {
+                self.job = Some(job);
+                Ok(())
+            }
+            Err(e) => Err(Box::new(e)),
+        }
+    }
+
     fn extensions(&self) -> Option<&dyn Any> {
-        self.0.as_ref().and_then(|j| j.extensions())
+        self.job.as_ref().and_then(|j| j.extensions())
     }
 
     fn extensions_mut(&mut self) -> Option<&mut dyn Any> {
-        self.0.as_mut().and_then(|j| j.extensions_mut())
+        self.job.as_mut().and_then(|j| j.extensions_mut())
     }
 
     fn into_encoder(mut self: Box<Self>) -> Result<Box<dyn DynEncoder>, BoxedError> {
@@ -663,6 +733,27 @@ where
         Ok(Box::new(RowEncoderShim(enc)))
     }
 
+    fn into_buffered_row_encoder_with_max_bytes(
+        mut self: Box<Self>,
+        declaration: &crate::encode::EncodeDeclaration,
+        max_bytes: usize,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError> {
+        let job = self.take()?;
+        let job_limit = self
+            .max_memory_bytes
+            .or_else(|| job.resource_limits().and_then(|l| l.max_memory_bytes))
+            .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
+        let cap = max_bytes.min(job_limit);
+        let enc = job.encoder().map_err(|e| Box::new(e) as BoxedError)?;
+        let buffered = crate::buffered_row_encoder::BufferedRowEncoder::with_max_bytes(
+            enc,
+            declaration,
+            cap,
+        )
+        .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(Box::new(RowEncoderShim(buffered)))
+    }
+
     fn into_animation_frame_encoder(
         mut self: Box<Self>,
     ) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError> {
@@ -680,21 +771,21 @@ where
 
 /// Object-safe encoder configuration.
 ///
-/// Blanket-implemented for all [`EncoderConfig`] types whose encoder
-/// implements [`Encoder`] and full-frame encoder implements [`AnimationFrameEncoder`].
-/// Codecs without animation support should set `type AnimationFrameEnc = ()`.
+/// Blanket-implemented for all [`EncoderConfig`] types whose encoders are `Send`.
+/// Codecs without animation or row-level support set
+/// `type AnimationFrameEnc = Unsupported<Self::Error>` and/or
+/// `type RowEnc = Unsupported<Self::Error>`.
 ///
 /// ```rust,ignore
-/// fn save(config: &dyn DynEncoderConfig, pixels: &[u8], w: u32, h: u32) -> Result<Vec<u8>, BoxedError> {
+/// fn save(config: &dyn DynEncoderConfig, pixels: PixelView<'_>) -> Result<Vec<u8>, BoxedError> {
 ///     let encoder = config.dyn_job().into_encoder()?;
-///     encoder.encode_srgba8(pixels, true, w, h, w)
-///         .map(|o| o.into_vec())
+///     encoder.encode(pixels).map(|o| o.into_vec())
 /// }
 ///
 /// let jpeg = JpegEncoderConfig::new().with_fidelity(Fidelity::codec_quality(85.0));
 /// let webp = WebpEncoderConfig::lossy();
-/// save(&jpeg, &pixels, 100, 100)?;
-/// save(&webp, &pixels, 100, 100)?;
+/// save(&jpeg, pixels)?;
+/// save(&webp, pixels)?;
 /// ```
 pub trait DynEncoderConfig: Send + Sync {
     /// Downcast to the concrete config type.
@@ -771,9 +862,8 @@ pub trait DynEncoderConfig: Send + Sync {
 impl<C> DynEncoderConfig for C
 where
     C: EncoderConfig + 'static,
-    <C::Job as EncodeJob>::Enc: Encoder + Send,
-    <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-    <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+    <C::Job as EncodeJob>::Enc: Send,
+    <C::Job as EncodeJob>::RowEnc: Send,
 {
     fn as_any(&self) -> &dyn Any {
         self
@@ -810,13 +900,13 @@ where
         &self,
         target: crate::encode::Fidelity,
     ) -> Result<Box<dyn DynEncodeJob>, crate::encode::FidelityTargetError> {
-        Ok(Box::new(EncodeJobShim(Some(
+        Ok(Box::new(EncodeJobShim::new(
             self.clone().try_with_fidelity(target)?.job(),
-        ))))
+        )))
     }
 
     fn dyn_job(&self) -> Box<dyn DynEncodeJob + 'static> {
-        Box::new(EncodeJobShim(Some(self.clone().job())))
+        Box::new(EncodeJobShim::new(self.clone().job()))
     }
 }
 
@@ -1060,7 +1150,7 @@ mod negotiated_output_tests {
         let seek_decl = forward_decl.with_access(OutputAccess::SeekBack);
         let encoder: Box<dyn DynRowEncoder> =
             Box::new(RowEncoderShim(Patching::start(&seek_decl).unwrap()));
-        assert!(encoder.output_timing().patches_at_finish());
+        assert!(encoder.plan().timing.patches_at_finish());
         let finish = encoder.finish_output().unwrap();
         assert_eq!(finish.validate(0).unwrap(), 1);
         assert_eq!(finish.tail.extras::<u32>(), Some(&7));
@@ -1239,7 +1329,7 @@ mod declared_encode_tests {
         type Error = UnsupportedOperation;
         type Enc = Declared;
         type RowEnc = DeclaredRow;
-        type AnimationFrameEnc = ();
+        type AnimationFrameEnc = Unsupported<UnsupportedOperation>;
         fn with_pulse(self, _: how_far::SharedPulse) -> Self {
             self
         }
@@ -1311,7 +1401,7 @@ mod declared_encode_tests {
     #[test]
     fn erased_preflight_retains_job_color_access_and_native_error() {
         let starts = Arc::new(AtomicUsize::new(0));
-        let job: Box<dyn DynEncodeJob> = Box::new(EncodeJobShim(Some(Job(starts.clone()))));
+        let job: Box<dyn DynEncodeJob> = Box::new(EncodeJobShim::new(Job(starts.clone())));
         let declaration = EncodeDeclaration::new(16, 32, PixelFormat::RGB8_SRGB)
             .with_access(crate::output_patch::OutputAccess::SeekBack);
         let error = job.plan_encode(&declaration).unwrap_err();
@@ -1333,9 +1423,9 @@ mod declared_encode_tests {
     struct LegacyJob;
     impl EncodeJob for LegacyJob {
         type Error = UnsupportedOperation;
-        type Enc = (); // Default planning must also support animation-only jobs.
+        type Enc = Unsupported<UnsupportedOperation>;
         type RowEnc = Unsupported<UnsupportedOperation>;
-        type AnimationFrameEnc = ();
+        type AnimationFrameEnc = Unsupported<UnsupportedOperation>;
         fn with_pulse(self, _: how_far::SharedPulse) -> Self {
             self
         }
@@ -1345,7 +1435,7 @@ mod declared_encode_tests {
         fn with_unfiltered_metadata(self, _: Metadata) -> Self {
             self
         }
-        fn encoder(self) -> Result<(), Self::Error> {
+        fn encoder(self) -> Result<Self::Enc, Self::Error> {
             panic!("must not construct")
         }
         fn row_encoder(
@@ -1354,7 +1444,7 @@ mod declared_encode_tests {
         ) -> Result<Unsupported<UnsupportedOperation>, Self::Error> {
             Err(UnsupportedOperation::RowLevelEncode)
         }
-        fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+        fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
             panic!("must not construct")
         }
     }

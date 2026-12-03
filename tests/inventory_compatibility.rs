@@ -94,6 +94,9 @@ impl<'a> DecodeJob<'a> for LegacyJob {
     fn output_info(&self, _: &[u8]) -> Result<OutputInfo, NativeError> {
         Err(NativeError)
     }
+    fn wrap_sink_error(_: SinkError) -> NativeError {
+        NativeError
+    }
     fn decoder(self, _: Cow<'a, [u8]>, _: &[PixelFormat]) -> Result<LegacyDecoder, NativeError> {
         Err(NativeError)
     }

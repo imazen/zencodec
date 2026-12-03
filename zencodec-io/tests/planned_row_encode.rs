@@ -38,7 +38,7 @@ impl EncodeJob for Job {
     type Error = io::Error;
     type Enc = OneShotEnc;
     type RowEnc = Enc;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<io::Error>;
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
         self.pulse = pulse;
         self
@@ -100,7 +100,9 @@ impl EncodeJob for Job {
             pending: vec![80],
         })
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<io::Error>, Self::Error> {
         Err(io::Error::other("no animation"))
     }
 }
@@ -326,7 +328,7 @@ fn no_per_call_pulse_keeps_retained_job_cancellation_on_typed_and_erased_routes(
             let s = Setup::new();
             let stopper = almost_enough::Stopper::new();
             let retained = SharedPulse::new(zencodec::how_far::StopOnly::new(
-                zencodec::StopToken::new(stopper.clone()),
+                almost_enough::StopToken::new(stopper.clone()),
             ));
             let job = s.job().with_pulse(retained);
             let policy = BoundPolicy::new(

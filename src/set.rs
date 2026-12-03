@@ -71,9 +71,8 @@ use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate
 use crate::fidelity::Fidelity;
 use crate::format::{ImageFormat, ImageFormatRegistry};
 use crate::traits::{
-    AnimationFrameEncoder, BoxedError, DecoderConfig, DynAnimationFrameDecoder, DynDecodeJob,
-    DynDecoderConfig, DynEncodeJob, DynEncoderConfig, DynRowEncoder, DynStreamingDecoder,
-    EncodeJob, Encoder, EncoderConfig, RowEncoder,
+    BoxedError, DecoderConfig, DynAnimationFrameDecoder, DynDecodeJob, DynDecoderConfig,
+    DynEncodeJob, DynEncoderConfig, DynRowEncoder, DynStreamingDecoder, EncodeJob, EncoderConfig,
 };
 use crate::{
     ColorEmitPolicy, DecodeOutput, DecodePolicy, DecodeRowSink, EncodeOutput, EncodePolicy,
@@ -84,8 +83,8 @@ mod collection;
 pub mod role;
 
 pub use role::{
-    EncodedTransformFactory, EncodedTransformRole, FactoryRole, ImageDecodeRole,
-    ImageEncodeFactory, ImageEncodeRole, NamedFactory, RegistrationError, RegistrationId,
+    FactoryRole, ImageDecodeRole, ImageEncodeFactory, ImageEncodeRole, NamedFactory,
+    RegistrationError, RegistrationId,
 };
 
 // ===========================================================================
@@ -103,9 +102,8 @@ struct LocalImageEncodeFactory<C>(Arc<C>);
 impl<C> ImageEncodeFactory for LocalImageEncodeFactory<C>
 where
     C: EncoderConfig + 'static,
-    <C::Job as EncodeJob>::Enc: Encoder + Send,
-    <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-    <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+    <C::Job as EncodeJob>::Enc: Send,
+    <C::Job as EncodeJob>::RowEnc: Send,
 {
     fn config(&self) -> &dyn DynEncoderConfig {
         &*self.0
@@ -120,9 +118,8 @@ impl<C> ImageEncodeFactory for SendImageEncodeFactory<C>
 where
     C: EncoderConfig + 'static,
     C::Job: Send,
-    <C::Job as EncodeJob>::Enc: Encoder + Send,
-    <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-    <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+    <C::Job as EncodeJob>::Enc: Send,
+    <C::Job as EncodeJob>::RowEnc: Send,
 {
     fn config(&self) -> &dyn DynEncoderConfig {
         &*self.0
@@ -308,9 +305,8 @@ impl CodecSet {
     pub fn with_encoder<C>(mut self, config: C) -> Self
     where
         C: EncoderConfig + 'static,
-        <C::Job as EncodeJob>::Enc: Encoder + Send,
-        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-        <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+        <C::Job as EncodeJob>::Enc: Send,
+        <C::Job as EncodeJob>::RowEnc: Send,
     {
         Arc::make_mut(&mut self.registrations)
             .encoders
@@ -327,9 +323,8 @@ impl CodecSet {
     where
         C: EncoderConfig + 'static,
         C::Job: Send,
-        <C::Job as EncodeJob>::Enc: Encoder + Send,
-        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-        <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+        <C::Job as EncodeJob>::Enc: Send,
+        <C::Job as EncodeJob>::RowEnc: Send,
     {
         Arc::make_mut(&mut self.registrations)
             .encoders
@@ -483,9 +478,8 @@ impl CodecSet {
     ) -> Result<Self, RegistrationError>
     where
         C: EncoderConfig + 'static,
-        <C::Job as EncodeJob>::Enc: Encoder + Send,
-        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-        <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+        <C::Job as EncodeJob>::Enc: Send,
+        <C::Job as EncodeJob>::RowEnc: Send,
     {
         let fmt = config.format();
         let factory: Arc<dyn ImageEncodeFactory> =
@@ -509,9 +503,8 @@ impl CodecSet {
     where
         C: EncoderConfig + 'static,
         C::Job: Send,
-        <C::Job as EncodeJob>::Enc: Encoder + Send,
-        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
-        <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
+        <C::Job as EncodeJob>::Enc: Send,
+        <C::Job as EncodeJob>::RowEnc: Send,
     {
         let fmt = config.format();
         let factory: Arc<dyn ImageEncodeFactory> =
@@ -1058,7 +1051,7 @@ impl CodecSet {
         format: ImageFormat,
         declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<Box<dyn DynRowEncoder>, CodecSetError> {
-        self.row_encoder_inner(format, None, declaration, true)
+        self.row_encoder_inner(format, None, declaration, true, None)
     }
 
     /// Build a reusable, `Send + Sync + 'static` [`RowEncodeStart`](crate::encode::RowEncodeStart)
@@ -1074,6 +1067,7 @@ impl CodecSet {
             format,
             fidelity: None,
             allow_buffered: false,
+            max_buffered_bytes: None,
         }
     }
 
@@ -1086,6 +1080,7 @@ impl CodecSet {
             format,
             fidelity: None,
             allow_buffered: true,
+            max_buffered_bytes: None,
         }
     }
 
@@ -1095,7 +1090,23 @@ impl CodecSet {
         fidelity: Option<Fidelity>,
         declaration: &crate::encode::EncodeDeclaration,
         allow_buffered: bool,
+        max_buffered_bytes: Option<usize>,
     ) -> Result<Box<dyn DynRowEncoder>, CodecSetError> {
+        let limits_cap = self
+            .limits
+            .and_then(|l| l.max_memory_bytes)
+            .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
+        let cap = max_buffered_bytes.map_or(limits_cap, |m| m.min(limits_cap));
+
+        if allow_buffered
+            && let Some(entry) = self.encoder_entry(format)
+            && !entry.config().capabilities().push_rows()
+        {
+            return Ok(self
+                .checked_encode_job(format, fidelity, None)?
+                .into_buffered_row_encoder_with_max_bytes(declaration, cap)?);
+        }
+
         match self
             .checked_encode_job(format, fidelity, None)?
             .into_row_encoder(declaration)
@@ -1108,7 +1119,7 @@ impl CodecSet {
             {
                 Ok(self
                     .checked_encode_job(format, fidelity, None)?
-                    .into_buffered_row_encoder(declaration)?)
+                    .into_buffered_row_encoder_with_max_bytes(declaration, cap)?)
             }
             Err(err) => Err(CodecSetError::Codec(err)),
         }
@@ -1167,7 +1178,10 @@ impl CodecSet {
                 TranscodeBarrier::AuxiliaryImage,
             ));
         }
-        let decoded = self.decode(input)?;
+        let decoded = self
+            .decode_job(format)?
+            .into_decoder(Cow::Borrowed(input), &[])?
+            .decode()?;
         if !target_inputs.contains(decoded.pixels().format()) {
             return Err(CodecSetError::TranscodeRequiresExplicitHandling(
                 TranscodeBarrier::PixelFormat,
@@ -1362,6 +1376,7 @@ pub struct CodecSetRowStart {
     format: ImageFormat,
     fidelity: Option<Fidelity>,
     allow_buffered: bool,
+    max_buffered_bytes: Option<usize>,
 }
 
 impl CodecSetRowStart {
@@ -1377,6 +1392,13 @@ impl CodecSetRowStart {
         self.allow_buffered = allow;
         self
     }
+
+    /// Cap the full-raster allocation when buffered fallback is used (further
+    /// bounded by any [`ResourceLimits::max_memory_bytes`] on the [`CodecSet`]).
+    pub const fn with_max_buffered_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_buffered_bytes = Some(max_bytes);
+        self
+    }
 }
 
 impl crate::row_start::RowEncodeStart for CodecSetRowStart {
@@ -1388,7 +1410,13 @@ impl crate::row_start::RowEncodeStart for CodecSetRowStart {
         declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<Self::RowEnc, Self::Error> {
         self.set
-            .row_encoder_inner(self.format, self.fidelity, declaration, self.allow_buffered)
+            .row_encoder_inner(
+                self.format,
+                self.fidelity,
+                declaration,
+                self.allow_buffered,
+                self.max_buffered_bytes,
+            )
             .map(crate::row_start::DynRowAdapter)
     }
 }

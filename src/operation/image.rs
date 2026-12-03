@@ -1,11 +1,11 @@
 //! Resolve publication of the exact owned selected-image output.
 use super::{
-    DecisionContext, FrameSummary, OperationPolicy, Outcome, PolicyFailure, PolicySet,
-    PublicationOffer, Question, Selection, policy,
+    DecisionContext, OperationPolicy, Outcome, PolicyFailure, PublicationOffer, Question,
+    Selection, policy,
 };
 use crate::{
     At,
-    frame::{FrameTiming, Presentation},
+    frame::FrameTiming,
     image::{ImageGeometry, ImageOutput, Placement},
 };
 use zenpixels::{Orientation, PixelFormat};
@@ -25,7 +25,7 @@ pub struct ImageSummary {
     pub placement: Option<Placement>,
     /// Residual orientation, if the adapter establishes one.
     pub orientation: Option<Orientation>,
-    /// Actual packed pixel format, absent for native component codes.
+    /// Actual packed pixel format.
     pub packed: Option<PixelFormat>,
     /// Declared emitted planes. Mapping checks the native storage separately.
     pub planes: usize,
@@ -37,13 +37,6 @@ pub struct ImageSummary {
     pub source_details: usize,
     /// Exact presentation timing, when established.
     pub timing: Option<FrameTiming>,
-    /// Native presentation facts, when established.
-    pub presentation: Option<Presentation>,
-    /// Native component interpretation, when supplied by a frame adapter.
-    pub frame: Option<FrameSummary>,
-    /// Original component summary after explicit conversion to packed color.
-    /// These are provenance; `packed` describes the current sample encoding.
-    pub source_frame: Option<FrameSummary>,
 }
 impl ImageSummary {
     /// Inspect retained metadata without mapping, converting or copying samples.
@@ -61,14 +54,6 @@ impl ImageSummary {
             applied_spot_colors: samples.applied_spot_colors,
             source_details: interpretation.source_details.len(),
             timing: interpretation.timing,
-            presentation: interpretation.presentation,
-            frame: interpretation
-                .signal
-                .as_ref()
-                .map(|signal| FrameSummary::new(signal, interpretation.timing.unwrap_or_default())),
-            source_frame: image
-                .source_frame()
-                .map(|source| FrameSummary::new(source, interpretation.timing.unwrap_or_default())),
         }
     }
 }
@@ -84,7 +69,6 @@ impl ImageSummary {
 pub fn resolve_image<R: OperationPolicy + ?Sized>(
     image: ImageOutput,
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<Outcome<ImageOutput>, At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -99,7 +83,6 @@ pub fn resolve_image<R: OperationPolicy + ?Sized>(
         },
         Selection::Image,
         resolver,
-        preset,
         pulse,
     )?;
     let mut report = super::OperationReport::default();

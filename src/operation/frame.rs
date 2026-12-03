@@ -1,7 +1,6 @@
 //! Policy before publishing an owned native video frame.
 use super::{
-    DecisionContext, DecisionRecord, OperationPolicy, PolicyFailure, PolicySet, Question,
-    Selection, policy,
+    DecisionContext, DecisionRecord, OperationPolicy, PolicyFailure, Question, Selection, policy,
 };
 use crate::plane::PlaneSpec;
 use crate::sample::SampleEncoding;
@@ -76,7 +75,6 @@ pub fn resolve_frame<R: OperationPolicy + ?Sized>(
     interpretation: &FrameInterpretation,
     timing: FrameTiming,
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<DecisionRecord, At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -91,7 +89,6 @@ pub fn resolve_frame<R: OperationPolicy + ?Sized>(
         },
         Selection::Frame,
         resolver,
-        preset,
         pulse,
     )?;
     Ok(record)

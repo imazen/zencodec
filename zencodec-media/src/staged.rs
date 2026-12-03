@@ -41,7 +41,7 @@ use zencodec::{
     frame::{Frame, FrameInterpretation},
     operation::{
         FrameConversionOffer, FrameRoute, FrameRouteOffer, FrameRouteState, FrameSummary,
-        OperationPolicy, OperationReport, PolicySet, resolve_frame_route,
+        OperationPolicy, OperationReport, resolve_frame_route,
     },
     storage::StorageBudget,
 };
@@ -358,7 +358,6 @@ impl<E: VideoEncoder, M: Muxer, D: Destination, R: OperationPolicy> StagedEncode
                 progress,
                 &[offer],
                 &mut self.resolver,
-                PolicySet::new(),
                 pulse,
             ) {
                 Ok((_, record)) => self.report.record(record),

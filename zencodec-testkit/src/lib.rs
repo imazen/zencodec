@@ -723,7 +723,7 @@ where
             }
             Err(err) => return Err(format!("row_encoder: {err}")),
         };
-        let timing = e.output_timing();
+        let timing = e.plan().timing;
         let mut out = Vec::new();
         let mut cycle = 0usize;
         let mut take =
@@ -954,7 +954,7 @@ where
         let Ok(e) = enc.clone().job().row_encoder(&decl) else {
             break;
         };
-        let Some(lag) = e.output_timing().lag_rows() else {
+        let Some(lag) = e.plan().timing.lag_rows() else {
             break;
         };
         let strip = e

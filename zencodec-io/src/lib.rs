@@ -70,7 +70,6 @@ mod policy_decoder;
 pub use policy_decoder::{PolicyDecodeError, PolicyDecoder};
 mod controlled_stepper;
 pub use controlled_stepper::{ControlledEvent, ControlledStepper};
-pub mod storage;
 
 pub use drive::{
     DriveError, DriveOptions, DriveStats, coalesce_byte_ranges, coalesce_into, drive_from_read_at,
@@ -82,10 +81,6 @@ pub use stepper::{ByteStepper, DriveFailure, ReadAtCursor, SliceCursor, Step, St
 #[cfg(feature = "std")]
 pub use stepper::{PumpFailure, ReadCursor};
 pub use window::ProtocolViolation;
-pub use zencodec::encode::{
-    BufferedEncode, BufferedEncodeJob, CodecSetRowStart, DynRowAdapter, RowEncodeFn,
-    RowEncodeStart, StartedRowEncoder, StartedRowError,
-};
 
 #[cfg(feature = "std")]
 pub use buffered::{BufferPolicy, BufferedReadAt};

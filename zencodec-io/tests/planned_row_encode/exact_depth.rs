@@ -21,7 +21,7 @@ impl EncodeJob for ClaimJob {
     type Error = io::Error;
     type Enc = OneShotEnc;
     type RowEnc = ClaimEncoder;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<io::Error>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }
@@ -54,7 +54,9 @@ impl EncodeJob for ClaimJob {
             interpretation: self.interpretation,
         })
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<io::Error>, Self::Error> {
         panic!("no fallback")
     }
 }
@@ -712,7 +714,7 @@ impl EncodeJob for Unplanned {
     type Error = UnsupportedOperation;
     type Enc = OneShotOnly;
     type RowEnc = zencodec::advanced::Unsupported<UnsupportedOperation>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }
@@ -731,7 +733,9 @@ impl EncodeJob for Unplanned {
     ) -> Result<zencodec::advanced::Unsupported<UnsupportedOperation>, Self::Error> {
         Err(UnsupportedOperation::RowLevelEncode)
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<UnsupportedOperation>, Self::Error> {
         panic!("no fallback")
     }
 }
@@ -740,7 +744,7 @@ impl EncodeJob for PlannedButNoDeclaredStart {
     type Error = UnsupportedOperation;
     type Enc = OneShotOnly;
     type RowEnc = zencodec::advanced::Unsupported<UnsupportedOperation>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }
@@ -762,7 +766,9 @@ impl EncodeJob for PlannedButNoDeclaredStart {
     ) -> Result<zencodec::advanced::Unsupported<UnsupportedOperation>, Self::Error> {
         Err(UnsupportedOperation::EncodePlanning)
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<UnsupportedOperation>, Self::Error> {
         panic!("no fallback")
     }
 }
@@ -849,7 +855,7 @@ fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() 
         let declaration = raster.description();
         assert_eq!(declaration.exact_depth, Some(exact));
         let mut job = job(&s);
-        job.interpretation = Some((declaration.descriptor, declaration.pixel_metadata.unwrap()));
+        job.interpretation = Some((declaration.pixel_format, declaration.pixel_metadata.unwrap()));
         run(
             route,
             job,

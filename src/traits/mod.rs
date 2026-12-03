@@ -41,7 +41,6 @@ pub use decoding::{DecodeJob, DecoderConfig};
 pub use dyn_decoding::{
     DynAnimationFrameDecoder, DynDecodeJob, DynDecoder, DynDecoderConfig, DynStreamingDecoder,
 };
-pub(crate) use dyn_encoding::RowEncoderShim;
 pub use dyn_encoding::{
     DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynEncoderConfig, DynRowEncoder,
 };

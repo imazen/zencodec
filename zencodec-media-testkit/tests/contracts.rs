@@ -346,18 +346,11 @@ fn packets_are_not_frames_and_show_existing_shares_storage() {
         "the decoder's reference is gone; both frames stay valid"
     );
     assert_eq!(frames[0].timing().packet_ordinal, None);
-    assert_eq!(
-        zencodec::image::ComponentCodePlane::new(
-            frames[2].map().unwrap().plane(0).unwrap(),
-            frames[2]
-                .interpretation()
-                .uniform_code_encoding()
-                .expect("uniform integer fixture")
-        )
-        .unwrap()
-        .code(0, 0),
-        Some(2)
-    );
+    let p2 = frames[2].map().unwrap();
+    let zencodec::frame::AnyPlane::U8(plane2) = p2.plane(0).unwrap() else {
+        panic!("expected u8 luma plane");
+    };
+    assert_eq!(plane2.row(0).unwrap()[0], 2);
 }
 
 #[test]
@@ -387,30 +380,15 @@ fn an_old_mapping_survives_more_decoding_reset_and_decoder_drop() {
         panic!()
     };
     drop(dec);
-    assert_eq!(
-        zencodec::image::ComponentCodePlane::new(
-            plane,
-            first
-                .interpretation()
-                .uniform_code_encoding()
-                .expect("uniform integer fixture")
-        )
-        .unwrap()
-        .code(3, 2),
-        Some(9)
-    );
-    assert_eq!(
-        zencodec::image::ComponentCodePlane::new(
-            second.map().unwrap().plane(0).unwrap(),
-            second
-                .interpretation()
-                .uniform_code_encoding()
-                .expect("uniform integer fixture")
-        )
-        .unwrap()
-        .code(0, 0),
-        Some(5)
-    );
+    let zencodec::frame::AnyPlane::U8(plane1) = plane else {
+        panic!("expected u8 luma plane");
+    };
+    assert_eq!(plane1.row(2).unwrap()[3], 9);
+    let m2 = second.map().unwrap();
+    let zencodec::frame::AnyPlane::U8(plane2) = m2.plane(0).unwrap() else {
+        panic!("expected u8 luma plane");
+    };
+    assert_eq!(plane2.row(0).unwrap()[0], 5);
     assert!(!first.shares_picture(&second));
 }
 

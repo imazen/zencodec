@@ -315,14 +315,14 @@ fn transcode_refuses_implicit_precision_loss() {
 #[test]
 fn checked_policy_admission_matches_generic_and_erased_jobs() {
     let metadata = Metadata::none().with_xmp(b"private note".as_slice());
-    let strip_xmp = EncodePolicy::none().with_embed_xmp(false);
+    let verbatim = EncodePolicy::none().with_color(ColorEmitPolicy::Verbatim);
 
     let typed = ReferenceEncoderConfig::new()
         .job()
         .try_with_metadata_policy(metadata.clone(), MetadataPolicy::PreserveExact)
         .expect("metadata policy")
-        .try_with_policy(strip_xmp)
-        .expect("reference admits XMP gate")
+        .try_with_policy(verbatim)
+        .expect("reference admits verbatim color policy")
         .encode(rgb_pixels(&PIXELS, W, H))
         .expect("typed encode");
 
@@ -333,7 +333,9 @@ fn checked_policy_admission_matches_generic_and_erased_jobs() {
     erased
         .try_set_metadata_policy(metadata, MetadataPolicy::PreserveExact)
         .expect("metadata policy");
-    erased.try_set_policy(strip_xmp).expect("erased XMP gate");
+    erased
+        .try_set_policy(verbatim)
+        .expect("erased verbatim color policy");
     let erased = erased
         .encode(rgb_pixels(&PIXELS, W, H))
         .expect("erased encode");
@@ -344,20 +346,20 @@ fn checked_policy_admission_matches_generic_and_erased_jobs() {
             .info()
             .embedded_metadata
             .xmp
-            .is_none()
+            .is_some()
     );
 
     // Reject a mixed supported/unsupported request atomically. The earlier
-    // strip policy must remain effective through both dispatch paths.
+    // policy must remain effective through both dispatch paths.
     let mixed = EncodePolicy::none()
-        .with_embed_xmp(true)
-        .with_color(ColorEmitPolicy::Compact);
+        .with_color(ColorEmitPolicy::Verbatim)
+        .with_strict(true);
     let metadata = Metadata::none().with_xmp(b"private note".as_slice());
     let mut generic = ReferenceEncoderConfig::new()
         .job()
         .try_with_metadata_policy(metadata.clone(), MetadataPolicy::PreserveExact)
         .expect("metadata policy")
-        .try_with_policy(strip_xmp)
+        .try_with_policy(verbatim)
         .expect("initial policy");
     assert_eq!(
         generic.try_set_policy(mixed),
@@ -367,10 +369,10 @@ fn checked_policy_admission_matches_generic_and_erased_jobs() {
     dynamic
         .try_set_metadata_policy(metadata, MetadataPolicy::PreserveExact)
         .expect("metadata policy");
-    dynamic.try_set_policy(strip_xmp).expect("initial policy");
+    dynamic.try_set_policy(verbatim).expect("initial policy");
     let error = dynamic
         .try_set_policy(mixed)
-        .expect_err("unsupported color");
+        .expect_err("unsupported strict");
     assert_eq!(
         error.downcast_ref::<UnsupportedOperation>(),
         Some(&UnsupportedOperation::EncodePolicy)
@@ -394,7 +396,7 @@ fn checked_policy_admission_matches_generic_and_erased_jobs() {
     );
     let mut erased = set.encode_job(ImageFormat::Pnm).expect("erased job");
     assert!(erased.try_set_policy(color).is_err());
-    erased.try_set_policy(strip_xmp).expect("recovered job");
+    erased.try_set_policy(verbatim).expect("recovered job");
 
     assert_eq!(
         ReferenceZcrDecoderConfig

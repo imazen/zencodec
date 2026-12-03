@@ -52,7 +52,6 @@ mod buffered_row_encoder;
 mod capabilities;
 pub mod collection;
 pub mod color;
-mod cost;
 mod detect;
 mod encode_plan;
 mod encode_pull;
@@ -80,6 +79,7 @@ pub mod operation;
 mod orientation;
 mod output;
 mod output_buffer;
+mod output_info;
 /// Shared sans-I/O finish patches for image and container output.
 pub mod output_patch;
 pub mod plane;
@@ -104,7 +104,7 @@ pub use set::{CodecSet, CodecSetError, CodecSetIncrementalDecoder, TranscodeBarr
 
 // Image descriptors, metadata & color intent
 pub use color::ColorEmitPolicy;
-pub use image::Rect;
+pub use zenpixels::PixelRect;
 pub use info::{
     Cicp, ContentLightLevel, ImageInfo, ImageSequence, MasteringDisplay, Resolution,
     ResolutionUnit, SourceColor,
@@ -140,13 +140,6 @@ pub mod errors {
 // =========================================================================
 // Crate-level re-exports (qualified access, not individual types)
 // =========================================================================
-//
-/// Owned, clonable, type-erased stop token.
-///
-/// Re-exported from [`almost_enough::StopToken`]. Wraps any `Stop` in an
-/// enum that avoids vtable dispatch for `Stopper`/`SyncStopper`/`Unstoppable`,
-/// collapses nested tokens, and is `Clone + Send + Sync + 'static`.
-pub use almost_enough::StopToken;
 pub use enough;
 pub use enough::Unstoppable;
 pub use how_far;
@@ -171,7 +164,7 @@ pub use whereat::{At, ErrorAtExt, ResultAtExt};
 // =========================================================================
 
 pub(crate) use capabilities::{DecodeCapabilities, EncodeCapabilities};
-pub(crate) use cost::OutputInfo;
+pub(crate) use output_info::OutputInfo;
 pub(crate) use error::{CategorizedError, InternalKind, ResourceError};
 pub(crate) use extensions::Extensions;
 pub(crate) use gainmap::GainMapRender;
@@ -214,7 +207,9 @@ pub mod encode {
     };
 
     // Row startup & buffering adapters
-    pub use crate::buffered_row_encoder::{BufferedRowEncoder, BufferedRowError};
+    pub use crate::buffered_row_encoder::{
+        BufferedRowEncoder, BufferedRowError, DynOneShotAdapter,
+    };
     pub use crate::row_start::{
         BufferedEncode, BufferedEncodeJob, DynRowAdapter, RowEncodeFn, RowEncodeStart,
         StartedRowEncoder, StartedRowError,
@@ -277,14 +272,14 @@ pub mod decode {
 
     // Types
     pub use crate::capabilities::DecodeCapabilities;
-    pub use crate::cost::{FrameCompletion, OutputInfo};
+    pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
     pub use crate::policy::DecodePolicy;
     pub use crate::sink::{DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions};
     pub use crate::traits::ByteRange;
 
     pub use crate::negotiate::{
-        FormatMatch, NegotiatedFormat, is_format_available, negotiate_pixel_format,
+        FormatMatch, FormatSelection, is_format_available, negotiate_pixel_format,
         negotiate_pixel_format_for_depth, negotiate_pixel_format_match,
     };
 

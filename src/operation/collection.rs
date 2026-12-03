@@ -1,5 +1,5 @@
 //! Checked consumer for the shared collection mechanism.
-use super::{OperationPolicy, OperationReport, Outcome, PolicySet, resolve_image};
+use super::{OperationPolicy, OperationReport, Outcome, resolve_image};
 use crate::{
     At, SharedPulse,
     collection::{Cause, Collection, Composition, ImageDescription, ImageId, ImageRequest},
@@ -348,7 +348,7 @@ impl<C: Collection, R: OperationPolicy> CheckedCollection<C, R> {
             let image = transform(image, pulse)
                 .map_err(|e| failure(CollectionStage::Transform, report, e))?;
             check(pulse, report)?;
-            match resolve_image(image, resolver, PolicySet::new(), Some(pulse)) {
+            match resolve_image(image, resolver, Some(pulse)) {
                 Ok(output) => {
                     for record in output.report().decisions() {
                         report.record(record.clone());

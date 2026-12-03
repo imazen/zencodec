@@ -653,14 +653,14 @@ pub fn check_seekable_capability_honesty<D: DecoderConfig>(dec: D, data: &[u8]) 
                 .and_then(|d| d.decode())
                 .map_err(|e| fail(CHECK, format!("one-shot decode: {e}")))?;
             let (w, h, desc, bytes) = pixels_of(&reference);
-            if (info.width, info.height) != (w, h) || sink.descriptor() != Some(desc.clone()) {
+            if (info.width, info.height) != (w, h) || sink.pixel_format() != Some(desc.clone()) {
                 return Err(fail(
                     CHECK,
                     format!(
                         "source decode {}x{} {:?} differs from one-shot {w}x{h} {desc:?}",
                         info.width,
                         info.height,
-                        sink.descriptor()
+                        sink.pixel_format()
                     ),
                 ));
             }
@@ -985,12 +985,12 @@ where
                 ),
             ));
         }
-        if sink.inner.descriptor() != Some(desc.clone()) {
+        if sink.inner.pixel_format() != Some(desc.clone()) {
             return Err(fail(
                 CHECK,
                 format!(
                     "window {window}: sink began with {:?}, one-shot is {desc:?}",
-                    sink.inner.descriptor()
+                    sink.inner.pixel_format()
                 ),
             ));
         }
@@ -1191,7 +1191,7 @@ where
             (Err(zencodec_io::DriveError::Step(StepError::Codec(_))), Err(_)) => {}
             (Ok(_), Ok(want)) => {
                 let (_, _, want_desc, want_bytes) = pixels_of(&want);
-                if sink.descriptor() != Some(want_desc) || sink.bytes() != want_bytes {
+                if sink.pixel_format() != Some(want_desc) || sink.bytes() != want_bytes {
                     return Err(fail(
                         CHECK,
                         format!(

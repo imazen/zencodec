@@ -2,7 +2,7 @@
 #[cfg(test)]
 #[path = "transcode_composition_tests.rs"]
 mod composition_tests;
-use super::{DecisionRecord, EncodeOffer, OperationPolicy, PolicyFailure, PolicySet};
+use super::{DecisionRecord, EncodeOffer, OperationPolicy, PolicyFailure};
 use crate::{
     At,
     decode::{BoundaryAction, DecodeBoundary},
@@ -89,7 +89,6 @@ pub fn resolve_transcode<R: OperationPolicy + ?Sized>(
     boundary: DecodeBoundary,
     offers: &[TranscodeOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -108,7 +107,6 @@ pub fn resolve_transcode<R: OperationPolicy + ?Sized>(
         },
         super::Selection::Transcode,
         resolver,
-        preset,
         pulse,
     )
 }
@@ -116,7 +114,7 @@ pub fn resolve_transcode<R: OperationPolicy + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operation::{Decision, DecisionCode, Question};
+    use crate::operation::{BoundPolicy, Decision, DecisionCode, PolicySet, Question};
     use crate::{
         ImageFormat,
         decode::{InterpretationFacts, InterpretationState},
@@ -159,7 +157,6 @@ mod tests {
                     boundary(InterpretationState::Final),
                     &[candidate.clone()],
                     &mut PolicySet::new().allow_opaque_profiles(allowed),
-                    PolicySet::new(),
                     Some(&crate::how_far::NoPulse),
                 );
                 assert_eq!(result.is_ok(), allowed || retention == Some(false));
@@ -189,13 +186,14 @@ mod tests {
             .allow_opaque_profiles(false)
             .with_workspace_limit(12)
             .prefer_lossless(true);
-        let mut delegate =
-            |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) };
+        let mut delegate = BoundPolicy::new(
+            preset,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) },
+        );
         let (index, record) = resolve_transcode(
             boundary(InterpretationState::Final),
             &offers,
             &mut delegate,
-            preset,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -206,7 +204,6 @@ mod tests {
             boundary(InterpretationState::Final),
             &offers[..4],
             &mut delegate,
-            preset,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -227,7 +224,6 @@ mod tests {
                 token = Some(choices.first().unwrap().id());
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -242,7 +238,6 @@ mod tests {
                     assert_eq!(choices.is_empty(), state != InterpretationState::Final);
                     Ok(Decision::Choose(token.unwrap()))
                 },
-                PolicySet::new(),
                 Some(&crate::how_far::NoPulse),
             )
             .unwrap_err();
@@ -256,7 +251,6 @@ mod tests {
                 called = true;
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();

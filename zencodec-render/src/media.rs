@@ -167,7 +167,7 @@ impl VideoRenderPlan {
 fn halo_window(
     coded_w: u32,
     coded_h: u32,
-    crop: zencodec_media::frame::Rect,
+    crop: zencodec_media::frame::PixelRect,
     hx: u8,
     vy: u8,
 ) -> Result<PixelRect, BoxedError> {
@@ -221,7 +221,7 @@ fn halo_window(
 }
 
 impl RenderFrame for VideoRenderPlan {
-    fn canvas_descriptor(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError> {
+    fn canvas_pixel_format(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError> {
         if track.video_info().is_none() {
             return Err(box_err(MediaBridgeError::UnsupportedLayout(
                 "VideoRenderPlan renders video tracks only",
@@ -1228,30 +1228,12 @@ fn is_chroma_role(role: MediaPlaneRole) -> bool {
 fn plane_encoding_to_zenpixels(enc: PlaneEncoding) -> Result<(SampleType, BitPacking), BoxedError> {
     match enc {
         PlaneEncoding::Code(se) => {
-            let st = se.storage();
-            let bits = se.code_bits();
-            let shift = se.bit_shift();
-            let total = st.bits();
-            let packing = if shift == 0 && bits == total {
-                BitPacking::Full
-            } else if shift == 0 {
-                BitPacking::lsb(bits).ok_or_else(|| {
-                    box_err(MediaBridgeError::UnsupportedLayout(
-                        "zero code_bits not representable in BitPacking",
-                    ))
-                })?
-            } else if shift + bits == total {
-                BitPacking::msb(bits).ok_or_else(|| {
-                    box_err(MediaBridgeError::UnsupportedLayout(
-                        "zero code_bits not representable in BitPacking",
-                    ))
-                })?
-            } else {
-                return Err(box_err(MediaBridgeError::UnsupportedLayout(
-                    "mid-word bit shift not representable in BitPacking",
-                )));
-            };
-            Ok((st, packing))
+            let packing = se.to_bit_packing().ok_or_else(|| {
+                box_err(MediaBridgeError::UnsupportedLayout(
+                    "SampleEncoding not representable in BitPacking",
+                ))
+            })?;
+            Ok((se.storage(), packing))
         }
         PlaneEncoding::Float(fe) => {
             if fe != FloatEncoding::NOMINAL {

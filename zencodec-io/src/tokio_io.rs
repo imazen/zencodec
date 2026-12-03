@@ -1381,7 +1381,7 @@ pub enum StripEvent {
         /// Output height.
         height: u32,
         /// Output pixel format.
-        descriptor: PixelFormat,
+        pixel_format: PixelFormat,
     },
     /// One finished strip.
     Strip {
@@ -1495,11 +1495,11 @@ impl ChannelRowSink {
 }
 
 impl DecodeRowSink for ChannelRowSink {
-    fn begin(&mut self, width: u32, height: u32, descriptor: PixelFormat) -> Result<(), SinkError> {
+    fn begin(&mut self, width: u32, height: u32, pixel_format: PixelFormat) -> Result<(), SinkError> {
         self.send(StripEvent::Begin {
             width,
             height,
-            descriptor,
+            pixel_format,
         })
     }
 

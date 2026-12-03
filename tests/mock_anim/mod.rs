@@ -245,9 +245,13 @@ impl<'a> DecodeJob<'a> for MockDecodeJob {
         Ok(())
     }
 
-    fn with_crop_hint(mut self, crop: zencodec::Rect) -> Self {
+    fn with_crop_hint(mut self, crop: zencodec::PixelRect) -> Self {
         self.crop = Some((crop.x, crop.y, crop.width, crop.height));
         self
+    }
+
+    fn wrap_sink_error(err: zencodec::decode::SinkError) -> MockError {
+        MockError::InvalidData(err.to_string())
     }
 
     fn with_orientation(mut self, hint: zencodec::OrientationHint) -> Self {

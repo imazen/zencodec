@@ -10,7 +10,7 @@ use core::fmt;
 use core::num::NonZeroU32;
 
 use zencodec::decode::BoxedError;
-use zencodec::resources::JobResources;
+use crate::resources::JobResources;
 use zencodec::time::{FrameDuration, TimeBase, Timestamp, TimingError, duration_to_ticks};
 
 use crate::frame::Frame;

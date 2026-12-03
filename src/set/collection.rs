@@ -27,7 +27,7 @@ impl CodecSet {
     /// The factory must honor configured limits and decode policy or explicitly
     /// refuse. This is stronger than the legacy best-effort policy setters on
     /// still-image jobs. The publication resolver runs on each selected output.
-    /// The set's pulse/pulse and this call's pulse all remain active throughout the
+    /// The set's pulse and this call's pulse both remain active throughout the
     /// opened operation; the first observed pulse is latched. No implicit source
     /// staging or format probing occurs. Register concrete factories separately.
     pub fn open_collection<'a, R: OperationPolicy>(

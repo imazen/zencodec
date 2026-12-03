@@ -16,8 +16,7 @@ use alloc::vec::Vec;
 use zenpixels::{PixelFormat, PixelView};
 
 use crate::decode::{
-    Decode, DecodeCapabilities, DecodeJob, DecodeOutput, DecodeRowSink, DecoderConfig, OutputInfo,
-    SinkError,
+    Decode, DecodeCapabilities, DecodeJob, DecodeOutput, DecoderConfig, OutputInfo, SinkError,
 };
 use crate::encode::{EncodeCapabilities, EncodeJob, EncodeOutput, Encoder, EncoderConfig};
 use crate::{ImageFormat, ImageInfo, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation};
@@ -41,8 +40,8 @@ pub use crate::helpers;
 pub use crate::info::Supplements;
 pub use crate::metadata::MetadataFields;
 pub use crate::set::{
-    EncodedTransformFactory, EncodedTransformRole, FactoryRole, ImageDecodeRole,
-    ImageEncodeFactory, ImageEncodeRole, NamedFactory, RegistrationError, RegistrationId,
+    FactoryRole, ImageDecodeRole, ImageEncodeFactory, ImageEncodeRole, NamedFactory,
+    RegistrationError, RegistrationId,
 };
 pub use crate::traits::Unsupported;
 
@@ -74,6 +73,47 @@ pub trait StillEncoder: Clone + Send + Sync + 'static {
 
     /// Reject an unsupported operation using this codec's error type.
     fn reject(op: UnsupportedOperation) -> Self::Error;
+
+    /// Set the encode fidelity target (best-effort; default no-op).
+    fn with_fidelity(self, _fidelity: crate::encode::Fidelity) -> Self {
+        self
+    }
+
+    /// Resolved target fidelity, or `None` if this codec has no fidelity control.
+    fn resolved_target_fidelity(&self) -> Option<crate::encode::Fidelity> {
+        None
+    }
+
+    /// Set generic encoding effort (default no-op).
+    fn with_generic_effort(self, _effort: i32) -> Self {
+        self
+    }
+
+    /// Current generic effort, or `None` if unsupported.
+    fn generic_effort(&self) -> Option<i32> {
+        None
+    }
+
+    /// Set independent alpha quality (default no-op).
+    fn with_alpha_quality(self, _quality: f32) -> Self {
+        self
+    }
+
+    /// Current alpha quality, or `None` if unsupported.
+    fn alpha_quality(&self) -> Option<f32> {
+        None
+    }
+
+    /// Apply a checked [`EncodePolicy`](crate::encode::EncodePolicy) (default accepts only `none()`).
+    fn try_set_policy(
+        &mut self,
+        policy: crate::encode::EncodePolicy,
+    ) -> Result<(), UnsupportedOperation> {
+        if policy != crate::encode::EncodePolicy::none() {
+            return Err(UnsupportedOperation::EncodePolicy);
+        }
+        Ok(())
+    }
 
     /// Encode one complete still image.
     fn encode_still(
@@ -129,6 +169,33 @@ impl<T: StillEncoder> EncoderConfig for StillEncoderConfig<T> {
         T::capabilities()
     }
 
+    fn with_fidelity(mut self, fidelity: crate::encode::Fidelity) -> Self {
+        self.inner = self.inner.with_fidelity(fidelity);
+        self
+    }
+
+    fn resolved_target_fidelity(&self) -> Option<crate::encode::Fidelity> {
+        self.inner.resolved_target_fidelity()
+    }
+
+    fn with_generic_effort(mut self, effort: i32) -> Self {
+        self.inner = self.inner.with_generic_effort(effort);
+        self
+    }
+
+    fn generic_effort(&self) -> Option<i32> {
+        self.inner.generic_effort()
+    }
+
+    fn with_alpha_quality(mut self, quality: f32) -> Self {
+        self.inner = self.inner.with_alpha_quality(quality);
+        self
+    }
+
+    fn alpha_quality(&self) -> Option<f32> {
+        self.inner.alpha_quality()
+    }
+
     fn job(self) -> Self::Job {
         StillEncodeJob {
             config: self.inner,
@@ -152,7 +219,7 @@ impl<T: StillEncoder> EncodeJob for StillEncodeJob<T> {
     type Error = T::Error;
     type Enc = StillEncodeExec<T>;
     type RowEnc = Unsupported<T::Error>;
-    type AnimationFrameEnc = ();
+    type AnimationFrameEnc = Unsupported<T::Error>;
 
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
         self.pulse = pulse;
@@ -162,6 +229,17 @@ impl<T: StillEncoder> EncodeJob for StillEncodeJob<T> {
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
         self.limits = limits;
         self
+    }
+
+    fn resource_limits(&self) -> Option<ResourceLimits> {
+        Some(self.limits)
+    }
+
+    fn try_set_policy(
+        &mut self,
+        policy: crate::encode::EncodePolicy,
+    ) -> Result<(), UnsupportedOperation> {
+        self.config.try_set_policy(policy)
     }
 
     fn with_unfiltered_metadata(mut self, meta: Metadata) -> Self {
@@ -258,9 +336,34 @@ pub trait StillDecoder: Clone + Send + Sync + 'static {
 
     /// Validate input before constructing the one-shot decoder.
     ///
-    /// Defaults to calling [`probe_still`](Self::probe_still).
+    /// By default this calls [`probe_still`](Self::probe_still) so malformed
+    /// headers and limit violations fail fast with exact codec-side error traces
+    /// before constructing [`StillDecodeExec`]. Codecs with expensive header
+    /// probes that validate inside [`decode_still`](Self::decode_still) can
+    /// override this to return `Ok(())` and avoid a double header parse.
     fn validate_input(&self, data: &[u8], limits: &ResourceLimits) -> Result<(), Self::Error> {
         self.probe_still(data, limits).map(|_| ())
+    }
+
+    /// Record a crop hint on the decoder config (default no-op).
+    fn with_crop_hint(self, _crop: crate::PixelRect) -> Self {
+        self
+    }
+
+    /// Record an orientation hint on the decoder config (default no-op).
+    fn with_orientation(self, _hint: crate::OrientationHint) -> Self {
+        self
+    }
+
+    /// Apply a checked [`DecodePolicy`](crate::decode::DecodePolicy) (default accepts only `none()`).
+    fn try_set_policy(
+        &mut self,
+        policy: crate::decode::DecodePolicy,
+    ) -> Result<(), UnsupportedOperation> {
+        if policy != crate::decode::DecodePolicy::none() {
+            return Err(UnsupportedOperation::DecodePolicy);
+        }
+        Ok(())
     }
 
     /// Decode one complete still image.
@@ -350,6 +453,27 @@ impl<'a, T: StillDecoder> DecodeJob<'a> for StillDecodeJob<T> {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        policy: crate::decode::DecodePolicy,
+    ) -> Result<(), UnsupportedOperation> {
+        self.config.try_set_policy(policy)
+    }
+
+    fn with_crop_hint(mut self, crop: crate::PixelRect) -> Self {
+        self.config = self.config.with_crop_hint(crop);
+        self
+    }
+
+    fn with_orientation(mut self, hint: crate::OrientationHint) -> Self {
+        self.config = self.config.with_orientation(hint);
+        self
+    }
+
+    fn wrap_sink_error(err: SinkError) -> Self::Error {
+        T::wrap_sink_error(err)
+    }
+
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         self.config.probe_still(data, &self.limits)
     }
@@ -371,15 +495,6 @@ impl<'a, T: StillDecoder> DecodeJob<'a> for StillDecodeJob<T> {
             limits: self.limits,
             pulse: self.pulse,
         })
-    }
-
-    fn push_decoder(
-        self,
-        data: Cow<'a, [u8]>,
-        sink: &mut dyn DecodeRowSink,
-        preferred: &[PixelFormat],
-    ) -> Result<OutputInfo, Self::Error> {
-        crate::helpers::copy_decode_to_sink(self, data, sink, preferred, T::wrap_sink_error)
     }
 
     fn streaming_decoder(

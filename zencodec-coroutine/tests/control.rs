@@ -12,7 +12,7 @@ use zencodec::decode::*;
 use zencodec::how_far::NoPulse;
 use zencodec::operation::{Decision, DecisionCode, Decline, PolicySet, Question};
 use zencodec::source::{AccessPattern, SliceReadAt};
-use zencodec::storage::{StorageBudget, StorageError};
+use zencodec::storage::{BudgetError as StorageError, StorageBudget};
 use zencodec::{At, ImageFormat, ImageInfo};
 use zencodec_coroutine::{CoroutineDecoder, CoroutineError};
 use zencodec_io::{CollectSink, DriveOptions, PolicyDecoder, drive_from_read_at, drive_from_slice};
