@@ -1,4 +1,4 @@
-// Interactive zenpixels-style Type & Architecture Atlas for zencodec 0.3.
+// Interactive zenpixels-style Type & Architecture Atlas for zencodec 0.2.
 // Covers all 8 workspace crates (0 new crates) plus zenpixels 0.5.1 carriers.
 
 const esc = s => String(s)
@@ -139,7 +139,7 @@ assert_eq!((output.width(), output.height()), (info.width, info.height));`,
       ['job(self) -> Self::Job', 'Creates a per-operation EncodeJob for metadata policy, limits, and Pulse'],
     ],
     contracts: [
-      'Legacy with_generic_quality / with_lossless were removed in 0.3 in favor of Fidelity.',
+      'Legacy with_generic_quality / with_lossless were removed in 0.2 in favor of Fidelity.',
       'EncoderConfig::encode accepts any zenpixels::PixelView<\'_> including strided rows.',
     ],
     gotchas: [
@@ -225,7 +225,7 @@ let encoded = config.job()
     layer: 1,
     node: { x: 572, y: 40, w: 126, h: 48, sub: 'plan · push_rows' },
     badges: ['no_std + alloc', 'Streaming / replay', 'Committed plan'],
-    summary: 'Streaming and multi-pass row encoder split cleanly from one-shot Encoder in 0.3. Started via EncodeJob::row_encoder(&EncodeDeclaration) with a committed EncodePlan, push_rows(), pull_rows(), pending_output(), and finish().',
+    summary: 'Streaming and multi-pass row encoder split cleanly from one-shot Encoder in 0.2. Started via EncodeJob::row_encoder(&EncodeDeclaration) with a committed EncodePlan, push_rows(), pull_rows(), pending_output(), and finish().',
     anatomy: [
       ['plan(&self) -> &EncodePlan', 'Committed output geometry, pixel format, and OutputTiming (streaming vs AT_FINISH)'],
       ['push_rows(&mut self, PixelView)', 'Streams consecutive horizontal strips without allocating a full-frame copy'],
@@ -1080,8 +1080,8 @@ export function atlasPage({ sha }) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Type &amp; Architecture Atlas — zencodec 0.3</title>
-  <meta name="description" content="Interactive visual atlas of zencodec 0.3 across all 8 workspace crates and zenpixels 0.5.1: core traits, CodecSet, planar frames, always-on color and rotation, and optional zenmeta.">
+  <title>Type &amp; Architecture Atlas — zencodec 0.2</title>
+  <meta name="description" content="Interactive visual atlas of zencodec 0.2 across all 8 workspace crates and zenpixels 0.5.1: core traits, CodecSet, planar frames, always-on color and rotation, and optional zenmeta.">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="atlas.css">
@@ -1105,7 +1105,7 @@ export function atlasPage({ sha }) {
   <header class="hero">
     <div class="hero-top">
       <div class="hero-copy">
-        <p class="eyebrow">zencodec 0.3 · interactive type &amp; architecture atlas</p>
+        <p class="eyebrow">zencodec 0.2 · interactive type &amp; architecture atlas</p>
         <h1>How the 8 crates, traits, and pixel carriers nest together</h1>
         <p class="lede"><code>zencodec</code> keeps <strong>color, rotation, and sans-I/O codec traits</strong> always on with zero <code>libm</code>, delegates <strong>packed &amp; planar pixels + gain-map parameters</strong> to <code>zenpixels 0.5.1</code>, and places heavy <strong>EXIF/XMP/ISO 21496-1 metadata</strong> strictly above core in optional <code>zenmeta</code>. Click any box, chip, or scenario step to trace how types compose.</p>
       </div>
@@ -1185,7 +1185,7 @@ export function atlasPage({ sha }) {
             </div>
           </div>
           <div class="svg-wrap">
-            <svg id="atlas-svg" viewBox="0 0 880 584" role="img" aria-label="Interactive zencodec 0.3 component and nesting architecture diagram"></svg>
+            <svg id="atlas-svg" viewBox="0 0 880 584" role="img" aria-label="Interactive zencodec 0.2 component and nesting architecture diagram"></svg>
           </div>
           <p class="map-hint" id="map-hint">Showing all 5 layers across 8 crates + zenpixels. Click any box to inspect it.</p>
         </div>

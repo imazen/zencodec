@@ -388,7 +388,7 @@ function renderInspector() {
   codeEl.append(renderHighlightedRust(item.code));
   const codeBlock = el('div', { className: 'insp-block' },
     el('div', { className: 'code-head' },
-      el('div', { className: 'insp-lbl', text: '0.3 usage snippet' }),
+      el('div', { className: 'insp-lbl', text: '0.2 usage snippet' }),
       copyBtn,
     ),
     el('pre', { className: 'codebox' }, codeEl),
