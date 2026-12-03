@@ -357,7 +357,7 @@ fn selected(done: &row_encode::Completed) -> InputAcquisition {
 fn reads(s: &Setup) -> usize {
     s.events
         .lock()
-        .unwrap()
+        .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .filter(|e| **e == "read")
         .count()
@@ -382,7 +382,7 @@ fn assert_requirement_refusal(failure: &At<row_encode::Failure>) {
 }
 
 fn no_native_or_reads(s: &Setup) {
-    let events = s.events.lock().unwrap();
+    let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
     assert!(!events.contains(&"construct"));
     assert!(!events.contains(&"read"));
     assert!(!events.contains(&"write"));
@@ -410,7 +410,7 @@ fn absent_control_reaches_native_pull_and_row_source_on_both_job_routes() {
         };
         assert_eq!(result.unwrap().emitted, 13);
         assert_eq!(
-            *s.bytes.lock().unwrap(),
+            *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
             [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 90]
         );
         assert!(reads(&s) > 0);
@@ -436,14 +436,14 @@ fn retained_padded_borrow_replays_actual_samples_in_typed_and_erased_drivers() {
         .unwrap();
         assert_eq!(selected(&done), InputAcquisition::BorrowedRaster);
         assert_eq!(
-            *s.bytes.lock().unwrap(),
+            *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
             [1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16, 90]
         );
         assert_eq!(reads(&s), 0);
         assert_eq!(
             s.events
                 .lock()
-                .unwrap()
+                .unwrap_or_else(PoisonError::into_inner)
                 .iter()
                 .filter(|e| **e == "filled")
                 .count(),
@@ -471,7 +471,7 @@ fn forward_source_is_read_once_into_private_snapshot_even_for_unknown_native_max
             assert_eq!(selected(&done), InputAcquisition::MemorySnapshot);
             assert_eq!(reads(&s), 1);
             assert_eq!(
-                *s.bytes.lock().unwrap(),
+                *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
                 [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 90]
             );
         }
@@ -501,7 +501,12 @@ fn direct_positional_replay_checks_digest_and_version_and_keeps_original_cause()
                     Some(Refusal::ReplayChanged { .. })
                 ));
                 assert_eq!(failure.error().emitted, 0);
-                assert!(!s.events.lock().unwrap().contains(&"finish"));
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"finish")
+                );
             } else {
                 assert_eq!(selected(&result.unwrap()), InputAcquisition::DirectRows);
                 assert_eq!(reads(&s), 2);
@@ -584,8 +589,18 @@ fn sticky_fill_failure_survives_native_swallow_and_never_drains_failed_output() 
         assert_eq!(original.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(original.to_string(), "source-control");
         assert_eq!(failure.error().emitted, 0);
-        assert!(s.bytes.lock().unwrap().is_empty());
-        assert!(!s.events.lock().unwrap().contains(&"finish"));
+        assert!(
+            s.bytes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
+        assert!(
+            !s.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&"finish")
+        );
     }
 }
 
@@ -603,7 +618,10 @@ fn shared_pull_protocol_refuses_bad_progress_order_final_flags_and_early_output(
             Behavior::StartDrift,
         ] {
             let s = Setup::new();
-            s.description.lock().unwrap().height = 4;
+            s.description
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .height = 4;
             let mut job = PullJob::new(&s, 2, Some(2));
             job.behavior = behavior;
             let failure = run(
@@ -622,7 +640,12 @@ fn shared_pull_protocol_refuses_bad_progress_order_final_flags_and_early_output(
             } else {
                 assert!(zencodec::find_cause::<Refusal>(&failure).is_some());
             }
-            assert!(!s.events.lock().unwrap().contains(&"finish"));
+            assert!(
+                !s.events
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&"finish")
+            );
         }
     }
 }
@@ -649,7 +672,12 @@ fn finite_plan_maximum_cannot_be_exceeded_and_minimum_requires_complete_final_pa
                 Some(Refusal::PassLimit { .. } | Refusal::IncompletePass { .. })
             ));
             assert_eq!(failure.error().emitted, 0);
-            assert!(!s.events.lock().unwrap().contains(&"finish"));
+            assert!(
+                !s.events
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(&"finish")
+            );
         }
     }
 }
@@ -663,7 +691,7 @@ fn exact_depth_is_verified_before_successful_fill_for_every_native_strip() {
             let s = Setup::new();
             let claim = ExactDepth::new(SampleType::U16, SignalRange::Full, 8, 16).unwrap();
             {
-                let mut desc = s.description.lock().unwrap();
+                let mut desc = s.description.lock().unwrap_or_else(PoisonError::into_inner);
                 desc.pixel_format = codec_spec(zenpixels::SampleLayout::RGB16);
                 desc.exact_depth = Some(claim);
             }
@@ -686,8 +714,18 @@ fn exact_depth_is_verified_before_successful_fill_for_every_native_strip() {
                         .first_row,
                     1
                 );
-                assert!(!s.events.lock().unwrap().contains(&"filled"));
-                assert!(!s.events.lock().unwrap().contains(&"finish"));
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"filled")
+                );
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"finish")
+                );
             } else {
                 assert!(result.is_ok());
             }
@@ -716,10 +754,20 @@ fn native_pull_error_and_invalid_finish_patch_never_publish_staged_bytes() {
                     zencodec::find_cause::<io::Error>(&failure).unwrap().kind(),
                     io::ErrorKind::BrokenPipe
                 );
-                assert!(!s.events.lock().unwrap().contains(&"finish"));
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"finish")
+                );
             }
             assert_eq!(failure.error().emitted, 0);
-            assert!(s.bytes.lock().unwrap().is_empty());
+            assert!(
+                s.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
         }
     }
 }
@@ -798,9 +846,15 @@ fn raw_disk_and_compressed_spool_are_distinct_and_disk_never_claims_exact_replay
                 assert_eq!(std::fs::read(&raw.path).unwrap(), vec![7; 12]);
                 assert_eq!(
                     std::fs::read(&compressed.path).unwrap(),
-                    *s.bytes.lock().unwrap()
+                    *s.bytes.lock().unwrap_or_else(PoisonError::into_inner)
                 );
-                assert_eq!(s.bytes.lock().unwrap().last(), Some(&90));
+                assert_eq!(
+                    s.bytes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .last(),
+                    Some(&90)
+                );
             }
         }
     }
@@ -913,7 +967,7 @@ fn finish_first_releases_source_and_native_before_any_destination_wait() {
             s.options(),
         )
         .unwrap();
-        let events = s.events.lock().unwrap();
+        let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
         let write = events.iter().position(|e| *e == "write").unwrap();
         for before in ["source-drop", "finish", "codec-drop"] {
             assert!(events.iter().position(|e| *e == before).unwrap() < write);
@@ -934,7 +988,10 @@ impl io::Write for PartialWriter {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "write-control"));
         }
         let n = bytes.len().min(self.remaining).min(2);
-        self.actual.lock().unwrap().extend_from_slice(&bytes[..n]);
+        self.actual
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(&bytes[..n]);
         self.remaining -= n;
         Ok(n)
     }
@@ -962,7 +1019,10 @@ fn partial_publication_preserves_confirmed_byte_count_and_typed_writer_error() {
             .unwrap_err();
             assert_eq!(failure.error().emitted, 5);
             assert_eq!(failure.error().stage, Stage::Write);
-            assert_eq!(s.bytes.lock().unwrap().len(), 5);
+            assert_eq!(
+                s.bytes.lock().unwrap_or_else(PoisonError::into_inner).len(),
+                5
+            );
             assert_eq!(failure.error().report.decisions().count(), 1);
             assert_eq!(
                 zencodec::find_cause::<io::Error>(&failure).unwrap().kind(),
@@ -975,7 +1035,12 @@ fn partial_publication_preserves_confirmed_byte_count_and_typed_writer_error() {
 struct FinishStop(Events);
 impl enough::Stop for FinishStop {
     fn check(&self) -> Result<(), enough::StopReason> {
-        if self.0.lock().unwrap().contains(&"finish") {
+        if self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&"finish")
+        {
             Err(enough::StopReason::TimedOut)
         } else {
             Ok(())
@@ -1010,7 +1075,12 @@ fn finish_cancellation_precedes_publication_and_flush_in_both_dispatches() {
         let failure = result.unwrap_err();
         assert_eq!(failure.error().stage, Stage::Finish);
         assert_eq!(failure.error().emitted, 0);
-        assert!(!s.events.lock().unwrap().contains(&"write"));
+        assert!(
+            !s.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&"write")
+        );
         assert_eq!(
             zencodec::find_cause::<zencodec::CodecError>(&failure)
                 .unwrap()
@@ -1077,13 +1147,19 @@ impl io::Write for ObservedCursor {
         Ok(n)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.calls.lock().unwrap().push("flush");
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push("flush");
         Ok(())
     }
 }
 impl io::Seek for ObservedCursor {
     fn seek(&mut self, position: io::SeekFrom) -> io::Result<u64> {
-        self.calls.lock().unwrap().push("seek");
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push("seek");
         io::Seek::seek(&mut self.bytes, position)
     }
 }
@@ -1116,7 +1192,7 @@ fn replay_cancellation_precedes_patch_seek_restore_and_flush_with_exact_counts()
                 cancel_after,
             };
             let destination = zencodec_io::destination::SeekBack::new(&mut cursor).unwrap();
-            calls.lock().unwrap().clear();
+            calls.lock().unwrap_or_else(PoisonError::into_inner).clear();
             let result = if erased {
                 row_encode::encode_dyn_job_to_destination(
                     PullConfig(job).dyn_job(),
@@ -1141,7 +1217,7 @@ fn replay_cancellation_precedes_patch_seek_restore_and_flush_with_exact_counts()
             assert_eq!(failure.error().patched_bytes, (cancel_after - 13) as u64);
             assert_eq!(cursor.bytes.get_ref().len(), 13);
             assert_eq!(
-                *calls.lock().unwrap(),
+                *calls.lock().unwrap_or_else(PoisonError::into_inner),
                 if cancel_after == 13 {
                     vec![]
                 } else {
@@ -1195,12 +1271,12 @@ impl enough::Stop for AliasTamper {
         let completed = self
             .events
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|e| **e == "filled")
             .count();
         if completed == 1 && !self.fired.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let mut file = self.file.lock().unwrap();
+            let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
             file.seek(io::SeekFrom::Start(0)).unwrap();
             file.write_all(&[9]).unwrap();
         }
@@ -1246,12 +1322,17 @@ fn raw_disk_alias_mutation_is_detected_before_replayed_fill_succeeds() {
         assert_eq!(
             s.events
                 .lock()
-                .unwrap()
+                .unwrap_or_else(PoisonError::into_inner)
                 .iter()
                 .filter(|e| **e == "filled")
                 .count(),
             1
         );
-        assert!(!s.events.lock().unwrap().contains(&"finish"));
+        assert!(
+            !s.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(&"finish")
+        );
     }
 }

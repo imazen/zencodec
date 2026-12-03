@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
@@ -73,7 +74,7 @@ fn main() {
 
         let detected = registry.detect(&buf[..n]);
         {
-            let mut s = stats.lock().unwrap();
+            let mut s = stats.lock().unwrap_or_else(PoisonError::into_inner);
             let e = s.entry(ext.clone()).or_insert([0, 0, 0]);
             e[0] += 1;
             match detected {
@@ -85,7 +86,7 @@ fn main() {
                     e[2] += 1;
                     fail_count.fetch_add(1, Relaxed);
                     drop(s);
-                    let mut m = mismatches.lock().unwrap();
+                    let mut m = mismatches.lock().unwrap_or_else(PoisonError::into_inner);
                     if m.len() < 200 {
                         m.push(format!(
                             "  MISMATCH: {} — ext={ext}, detected={fmt:?}, expected={expected:?}",
@@ -97,7 +98,7 @@ fn main() {
                     e[2] += 1;
                     fail_count.fetch_add(1, Relaxed);
                     drop(s);
-                    let mut u = undetected.lock().unwrap();
+                    let mut u = undetected.lock().unwrap_or_else(PoisonError::into_inner);
                     if u.len() < 200 {
                         u.push(format!("  UNDETECTED: {} (ext={ext})", path.display()));
                     }

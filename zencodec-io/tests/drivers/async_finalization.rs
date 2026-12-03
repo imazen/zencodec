@@ -241,7 +241,10 @@ impl tokio::io::AsyncWrite for StalledPublication {
             }
             return std::task::Poll::Pending;
         }
-        self.bytes.lock().unwrap().extend_from_slice(bytes);
+        self.bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(bytes);
         std::task::Poll::Ready(Ok(bytes.len()))
     }
     fn poll_flush(
@@ -325,7 +328,9 @@ async fn request_abort_releases_transcode_at_stalled_prefix_tail_and_flush() {
             usize::from(at != CancelAt::Prefix)
         );
         assert_eq!(
-            &*bytes.lock().unwrap(),
+            &*bytes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
             match at {
                 CancelAt::Prefix => &b""[..],
                 CancelAt::Tail => &b"prefix"[..],

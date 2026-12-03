@@ -3,7 +3,7 @@
 //!
 //! `no_std + alloc` core (no async, no codec implementations), with optional
 //! `std`-gated synchronous output and compressed-packet staging modules
-//! ([`output`], [`staged`], [`staging`]). The image
+//! (`output`, `staged`, `staging`). The image
 //! contract in [`zencodec`] stays as it is; this crate adds the pieces video
 //! needs and reuses the image side's shapes wherever they fit:
 //!

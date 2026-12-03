@@ -784,8 +784,8 @@ fn drivers_report_total_and_progress() {
 
 mod pulse_support {
     use std::sync::Arc;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Mutex, PoisonError};
 
     use enough::{Stop, StopReason};
     use how_far::{Child, Execution, PhaseSpec, PlanError, Pulse, Report, SharedPulse, Total};
@@ -811,7 +811,7 @@ mod pulse_support {
             self.0.advanced.load(Ordering::SeqCst)
         }
         pub fn total(&self) -> Option<Total> {
-            *self.0.total.lock().unwrap()
+            *self.0.total.lock().unwrap_or_else(PoisonError::into_inner)
         }
         pub fn splits(&self) -> u64 {
             self.0.splits.load(Ordering::SeqCst)
@@ -850,7 +850,7 @@ mod pulse_support {
             Err(PlanError::Unsupported)
         }
         fn set_total(&self, total: Total) -> Result<(), PlanError> {
-            *self.0.total.lock().unwrap() = Some(total);
+            *self.0.total.lock().unwrap_or_else(PoisonError::into_inner) = Some(total);
             Ok(())
         }
         fn share(&self) -> Result<SharedPulse, PlanError> {
