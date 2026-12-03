@@ -25,8 +25,8 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
-use zenpixels::sample::SampleEncoding;
-use zenpixels::sample::{ChromaSiting, ChromaSubsampling};
+use zencodec::sample::SampleEncoding;
+use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 
 use zencodec::decode::{
     AnimationFrame, AnimationFrameDecoder, DecodeRowSink, OutputInfo, SinkError,
@@ -35,16 +35,17 @@ use zencodec::encode::{AnimationFrameEncoder, AnimationOutputTiming, BoxedError,
 use zencodec::time::{FrameDuration, Timestamp, TimingError, duration_to_ticks};
 use zencodec::{ImageFormat, ImageInfo, ImageSequence, UnsupportedOperation};
 use zencodec_io::{DriveFailure, SliceCursor};
-use zenpixels::{PixelBuffer, PixelDescriptor, PixelSlice, PixelSliceMut};
+use zenpixels::{PixelBuf, PixelFormat, PixelView, PixelViewMut};
 
 use crate::container::{DemuxEvent, DemuxStage, Demuxer, MuxHint, Muxer};
 use crate::frame::{
-    Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, OwnedPlane, OwnedPlanes,
+    Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, OwnedPlanes, PlaneFormat,
     PlaneRole, Presentation,
 };
 use crate::session::{
-    CodecConfig, ProtocolViolation, PumpError, SessionError, VideoDecoder, VideoEncoder,
-    drain_decoder, drain_encoder, send_frame_until_accepted, send_packet_until_accepted,
+    CodecConfig, ProtocolViolation, PumpError, SessionError, UnsupportedMedia, VideoDecoder,
+    VideoEncoder, drain_decoder, drain_encoder, send_frame_until_accepted,
+    send_packet_until_accepted,
 };
 use crate::track::{TrackInfo, TrackKind};
 
@@ -56,20 +57,23 @@ pub trait RenderFrame {
     /// # Errors
     ///
     /// When this renderer cannot produce a canvas for the track.
-    fn canvas_descriptor(&self, track: &TrackInfo) -> Result<PixelDescriptor, BoxedError>;
+    fn canvas_pixel_format(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError>;
 
     /// Write `frame`'s pixels into `canvas`, which has the track's coded size
-    /// and [`canvas_descriptor`](Self::canvas_descriptor).
+    /// and [`canvas_pixel_format`](Self::canvas_pixel_format).
     ///
     /// # Errors
     ///
     /// When the frame cannot be converted.
-    fn render(&mut self, frame: &Frame, canvas: &mut PixelSliceMut<'_>) -> Result<(), BoxedError>;
+    fn render(&mut self, frame: &Frame, canvas: &mut PixelViewMut<'_>) -> Result<(), BoxedError>;
 }
 
 /// Makes a frame from packed pixels: the step between the animation API and
 /// a video encoder.
 pub trait CaptureFrame {
+    /// Admit the exact input spec before the muxer publishes any header.
+    fn validate_input(&self, spec: &PixelFormat, config: &CodecConfig) -> Result<(), BoxedError>;
+
     /// A frame holding `pixels` with `timing`, in the layout the encoder
     /// configured by `config` takes.
     ///
@@ -78,7 +82,7 @@ pub trait CaptureFrame {
     /// When the pixels cannot be converted.
     fn capture(
         &mut self,
-        pixels: &PixelSlice<'_>,
+        pixels: &PixelView<'_>,
         config: &CodecConfig,
         timing: FrameTiming,
     ) -> Result<Frame, BoxedError>;
@@ -107,75 +111,86 @@ fn convert_error(msg: &'static str) -> BoxedError {
 }
 
 impl RenderFrame for Gray8 {
-    fn canvas_descriptor(&self, track: &TrackInfo) -> Result<PixelDescriptor, BoxedError> {
+    fn canvas_pixel_format(&self, track: &TrackInfo) -> Result<PixelFormat, BoxedError> {
         if track.video_info().is_none() {
             return Err(convert_error("Gray8 renders video tracks only"));
         }
-        Ok(PixelDescriptor::GRAY8_SRGB)
+        Ok(PixelFormat::GRAY8_SRGB)
     }
 
-    fn render(&mut self, frame: &Frame, canvas: &mut PixelSliceMut<'_>) -> Result<(), BoxedError> {
+    fn render(&mut self, frame: &Frame, canvas: &mut PixelViewMut<'_>) -> Result<(), BoxedError> {
         let interp = frame.interpretation();
         if interp.layout.planes().len() != 1
-            || interp.layout.planes()[0].role() != PlaneRole::Luma
+            || interp.layout.planes()[0].role() != PlaneRole::Y
             || interp.layout.subsampling() != ChromaSubsampling::Mono
             || interp.uniform_code_encoding()
-                != Some(SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap())
+                != Some(SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap())
         {
             return Err(convert_error("Gray8 renders 8-bit monochrome frames only"));
+        }
+        let geometry = FrameGeometry::full(canvas.width(), canvas.height());
+        let color = interp.color;
+        let exact_color = match color.resolved {
+            Some(cicp) => cicp == zencodec::Cicp::SRGB,
+            None => color.bitstream.is_none() && color.container.is_none(),
+        };
+        if canvas.format() != &PixelFormat::GRAY8_SRGB
+            || interp.geometry != geometry
+            || !exact_color
+        {
+            return Err(convert_error(
+                "Gray8 requires a full-size sRGB monochrome interpretation",
+            ));
         }
         let mapped = frame.map()?;
         let plane = mapped
             .plane(0)
             .ok_or_else(|| convert_error("frame has no plane"))?;
-        if plane.width() != canvas.width() as usize || plane.height() != canvas.rows() as usize {
+        if plane.width() != canvas.width() || plane.height() != canvas.height() {
             return Err(convert_error("frame size differs from the canvas"));
         }
-        let zenpixels::plane::AnyPlane::U8(plane) = plane else {
-            return Err(convert_error("8-bit frame with 16-bit storage"));
-        };
-        for (y, row) in plane.rows().enumerate() {
-            canvas.row_mut(y as u32)[..row.len()].copy_from_slice(row);
+        if plane.format().sample() != zenpixels::SampleType::U8 {
+            return Err(convert_error("8-bit frame with non-u8 storage"));
+        }
+        for y in 0..plane.height() {
+            let row = plane.row(y);
+            canvas.row_mut(y)[..row.len()].copy_from_slice(row);
         }
         Ok(())
     }
 }
 
 impl CaptureFrame for Gray8 {
+    fn validate_input(&self, spec: &PixelFormat, _config: &CodecConfig) -> Result<(), BoxedError> {
+        if spec == &PixelFormat::GRAY8_SRGB {
+            Ok(())
+        } else {
+            Err(Box::new(UnsupportedOperation::PixelFormat))
+        }
+    }
+
     fn capture(
         &mut self,
-        pixels: &PixelSlice<'_>,
+        pixels: &PixelView<'_>,
         config: &CodecConfig,
         timing: FrameTiming,
     ) -> Result<Frame, BoxedError> {
-        if pixels.descriptor() != PixelDescriptor::GRAY8_SRGB {
-            return Err(Box::new(UnsupportedOperation::PixelFormat));
-        }
-        let (w, h) = (pixels.width(), pixels.rows());
+        self.validate_input(pixels.format(), config)?;
+        let (w, h) = (pixels.width(), pixels.height());
         if config
             .video
             .is_some_and(|v| (v.coded_width, v.coded_height) != (w, h))
         {
             return Err(convert_error("frame size differs from the encoder's"));
         }
+        let y_format = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8);
         let interpretation = match &self.interpretation {
             Some(i) if i.geometry == FrameGeometry::full(w, h) => Arc::clone(i),
             _ => {
                 let i = Arc::new(FrameInterpretation::new(
                     FrameGeometry::full(w, h),
-                    zenpixels::plane::PlanarLayout::new(
-                        (vec![PlaneRole::Luma])
-                            .into_iter()
-                            .map(|role| {
-                                zenpixels::plane::PlaneSpec::new(
-                                    role,
-                                    zenpixels::plane::PlaneEncoding::Code(
-                                        SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0)
-                                            .unwrap(),
-                                    ),
-                                )
-                            })
-                            .collect(),
+                    zencodec::plane::PlanarLayout::new(
+                        &[y_format],
                         ChromaSubsampling::Mono,
                         ChromaSiting::Unknown,
                     )?,
@@ -191,12 +206,9 @@ impl CaptureFrame for Gray8 {
         for y in 0..h {
             data.extend_from_slice(&pixels.row(y)[..wu]);
         }
-        let planes = OwnedPlanes::new(
-            vec![OwnedPlane::U8(
-                zenpixels::plane::PlaneBuf::new(data, wu, hu, wu).map_err(Box::new)?,
-            )],
-            SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap(),
-        )?;
+        let plane =
+            zencodec::plane::PlaneBuf::from_samples(data, w, h, y_format).map_err(Box::new)?;
+        let planes = OwnedPlanes::new(vec![plane]);
         Ok(Frame::new(
             Arc::new(planes),
             interpretation,
@@ -300,10 +312,20 @@ pub struct VideoAnimationDecoder<D, C, R> {
     pending: VecDeque<Frame>,
     eos: bool,
     final_duration: FrameDuration,
-    canvas: PixelBuffer,
+    canvas: Option<PixelBuf>,
     info: ImageInfo,
     index: u32,
     frames_decoded: u64,
+}
+
+// Raw codec timestamps cannot implement an ordered presentation program.
+fn require_raw_presentation<E>(track: &TrackInfo) -> Result<(), SessionError<E>> {
+    if !track.timing().is_empty() {
+        return Err(SessionError::Unsupported(
+            UnsupportedMedia::PresentationTimeline,
+        ));
+    }
+    Ok(())
 }
 
 impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R> {
@@ -311,6 +333,12 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
     /// `final_duration` is how long the last frame lasts: a video stream
     /// has none for its last presentation unless the container records
     /// one. `window` is the slice driver's read size (bytes per step).
+    ///
+    /// This adapter does not execute edit programs, priming, or pre-roll:
+    /// tracks declaring non-empty [`TrackTiming`](crate::timeline::TrackTiming)
+    /// refuse with [`UnsupportedMedia::PresentationTimeline`] before canvas
+    /// allocation or decoder configuration. Use
+    /// [`PresentationMap`](crate::timeline::PresentationMap) for edited playback.
     pub fn new(
         bytes: Arc<[u8]>,
         dem: D,
@@ -329,7 +357,7 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
             pending: VecDeque::new(),
             eos: false,
             final_duration,
-            canvas: PixelBuffer::new(1, 1, PixelDescriptor::GRAY8_SRGB),
+            canvas: None,
             info: ImageInfo::new(1, 1, ImageFormat::Unknown),
             index: 0,
             frames_decoded: 0,
@@ -353,13 +381,16 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
             .iter()
             .find(|t| t.kind() == TrackKind::Video)
             .ok_or(AdaptError::Shape)?;
+        require_raw_presentation(track).map_err(AdaptError::Decode)?;
         let video = track.video_info().ok_or(AdaptError::Shape)?;
         let desc = self
             .render
-            .canvas_descriptor(track)
+            .canvas_pixel_format(track)
             .map_err(AdaptError::Convert)?;
-        self.canvas = PixelBuffer::try_new(video.coded_width, video.coded_height, desc)
-            .map_err(|_| AdaptError::Shape)?;
+        self.canvas = Some(
+            PixelBuf::new(video.coded_width, video.coded_height, desc)
+                .map_err(|e| AdaptError::Convert(Box::new(e)))?,
+        );
         self.info = ImageInfo::new(video.coded_width, video.coded_height, ImageFormat::Unknown)
             .with_sequence(ImageSequence::Animation {
                 frame_count: track.declared_packets().and_then(|n| u32::try_from(n).ok()),
@@ -392,6 +423,7 @@ impl<D: Demuxer, C: VideoDecoder, R: RenderFrame> VideoAnimationDecoder<D, C, R>
                         .iter()
                         .find(|t| t.index() == track)
                         .ok_or(AdaptError::Shape)?;
+                    require_raw_presentation(t).map_err(AdaptError::Decode)?;
                     self.dec
                         .configure(&CodecConfig::from(t), pulse)
                         .map_err(AdaptError::Decode)?;
@@ -471,13 +503,20 @@ where
             None => self.final_duration,
         };
         self.render
-            .render(&frame, &mut self.canvas.as_slice_mut())
+            .render(
+                &frame,
+                &mut self.canvas.as_mut().ok_or(AdaptError::Shape)?.as_view_mut(),
+            )
             .map_err(AdaptError::Convert)?;
         let index = self.index;
         self.index += 1;
         Ok(Some(
-            AnimationFrame::with_duration(self.canvas.as_slice(), duration, index)
-                .with_pts(Some(pts)),
+            AnimationFrame::with_duration(
+                self.canvas.as_ref().ok_or(AdaptError::Shape)?.as_view(),
+                duration,
+                index,
+            )
+            .with_pts(Some(pts)),
         ))
     }
 
@@ -502,7 +541,7 @@ pub struct AnimationVideoEncoder<E, M, P> {
     mux: M,
     capture: P,
     next_pts: Timestamp,
-    begun: bool,
+    spec: Option<PixelFormat>,
     pushed: u32,
     declared: Option<u32>,
     lag_frames: u32,
@@ -525,7 +564,7 @@ impl<E: VideoEncoder, M: Muxer, P: CaptureFrame> AnimationVideoEncoder<E, M, P> 
             mux,
             capture,
             next_pts,
-            begun: false,
+            spec: None,
             pushed: 0,
             declared: None,
             lag_frames,
@@ -536,14 +575,21 @@ impl<E: VideoEncoder, M: Muxer, P: CaptureFrame> AnimationVideoEncoder<E, M, P> 
         &mut self,
         width: u32,
         height: u32,
+        descriptor: PixelFormat,
         frame_count: Option<u32>,
     ) -> Result<AnimationOutputTiming, EncErr<E, M>> {
-        if self.begun {
+        if self.spec.is_some() {
             return Err(AdaptError::Mux(SessionError::Protocol(
                 ProtocolViolation::BeginTwice,
             )));
         }
         let cfg = self.enc.output_config().ok_or(AdaptError::Shape)?;
+        descriptor
+            .validate()
+            .map_err(|e| AdaptError::Convert(Box::new(e)))?;
+        self.capture
+            .validate_input(&descriptor, cfg)
+            .map_err(AdaptError::Convert)?;
         let video = cfg.video.ok_or(AdaptError::Shape)?;
         if (video.coded_width, video.coded_height) != (width, height) {
             return Err(AdaptError::Shape);
@@ -555,7 +601,7 @@ impl<E: VideoEncoder, M: Muxer, P: CaptureFrame> AnimationVideoEncoder<E, M, P> 
             .mux
             .begin(&[track], MuxHint::forward_only())
             .map_err(AdaptError::Mux)?;
-        self.begun = true;
+        self.spec = Some(descriptor);
         self.declared = frame_count;
         Ok(match frame_count {
             Some(n) if self.lag_frames >= n => AnimationOutputTiming::AT_FINISH,
@@ -581,10 +627,10 @@ where
         &mut self,
         width: u32,
         height: u32,
-        _descriptor: PixelDescriptor,
+        descriptor: PixelFormat,
         frame_count: Option<u32>,
     ) -> Result<AnimationOutputTiming, Self::Error> {
-        self.begin_inner(width, height, frame_count)
+        self.begin_inner(width, height, descriptor, frame_count)
     }
 
     fn pending_output(&self) -> &[u8] {
@@ -601,16 +647,17 @@ where
 
     fn push_frame(
         &mut self,
-        pixels: PixelSlice<'_>,
-        duration_ms: u32,
+        pixels: PixelView<'_>,
+        duration: FrameDuration,
         pulse: Option<&dyn zencodec::Pulse>,
-    ) -> Result<(), Self::Error> {
-        self.push_frame_exact(pixels, FrameDuration::from_millis(duration_ms), pulse)
+    ) -> Result<FrameDuration, Self::Error> {
+        self.push_frame_exact(pixels, duration, pulse)?;
+        Ok(duration)
     }
 
     fn push_frame_exact(
         &mut self,
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         duration: FrameDuration,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), Self::Error> {
@@ -623,8 +670,17 @@ where
             .next_pts
             .checked_add(duration)
             .map_err(AdaptError::Time)?;
-        if !self.begun {
-            self.begin_inner(pixels.width(), pixels.rows(), None)?;
+        if let Some(spec) = &self.spec {
+            if spec != pixels.format() {
+                return Err(AdaptError::Unsupported(UnsupportedOperation::PixelFormat));
+            }
+        } else {
+            self.begin_inner(
+                pixels.width(),
+                pixels.height(),
+                pixels.format().clone(),
+                None,
+            )?;
         }
         let cfg = self.enc.output_config().ok_or(AdaptError::Shape)?.clone();
         let frame = self
@@ -647,7 +703,7 @@ where
     }
 
     fn finish(mut self, pulse: Option<&dyn zencodec::Pulse>) -> Result<EncodeOutput, Self::Error> {
-        if !self.begun {
+        if self.spec.is_none() {
             return Err(AdaptError::Mux(SessionError::Protocol(
                 ProtocolViolation::NoBegin,
             )));

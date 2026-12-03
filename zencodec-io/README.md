@@ -74,9 +74,7 @@ compute turn to 64 complete codec steps. It also yields between ready packet
 outputs in `AsyncCursor`. A quota yield does not drain encoder output; it gives
 other tasks a turn without tying CPU fairness to a slow destination. One codec
 step remains indivisible, so this is neither a wall-time nor a memory bound.
-When both codec paths stream, `transcode_async` streams rows into an encoder
-and its output to an `AsyncWrite`. A whole-file decoder or an `AT_FINISH`
-encoder can retain a complete input or output. Driver measurements:
+When both codec paths stream, `transcode_async` accepts any `RowEncodeStart + Send + 'static` (typed `EncodeJob`, `Box<dyn DynEncodeJob + Send>`, `CodecSet::row_start` / `row_start_or_buffered`, `BufferedEncode`, or `StartedRowEncoder`), streams rows into the `RowEncoder` via `EncoderSink`, and writes its output to an `AsyncWrite`. A whole-file decoder or an `AT_FINISH` encoder (including `BufferedRowEncoder`) can retain a complete input or output. Driver measurements:
 [benchmarks](https://github.com/imazen/zencodec/tree/main/zencodec-io/benchmarks).
 
 Output backpressure is configuration-specific. Pausing a truly sequential
@@ -94,7 +92,10 @@ for a slow client. Admit buffered jobs and their encoded staging separately;
 License: Apache-2.0 OR MIT.
 
 For policy-controlled row encoding, use
-`row_encode::encode(encoder, source, writer, resolver, options, pulse)`.
+`row_encode::encode(row_encoder, source, writer, resolver, options, pulse)` with a
+started `RowEncoder`, or `row_encode::encode_job` / `encode_dyn_job` with an
+`EncodeJob` / `Box<dyn DynEncodeJob>` (or `EncoderSink::new(start)` /
+`EncoderSink::buffered(encoder)` for direct decode-to-encode streaming).
 `Raster::new(pixels)` adapts an existing strided raster; implement `Source`
 to generate or fetch rows on demand. The declaration includes descriptor and
 optional color context, preserved on every row view. Changing either fails
@@ -105,8 +106,8 @@ encoder, then write. Required live output is offered only for an actual
 streaming configuration. Unknown required wait-memory bounds refuse. Errors
 retain decisions, original causes and confirmed partial writes.
 
-`encode_to_writer` is deprecated. Use the row driver for explicit scheduling,
-or `Encoder::encode` followed by writing its output for a one-shot encoder.
+Use `row_encode::encode` for explicit streaming scheduling, or `Encoder::encode`
+followed by writing its output for a one-shot encoder.
 The row driver rejects unsupported row mode; it never allocates a complete
 raster as a fallback. Managed payload limits exclude native workspace and
 queue bookkeeping. `Options::with_disk_staging` supplies a distinct owned file

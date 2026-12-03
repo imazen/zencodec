@@ -34,9 +34,9 @@
 use alloc::sync::Arc;
 
 use crate::Orientation;
-use crate::exif::{Exif, ExifPolicy, Retention};
+use crate::exif::{ExifPolicy, Retention};
 use crate::info::{Cicp, ContentLightLevel, DiffuseWhite, MasteringDisplay};
-use zenpixels::{ColorPrimaries, TransferFunction};
+use zenpixels::{Primaries, Transfer};
 
 /// Owned image metadata for encode/decode roundtrip.
 ///
@@ -111,44 +111,6 @@ impl Metadata {
         self
     }
 
-    /// Set the EXIF Copyright tag, creating an EXIF blob if there is none and
-    /// merging into the existing one otherwise.
-    ///
-    /// Written as ASCII (Exif 2.x, the most widely-read form). For UTF-8 (Exif
-    /// 3.0) or other tags, build the blob via [`exif::Exif`](crate::exif::Exif)
-    /// and pass it to [`with_exif`](Self::with_exif). Unparseable existing EXIF
-    /// is replaced with a fresh blob carrying just this field.
-    #[must_use]
-    pub fn with_copyright(self, copyright: &str) -> Self {
-        self.set_exif_string(copyright, |e, t| e.set_copyright(t))
-    }
-
-    /// Set the EXIF Artist tag. See [`with_copyright`](Self::with_copyright) for
-    /// encoding and merge semantics.
-    #[must_use]
-    pub fn with_artist(self, artist: &str) -> Self {
-        self.set_exif_string(artist, |e, t| e.set_artist(t))
-    }
-
-    /// Shared helper for [`with_copyright`]/[`with_artist`]: parse the existing
-    /// EXIF (or start fresh via [`Exif::new`]), apply `set`, and re-serialize.
-    #[allow(deprecated)] // Published convenience uses the retained compatibility serializer.
-    fn set_exif_string(mut self, text: &str, set: impl FnOnce(&mut Exif<'_>, &str)) -> Self {
-        let bytes = {
-            // `exif` borrows `self.exif` here; `to_bytes` copies values out, so
-            // `bytes` is owned and the borrow ends before we reassign below.
-            let mut exif = self
-                .exif
-                .as_deref()
-                .and_then(Exif::parse)
-                .unwrap_or_default();
-            set(&mut exif, text);
-            exif.to_bytes()
-        };
-        self.exif = Some(Arc::from(bytes));
-        self
-    }
-
     /// Set the XMP metadata.
     ///
     /// Accepts `Vec<u8>`, `&[u8]`, or `Arc<[u8]>`.
@@ -213,151 +175,22 @@ impl Metadata {
 
     /// Derive the transfer function from CICP metadata.
     ///
-    /// Returns the [`TransferFunction`] corresponding to the CICP
-    /// `transfer_characteristics` code, or [`Unknown`](TransferFunction::Unknown)
+    /// Returns the [`Transfer`] corresponding to the CICP
+    /// `transfer_characteristics` code, or [`Unknown`](Transfer::Unknown)
     /// if CICP is absent or the code is not recognized.
-    pub fn transfer_function(&self) -> TransferFunction {
+    pub fn transfer_function(&self) -> Transfer {
         self.cicp
-            .and_then(|c| TransferFunction::from_cicp(c.transfer_characteristics))
-            .unwrap_or(TransferFunction::Unknown)
+            .and_then(|c| Transfer::from_cicp(c.transfer_characteristics))
+            .unwrap_or(Transfer::Unknown)
     }
 
     /// Derive the color primaries from CICP metadata.
     ///
-    /// Returns [`Bt709`](ColorPrimaries::Bt709) if CICP is absent.
-    pub fn color_primaries(&self) -> ColorPrimaries {
+    /// Returns [`Bt709`](Primaries::Bt709) if CICP is absent.
+    pub fn color_primaries(&self) -> Primaries {
         self.cicp
-            .map(|c| c.color_primaries_enum())
-            .unwrap_or(ColorPrimaries::Bt709)
-    }
-
-    /// Apply a retention [`MetadataPolicy`], returning a filtered copy.
-    ///
-    /// The shared field-level metadata filter for re-encode / recompress
-    /// pipelines: keep what a downstream image needs, strip the rest, without
-    /// callers hand-parsing EXIF.
-    ///
-    /// - **ICC** is three-way ([`IccRetention`]): keep as-is, keep only when
-    ///   it isn't a redundant sRGB ([`zenpixels::icc::IccIdentification::is_common_srgb`]), or drop.
-    /// - **EXIF** is pruned by category via [`ExifPolicy`]. The source blob
-    ///   passes through unchanged (zero-copy `Arc` clone) when no category is
-    ///   dropped and the embedded orientation already matches the field, and is
-    ///   rewritten — offsets recomputed — only when pruning.
-    /// - **Orientation** is reconciled: the embedded EXIF orientation tag is
-    ///   rewritten to match the authoritative [`orientation`](Metadata::orientation)
-    ///   field, so a baked-upright image (field `Identity`, blob still rotated)
-    ///   cannot be double-rotated by a consumer that re-applies the tag.
-    /// - **CICP** and **HDR** light-level/mastering are color *signaling* (they
-    ///   change how pixels display); the presets keep them, a
-    ///   [`Custom`](MetadataPolicy::Custom) policy can drop them.
-    ///
-    /// # HDR signaling and gain maps — keep these consistent with the pixels
-    ///
-    /// CICP (`transfer_characteristics`, `color_primaries`, `matrix_coefficients`)
-    /// and the HDR `ContentLightLevel` / `MasteringDisplay` describe **how the
-    /// stored pixels are to be interpreted**. They are not free-floating notes:
-    /// a decoder uses CICP transfer (e.g. PQ or HLG) to linearize, and uses
-    /// CLLI/MDCV to tone-map for the target display. If they disagree with the
-    /// actual pixels, the image renders **wrong** (clipped highlights, wrong
-    /// gamut, double tone-mapping).
-    ///
-    /// A **gain map** is a *separate plane* (not a field of [`Metadata`] — it
-    /// lives at the encode-request / codec-output layer with its
-    /// [`GainMapInfo`](crate::GainMapInfo)). The base image, its HDR signaling,
-    /// and the gain map together reconstruct the HDR rendition. That coupling
-    /// is the hazard:
-    ///
-    /// - **Dropping or flattening the gain map (HDR → SDR) without also fixing
-    ///   the signaling leaves invalid metadata.** If you tone-map to an SDR
-    ///   base and discard the gain map, but leave `transfer_characteristics =
-    ///   PQ/HLG` and an MDCV describing a 1000-nit mastering display, a
-    ///   conformant decoder will treat your SDR pixels as HDR and tone-map them
-    ///   a second time — visibly wrong. When the gain map goes, the HDR
-    ///   signaling that described the HDR rendition must go (or be rewritten to
-    ///   match the SDR base: `transfer` → sRGB, drop CLLI/MDCV).
-    /// - Conversely, **stripping CICP/HDR while keeping a gain map** orphans the
-    ///   gain map (the decoder no longer knows the base is HDR-relative), so the
-    ///   HDR rendition is lost or misrendered.
-    ///
-    /// `filtered` **cannot see the gain map** (it isn't in `Metadata`), so it
-    /// cannot enforce this — the consistency is the **caller's responsibility**
-    /// at the layer that owns the gain map. Practical guidance:
-    ///
-    /// - Keeping the gain map untouched → keep CICP/HDR (`Web` / `Preserve`).
-    /// - Flattening to SDR and dropping the gain map → drop HDR here (a
-    ///   [`Custom`](MetadataPolicy::Custom) policy with `hdr: Discard`, and set
-    ///   the encoder's CICP to the SDR transfer) so the signaling matches the
-    ///   pixels you actually wrote.
-    ///
-    /// `cicp` and `hdr` are deliberately *separate* retention flags so this
-    /// SDR-flatten case is expressible (drop HDR light-level/mastering while
-    /// keeping CICP primaries). The *inverse* — a `Custom` policy that drops
-    /// `cicp` but keeps `hdr` — leaves the CLLI/MDCV light-level metadata with no
-    /// transfer/primaries to interpret it against (orphaned HDR signaling); it is
-    /// not rejected, so a `Custom` policy that drops color signaling should drop
-    /// `hdr` too.
-    #[must_use]
-    #[deprecated(
-        since = "0.1.27",
-        note = "compatibility helper; use zenmeta::metadata::filter for metadata processing"
-    )]
-    pub fn filtered(&self, policy: &MetadataPolicy) -> Metadata {
-        let f = policy.fields();
-        let mut out = Metadata::none();
-
-        // ICC — three-way; only KeepNonSrgb drops a redundant sRGB profile.
-        out.icc_profile = match f.icc {
-            IccRetention::Drop => None,
-            // Target-blind retention keeps the profile; the CICP-conditional
-            // drop is resolved against a concrete target in
-            // `color::resolve_color_emit`, which `filtered` does not see.
-            IccRetention::Keep
-            | IccRetention::DropIfCicpRepresentable
-            | IccRetention::DropIfCicpSafeSoleCarrier => self.icc_profile.clone(),
-            IccRetention::KeepNonSrgb => self
-                .icc_profile
-                .as_ref()
-                .filter(|icc| !zenpixels::icc::IccIdentification::is_common_srgb(icc))
-                .cloned(),
-        };
-
-        // Orientation field (codecs may apply it without re-reading the EXIF).
-        out.orientation = if f.exif.orientation.keeps() {
-            self.orientation
-        } else {
-            Orientation::Identity
-        };
-
-        // Color signaling.
-        if f.cicp.keeps() {
-            out.cicp = self.cicp;
-        }
-        if f.hdr.keeps() {
-            out.content_light_level = self.content_light_level;
-            out.mastering_display = self.mastering_display;
-            out.diffuse_white = self.diffuse_white;
-        }
-
-        // XMP (whole-segment).
-        if f.xmp.keeps() {
-            out.xmp = self.xmp.clone();
-        }
-
-        // EXIF — pruned by category AND reconciled to the authoritative
-        // `out.orientation` field in a *single* parse (see
-        // `exif::retain_reconciled`). Reconciliation rewrites the embedded
-        // orientation tag to match the field: a decoder that bakes orientation
-        // upright sets the field to Identity while the source blob still carries
-        // the original tag (e.g. Rotate90); left alone, a consumer re-applying the
-        // tag would rotate twice. `Arc` clone (zero-copy) when nothing is pruned
-        // and the tag already matches.
-        out.exif = self.exif.as_ref().and_then(|src| {
-            match crate::exif::retain_reconciled(src, &f.exif, Some(out.orientation))? {
-                alloc::borrow::Cow::Borrowed(_) => Some(src.clone()),
-                alloc::borrow::Cow::Owned(v) => Some(Arc::from(v)),
-            }
-        });
-        out
+            .map(|c| Primaries::from_cicp(c.color_primaries).unwrap_or(Primaries::Unknown))
+            .unwrap_or(Primaries::Bt709)
     }
 }
 
@@ -380,14 +213,14 @@ pub enum IccRetention {
     /// (sRGB / Display-P3 / BT.2020 / BT.2100…) — i.e. CICP fully describes the
     /// color. **Target-aware**: only takes effect in
     /// [`color::resolve_color_emit`](crate::color::resolve_color_emit), where the
-    /// target's CICP carrier is known. In the target-blind [`Metadata::filtered`]
+    /// target's CICP carrier is known. In the target-blind `zenmeta::metadata::filter`
     /// path it conservatively keeps the profile.
     DropIfCicpRepresentable,
     /// Drop the profile only when the target format's CICP is safe as the sole
     /// color carrier ([`EncodeCapabilities::cicp_safe_sole_carrier`](crate::encode::EncodeCapabilities::cicp_safe_sole_carrier)
     /// — JXL today) and CICP represents the color. Like
     /// [`DropIfCicpRepresentable`](Self::DropIfCicpRepresentable), this is
-    /// target-aware and keeps the profile in [`Metadata::filtered`].
+    /// target-aware and keeps the profile in `zenmeta::metadata::filter`.
     DropIfCicpSafeSoleCarrier,
 }
 
@@ -401,7 +234,8 @@ pub enum IccRetention {
 /// struct-update syntax. Drop only GPS, keep all else:
 ///
 /// ```
-/// use zencodec::{MetadataFields, exif::{ExifPolicy, Retention}};
+/// use zencodec::advanced::MetadataFields;
+/// use zencodec::exif::{ExifPolicy, Retention};
 /// let fields = MetadataFields::KEEP_ALL
 ///     .with_exif(ExifPolicy::KEEP_ALL.with_gps(Retention::Discard));
 /// ```
@@ -480,7 +314,7 @@ impl MetadataFields {
     }
 }
 
-/// Field-level metadata retention policy applied by [`Metadata::filtered`].
+/// Field-level metadata retention policy applied by `zenmeta::metadata::filter`.
 ///
 /// `Copy` (all variants, including `Custom(MetadataFields)`, are `Copy`) so it
 /// can be bundled by value into [`EncodePolicy`](crate::encode::EncodePolicy).
@@ -517,7 +351,8 @@ impl MetadataFields {
 ///   on a rewrite; explicit thumbnail retention can keep a JPEG thumbnail's own
 ///   embedded metadata. The publishing presets discard thumbnails entirely.
 /// - **CICP/HDR vs the pixels and any gain map** is the caller's responsibility —
-///   `filtered` cannot see the gain map; see [`Metadata::filtered`].
+///   `zenmeta::metadata::filter` cannot see the gain map; use
+///   `zenmeta::display::filter_for_gain_map` when carrying one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MetadataPolicy {
@@ -586,7 +421,7 @@ impl MetadataPolicy {
 /// `info.orientation` to the intended display orientation (the EXIF tag value if
 /// it carries the rotation, or `Identity` if it baked the pixels upright). If a
 /// decoder leaves `info.orientation` at the default `Identity` while
-/// `embedded_metadata.exif` still carries a non-identity tag, [`filtered`](Metadata::filtered) will
+/// `embedded_metadata.exif` still carries a non-identity tag, `zenmeta::metadata::filter` will
 /// reconcile the blob's tag down to `Identity` — silently discarding the rotation.
 /// (The [`with_exif`](Metadata::with_exif) builder, by contrast, syncs the field
 /// from the tag; `From` trusts the decoder.)
@@ -621,7 +456,6 @@ fn parse_exif_orientation(blob: &[u8]) -> Option<Orientation> {
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // Exercise the published compatibility implementation.
 mod tests {
     use super::*;
     use crate::ImageFormat;
@@ -705,10 +539,10 @@ mod tests {
     #[test]
     fn metadata_transfer_function() {
         let meta = Metadata::none().with_cicp(Cicp::SRGB);
-        assert_eq!(meta.transfer_function(), TransferFunction::Srgb);
+        assert_eq!(meta.transfer_function(), Transfer::Srgb);
 
         let meta = Metadata::none();
-        assert_eq!(meta.transfer_function(), TransferFunction::Unknown);
+        assert_eq!(meta.transfer_function(), Transfer::Unknown);
     }
 
     #[test]
@@ -842,57 +676,7 @@ mod tests {
         assert_eq!(meta.orientation, Orientation::FlipH);
     }
 
-    // ── MetadataPolicy / filtered ──────────────────────────────────────────
-
-    use crate::exif::Exif;
-
-    /// LE TIFF source: Make (0x010F, camera) + Orientation (0x0112) + Copyright
-    /// (0x8298, out-of-line), tag-sorted. `prefix` adds `Exif\0\0` framing.
-    fn src_exif(orientation: u16, copyright: &str, prefix: bool) -> alloc::vec::Vec<u8> {
-        use alloc::vec::Vec;
-        let mut cw = copyright.as_bytes().to_vec();
-        cw.push(0); // > 4 bytes → out-of-line
-        let n: u16 = 3;
-        let ifd_size = 2 + 12 * n as usize + 4;
-        let ext_off = 8 + ifd_size;
-
-        let mut t = Vec::new();
-        t.extend_from_slice(b"II");
-        t.extend_from_slice(&42u16.to_le_bytes());
-        t.extend_from_slice(&8u32.to_le_bytes());
-        t.extend_from_slice(&n.to_le_bytes());
-        // Make 0x010F ASCII "Cam\0" (4 bytes, inline) — camera category.
-        t.extend_from_slice(&0x010Fu16.to_le_bytes());
-        t.extend_from_slice(&2u16.to_le_bytes());
-        t.extend_from_slice(&4u32.to_le_bytes());
-        t.extend_from_slice(b"Cam\0");
-        // Orientation 0x0112 SHORT (inline).
-        t.extend_from_slice(&0x0112u16.to_le_bytes());
-        t.extend_from_slice(&3u16.to_le_bytes());
-        t.extend_from_slice(&1u32.to_le_bytes());
-        t.extend_from_slice(&u32::from(orientation).to_le_bytes());
-        // Copyright 0x8298 ASCII (out-of-line).
-        t.extend_from_slice(&0x8298u16.to_le_bytes());
-        t.extend_from_slice(&2u16.to_le_bytes());
-        t.extend_from_slice(&(cw.len() as u32).to_le_bytes());
-        t.extend_from_slice(&(ext_off as u32).to_le_bytes());
-        t.extend_from_slice(&0u32.to_le_bytes()); // next-IFD offset
-        t.extend_from_slice(&cw);
-
-        if prefix {
-            let mut out = Vec::with_capacity(6 + t.len());
-            out.extend_from_slice(b"Exif\0\0");
-            out.extend_from_slice(&t);
-            out
-        } else {
-            t
-        }
-    }
-
-    /// True if the (little-endian) tag appears in the blob's entry stream.
-    fn has_tag(blob: &[u8], tag: u16) -> bool {
-        blob.windows(2).any(|w| w == tag.to_le_bytes())
-    }
+    // ── MetadataPolicy field resolution ────────────────────────────────────
 
     #[test]
     fn policy_fields_resolution() {
@@ -929,237 +713,9 @@ mod tests {
     }
 
     #[test]
-    fn diffuse_white_survives_retaining_policies() {
-        // Exercise the decode-info -> encode-metadata boundary with a source
-        // anchor different from the conventional 203-nit fallback.
-        let white = DiffuseWhite::new(100.0);
-        let mut info = crate::ImageInfo::new(1, 1, crate::ImageFormat::Png);
-        info.source_color.diffuse_white = Some(white);
-        let metadata = Metadata::from(&info);
-        for policy in [
-            MetadataPolicy::PreserveExact,
-            MetadataPolicy::Preserve,
-            MetadataPolicy::Web,
-            MetadataPolicy::ColorAndRotation,
-            MetadataPolicy::Custom(MetadataFields::DISCARD_ALL.with_hdr(Retention::Keep)),
-        ] {
-            let filtered = metadata.filtered(&policy);
-            assert_eq!(filtered.diffuse_white, Some(white), "{policy:?}");
-            assert!(!filtered.is_empty(), "{policy:?}");
-            assert_eq!(filtered.filtered(&policy), filtered, "{policy:?}");
-        }
-        let discarded = metadata.filtered(&MetadataPolicy::Custom(
-            MetadataFields::KEEP_ALL.with_hdr(Retention::Discard),
-        ));
-        assert_eq!(discarded.diffuse_white, None);
-        assert!(discarded.is_empty());
-    }
-
-    #[test]
     fn diffuse_white_alone_is_not_empty() {
-        let metadata = Metadata::none().with_diffuse_white(DiffuseWhite::new(100.0));
+        let metadata = Metadata::none().with_diffuse_white(DiffuseWhite::new(100.0).unwrap());
         assert!(!metadata.is_empty());
         assert!(metadata.clear_diffuse_white().is_empty());
-    }
-
-    #[test]
-    fn icc_three_way_retention() {
-        let icc = alloc::vec![0xABu8; 256]; // arbitrary → not recognized as sRGB
-        let meta = Metadata::none().with_icc(icc.clone());
-        // KeepNonSrgb keeps a non-sRGB profile (Web/Preserve).
-        assert_eq!(
-            meta.filtered(&MetadataPolicy::Web).icc_profile.as_deref(),
-            Some(icc.as_slice())
-        );
-        // Keep keeps it too (PreserveExact).
-        assert_eq!(
-            meta.filtered(&MetadataPolicy::PreserveExact)
-                .icc_profile
-                .as_deref(),
-            Some(icc.as_slice())
-        );
-        // Drop removes it.
-        let drop = MetadataFields {
-            icc: IccRetention::Drop,
-            ..MetadataFields::KEEP_ALL
-        };
-        assert!(
-            meta.filtered(&MetadataPolicy::Custom(drop))
-                .icc_profile
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn web_keeps_orientation_rights_drops_camera_and_xmp() {
-        let src = src_exif(6, "(c) 2026 Lilith", false);
-        let meta = Metadata::none()
-            .with_exif(src.clone())
-            .with_xmp(alloc::vec![1, 2, 3])
-            .with_cicp(Cicp::SRGB)
-            .with_content_light_level(ContentLightLevel {
-                max_content_light_level: 1000,
-                max_frame_average_light_level: 400,
-            });
-        assert_eq!(meta.orientation, Orientation::Rotate90);
-
-        let out = meta.filtered(&MetadataPolicy::Web);
-        let e = out.exif.as_deref().expect("rewritten EXIF");
-        let ex = Exif::parse(e).expect("parses");
-        assert_eq!(ex.orientation(), Some(Orientation::Rotate90));
-        assert_eq!(ex.copyright().unwrap(), "(c) 2026 Lilith");
-        // Camera (Make 0x010F) dropped; output is smaller than the source.
-        assert!(!has_tag(e, 0x010F));
-        assert!(e.len() < src.len());
-        assert_eq!(out.orientation, Orientation::Rotate90);
-        assert!(out.xmp.is_none());
-        assert_eq!(out.cicp, Some(Cicp::SRGB));
-        assert!(out.content_light_level.is_some());
-    }
-
-    #[test]
-    fn preserve_exact_passes_exif_through_byte_identical() {
-        let src = src_exif(6, "(c) Owner", false);
-        let meta = Metadata::none()
-            .with_exif(src.clone())
-            .with_xmp(alloc::vec![9, 9])
-            .with_icc(alloc::vec![0xABu8; 200]);
-        let out = meta.filtered(&MetadataPolicy::PreserveExact);
-        assert_eq!(out.exif.as_deref(), Some(src.as_slice()));
-        assert!(has_tag(out.exif.as_deref().unwrap(), 0x010F)); // camera kept
-        assert_eq!(out.xmp.as_deref(), Some([9, 9].as_slice()));
-        assert!(out.icc_profile.is_some());
-    }
-
-    #[test]
-    fn color_and_rotation_keeps_orientation_drops_rights() {
-        let src = src_exif(8, "(c) Owner", false);
-        let meta = Metadata::none().with_exif(src).with_cicp(Cicp::SRGB);
-        let out = meta.filtered(&MetadataPolicy::ColorAndRotation);
-        let e = out.exif.as_deref().expect("EXIF");
-        let ex = Exif::parse(e).expect("parses");
-        assert_eq!(ex.orientation(), Some(Orientation::Rotate270));
-        assert!(ex.copyright().is_none()); // rights dropped
-        assert!(!has_tag(e, 0x010F)); // camera dropped
-        assert_eq!(out.cicp, Some(Cicp::SRGB));
-    }
-
-    // ── with_copyright / with_artist sugar (build/merge an EXIF blob) ─────────
-
-    #[test]
-    fn with_copyright_creates_blob_from_nothing() {
-        let meta = Metadata::none().with_copyright("(c) 2026 Lilith");
-        let e = meta.exif.as_deref().expect("EXIF created");
-        assert_eq!(
-            Exif::parse(e).unwrap().copyright().unwrap(),
-            "(c) 2026 Lilith"
-        );
-    }
-
-    #[test]
-    fn with_copyright_merges_into_existing() {
-        // src carries Make (camera), Orientation=6 (Rotate90), Copyright "old".
-        let src = src_exif(6, "old", false);
-        let meta = Metadata::none()
-            .with_exif(src)
-            .with_copyright("(c) New Owner");
-        let e = meta.exif.as_deref().expect("EXIF");
-        let x = Exif::parse(e).unwrap();
-        assert_eq!(x.copyright().unwrap(), "(c) New Owner"); // replaced
-        assert_eq!(x.orientation(), Some(Orientation::Rotate90)); // preserved
-        assert!(has_tag(e, 0x010F), "Make preserved on merge");
-        assert_eq!(meta.orientation, Orientation::Rotate90); // with_exif synced it
-    }
-
-    #[test]
-    fn with_artist_creates_blob() {
-        let meta = Metadata::none().with_artist("Lilith");
-        let e = meta.exif.as_deref().expect("EXIF");
-        assert_eq!(Exif::parse(e).unwrap().artist().unwrap(), "Lilith");
-    }
-
-    #[test]
-    fn filtered_reconciles_baked_orientation_tag() {
-        // Simulate a decoder that baked orientation upright: the structured field
-        // is Identity, but the source EXIF blob still carries Rotate90 (6).
-        let blob = src_exif(6, "(c) Owner", false);
-        let meta = Metadata::none()
-            .with_exif(blob) // parses 6 → field = Rotate90
-            .with_orientation(Orientation::Identity); // baked: field reset to Identity
-        assert_eq!(meta.orientation, Orientation::Identity);
-        // The unfiltered blob still says Rotate90 — the divergence.
-        assert_eq!(
-            parse_exif_orientation(meta.exif.as_deref().unwrap()),
-            Some(Orientation::Rotate90)
-        );
-
-        // filtered() rewrites the embedded tag to match the authoritative field,
-        // so the emitted metadata is self-consistent (no double-rotation).
-        let out = meta.filtered(&MetadataPolicy::PreserveExact);
-        assert_eq!(out.orientation, Orientation::Identity);
-        assert_eq!(
-            parse_exif_orientation(out.exif.as_deref().unwrap()),
-            Some(Orientation::Identity),
-            "baked-upright blob must be rewritten to Identity, not left at Rotate90"
-        );
-    }
-
-    #[test]
-    fn custom_drop_only_camera_keeps_rest() {
-        let src = src_exif(6, "(c) Owner", false);
-        let fields = MetadataFields {
-            exif: ExifPolicy {
-                camera: Retention::Discard,
-                ..ExifPolicy::KEEP_ALL
-            },
-            ..MetadataFields::KEEP_ALL
-        };
-        let out = Metadata::none()
-            .with_exif(src)
-            .filtered(&MetadataPolicy::Custom(fields));
-        let e = out.exif.as_deref().expect("EXIF");
-        let ex = Exif::parse(e).expect("parses");
-        assert_eq!(ex.orientation(), Some(Orientation::Rotate90));
-        assert_eq!(ex.copyright().unwrap(), "(c) Owner");
-        assert!(!has_tag(e, 0x010F)); // only camera dropped
-    }
-
-    #[test]
-    fn dropping_orientation_resets_field_to_identity() {
-        let meta = Metadata::none().with_orientation(Orientation::Rotate90);
-        let fields = MetadataFields {
-            exif: ExifPolicy {
-                orientation: Retention::Discard,
-                ..ExifPolicy::KEEP_ALL
-            },
-            ..MetadataFields::KEEP_ALL
-        };
-        let out = meta.filtered(&MetadataPolicy::Custom(fields));
-        assert_eq!(out.orientation, Orientation::Identity);
-    }
-
-    #[test]
-    fn exif_prefix_preserved_through_rewrite() {
-        let src = src_exif(6, "(c) Owner", true); // Exif\0\0 prefix
-        let out = Metadata::none()
-            .with_exif(src)
-            .filtered(&MetadataPolicy::Web);
-        let e = out.exif.as_deref().expect("EXIF");
-        assert_eq!(&e[..6], b"Exif\0\0");
-        let ex = Exif::parse(e).expect("parses");
-        assert_eq!(ex.orientation(), Some(Orientation::Rotate90));
-        assert_eq!(ex.copyright().unwrap(), "(c) Owner");
-    }
-
-    #[test]
-    fn filtered_empty_metadata_is_empty() {
-        for p in [
-            MetadataPolicy::PreserveExact,
-            MetadataPolicy::Preserve,
-            MetadataPolicy::Web,
-            MetadataPolicy::ColorAndRotation,
-        ] {
-            assert!(Metadata::none().filtered(&p).is_empty());
-        }
     }
 }

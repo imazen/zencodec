@@ -1,7 +1,7 @@
 #![no_main]
 //! `Exif::parse` and every accessor must not panic on arbitrary input.
 use libfuzzer_sys::fuzz_target;
-use zencodec::exif::Exif;
+use zenmeta::exif::Exif;
 
 fuzz_target!(|data: &[u8]| {
     if let Some(x) = Exif::parse(data) {

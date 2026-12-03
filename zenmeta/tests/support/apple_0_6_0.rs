@@ -28,7 +28,52 @@
 
 use alloc::vec::Vec;
 
-use zencodec::GainMapParams as GainMapMetadata;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GainMapChannel {
+    pub min: f64,
+    pub max: f64,
+    pub gamma: f64,
+    pub base_offset: f64,
+    pub alternate_offset: f64,
+}
+
+impl Default for GainMapChannel {
+    fn default() -> Self {
+        Self {
+            min: 0.0,
+            max: 0.0,
+            gamma: 1.0,
+            base_offset: 1.0 / 64.0,
+            alternate_offset: 1.0 / 64.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct GainMapMetadata {
+    pub channels: [GainMapChannel; 3],
+    pub base_hdr_headroom: f64,
+    pub alternate_hdr_headroom: f64,
+}
+
+impl GainMapMetadata {
+    pub fn validate(&self) -> Result<(), ()> {
+        if !self.base_hdr_headroom.is_finite() || !self.alternate_hdr_headroom.is_finite() {
+            return Err(());
+        }
+        for ch in &self.channels {
+            if !ch.min.is_finite()
+                || !ch.max.is_finite()
+                || !ch.gamma.is_finite()
+                || ch.gamma <= 0.0
+                || ch.min > ch.max
+            {
+                return Err(());
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Apple MakerNote tag IDs (per exiftool `Apple.pm`).
 pub mod tags {
@@ -111,6 +156,7 @@ impl AppleHdrInfo {
 ///
 /// **Note:** the per-channel curve is the documented Apple convention; the
 /// gain-map round-trip test is the authority on fidelity.
+#[allow(clippy::field_reassign_with_default)]
 pub fn from_apple_headroom(info: &AppleHdrInfo) -> Option<GainMapMetadata> {
     let stops = info.headroom_stops()?;
     // `GainMapParams` is `#[non_exhaustive]`: build via Default + field set.

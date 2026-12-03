@@ -3,8 +3,9 @@
 //! bytes and apply every policy. Must never panic, and the result must be
 //! internally consistent (re-filtering is idempotent under the same policy).
 use libfuzzer_sys::fuzz_target;
+use zencodec::advanced::MetadataFields;
 use zencodec::exif::{ExifPolicy, Retention};
-use zencodec::{IccRetention, Metadata, MetadataFields, MetadataPolicy};
+use zencodec::{IccRetention, Metadata, MetadataPolicy};
 
 fuzz_target!(|data: &[u8]| {
     let (sel, rest) = match data.split_first() {
@@ -31,10 +32,10 @@ fuzz_target!(|data: &[u8]| {
         ),
     };
 
-    let out = meta.filtered(&policy);
+    let out = zenmeta::metadata::filter(&meta, &policy);
     // Idempotence: filtering the result again with the same policy is stable
     // (catches a filter that produces output it can't re-process).
-    let out2 = out.filtered(&policy);
+    let out2 = zenmeta::metadata::filter(&out, &policy);
     assert_eq!(out.exif, out2.exif, "filtered EXIF not idempotent");
     assert_eq!(out.orientation, out2.orientation);
 });

@@ -1,5 +1,7 @@
 //! Shared workload for wall-clock and fixed-work profiling of the real policy API.
 use std::hint::black_box;
+use zencodec::plane::{PlanarLayout, PlaneFormat};
+use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 use zencodec::{
     frame::{FrameGeometry, FrameInterpretation, FrameTiming, PlaneRole},
     operation::{
@@ -8,8 +10,6 @@ use zencodec::{
     },
     time::{TimeBase, Timestamp},
 };
-use zenpixels::sample::SampleEncoding;
-use zenpixels::sample::{ChromaSiting, ChromaSubsampling};
 
 pub struct Workload {
     interpretation: FrameInterpretation,
@@ -17,20 +17,21 @@ pub struct Workload {
 }
 impl Workload {
     pub fn new() -> Self {
+        let y_fmt = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U16)
+            .try_with_packing(zenpixels::BitPacking::U10_LSB)
+            .unwrap();
+        let cb_fmt = PlaneFormat::new(PlaneRole::Cb, zenpixels::SampleType::U16)
+            .try_with_packing(zenpixels::BitPacking::U10_LSB)
+            .unwrap()
+            .with_subsampling_420();
+        let cr_fmt = PlaneFormat::new(PlaneRole::Cr, zenpixels::SampleType::U16)
+            .try_with_packing(zenpixels::BitPacking::U10_LSB)
+            .unwrap()
+            .with_subsampling_420();
         let interpretation = FrameInterpretation::new(
             FrameGeometry::full(1920, 1080),
-            zenpixels::plane::PlanarLayout::new(
-                [PlaneRole::Luma, PlaneRole::Cb, PlaneRole::Cr]
-                    .into_iter()
-                    .map(|role| {
-                        zenpixels::plane::PlaneSpec::new(
-                            role,
-                            zenpixels::plane::PlaneEncoding::Code(
-                                SampleEncoding::new(zenpixels::ChannelType::U16, 10, 0).unwrap(),
-                            ),
-                        )
-                    })
-                    .collect(),
+            PlanarLayout::new(
+                &[y_fmt, cb_fmt, cr_fmt],
                 ChromaSubsampling::Yuv420,
                 ChromaSiting::Unknown,
             )
@@ -40,7 +41,6 @@ impl Workload {
             &interpretation,
             Self::timing(0),
             &mut PolicySet::new(),
-            PolicySet::new(),
             Some(&zencodec::how_far::NoPulse),
         )
         .unwrap();
@@ -59,7 +59,7 @@ impl Workload {
     }
 
     pub fn record(&self, i: usize) -> DecisionRecord {
-        let mut record = self.seed;
+        let mut record = self.seed.clone();
         record.question = i as u64 + 1;
         if let DecisionContext::Frame(ref mut facts) = record.context {
             facts.timing = Self::timing(i);
@@ -72,7 +72,6 @@ impl Workload {
             black_box(&self.interpretation),
             Self::timing(i),
             &mut PolicySet::new(),
-            PolicySet::new(),
             Some(&zencodec::how_far::NoPulse),
         )
         .unwrap()

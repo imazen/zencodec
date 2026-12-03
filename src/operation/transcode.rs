@@ -2,13 +2,13 @@
 #[cfg(test)]
 #[path = "transcode_composition_tests.rs"]
 mod composition_tests;
-use super::{DecisionRecord, EncodeOffer, OperationPolicy, PolicyFailure, PolicySet};
+use super::{DecisionRecord, EncodeOffer, OperationPolicy, PolicyFailure};
 use crate::{
     At,
     decode::{BoundaryAction, DecodeBoundary},
     operation::policy,
 };
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 /// Treatment of source descriptive metadata in a pixel transcode.
 /// Color interpretation is a separate obligation; this is not a certificate
@@ -29,13 +29,13 @@ pub enum MetadataTransfer {
 /// the callback. These are facts for choosing that route, not instructions to
 /// reconstruct it after selection. Execution may still fail; it never retries
 /// another route after selection.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct TranscodeOffer {
     /// Confirmed configuration of the retained encoder job.
     pub encoder: EncodeOffer,
     /// Samples and interpretation delivered to that encoder after conversion.
-    pub output: PixelDescriptor,
+    pub output: PixelFormat,
     /// Descriptive source metadata treatment.
     pub metadata: MetadataTransfer,
     /// Whether the output retains an opaque source color profile. Preserving
@@ -63,7 +63,7 @@ impl TranscodeOffer {
     /// be filled in by its executing adapter. Unknown storage stays unknown.
     pub const fn new(
         encoder: EncodeOffer,
-        output: PixelDescriptor,
+        output: PixelFormat,
         metadata: MetadataTransfer,
     ) -> Self {
         Self {
@@ -89,7 +89,6 @@ pub fn resolve_transcode<R: OperationPolicy + ?Sized>(
     boundary: DecodeBoundary,
     offers: &[TranscodeOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -101,11 +100,13 @@ pub fn resolve_transcode<R: OperationPolicy + ?Sized>(
     };
     policy::choose(
         offers,
-        super::DecisionContext::Transcode(facts),
-        |choices| super::Question::Transcode { facts, choices },
+        super::DecisionContext::Transcode(facts.clone()),
+        |choices| super::Question::Transcode {
+            facts: facts.clone(),
+            choices,
+        },
         super::Selection::Transcode,
         resolver,
-        preset,
         pulse,
     )
 }
@@ -113,7 +114,7 @@ pub fn resolve_transcode<R: OperationPolicy + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operation::{Decision, DecisionCode, Question};
+    use crate::operation::{BoundPolicy, Decision, DecisionCode, PolicySet, Question};
     use crate::{
         ImageFormat,
         decode::{InterpretationFacts, InterpretationState},
@@ -124,7 +125,7 @@ mod tests {
         DecodeBoundary::new(InterpretationFacts::new(
             97,
             65,
-            Some(PixelDescriptor::RGB8_SRGB),
+            Some(PixelFormat::RGB8_SRGB),
             state,
         ))
         .unwrap()
@@ -137,7 +138,7 @@ mod tests {
                 preference_index: 0,
                 resolution: None,
             },
-            PixelDescriptor::RGB8_SRGB,
+            PixelFormat::RGB8_SRGB,
             MetadataTransfer::DiscardDescriptive,
         );
         offer.retains_opaque_profile = Some(false);
@@ -149,14 +150,13 @@ mod tests {
         let unknown = TranscodeOffer::new(known.encoder, known.output, known.metadata);
         assert_eq!(unknown.retains_opaque_profile, None);
         for retention in [None, Some(true), Some(false)] {
-            let mut candidate = unknown;
+            let mut candidate = unknown.clone();
             candidate.retains_opaque_profile = retention;
             for allowed in [false, true] {
                 let result = resolve_transcode(
                     boundary(InterpretationState::Final),
-                    &[candidate],
+                    &[candidate.clone()],
                     &mut PolicySet::new().allow_opaque_profiles(allowed),
-                    PolicySet::new(),
                     Some(&crate::how_far::NoPulse),
                 );
                 assert_eq!(result.is_ok(), allowed || retention == Some(false));
@@ -186,13 +186,14 @@ mod tests {
             .allow_opaque_profiles(false)
             .with_workspace_limit(12)
             .prefer_lossless(true);
-        let mut delegate =
-            |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) };
+        let mut delegate = BoundPolicy::new(
+            preset,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) },
+        );
         let (index, record) = resolve_transcode(
             boundary(InterpretationState::Final),
             &offers,
             &mut delegate,
-            preset,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -203,7 +204,6 @@ mod tests {
             boundary(InterpretationState::Final),
             &offers[..4],
             &mut delegate,
-            preset,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -224,7 +224,6 @@ mod tests {
                 token = Some(choices.first().unwrap().id());
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -239,7 +238,6 @@ mod tests {
                     assert_eq!(choices.is_empty(), state != InterpretationState::Final);
                     Ok(Decision::Choose(token.unwrap()))
                 },
-                PolicySet::new(),
                 Some(&crate::how_far::NoPulse),
             )
             .unwrap_err();
@@ -248,12 +246,11 @@ mod tests {
         let mut called = false;
         let error = resolve_transcode(
             boundary(InterpretationState::Final),
-            &[offer(); 65],
+            &core::array::from_fn::<_, 65, _>(|_| offer()),
             &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
                 called = true;
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();

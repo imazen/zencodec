@@ -1,54 +1,64 @@
 # zencodec
 
-## Known Bugs: edited video presentation (2026-10-30)
+## Known Bugs: anchored color emission and gain-map direction (fixed)
 
-Native MP4 controls reproduce identical edit offsets for different segment
-durations, appended media segments and playback rates. `CodecConfig::from`
-also drops the track delay/pre-roll/edit fields, and the animation adapter does
-not retain a presentation map. Exact packet timestamps do not prove edited
-playback correctness. `just media-edit-list-probe` is an intentionally failing
-diagnostic; see `benchmarks/media_edits_2026-10-30.md` and issue 187. A richer
-presentation contract and independent playback controls remain required.
+Diffuse-white-anchored PQ and reconstructed linear samples previously failed
+CICP emission. The emitter projects their sample coding while the image spec
+retains the anchor. Recognized ICC profiles can carry colors without CICP
+codes, and verbatim CICP keeps the original BT.709 transfer alias. The checked
+gain-map projection derives reverse rendering for HDR-base headrooms with a
+clear backward bit and refuses contradictory set bits. ISO transport preserves
+the wire flag independently of rendering admission.
+
+## Known Bugs: zenpixels 0.5 codec boundary integration
+
+- Keep separate exact color and alpha grids at startup and row delivery, including
+  narrow-range color. Aggregate evidence for different strips by finding a common
+  representable grid. An intersection of claims about the same samples cannot
+  establish a combined raster's lower-depth representation.
+- Copy-based decode must carry the applied crop and orientation into completion.
+  Native animation sink implementations must also report exact source duration,
+  display index and PTS. Source color provenance remains independent of the active
+  pixel interpretation and may contain opaque ICC bytes. Keep those bytes out of
+  retained decisions and default diagnostics.
+- Binary ISO 21496-1 transport preserves unreduced fractions and record arity.
+  Numerical equality alone cannot establish wire equality. Check the gain-map
+  sample spec before ingestion and qualify XMP's supported SDR-base subset before
+  serializing.
+
+## Edited video presentation & mux admission
+
+`TrackTiming` (`codec_delay`, `seek_preroll`, `edits`, `legacy_edit_delay_ticks`)
+and `PresentationMap` preserve declared container edit programs across
+`TrackInfo` and `CodecConfig`. `Muxer::begin_exact_presentation`,
+`PreparedOutput::preserving_presentation`, and `Output::preserving_presentation`
+default-refuse tracks with non-empty `TrackTiming` or incomplete legacy edit
+markers unless the muxer opts in, and `VideoAnimationDecoder` refuses non-empty
+`TrackTiming` before canvas allocation. Native container muxer/demuxer adoption
+is tracked in issue #187.
 
 Shared traits and types for zen* image codecs.
 
-## Precision integration gates (2026-10-28)
+## Current `zenpixels 0.5.1` integration notes
 
-- The paired zenpixels verifier at `283655c5` makes `DecodeOutput` 368 bytes
-  on x86_64; the existing exact 360-byte guard fails. A compiler array-size
-  diagnostic independently reports 368. The user approved updating the exact
-  guard to 368. Focused, workspace and native JPEG controls pass; native lower-depth
-  selection remains unqualified. This is object layout,
-  not a measured heap or process-memory increase. See
-  [precision admission](docs/precision-admission.md).
-- Native GIF fuzz qualification exposed a dependency floor mismatch:
-  `src/image/owner.rs` calls `PixelSlice::clone`, absent from zenpixels 0.2.14
-  even though the pre-precision manifest admits it. The precision draft raises
-  the floor to the paired 0.2.17 and pins the unpublished verifier; release
-  still requires published dependency contents that provide those APIs.
+- Workspace crates target `zenpixels` / `zenpixels-convert` 0.5.1 (`08f3753f`) with published `garb` and `linear-srgb` from crates.io.
+- `zencodec` has **zero `libm`** and **zero `kamadak-exif`** dependencies (`thumbv7em-none-eabihf` and `wasm32-wasip1` verified).
+- `zencodec::plane` is a 32-line re-export of `zenpixels` planar types (`PlanarLayout`, `PlanarView`, `PlaneBuf`, `PlaneFormat`, `PlaneRole`, `PlaneView`, `SampleStride`, `LayoutError`); `zencodec::gainmap` converges onto `zenpixels::GainMapMetadata`; `zencodec::Rect` is replaced by `zenpixels::PixelRect`.
+- `DecodeOutput` boxes `DecodeDetails` to stay compact (`<= 200` bytes on 64-bit targets).
+- `Frame::map` and `Frame::with_planar` validate geometry, plane counts, `PlaneFormat`, and `FrameInterpretation::alpha_mode` upfront using stack-allocated `[PlaneView<'_>; 4]` (zero heap alloc).
+- Downstream native codec harnesses in `perf/` remain tracked for migration under issues #207 and #194.
 
 ## Workspace Layout
 
-This repo is a Cargo workspace:
-- **`zencodec`** (root package) — the published traits/types crate.
-- **`zencodec-testkit/`** (member, unpublished) — conformance harness codec
-  crates run against their own `EncoderConfig`/`DecoderConfig`. Ships
-  `check_metadata_no_leak` (privacy), `check_cross_path_pixel_equivalence`,
-  `check_orientation_roundtrip`, and a comprehensive bidirectional
-  `check_capability_honesty`. Two in-crate codecs validate the harness: a faithful
-  `reference` (honors every capability) and a `minimal` one (declares every
-  optional capability false) for the false-direction branches, plus EXIF fixtures.
-  Build/test the whole workspace with `cargo test --workspace`; the testkit must
-  stay green and is the place to add cross-codec correctness checks.
-- **`zencodec-io/`** (member, unpublished) — drivers that run a decoder over
-  real input: `drive_from_slice` / `drive_from_read_at`, `pump_read_to_sink`,
-  `BufferedReadAt`, `FileReadAt`, `CollectSink`, `EncoderSink`, and (feature
-  `tokio`) `tokio_io::{decode_async, transcode_async, pull_decode_on_thread,
-  ChannelRowSink}`. `no_std` by default; `std` and `tokio` features.
-- **`zencodec-coroutine/`** (member, unpublished) — write an `IncrementalDecode`
-  as straight-line `async` code (`CoroutineContext` / `CoroutineDecoder`);
-  `no_std`, no runtime. Interface stays in zencodec; drivers and authoring aids
-  stay out of it. Contract: `docs/range-decoding-contract.md`.
+This repo is an 8-crate Cargo workspace (keep at 8 crates — zero new crates):
+- **`zencodec`** (root package) — the published traits/types crate; color, rotation (`ClassicTiff`), `metadata_rewrite` (261 LoC, zero deps), and `GainMapInfo`/`DecodedGainMap` stay always on.
+- **`zenmeta/`** (member, optional add-on sitting strictly ABOVE `zencodec`) — full EXIF IFD tree/serializer, `metadata::filter`, `with_copyright`/`with_artist`, ISO 21496-1 wire codec (`feature = "gainmap"`, zero `libm`), XMP (`feature = "xmp"`), auditing, Apple gain-map bridge, and container rewriters. Codecs never pull `zenmeta` into their public APIs.
+- **`zencodec-io/`** (member, unpublished) — drivers that run a decoder/encoder over real input/output: `drive_from_slice` / `drive_from_read_at`, `pump_read_to_sink`, `BufferedReadAt`, `FileReadAt`, `CollectSink`, `EncoderSink`, `row_encode`, `PolicyDecoder`, and (feature `tokio`) `tokio_io::{decode_async, transcode_async, pull_decode_on_thread, ChannelRowSink}`. `no_std` by default; `std` and `tokio` features.
+- **`zencodec-coroutine/`** (member, unpublished) — write an `IncrementalDecode` as straight-line `async` code (`CoroutineContext` / `CoroutineDecoder`); `no_std`, no runtime.
+- **`zencodec-media/`** (member, unpublished) — packet-level `VideoDecoder` / `VideoEncoder`, `Demuxer` / `Muxer`, `VideoPolicyDecoder`, `OwnedPlanes` (`Arc<[PlaneBuf]>`), and `StagedEncode` / `PreparedOutput`.
+- **`zencodec-render/`** (excluded companion crate) — canvas projection (`geometry::project`), color conversion (`zenpixels-convert`), and direct planar `VideoRenderPlan` / `VideoCapturePlan`.
+- **`zencodec-testkit/`** (member, unpublished) — conformance harness (`check_all`, `check_metadata_no_leak`, `check_cross_path_pixel_equivalence`, `check_orientation_roundtrip`, `check_capability_honesty`).
+- **`zencodec-media-testkit/`** (member, unpublished) — video/mux conformance harness (`check_frame_interchange`, toy codecs & containers).
 
 ## API Specification
 
@@ -64,15 +74,11 @@ honors it. Read before changing metadata/color/orientation flow.
 
 Tiny, stable crate defining the common interface that all zen* codecs implement:
 
-- **Encode**: `EncoderConfig` → `EncodeJob` → `Encoder` (type-erased, accepts any `PixelSlice`)
-- **Encode animation**: `EncodeJob` → `AnimationFrameEncoder` (push frames one at a time)
+- **Encode**: `EncoderConfig` → `EncodeJob` → `Encoder` (one-shot, type-erased `PixelView`) / `RowEncoder` (streaming/replay via `row_encoder(&EncodeDeclaration)`) / `BufferedRowEncoder` (adapter over one-shot `Encoder`) / `RowEncodeStart` (unified row-start abstraction for `EncoderSink` & `transcode_async`)
+- **Encode animation**: `EncodeJob` → `AnimationFrameEncoder` (push frames via `FrameDuration`)
 - **Decode**: `DecoderConfig` → `DecodeJob` → `Decode` (one-shot), `StreamingDecode` (scanline batches), or `AnimationFrameDecoder` (animation)
-- **Dyn dispatch**: `DynEncoderConfig` / `DynDecoderConfig` for codec-agnostic pipelines
-- **Metadata**: `ImageInfo`, `Metadata`, `OutputInfo`, `Orientation`
-- **Format detection**: `ImageFormat::from_magic()`, `ImageFormatRegistry`
-- **Capabilities**: `EncodeCapabilities` / `DecodeCapabilities` (const-constructible flag structs)
-- **Errors**: `UnsupportedOperation`, `CodecErrorExt` (error chain inspection)
-- **Re-exports**: `enough` (cooperative cancellation), `Cicp`/`ContentLightLevel`/`MasteringDisplay` (from zenpixels)
+- **Dyn dispatch**: `DynEncoderConfig` / `DynDecoderConfig` / `DynEncodeJob` / `DynEncoder` / `DynRowEncoder` for codec-agnostic pipelines
+- **Narrowed root + domain modules**: `zencodec` root exports everyday caller types (`CodecSet`, `ImageFormat`, `ImageInfo`, `Metadata`, `MetadataPolicy`, `Orientation`, `ResourceLimits`, `ThreadingPolicy`, `CodecError`, `ErrorCategory`, `Pulse`, `SharedPulse`, `Cicp`, etc.); detailed types live in `zencodec::{encode, decode, color, errors, animation, resources, exif, gainmap, estimate, source, advanced}`.
 
 ## Design Rules
 
@@ -84,25 +90,27 @@ Tiny, stable crate defining the common interface that all zen* codecs implement:
 - Traits use GATs for lifetime-parameterized Job types
 - `EncodeJob::Enc`/`AnimationFrameEnc` have NO trait bounds — codecs implement whichever
   encode approach they support (type-erased `Encoder`, animation, or both)
-- **zenpixels pixel types: use but NEVER re-export.** `PixelDescriptor`, `PixelSlice`,
-  `PixelSliceMut`, `PixelBuffer`, `PixelFormat`, `ChannelLayout`, `ChannelType`,
-  etc. are defined in `zenpixels` and used as the cross-crate interchange format.
+- **zenpixels packed pixel types: use but NEVER re-export.** `PixelFormat`, `SampleLayout`,
+  `PixelView`, `PixelViewMut`, `PixelBuf`, `PixelRect`, `ColorSpace`, etc. are
+  defined in `zenpixels` and used as the cross-crate interchange format.
   All zen crates depend on `zenpixels` directly. zencodec uses these types
   in trait signatures but must not re-export them — callers import from `zenpixels`.
-- **zenpixels color metadata types: re-export is OK.** `Cicp`,
-  `ContentLightLevel`, and `MasteringDisplay` appear in zencodec's public
-  API types. Re-exporting avoids forcing callers to add zenpixels as a
-  direct dependency just for these types.
+- **zenpixels color, gain-map, and planar types: re-export is OK.** `Cicp`,
+  `ContentLightLevel`, `MasteringDisplay`, `GainMapMetadata` / `GainMapChannel`
+  (in `zencodec::gainmap`), and planar carriers (`PlanarLayout`, `PlanarView`,
+  `PlaneBuf`, `PlaneFormat`, `PlaneRole`, `PlaneView`, in `zencodec::plane`)
+  appear directly in zencodec's public API types.
 
 ## Key Design Decisions
 
-- **Type-erased encode**: `Encoder` accepts `PixelSlice<'_>` (type-erased, any format). Codecs do runtime dispatch internally. No per-format encode traits.
-- **`StreamingDecode`**: Pull-based scanline iterator. `impl StreamingDecode for ()` is the rejection stub for codecs that don't support streaming.
-- **Decode format negotiation**: Caller provides ranked `&[PixelDescriptor]` preference list. Decoder picks best match without lossy conversion.
-- **Sans-I/O**: `IncrementalDecode::step(input, sink, stop)` with driver-owned input
+- **Type-erased encode**: `Encoder` accepts `PixelView<'_>` (one-shot, any format), while streaming/replay row encoding lives on the separate `RowEncoder` trait started via `EncodeJob::row_encoder(&EncodeDeclaration)` with committed `RowEncoder::plan() -> &EncodePlan`. One-shot-only codecs adapt via `BufferedRowEncoder` / `RowEncodeStart`. Codecs do runtime dispatch internally; no per-format encode traits.
+- **`StreamingDecode`**: Pull-based scanline iterator. `impl StreamingDecode for Unsupported<E>` is the rejection stub for codecs that don't support streaming.
+- **Decode format negotiation**: Caller provides ranked `&[PixelFormat]` preference list. Decoder picks best match without lossy conversion.
+- **Sans-I/O**: `IncrementalDecode::step(input, sink, pulse)` with driver-owned input
   (the decoder takes a prefix and names its next `Request`); drivers live in
   `zencodec-io`, never here. Final rows always go through `provide_next_buffer`.
-  Encoders stream through `begin`/`pending_output`. Contract and decisions:
+  Row encoders stream through `EncodeJob::row_encoder(&EncodeDeclaration)` and
+  `RowEncoder::{push_rows, pending_output, consume_output, finish_output}`. Contract and decisions:
   `docs/range-decoding-contract.md`.
 
 ## Consumer version requirements: always current-plus-next minor (STANDING RULE)

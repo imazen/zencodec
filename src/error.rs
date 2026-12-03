@@ -149,7 +149,7 @@ pub enum InvalidKind {
     /// fault (knobs, quality, scan script, …).
     Parameters,
     /// A caller-supplied pixel buffer has an invalid layout — wrong size, stride,
-    /// alignment, or [`PixelDescriptor`](zenpixels::PixelDescriptor) for the
+    /// alignment, or [`PixelFormat`](zenpixels::PixelFormat) for the
     /// operation. Specifically the pixel-data buffer's geometry.
     Buffer,
     /// The operation was invoked in an invalid state or out of sequence — e.g.
@@ -380,7 +380,7 @@ impl From<&std::io::Error> for CodecIoKind {
 /// # Example
 ///
 /// ```rust
-/// use zencodec::{CategorizedError, ErrorCategory, ImageError, UnsupportedOperation};
+/// use zencodec::errors::{CategorizedError, ErrorCategory, ImageError, UnsupportedOperation};
 ///
 /// #[derive(Debug)]
 /// enum MyError {
@@ -506,10 +506,10 @@ impl CategorizedError for LimitExceeded {
 /// # Example
 ///
 /// ```rust
-/// use zencodec::{
-///     At, CategorizedError, CodecError, ErrorAtExt, ErrorCategory, ImageError, RequestError,
-///     UnsupportedOperation,
+/// use zencodec::errors::{
+///     CategorizedError, CodecError, ErrorCategory, ImageError, RequestError, UnsupportedOperation,
 /// };
+/// use zencodec::{At, ErrorAtExt};
 ///
 /// // A codec's native error declares its name once and maps its variants:
 /// #[derive(Debug)]
@@ -734,7 +734,8 @@ impl core::error::Error for CodecError {
 /// "where did it fail". The unit is bytes from the start of the encoded input.
 ///
 /// ```rust
-/// use zencodec::{At, CodecError, ErrorAtExt, ErrorCategory, ImageError, StreamOffset};
+/// use zencodec::errors::{CodecError, ErrorCategory, ImageError, StreamOffset};
+/// use zencodec::{At, ErrorAtExt};
 ///
 /// // A codec attaches the offset where parsing failed to its error's trace:
 /// let err: At<CodecError> = CodecError::new(Some("zenjpeg"), ErrorCategory::Image(ImageError::Malformed))
@@ -1106,22 +1107,22 @@ mod tests {
 
     #[test]
     fn ext_find_cause_generic() {
-        let err = TestCodecError::Unsupported(UnsupportedOperation::DecodeInto);
+        let err = TestCodecError::Unsupported(UnsupportedOperation::PushDecode);
         let found: Option<&UnsupportedOperation> = err.find_cause();
-        assert_eq!(found, Some(&UnsupportedOperation::DecodeInto));
+        assert_eq!(found, Some(&UnsupportedOperation::PushDecode));
     }
 
     #[test]
     fn find_native_cause_inside_trace_before_and_after_erasure() {
         let located = At::wrap(TestCodecError::Unsupported(
-            UnsupportedOperation::DecodeInto,
+            UnsupportedOperation::PushDecode,
         ));
         let native = find_cause::<TestCodecError>(&located)
             .expect("the traced codec error must remain inspectable");
         assert!(core::ptr::eq(native, located.error()));
         assert_eq!(
             located.unsupported_operation(),
-            Some(&UnsupportedOperation::DecodeInto)
+            Some(&UnsupportedOperation::PushDecode)
         );
 
         let erased: Box<dyn core::error::Error + Send + Sync> = Box::new(located);
@@ -1134,7 +1135,7 @@ mod tests {
         assert!(core::ptr::eq(native, trace.error()));
         assert_eq!(
             erased.unsupported_operation(),
-            Some(&UnsupportedOperation::DecodeInto)
+            Some(&UnsupportedOperation::PushDecode)
         );
         assert!(erased.find_cause::<LimitExceeded>().is_none());
 

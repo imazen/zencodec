@@ -18,7 +18,7 @@ use core::any::{Any, TypeId};
 /// # Example
 ///
 /// ```rust
-/// use zencodec::Extensions;
+/// use zencodec::advanced::Extensions;
 ///
 /// let mut ext = Extensions::new();
 /// ext.insert(42u32);

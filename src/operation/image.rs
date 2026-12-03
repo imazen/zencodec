@@ -1,21 +1,21 @@
 //! Resolve publication of the exact owned selected-image output.
 use super::{
-    DecisionContext, FrameFacts, OperationPolicy, Outcome, PolicyFailure, PolicySet,
-    PublicationOffer, Question, Selection, policy,
+    DecisionContext, OperationPolicy, Outcome, PolicyFailure, PublicationOffer, Question,
+    Selection, policy,
 };
 use crate::{
     At,
-    frame::{FrameTiming, Presentation},
+    frame::FrameTiming,
     image::{ImageGeometry, ImageOutput, Placement},
 };
-use zenpixels::{Orientation, PixelDescriptor};
+use zenpixels::{Orientation, PixelFormat};
 
-/// Bounded diagnostic facts, without pixel bytes, names, profiles or source
-/// payloads. They describe the held output; they do not establish privacy or a
+/// Bounded diagnostic summary, without pixel bytes, names, profiles or source
+/// payloads. It describes the held output; it does not establish privacy or a
 /// native workspace bound. Full source details remain accessible in the question.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
-pub struct ImageFacts {
+pub struct ImageSummary {
     /// Stored output extent within the selected canvas.
     pub geometry: ImageGeometry,
     /// Selected view established by the adapter or checked collection. This
@@ -25,8 +25,8 @@ pub struct ImageFacts {
     pub placement: Option<Placement>,
     /// Residual orientation, if the adapter establishes one.
     pub orientation: Option<Orientation>,
-    /// Actual packed pixel descriptor, absent for native component codes.
-    pub packed: Option<PixelDescriptor>,
+    /// Actual packed pixel format.
+    pub packed: Option<PixelFormat>,
     /// Declared emitted planes. Mapping checks the native storage separately.
     pub planes: usize,
     /// Number of retained auxiliary planes.
@@ -37,15 +37,8 @@ pub struct ImageFacts {
     pub source_details: usize,
     /// Exact presentation timing, when established.
     pub timing: Option<FrameTiming>,
-    /// Native presentation facts, when established.
-    pub presentation: Option<Presentation>,
-    /// Native component interpretation, when supplied by a frame adapter.
-    pub frame: Option<FrameFacts>,
-    /// Original component facts after explicit conversion to packed color.
-    /// These are provenance; `packed` describes the current sample encoding.
-    pub source_frame: Option<FrameFacts>,
 }
-impl ImageFacts {
+impl ImageSummary {
     /// Inspect retained metadata without mapping, converting or copying samples.
     pub fn new(image: &ImageOutput) -> Self {
         let interpretation = image.interpretation();
@@ -61,14 +54,6 @@ impl ImageFacts {
             applied_spot_colors: samples.applied_spot_colors,
             source_details: interpretation.source_details.len(),
             timing: interpretation.timing,
-            presentation: interpretation.presentation,
-            frame: interpretation
-                .signal
-                .as_ref()
-                .map(|signal| FrameFacts::new(signal, interpretation.timing.unwrap_or_default())),
-            source_frame: image
-                .source_frame()
-                .map(|source| FrameFacts::new(source, interpretation.timing.unwrap_or_default())),
         }
     }
 }
@@ -84,14 +69,13 @@ impl ImageFacts {
 pub fn resolve_image<R: OperationPolicy + ?Sized>(
     image: ImageOutput,
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<Outcome<ImageOutput>, At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
-    let facts = ImageFacts::new(&image);
+    let facts = ImageSummary::new(&image);
     let (_, record) = policy::choose(
         &[PublicationOffer::ReturnHeld],
-        DecisionContext::Image(facts),
+        DecisionContext::Image(facts.clone()),
         |choices| Question::Image {
             image: &image,
             facts: &facts,
@@ -99,7 +83,6 @@ pub fn resolve_image<R: OperationPolicy + ?Sized>(
         },
         Selection::Image,
         resolver,
-        preset,
         pulse,
     )?;
     let mut report = super::OperationReport::default();

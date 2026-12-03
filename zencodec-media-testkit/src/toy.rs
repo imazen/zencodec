@@ -20,8 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::fmt;
-use zenpixels::sample::SampleEncoding;
-use zenpixels::sample::{ChromaSiting, ChromaSubsampling};
+use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 
 use zencodec::encode::OutputBuffer;
 
@@ -31,7 +30,7 @@ use zencodec_media::container::{
     MuxTiming, Muxer, Patch, SeekMode, SeekResult, SeekScope, SeekStatus, SeekTarget,
 };
 use zencodec_media::frame::{
-    Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlane, OwnedPlanes, PlaneRole,
+    Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlanes, PlaneFormat, PlaneRole,
     Presentation,
 };
 use zencodec_media::limits::MediaLimits;
@@ -581,21 +580,12 @@ impl VideoDecoder for ToyDecoder {
         let video = config
             .video
             .ok_or(SessionError::Unsupported(UnsupportedMedia::PixelFormat))?;
+        let y_format = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8);
         let interp = Arc::new(
             FrameInterpretation::new(
                 FrameGeometry::full(video.coded_width, video.coded_height),
-                zenpixels::plane::PlanarLayout::new(
-                    (vec![PlaneRole::Luma])
-                        .into_iter()
-                        .map(|role| {
-                            zenpixels::plane::PlaneSpec::new(
-                                role,
-                                zenpixels::plane::PlaneEncoding::Code(
-                                    SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap(),
-                                ),
-                            )
-                        })
-                        .collect(),
+                zencodec::plane::PlanarLayout::new(
+                    &[y_format],
                     ChromaSubsampling::Mono,
                     ChromaSiting::Unknown,
                 )
@@ -654,14 +644,14 @@ impl VideoDecoder for ToyDecoder {
         for i in 0..pictures {
             let start = 2 + i * w * h;
             let data = b[start..start + w * h].to_vec();
-            let planes = OwnedPlanes::new(
-                vec![OwnedPlane::U8(
-                    zenpixels::plane::PlaneBuf::new(data, w, h, w)
-                        .map_err(|_| SessionError::Codec(ToyError::ShapeMismatch))?,
-                )],
-                SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap(),
+            let plane = zencodec::plane::PlaneBuf::from_samples(
+                data,
+                video.coded_width,
+                video.coded_height,
+                PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8),
             )
             .map_err(|_| SessionError::Codec(ToyError::ShapeMismatch))?;
+            let planes = OwnedPlanes::new(vec![plane]);
             let mut presentation = Presentation::default();
             presentation.keyframe = i == 0 && packet.random_access() == RandomAccess::Yes;
             let frame = Frame::new(Arc::new(planes), Arc::clone(interp), timing, presentation);
@@ -698,12 +688,17 @@ impl VideoDecoder for ToyDecoder {
         Ok(Receive::NeedInput)
     }
 
-    fn end_input(&mut self) -> Result<(), SessionError<ToyError>> {
+    fn end_input(
+        &mut self,
+        stop: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<ToyError>> {
+        stop.unwrap_or(&zencodec::NoPulse).check()?;
         self.ended = true;
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), SessionError<ToyError>> {
+    fn reset(&mut self, stop: Option<&dyn zencodec::Pulse>) -> Result<(), SessionError<ToyError>> {
+        stop.unwrap_or(&zencodec::NoPulse).check()?;
         self.hold.clear();
         self.ready.clear();
         self.last = None;
@@ -760,7 +755,7 @@ impl ToyEncoder {
 
     fn encode(&mut self, frame: &Frame) -> Result<Packet, SessionError<ToyError>> {
         let video = self.config.video.expect("video config");
-        let (w, h) = (video.coded_width as usize, video.coded_height as usize);
+        let (w, h) = (video.coded_width, video.coded_height);
         let mapped = frame
             .map()
             .map_err(|_| SessionError::Codec(ToyError::ShapeMismatch))?;
@@ -770,14 +765,14 @@ impl ToyEncoder {
         if plane.width() != w || plane.height() != h {
             return Err(SessionError::Codec(ToyError::ShapeMismatch));
         }
-        let mut payload = Vec::with_capacity(2 + w * h);
+        let mut payload = Vec::with_capacity(2 + w as usize * h as usize);
         payload.push(1);
         payload.push(0);
-        let zenpixels::plane::AnyPlane::U8(plane) = plane else {
+        if plane.format().sample() != zenpixels::SampleType::U8 {
             return Err(SessionError::Codec(ToyError::ShapeMismatch));
-        };
-        for r in plane.rows() {
-            payload.extend_from_slice(r);
+        }
+        for y in 0..h {
+            payload.extend_from_slice(plane.row(y));
         }
         let pts = frame
             .timing()
@@ -859,7 +854,11 @@ impl VideoEncoder for ToyEncoder {
         Ok(Receive::NeedInput)
     }
 
-    fn end_input(&mut self) -> Result<(), SessionError<ToyError>> {
+    fn end_input(
+        &mut self,
+        stop: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<ToyError>> {
+        stop.unwrap_or(&zencodec::NoPulse).check()?;
         self.ended = true;
         Ok(())
     }

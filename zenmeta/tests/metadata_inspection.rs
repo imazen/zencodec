@@ -1,5 +1,5 @@
 #![cfg(all(feature = "xmp", feature = "audit"))]
-use zencodec::exif::{Exif, TextEncoding};
+use zenmeta::exif::{Exif, TextEncoding};
 use zenmeta::{
     audit::{Change, Finding, Report},
     xmp::Packet,

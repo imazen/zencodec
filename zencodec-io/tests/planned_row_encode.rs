@@ -8,16 +8,16 @@ use std::{
 };
 use zencodec::enough::Stop as _;
 use zencodec::{
-    At, Cicp, ImageFormat, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation,
+    At, ImageFormat, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation,
     encode::{
         BoxedError, DynEncoderConfig, EncodeDeclaration, EncodeJob, EncodeOutput, EncodePlan,
-        EncodePlanError, Encoder, EncoderConfig, OutputTiming,
+        EncodePlanError, Encoder, EncoderConfig, OutputTiming, RowEncoder,
     },
     operation::{BoundPolicy, Decision, OperationPolicy, PolicyResolver, PolicySet, Question},
     storage::StorageBudget,
 };
 use zencodec_io::row_encode::{self, Description, Options, Source, Stage};
-use zenpixels::{ColorContext, PixelDescriptor, PixelSlice, PixelSliceMut};
+use zenpixels::{ColorSpace, PixelFormat, PixelView, PixelViewMut};
 
 type Events = Arc<Mutex<Vec<&'static str>>>;
 fn event(events: &Events, name: &'static str) {
@@ -39,8 +39,9 @@ struct Job {
 }
 impl EncodeJob for Job {
     type Error = io::Error;
-    type Enc = Enc;
-    type AnimationFrameEnc = ();
+    type Enc = OneShotEnc;
+    type RowEnc = Enc;
+    type AnimationFrameEnc = zencodec::advanced::Unsupported<io::Error>;
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
         self.pulse = pulse;
         self
@@ -48,32 +49,74 @@ impl EncodeJob for Job {
     fn with_limits(self, _: ResourceLimits) -> Self {
         self
     }
-    fn with_metadata(self, _: Metadata) -> Self {
+    fn with_unfiltered_metadata(self, _: Metadata) -> Self {
         self
     }
-    fn plan_encode(&self, declaration: &EncodeDeclaration<'_>) -> Result<EncodePlan, BoxedError> {
+    fn plan_encode(&self, declaration: &EncodeDeclaration) -> Result<EncodePlan, BoxedError> {
         event(&self.events, "plan");
-        assert_eq!(
-            declaration.color,
-            Some(&ColorContext::from_cicp(Cicp::DISPLAY_P3))
-        );
+        if declaration.pixel_format.layout().order().is_rgb_family() {
+            assert!(matches!(
+                declaration.pixel_format.color(),
+                ColorSpace::Rgb {
+                    primaries: zenpixels::Primaries::DisplayP3,
+                    ..
+                }
+            ));
+        }
         Ok(self.plan.clone())
     }
-    fn encoder(self) -> Result<Enc, Self::Error> {
+    fn encoder(self) -> Result<OneShotEnc, Self::Error> {
+        Ok(OneShotEnc)
+    }
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<Enc, Self::Error> {
         event(&self.events, "construct");
+        self.pulse
+            .check()
+            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
+        event(&self.events, "start");
+        if declaration.pixel_format.layout().order().is_rgb_family() {
+            assert!(matches!(
+                declaration.pixel_format.color(),
+                ColorSpace::Rgb {
+                    primaries: zenpixels::Primaries::DisplayP3,
+                    ..
+                }
+            ));
+        }
+        if self.fail_start {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "native-start-control",
+            ));
+        }
+        let plan = if self.drift {
+            EncodePlan::rows(OutputTiming::AT_FINISH)
+        } else {
+            self.plan
+        };
         Ok(Enc {
             events: self.events,
             pulse: self.pulse,
-            plan: self.plan,
-            drift: self.drift,
-            fail_start: self.fail_start,
+            plan,
             patches: self.patches,
             row_pointers: self.row_pointers,
-            pending: vec![],
+            pending: vec![80],
         })
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn animation_frame_encoder(
+        self,
+    ) -> Result<zencodec::advanced::Unsupported<io::Error>, Self::Error> {
         Err(io::Error::other("no animation"))
+    }
+}
+struct OneShotEnc;
+impl Encoder for OneShotEnc {
+    type Error = io::Error;
+    fn reject(op: UnsupportedOperation) -> Self::Error {
+        io::Error::other(op)
+    }
+    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        panic!("no fallback")
     }
 }
 #[derive(Clone)]
@@ -84,8 +127,9 @@ impl EncoderConfig for Config {
     fn format() -> ImageFormat {
         ImageFormat::Pnm
     }
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        &[PixelDescriptor::RGB8_SRGB]
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        static SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB];
+        SUPPORTED
     }
     fn job(self) -> Job {
         self.0
@@ -118,52 +162,17 @@ struct Enc {
     events: Events,
     pulse: SharedPulse,
     plan: EncodePlan,
-    drift: bool,
-    fail_start: bool,
     patches: bool,
     row_pointers: Option<Arc<Mutex<Vec<usize>>>>,
     pending: Vec<u8>,
 }
-impl Encoder for Enc {
+impl RowEncoder for Enc {
     type Error = io::Error;
     fn reject(op: UnsupportedOperation) -> Self::Error {
         io::Error::other(op)
     }
-    fn encode(self, _: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
-        panic!("no fallback")
-    }
-    fn begin_output(
-        &mut self,
-        _: u32,
-        _: u32,
-        _: PixelDescriptor,
-        _: zencodec::output_patch::OutputAccess,
-    ) -> Result<OutputTiming, Self::Error> {
-        panic!("must declare color before headers")
-    }
-    fn begin_declared(
-        &mut self,
-        declaration: &EncodeDeclaration<'_>,
-    ) -> Result<EncodePlan, Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
-        event(&self.events, "start");
-        assert_eq!(
-            declaration.color,
-            Some(&ColorContext::from_cicp(Cicp::DISPLAY_P3))
-        );
-        if self.fail_start {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "native-start-control",
-            ));
-        }
-        self.pending.push(80);
-        if self.drift {
-            return Ok(EncodePlan::rows(OutputTiming::AT_FINISH));
-        }
-        Ok(self.plan.clone())
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
     }
     fn pending_output(&self) -> &[u8] {
         &self.pending
@@ -171,16 +180,21 @@ impl Encoder for Enc {
     fn consume_output(&mut self, n: usize) {
         self.pending.drain(..n);
     }
-    fn push_rows(&mut self, pixels: PixelSlice<'_>) -> Result<(), Self::Error> {
+    fn push_rows(&mut self, pixels: PixelView<'_>) -> Result<(), Self::Error> {
         self.pulse
             .check()
             .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
         event(&self.events, "push");
-        assert_eq!(
-            pixels.color_context().map(Arc::as_ref),
-            Some(&ColorContext::from_cicp(Cicp::DISPLAY_P3))
-        );
-        for row in 0..pixels.rows() {
+        if pixels.format().layout().order().is_rgb_family() {
+            assert!(matches!(
+                pixels.format().color(),
+                ColorSpace::Rgb {
+                    primaries: zenpixels::Primaries::DisplayP3,
+                    ..
+                }
+            ));
+        }
+        for row in 0..pixels.height() {
             if let Some(pointers) = &self.row_pointers {
                 pointers
                     .lock()
@@ -192,8 +206,13 @@ impl Encoder for Enc {
         Ok(())
     }
     fn finish_output(
-        self,
+        mut self,
     ) -> Result<zencodec::output_patch::OutputFinish<EncodeOutput>, Self::Error> {
+        self.pulse
+            .check()
+            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
+        event(&self.events, "finish");
+        self.pending.push(90);
         let patches = if self.patches {
             vec![zencodec::output_patch::Patch {
                 offset: 0,
@@ -203,17 +222,9 @@ impl Encoder for Enc {
             vec![]
         };
         Ok(zencodec::output_patch::OutputFinish::new(
-            self.finish()?,
+            EncodeOutput::new(self.pending, ImageFormat::Unknown),
             patches,
         ))
-    }
-    fn finish(mut self) -> Result<EncodeOutput, Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
-        event(&self.events, "finish");
-        self.pending.push(90);
-        Ok(EncodeOutput::new(self.pending, ImageFormat::Unknown))
     }
 }
 struct Rows {
@@ -232,14 +243,14 @@ impl Source for Rows {
     fn read_rows(
         &mut self,
         _: u32,
-        mut pixels: PixelSliceMut<'_>,
+        mut pixels: PixelViewMut<'_>,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), Self::Error> {
         if self.require_absent_pulse {
             assert!(pulse.is_none(), "source keeps the absent per-call control");
         }
         event(&self.events, "read");
-        for row in 0..pixels.rows() {
+        for row in 0..pixels.height() {
             pixels.row_mut(row).fill(7);
         }
         Ok(())
@@ -284,8 +295,9 @@ impl Setup {
             events: Arc::default(),
             bytes: Arc::default(),
             description: Arc::new(Mutex::new(
-                Description::new(2, 2, PixelDescriptor::RGB8_SRGB)
-                    .with_color_context(Arc::new(ColorContext::from_cicp(Cicp::DISPLAY_P3))),
+                Description::new(2, 2, PixelFormat::RGB8_SRGB)
+                    .with_color(ColorSpace::DISPLAY_P3)
+                    .unwrap(),
             )),
         }
     }
@@ -325,7 +337,7 @@ fn no_per_call_pulse_keeps_retained_job_cancellation_on_typed_and_erased_routes(
             let s = Setup::new();
             let stopper = almost_enough::Stopper::new();
             let retained = SharedPulse::new(zencodec::how_far::StopOnly::new(
-                zencodec::StopToken::new(stopper.clone()),
+                almost_enough::StopToken::new(stopper.clone()),
             ));
             let job = s.job().with_pulse(retained);
             let policy = BoundPolicy::new(
@@ -472,25 +484,14 @@ fn policy_precedes_construction_and_finish_precedes_destination_waits() {
 }
 
 #[test]
-#[allow(deprecated)] // Preserve coverage of legacy and bound requirement conjunction.
 fn strict_unknown_workspace_refuses_before_planning_or_any_effect() {
     use zencodec::operation::{PolicyRequirement, RequirementEvidence, UnmetRequirements};
     for erased in [false, true] {
-        for (legacy, bound) in [
-            (None, Some(0)),
-            (Some(0), None),
-            (Some(u64::MAX), Some(0)),
-            (Some(0), Some(u64::MAX)),
-        ] {
+        for limit in [0, u64::MAX] {
             let s = Setup::new();
             let storage = StorageBudget::new(4096, 16);
-            let mut options = Options::new(storage.clone(), 4096);
-            if let Some(limit) = legacy {
-                options = options.with_policy_set(PolicySet::new().with_workspace_limit(limit));
-            }
-            let requirements = bound.map_or(PolicySet::new(), |limit| {
-                PolicySet::new().with_workspace_limit(limit)
-            });
+            let options = Options::new(storage.clone(), 4096);
+            let requirements = PolicySet::new().with_workspace_limit(limit);
             let error = run_job(
                 erased,
                 s.job(),
@@ -698,7 +699,7 @@ fn erased_destination_preserves_negotiated_patches_and_forward_refusal() {
 // retain their configured controls; the row driver gets current pixel color.
 fn registry_job_to_writer<W: io::Write>(
     codecs: &zencodec::CodecSet,
-    pixels: PixelSlice<'_>,
+    pixels: PixelView<'_>,
     writer: W,
     storage: StorageBudget,
     pulse: &dyn zencodec::Pulse,
@@ -719,9 +720,14 @@ fn registry_job_uses_the_shared_planned_driver_without_a_caller_bridge() {
     let s = Setup::new();
     let codecs = zencodec::CodecSet::new().with_encoder(Config(s.job()));
     let bytes = [7; 12];
-    let pixels = PixelSlice::new(&bytes, 2, 2, 6, PixelDescriptor::RGB8_SRGB)
-        .unwrap()
-        .with_color_context(Arc::new(ColorContext::from_cicp(Cicp::DISPLAY_P3)));
+    let pixels = PixelView::new_with_format_cow(
+        &bytes,
+        2,
+        2,
+        6,
+        zenpixels::FormatCow::from_owned(PixelFormat::RGB8_DISPLAY_P3),
+    )
+    .unwrap();
     let mut output = Vec::new();
     let done = registry_job_to_writer(
         &codecs,
@@ -752,9 +758,14 @@ fn retained_raster_rows_reach_native_push_without_copying_or_padding_changes() {
         for batch in [1, 2] {
             let setup = Setup::new();
             let bytes = [1, 2, 3, 4, 5, 6, 99, 98, 97, 7, 8, 9, 10, 11, 12];
-            let pixels = PixelSlice::new(&bytes, 2, 2, 9, PixelDescriptor::RGB8_SRGB)
-                .unwrap()
-                .with_color_context(Arc::new(ColorContext::from_cicp(Cicp::DISPLAY_P3)));
+            let pixels = PixelView::new_with_format_cow(
+                &bytes,
+                2,
+                2,
+                9,
+                zenpixels::FormatCow::from_owned(PixelFormat::RGB8_DISPLAY_P3),
+            )
+            .unwrap();
             let expected = (0..2)
                 .map(|row| pixels.row(row).as_ptr() as usize)
                 .collect::<Vec<_>>();

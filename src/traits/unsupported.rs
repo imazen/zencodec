@@ -9,9 +9,10 @@ use crate::output::{AnimationFrame, OwnedAnimationFrame};
 use crate::sink::SinkError;
 use crate::{ImageInfo, OutputInfo};
 
-use zenpixels::PixelSlice;
+use zenpixels::PixelView;
 
 use super::decoder::{AnimationFrameDecoder, StreamingDecode};
+use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 
 /// Stub type for codecs that don't support an operation.
 ///
@@ -42,7 +43,7 @@ pub struct Unsupported<E>(PhantomData<fn() -> E>);
 impl<E: core::error::Error + Send + Sync + 'static> StreamingDecode for Unsupported<E> {
     type Error = E;
 
-    fn next_batch(&mut self) -> Result<Option<(u32, PixelSlice<'_>)>, E> {
+    fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, E> {
         unreachable!("Unsupported: streaming decode stub should never be constructed")
     }
 
@@ -105,5 +106,54 @@ impl<E: core::error::Error + Send + Sync + 'static> super::incremental::Incremen
 
     fn info(&self) -> Option<&ImageInfo> {
         unreachable!("Unsupported: incremental decode stub should never be constructed")
+    }
+}
+
+impl<E: core::error::Error + Send + Sync + 'static> Encoder for Unsupported<E> {
+    type Error = E;
+
+    fn reject(_op: crate::UnsupportedOperation) -> E {
+        unreachable!("Unsupported: encoder stub should never be constructed")
+    }
+
+    fn encode(self, _pixels: PixelView<'_>) -> Result<crate::EncodeOutput, E> {
+        unreachable!("Unsupported: encoder stub should never be constructed")
+    }
+}
+
+impl<E: core::error::Error + Send + Sync + 'static> RowEncoder for Unsupported<E> {
+    type Error = E;
+
+    fn reject(_op: crate::UnsupportedOperation) -> E {
+        unreachable!("Unsupported: row encoder stub should never be constructed")
+    }
+
+    fn plan(&self) -> &crate::encode::EncodePlan {
+        unreachable!("Unsupported: row encoder stub should never be constructed")
+    }
+
+    fn finish_output(self) -> Result<crate::output_patch::OutputFinish<crate::EncodeOutput>, E> {
+        unreachable!("Unsupported: row encoder stub should never be constructed")
+    }
+}
+
+impl<E: core::error::Error + Send + Sync + 'static> AnimationFrameEncoder for Unsupported<E> {
+    type Error = E;
+
+    fn reject(_op: crate::UnsupportedOperation) -> E {
+        unreachable!("Unsupported: animation encoder stub should never be constructed")
+    }
+
+    fn push_frame(
+        &mut self,
+        _pixels: PixelView<'_>,
+        _duration: crate::animation::FrameDuration,
+        _pulse: Option<&dyn crate::Pulse>,
+    ) -> Result<crate::animation::FrameDuration, E> {
+        unreachable!("Unsupported: animation encoder stub should never be constructed")
+    }
+
+    fn finish(self, _pulse: Option<&dyn crate::Pulse>) -> Result<crate::EncodeOutput, E> {
+        unreachable!("Unsupported: animation encoder stub should never be constructed")
     }
 }

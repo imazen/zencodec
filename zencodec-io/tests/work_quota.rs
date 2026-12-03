@@ -12,16 +12,19 @@ use std::sync::{
 };
 use zencodec::decode::{
     BatchMeta, DecodeRowSink, Event, IncrementalDecode, Input, InputRequest, MetadataUpdate,
-    OutputInfo, Progress, StepError,
+    OutputInfo, Progress, RowStrip, StepError,
 };
-use zencodec::encode::{EncodeOutput, Encoder, OutputTiming};
+use zencodec::encode::{
+    EncodeDeclaration, EncodeOutput, EncodePlan, OutputTiming, RowEncodeStart, RowEncoder,
+};
+use zencodec::output_patch::OutputFinish;
 use zencodec::{ImageFormat, ImageInfo};
 use zencodec_io::tokio_io::{BytesSource, Inline, Job, decode_async, transcode_async};
 use zencodec_io::{CollectSink, DriveOptions, WorkQuota};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 const ROWS: u32 = 37;
-const RGBA: PixelDescriptor = PixelDescriptor::RGBA8_SRGB;
+const RGBA: PixelFormat = PixelFormat::RGBA8_SRGB;
 #[derive(Debug)]
 struct Failed;
 impl core::fmt::Display for Failed {
@@ -54,7 +57,7 @@ impl IncrementalDecode for Burst {
             }
             n if n <= ROWS as usize => {
                 let row = n as u32 - 1;
-                sink.provide_next_buffer(row, 1, 1, RGBA)
+                sink.provide_next_buffer(RowStrip::new(row, 1, 1), RGBA)
                     .map_err(StepError::Sink)?
                     .row_mut(0)
                     .copy_from_slice(&[row as u8, 1, 2, 255]);
@@ -77,7 +80,7 @@ impl IncrementalDecode for Burst {
     fn info(&self) -> Option<&ImageInfo> {
         None
     }
-    fn output_descriptor(&self) -> Option<PixelDescriptor> {
+    fn output_pixel_format(&self) -> Option<PixelFormat> {
         Some(RGBA)
     }
     fn access_pattern(&self) -> zencodec::source::AccessPattern {
@@ -155,24 +158,34 @@ async fn inline_compute_returns_pending_after_one_quota() {
     assert_eq!(sink.bytes(), expected());
 }
 
+struct RawStart;
+impl RowEncodeStart for RawStart {
+    type RowEnc = Raw;
+    type Error = Failed;
+    fn start(self, _: &EncodeDeclaration) -> Result<Raw, Failed> {
+        Ok(Raw {
+            plan: EncodePlan::rows(OutputTiming::streaming(0)),
+            bytes: b"RAW!".to_vec(),
+            consumed: 0,
+        })
+    }
+}
+
 struct Raw {
+    plan: EncodePlan,
     bytes: Vec<u8>,
     consumed: usize,
 }
-impl Encoder for Raw {
+impl RowEncoder for Raw {
     type Error = Failed;
     fn reject(_: zencodec::UnsupportedOperation) -> Failed {
         Failed
     }
-    fn encode(self, _: PixelSlice<'_>) -> Result<EncodeOutput, Failed> {
-        Err(Failed)
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
     }
-    fn begin(&mut self, _: u32, _: u32, _: PixelDescriptor) -> Result<OutputTiming, Failed> {
-        self.bytes.extend_from_slice(b"RAW!");
-        Ok(OutputTiming::streaming(0))
-    }
-    fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), Failed> {
-        for y in 0..rows.rows() {
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Failed> {
+        for y in 0..rows.height() {
             self.bytes.extend_from_slice(rows.row(y));
         }
         Ok(())
@@ -183,29 +196,30 @@ impl Encoder for Raw {
     fn consume_output(&mut self, n: usize) {
         self.consumed += n;
     }
-    fn finish(self) -> Result<EncodeOutput, Failed> {
-        Ok(EncodeOutput::new(
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Failed> {
+        Ok(OutputFinish::forward(EncodeOutput::new(
             self.bytes[self.consumed..].to_vec(),
             ImageFormat::Custom(&RAW_FORMAT),
-        ))
+        )))
     }
 }
 // The authored wire format is intentionally only a byte oracle.
-static RAW_FORMAT: zencodec::ImageFormatDefinition = zencodec::ImageFormatDefinition::new(
-    "quota-raw",
-    None,
-    "Quota byte oracle",
-    "qraw",
-    &["qraw"],
-    "application/x-quota-raw",
-    &["application/x-quota-raw"],
-    true,
-    false,
-    true,
-    false,
-    4,
-    |bytes| bytes.starts_with(b"RAW!"),
-);
+static RAW_FORMAT: zencodec::advanced::ImageFormatDefinition =
+    zencodec::advanced::ImageFormatDefinition::new(
+        "quota-raw",
+        None,
+        "Quota byte oracle",
+        "qraw",
+        &["qraw"],
+        "application/x-quota-raw",
+        &["application/x-quota-raw"],
+        true,
+        false,
+        true,
+        false,
+        4,
+        |bytes| bytes.starts_with(b"RAW!"),
+    );
 
 struct Writer {
     steps: Arc<AtomicUsize>,
@@ -248,10 +262,7 @@ async fn quota_yields_do_not_add_output_backpressure_or_publish_failed_batches()
             };
             let result = transcode_async(
                 decoder,
-                Raw {
-                    bytes: Vec::new(),
-                    consumed: 0,
-                },
+                RawStart,
                 &mut BytesSource(Arc::from([])),
                 &mut writer,
                 Inline,

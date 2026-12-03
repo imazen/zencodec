@@ -14,7 +14,7 @@ use zencodec::{
         PolicySet, Question, RequirementEvidence, resolve_boundary, resolve_output_schedule,
     },
 };
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 trait ExerciseBinding {
     fn schedule(
@@ -35,7 +35,6 @@ impl<R: PolicyResolver> ExerciseBinding for BoundPolicy<R> {
             OutputScheduleFacts::new(OutputTiming::streaming(0), OutputSource::PullRows),
             offers,
             self,
-            PolicySet::new(),
             Some(&NoPulse),
         )
     }
@@ -47,12 +46,11 @@ impl<R: PolicyResolver> ExerciseBinding for BoundPolicy<R> {
             DecodeBoundary::new(InterpretationFacts::new(
                 3,
                 2,
-                (state == InterpretationState::Final).then_some(PixelDescriptor::RGB8_SRGB),
+                (state == InterpretationState::Final).then_some(PixelFormat::RGB8_SRGB),
                 state,
             ))
             .unwrap(),
             self,
-            PolicySet::new(),
             Some(&NoPulse),
         )
     }
@@ -220,7 +218,6 @@ fn direct_preset_names_unknown_wait_and_contradictory_schedule() {
             OutputScheduleFacts::new(OutputTiming::AT_FINISH, OutputSource::PullRows),
             &[OutputScheduleOffer::new(OutputSchedule::FinishFirst)],
             &mut policy,
-            PolicySet::new(),
             Some(&NoPulse),
         )
         .unwrap_err();
@@ -235,49 +232,40 @@ fn direct_preset_names_unknown_wait_and_contradictory_schedule() {
 }
 
 #[test]
-fn legacy_and_bound_requirements_intersect_without_replacing_each_other() {
-    for (legacy, bound) in [
-        (
-            PolicySet::new().require_output_schedule(OutputSchedule::Live),
-            PolicySet::new().with_output_wait_limit(8),
-        ),
-        (
-            PolicySet::new().with_output_wait_limit(8),
-            PolicySet::new().require_output_schedule(OutputSchedule::Live),
-        ),
-    ] {
-        let mut calls = 0;
-        let mut policy = BoundPolicy::new(
-            bound,
-            |q: Question<'_>| -> Result<Decision, At<Infallible>> {
-                calls += 1;
-                let Question::OutputSchedule { choices, .. } = q else {
-                    panic!("wrong domain")
-                };
-                assert_eq!(choices.len(), 1);
-                Ok(Decision::choose(choices.first().unwrap()))
-            },
-        );
-        let mut offers = [
-            OutputScheduleOffer::new(OutputSchedule::FinishFirst),
-            OutputScheduleOffer::new(OutputSchedule::Live),
-            OutputScheduleOffer::new(OutputSchedule::Live),
-        ];
-        offers[0].wait_retained_upper_bound = Some(8);
-        offers[1].wait_retained_upper_bound = Some(9);
-        offers[2].wait_retained_upper_bound = Some(8);
-        let (index, record) = resolve_output_schedule(
-            OutputScheduleFacts::new(OutputTiming::streaming(0), OutputSource::PullRows),
-            &offers,
-            &mut policy,
-            legacy,
-            Some(&NoPulse),
-        )
-        .unwrap();
-        assert_eq!(index, 2);
-        assert_eq!((record.offered, record.admitted), (3, 1));
-        assert_eq!(calls, 1);
-    }
+fn combined_bound_requirements_admit_only_jointly_compliant_offers() {
+    let required = PolicySet::new()
+        .require_output_schedule(OutputSchedule::Live)
+        .with_output_wait_limit(8);
+    let mut calls = 0;
+    let mut policy = BoundPolicy::new(
+        required,
+        |q: Question<'_>| -> Result<Decision, At<Infallible>> {
+            calls += 1;
+            let Question::OutputSchedule { choices, .. } = q else {
+                panic!("wrong domain")
+            };
+            assert_eq!(choices.len(), 1);
+            Ok(Decision::choose(choices.first().unwrap()))
+        },
+    );
+    let mut offers = [
+        OutputScheduleOffer::new(OutputSchedule::FinishFirst),
+        OutputScheduleOffer::new(OutputSchedule::Live),
+        OutputScheduleOffer::new(OutputSchedule::Live),
+    ];
+    offers[0].wait_retained_upper_bound = Some(8);
+    offers[1].wait_retained_upper_bound = Some(9);
+    offers[2].wait_retained_upper_bound = Some(8);
+    let (index, record) = resolve_output_schedule(
+        OutputScheduleFacts::new(OutputTiming::streaming(0), OutputSource::PullRows),
+        &offers,
+        &mut policy,
+        Some(&NoPulse),
+    )
+    .unwrap();
+    assert_eq!(index, 2);
+    assert_eq!((record.offered, record.admitted), (3, 1));
+    assert_eq!(calls, 1);
 }
 
 #[test]
@@ -291,7 +279,6 @@ fn erased_callback_and_reborrowed_operation_keep_the_same_admission() {
         OutputScheduleFacts::new(OutputTiming::streaming(0), OutputSource::PullRows),
         &[OutputScheduleOffer::new(OutputSchedule::Live)],
         operation,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap_err();

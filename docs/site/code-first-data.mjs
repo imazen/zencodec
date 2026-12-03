@@ -34,9 +34,9 @@ export const codeFlows = [
   {id:'adapter-publication-cancel',role:'adapter',title:'Cancel → preserve published prefix → stop later effects',evidence:'docs/tokio-execution.md',project:{manifest:'zencodec-io/Cargo.toml',helpers:'zencodec-io/tests/drivers.rs',command:'just tokio-guide-check'},note:'Cancellation is cooperative. The driver polls at effect boundaries and inside the queued finalization job. It cannot retract a written prefix or wake a writer that never becomes ready. Use a timeout/drop for a stalled transport and also signal shared Pulse for work already dispatched.',steps:[
     {scope:'async fn transcode_cancellation_prevents_later_finalization_effects()',file:'zencodec-io/tests/drivers/async_finalization.rs',api:['asyncTranscode','compute'],state:'Synthetic effect controls: success, five stop points, and original native error priority'},
   ]},
-  {id:'codec-async',role:'implementor',title:'Synchronous codec steps → async scheduling → debug failure effects',project:{manifest:'zencodec-io/Cargo.toml',helpers:'zencodec-io/tests/work_quota.rs',command:'cargo test -p zencodec-io --features tokio --test work_quota'},note:'The codec needs no Tokio dependency. Implement synchronous steps, input requests and output ownership honestly; poll Pulse inside expensive work. These complete synthetic implementations expose protocol mechanics, not a codec algorithm. Typed Encoder has no Send bound; this pooled async driver requires Encoder + Send + static, even with Inline. Thread-affine implementations need a different execution boundary.',steps:[
+  {id:'codec-async',role:'implementor',title:'Synchronous codec steps → async scheduling → debug failure effects',project:{manifest:'zencodec-io/Cargo.toml',helpers:'zencodec-io/tests/work_quota.rs',command:'cargo test -p zencodec-io --features tokio --test work_quota'},note:'The codec needs no Tokio dependency. Implement synchronous steps, input requests and output ownership honestly; poll Pulse inside expensive work. These complete synthetic implementations expose protocol mechanics, not a codec algorithm. Typed RowEncoder has no Send bound; this pooled async driver requires RowEncodeStart + Send + static with RowEnc: Send + static, even with Inline. Thread-affine implementations need a different execution boundary.',steps:[
     {scope:'impl IncrementalDecode for Burst',file:'zencodec-io/tests/work_quota.rs',api:['incremental'],state:'Codec: emit bounded work and preserve terminal errors'},
-    {scope:'impl Encoder for Raw',file:'zencodec-io/tests/work_quota.rs',api:['encoder'],state:'Codec: pending bytes remain valid until consumed; finish returns the tail'},
+    {scope:'impl RowEncoder for Raw',file:'zencodec-io/tests/work_quota.rs',api:['encoder'],state:'Codec: pending bytes remain valid until consumed; finish returns the tail'},
     {scope:'async fn quota_yields_do_not_add_output_backpressure_or_publish_failed_batches()',file:'zencodec-io/tests/work_quota.rs',api:['asyncTranscode','compute'],state:'Debugging control: scheduling yields do not publish failed batch output'},
   ]},
   {id:'app-completion',role:'consumer',manifest:'perf/jpeg-policy-validation/Cargo.toml',title:'Owned result → rows → final metadata',note:'Keep the whole result when possible. When consuming rows, take details only after the driver succeeds. None means unavailable; it is not proof of empty metadata. These executable native JPEG controls retain descriptive metadata and codec extras; privacy completeness and whole-operation memory bounds remain separate.',steps:[
@@ -51,10 +51,10 @@ export const codeFlows = [
     {example:'positioned',file:'docs/examples/journeys.rs',api:['positionedDriver']},
     {example:'batch',file:'docs/examples/journeys.rs',api:['readAt']},
   ]},
-  {id:'codec-config',role:'implementor',title:'EncoderConfig → EncodeJob → Encoder',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/reference.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
-    {scope:'impl EncoderConfig for MinimalEncoderConfig',file:'zencodec-testkit/src/minimal.rs',api:['encoderConfig','codecErrorBuild'],state:'Internal testkit fixture; requires reference.rs helpers'},
-    {scope:'impl EncodeJob for MinEncodeJob',file:'zencodec-testkit/src/minimal.rs',api:['encodeJob','checkedEncodePolicy'],state:'Testkit codec: minimal supported capabilities'},
-    {scope:'impl Encoder for MinEnc',file:'zencodec-testkit/src/minimal.rs',api:['rasterOutput','encodedOutput'],state:'Testkit codec: one-shot encode'},
+  {id:'codec-config',role:'implementor',title:'EncoderConfig → EncodeJob → Encoder',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/minimal.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
+    {scope:'impl<T: StillEncoder> EncoderConfig for StillEncoderConfig<T>',file:'src/advanced.rs',api:['encoderConfig','codecErrorBuild'],state:'Shared StillEncoderConfig adapter; see zencodec-testkit/src/minimal.rs for MinimalEncoder'},
+    {scope:'impl<T: StillEncoder> EncodeJob for StillEncodeJob<T>',file:'src/advanced.rs',api:['encodeJob','checkedEncodePolicy'],state:'Shared StillEncodeJob adapter: per-operation job binding'},
+    {scope:'impl<T: StillEncoder> Encoder for StillEncodeExec<T>',file:'src/advanced.rs',api:['rasterOutput','encodedOutput'],state:'Shared StillEncodeExec adapter: one-shot encode'},
   ]},
   {id:'app-bound-policy',role:'consumer',title:'Preset → situational callback → reusable callback object',note:'One policy argument carries mandatory requirements. The callback sees only admitted choices. These executable controls show refusal diagnostics, choice indices and a logging wrapper; native workspace evidence and operation-wide deferred obligations remain separate qualifications.',steps:[
     {scope:'fn direct_preset_names_unknown_wait_and_contradictory_schedule()',file:'zencodec-testkit/tests/policy_binding.rs',api:['operationPreset','operationPolicy'],state:'Direct preset: refuse before effects and name the unmet requirement'},
@@ -74,7 +74,7 @@ export const codeFlows = [
   ]},
   {id:'codec-preflight',role:'implementor',title:'One effective plan → declared startup',steps:[
     {scope:'impl EncodeJob for Job',file:'src/traits/dyn_encoding.rs',api:['encodePreflight'],state:'Shared contract fixture: planning without encoder construction'},
-    {scope:'impl Encoder for Declared',file:'src/traits/dyn_encoding.rs',api:['declaredBegin'],state:'Shared contract fixture: current color reaches startup'},
+    {scope:'impl RowEncoder for DeclaredRow',file:'src/traits/dyn_encoding.rs',api:['declaredBegin'],state:'Shared contract fixture: current color reaches startup'},
   ]},
   {id:'app-render',role:'consumer',title:'Select → crop canvas → render',steps:[
     {example:'checked_registered_first',file:'perf/spatial-validation/src/collection.rs',api:['collectionFactories','checkedCollection']},
@@ -138,7 +138,7 @@ export const codeFlows = [
   {id:'adapter-ownership',role:'adapter',title:'Admit storage → hold → publish / refuse',steps:[
     {example:'checked_output_storage',file:'perf/spatial-validation/src/jxl_packaged_storage.rs',api:['preparedStorage','imageOutput'],state:'Native JXL integration test'},
   ]},
-  {id:'adapter-preflight',role:'adapter',title:'Plan the effective job → validate → begin',issue:160,evidence:'docs/encode-output-preparation.md',note:'Native JPEG shared-hook qualification: the pinned adapter implements EncodeJob::plan_encode and Encoder::begin_declared. The native-preflight feature selects the tests; no native-preflight.patch is applied. The checked mode/geometry matrix retains its 952-case assertion. Planning is not a native memory bound, and the full EncodeRequest-to-destination convenience remains a separate gate.',steps:[
+  {id:'adapter-preflight',role:'adapter',title:'Plan the effective job → validate → start row encoder',issue:160,evidence:'docs/encode-output-preparation.md',note:'Native JPEG shared-hook qualification: the pinned adapter implements EncodeJob::plan_encode and EncodeJob::row_encoder. The native-preflight feature selects the tests; no native-preflight.patch is applied. The checked mode/geometry matrix retains its 952-case assertion. Planning is not a native memory bound, and the full EncodeOptions-to-destination convenience remains a separate gate.',steps:[
     {scope:'fn planning_is_repeatable_and_does_not_change_strided_encode_bytes()',file:'perf/jpeg-policy-validation/src/native_preflight.rs',api:['operationPreparation','rasterOutput'],state:'Native JPEG shared planning hooks; byte-preserving strided control'},
     {scope:'fn current_color_context_is_checked_before_startup()',file:'perf/jpeg-policy-validation/src/native_preflight.rs',api:['checkedEncodePolicy'],state:'Native JPEG shared planning hooks; current color context refusal'},
   ]},
@@ -160,10 +160,10 @@ export const codeFlows = [
     {scope:'fn main()',file:'zenmeta/examples/audit_metadata.rs',api:['metadataAudit'],state:'Metadata audit CLI example'},
     {scope:'fn duplicates_spoofing_and_qualifiers_are_not_silently_selected()',file:'zenmeta/tests/metadata_inspection.rs',api:['xmpPacket'],state:'XMP ambiguity contract test; not whole-file PII certification'},
   ]},
-  {id:'codec-decode',role:'implementor',title:'DecoderConfig → DecodeJob → Decode',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/reference.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
-    {scope:'impl DecoderConfig for MinimalDecoderConfig',file:'zencodec-testkit/src/minimal.rs',api:['decoder'],state:'Testkit codec: minimal supported capabilities'},
-    {scope:"impl<'a> DecodeJob<'a> for MinDecodeJob",file:'zencodec-testkit/src/minimal.rs',api:['decodeJob','checkedDecodePolicy'],state:'Testkit codec: minimal supported capabilities'},
-    {scope:"impl Decode for MinDec<'_>",file:'zencodec-testkit/src/minimal.rs',api:['decode','decodedOutput'],state:'Testkit codec: one-shot decode'},
+  {id:'codec-decode',role:'implementor',title:'DecoderConfig → DecodeJob → Decode',project:{manifest:'zencodec-testkit/Cargo.toml',helpers:'zencodec-testkit/src/minimal.rs',command:'cargo test -p zencodec-testkit --lib --test usage'},steps:[
+    {scope:'impl<T: StillDecoder> DecoderConfig for StillDecoderConfig<T>',file:'src/advanced.rs',api:['decoder'],state:'Shared StillDecoderConfig adapter; see zencodec-testkit/src/minimal.rs for MinimalDecoder'},
+    {scope:"impl<'a, T: StillDecoder> DecodeJob<'a> for StillDecodeJob<T>",file:'src/advanced.rs',api:['decodeJob','checkedDecodePolicy'],state:'Shared StillDecodeJob adapter: per-operation job binding'},
+    {scope:'impl<T: StillDecoder> Decode for StillDecodeExec<\'_, T>',file:'src/advanced.rs',api:['decode','decodedOutput'],state:'Shared StillDecodeExec adapter: one-shot decode'},
   ]},
   {id:'codec-sansio',role:'implementor',title:'Request bytes → step → write rows → Done',steps:[
     {scope:'impl IncrementalDecode for Burst',file:'zencodec-io/examples/io_contract_probes.rs',api:['incremental'],state:'Protocol test codec, not a production format'},
@@ -172,8 +172,8 @@ export const codeFlows = [
   {id:'codec-coroutine',role:'implementor',title:'Read at an offset → await → emit a tile',steps:[
     {scope:'fn minitile_decoder()',file:'zencodec-coroutine/tests/minitile.rs',api:['coroutine'],state:'Compiled MiniTile protocol test'},
   ]},
-  {id:'codec-rows',role:'implementor',title:'begin → push_rows → pending_output → finish',steps:[
-    {scope:'impl Encoder for Raw',file:'zencodec-io/examples/io_contract_probes.rs',api:['rasterOutput','rasterOutputTiming'],state:'Protocol test encoder'},
+  {id:'codec-rows',role:'implementor',title:'row_encoder → push_rows → pending_output → finish',steps:[
+    {scope:'impl RowEncoder for Raw',file:'zencodec-io/examples/io_contract_probes.rs',api:['rasterOutput','rasterOutputTiming'],state:'Protocol test encoder'},
     {scope:'fn encoder_output_timing_depends_on_configuration_and_rows_remain_bit_exact()',file:'perf/jpeg-policy-validation/src/tests.rs',api:['rowEncode'],state:'Native JPEG parity test'},
   ]},
   {id:'codec-video',role:'implementor',title:'send ↔ receive → drain → reset',steps:[
@@ -223,7 +223,7 @@ const lessons = {
   ],
   'codec-async': [
     ['Keep the codec runtime independent', 'Implement step and requested as a resumable synchronous protocol. Avoid retaining borrowed input after the call; report progress and cancellation inside long native operations. A sans-I/O coroutine can express this as straight-line awaits without choosing Tokio. Pooled execution requires its suspended state to be Send; Rc and thread-affine handles prevent that.'],
-    ['Expose bytes without coupling to socket readiness', 'Implement begin, push_rows, pending_output, consume_output and finish with honest timing and strided input. Never consume pending bytes before the adapter confirms the write. A worker can move between batches: Send permits movement, not simultaneous mutation, and does not promise Sync or thread affinity.'],
+    ['Expose bytes without coupling to socket readiness', 'Implement RowEncoder (push_rows, pending_output, consume_output and finish, started via EncodeJob::row_encoder) with honest timing and strided input. Never consume pending bytes before the adapter confirms the write. A worker can move between batches: Send permits movement, not simultaneous mutation, and does not promise Sync or thread affinity.'],
     ['Debug effects and task lifetimes separately', 'Retain the original codec/source/write error and trace its operation stage. The current Compute interface has no JoinHandle: a worker panic may surface as Disconnected, so instrument the worker boundary. Dropping a future does not stop dispatched blocking work. Signal shared cancellation too. A cancelled write_all may have written a prefix without returning a count; successful completion counts are not rollback receipts. Test hung source, stuck receiver, partial writer, late failure and cancellation independently.'],
   ],
   'app-orientation': [['Keep stored orientation when a pipeline requires it', 'The gallery now needs to preserve source geometry instead of rotating an entire raster. Ask the configured job to preserve stored orientation, then attach the same authoritative metadata and encode. Unsupported codecs refuse through the normal Result path; callers do not coordinate capability flags. This one-shot example establishes representation only. A low-memory row route additionally needs a qualified acquisition plan and workspace evidence.']],

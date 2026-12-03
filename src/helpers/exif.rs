@@ -1,17 +1,17 @@
-//! Lightweight EXIF orientation accessor.
+//! Lightweight EXIF orientation and color-space reconciliation helpers.
 //!
-//! A thin convenience over the structured [`crate::exif`] parser: extracts just
-//! the Orientation tag (0x0112) from a TIFF/EXIF blob. For anything richer
-//! (copyright, GPS, thumbnail, pruning, re-serialization) use [`crate::exif::Exif`].
+//! Backed by the bounded classic-TIFF entry reader/patcher in [`crate::exif`].
+//! For full IFD-tree parsing, category pruning, and TIFF re-serialization use
+//! the optional `zenmeta` crate.
 
 use zenpixels::Orientation;
 
 /// Parse the EXIF Orientation tag (0x0112) from a TIFF/EXIF blob.
 ///
 /// Accepts raw TIFF bytes or a JPEG APP1 `Exif\0\0`-prefixed blob, both byte
-/// orders, and SHORT or LONG values. Delegates to [`crate::exif::Exif`], so it
-/// is fully bounds-checked and never panics on malformed input. Returns `None`
-/// if the blob is malformed or carries no valid Orientation tag.
+/// orders, and SHORT or LONG values. Fully bounds-checked and never panics on
+/// malformed input. Returns `None` if the blob is malformed or carries no valid
+/// Orientation tag.
 ///
 /// # Examples
 ///
@@ -29,30 +29,26 @@ use zenpixels::Orientation;
 /// assert_eq!(parse_exif_orientation(&tiff), Some(Orientation::Rotate90));
 /// ```
 pub fn parse_exif_orientation(data: &[u8]) -> Option<Orientation> {
-    crate::exif::Exif::parse(data)?.orientation()
+    crate::exif::parse_orientation(data)
 }
 
 /// Rewrite the EXIF Orientation tag (0x0112) in a TIFF/EXIF blob to `value`,
 /// returning a new blob.
 ///
-/// The orientation value is stored inline (SHORT or LONG), so the canonical
-/// [`crate::exif::Exif`] parser locates it and the byte is overwritten in place
-/// — no TIFF offsets are recomputed, so the rest of the blob is byte-identical.
+/// The orientation value is stored inline (SHORT or LONG), so the bounded
+/// classic-TIFF reader locates it and the bytes are overwritten in place — no
+/// TIFF offsets are recomputed, so the rest of the blob is byte-identical.
 /// Accepts raw TIFF bytes or a JPEG APP1 `Exif\0\0`-prefixed blob, both byte
 /// orders.
 ///
-/// Returns `None` if the blob is malformed or carries no Orientation tag — the
-/// caller should then leave the blob unchanged. This is a *reconciliation*
-/// primitive, so it deliberately never **adds** a tag; to insert one (authoring
-/// a blob), use [`crate::exif::Exif::set_orientation`] and re-serialize. It is
-/// the byte-level half of closing the double-rotation hazard: when a decoder
-/// bakes orientation upright, the structured field says `Identity` but the
-/// embedded blob still says e.g. `Rotate90`; rewriting the tag to `1` keeps
-/// them in agreement.
-///
-/// Reuses the same IFD walker as [`parse_exif_orientation`] rather than a second
-/// hand-rolled scanner, so the two can't diverge on prefix/byte-order/type/bounds
-/// handling.
+/// Returns `None` if the blob is malformed or carries no inline Orientation
+/// tag — the caller should then leave the blob unchanged. This is a
+/// *reconciliation* primitive, so it deliberately never **adds** a tag; to
+/// insert one (authoring a blob), use `zenmeta::exif::Exif::set_orientation`
+/// and re-serialize. It is the byte-level half of closing the double-rotation
+/// hazard: when a decoder bakes orientation upright, the structured field says
+/// `Identity` but the embedded blob still says e.g. `Rotate90`; rewriting the
+/// tag to `1` keeps them in agreement.
 pub fn set_exif_orientation(data: &[u8], value: Orientation) -> Option<alloc::vec::Vec<u8>> {
     crate::exif::set_orientation(data, value)
 }

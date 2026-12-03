@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- `xmp::gainmap::Strictness` and `parse_xmp_with`: `Strict` accepts only the
+  gain-map XMP schema's forms; `Lenient` (what `parse_xmp` uses) also accepts
+  an unrecognized `hdrgm:Version` and comma-separated per-channel values.
+- `validate_for_xmp` and `XmpError::MissingRequired { property }`.
+
+### Changed
+
+- `generate_xmp`, `generate_gainmap_xmp`, and `generate_xmp_with_items` return
+  `Result<String, XmpError>`, validate parameters (and container directory
+  structure) before writing, and emit distinct per-channel values as an
+  `rdf:Seq` of three Reals instead of a comma-separated attribute.
+- `parse_xmp` and `parse_xmp_with` return `Result<ParsedGainMapXmp, XmpError>`
+  and enforce Ultra HDR v1.1 required properties (`Version`, `GainMapMax`,
+  `HDRCapacityMax`) and value bounds (offsets ≥ 0, `HDRCapacityMin` ≥ 0,
+  `HDRCapacityMax > HDRCapacityMin`) in both modes. A primary-image packet with
+  only `hdrgm:Version` returns `XmpError::MissingRequired`.
+
 ### Fixed
 
 - TIFF inventories locate external old-style JPEG tables (519–521) instead of

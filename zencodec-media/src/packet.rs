@@ -34,7 +34,7 @@ pub enum PacketPayload {
     },
     /// Admitted storage. Clones and subviews retain the backing allocation's
     /// charge until its last owner drops.
-    Accounted(zencodec_io::storage::SharedStorage<u8>),
+    Accounted(zencodec::storage::SharedStorage<u8>),
 }
 
 impl PacketPayload {
@@ -214,11 +214,11 @@ impl Packet {
     pub(crate) fn accounted(
         mut self,
         budget: &zencodec::storage::StorageBudget,
-    ) -> Result<Self, zencodec::storage::StorageError> {
+    ) -> Result<Self, zencodec::storage::BudgetError> {
         let copy = |source: &[u8]| {
             let mut bytes = budget.bytes(source.len())?;
             bytes.as_mut_slice().copy_from_slice(source);
-            Ok::<_, zencodec::storage::StorageError>(PacketPayload::Accounted(bytes.freeze()))
+            Ok::<_, zencodec::storage::BudgetError>(PacketPayload::Accounted(bytes.freeze()))
         };
         if let Some(payload) = &self.payload {
             self.payload = Some(copy(payload.as_bytes())?);
@@ -260,7 +260,7 @@ impl Packet {
     /// A packet over already admitted storage, without copying or releasing
     /// the charge. Packet clones and `take()` retain the same allocation owner.
     pub fn from_accounted(
-        bytes: zencodec_io::storage::SharedStorage<u8>,
+        bytes: zencodec::storage::SharedStorage<u8>,
     ) -> Result<Self, PacketError> {
         if bytes.is_empty() {
             return Err(PacketError::Empty);

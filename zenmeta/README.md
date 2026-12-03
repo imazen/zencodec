@@ -3,18 +3,22 @@
 Shared metadata implementation for image codecs, using zencodec's interchange
 types. Metadata operations do not require zenpipe, zencodecs or a pixel decoder.
 
-The default build supports metadata/EXIF filtering and serialization, plus
-rendering-preserving retention for an already parsed ISO gain map. Optional `xmp` and `audit` features enable namespace-aware XML
-inspection and structural metadata reports independently. `apple` enables
-MakerNote and binary-plist inspection without XML or audit. `inventory` enables
-the TIFF/BigTIFF walker used with codec-specific consumption rules. All features support
-`no_std + alloc`; no unsafe code is used.
+The default build supports EXIF IFD-tree parsing, category filtering, and
+TIFF serialization (`zenmeta::exif`, `zenmeta::metadata::filter`), plus
+rendering-preserving retention for an already parsed ISO gain map. Optional
+features enable `gainmap` (ISO 21496-1 binary wire parsing/serialization without
+XML or `libm`), `xmp` (namespace-aware XML & UltraHDR XMP/GContainer), `audit`
+(structural metadata reports), `apple` (MakerNote and binary-plist inspection),
+`inventory` (TIFF/BigTIFF walker), and `rewrite` (bounded metadata-only rewrite
+plans) independently. All features support `no_std + alloc`; no unsafe code is
+used.
 
 ```rust
-use zencodec::{GainMapParams, Metadata, MetadataPolicy};
+use zencodec::gainmap::GainMapMetadata;
+use zencodec::{Metadata, MetadataPolicy};
 
 let metadata = Metadata::none();
-let params = GainMapParams::default();
+let params = GainMapMetadata::sdr_to_hdr_stops(2.0).unwrap();
 let retained = zenmeta::display::filter_for_gain_map(
     &metadata, &params, &MetadataPolicy::PreserveExact,
 )?;
@@ -42,12 +46,13 @@ secondary lengths by semantic while preserving unrelated source bytes. It
 rejects ambiguous directories and missing carried payloads. Codecs still own
 MPF offsets, payload layout and APP/box framing.
 
-Basic EXIF reading, orientation, ICC/CICP and ISO gain-map interpretation remain
-available in zencodec without zenmeta. New processing callers use
-`zenmeta::metadata::filter` and `zenmeta::exif::{filter, retain, serialize}`.
-The published zencodec writers are deprecated compatibility implementations;
-these entry points delegate to that single implementation until a breaking
-release can physically relocate it without a dependency cycle.
+Minimal classic-TIFF orientation/ColorSpace reading and in-place patching,
+always-on color policy, and `zenpixels::GainMapMetadata` carriers live in
+`zencodec` without `zenmeta`. Full EXIF tree parsing/filtering/serialization
+(`zenmeta::exif::{Exif, filter, retain, serialize}`), metadata policy filtering
+(`zenmeta::metadata::filter`), and ISO 21496-1 binary wire codecs
+(`zenmeta::gainmap`, feature `gainmap`) live here as an optional add-on so
+callers that do not need heavy metadata handling do not carry its binary weight.
 
 Rewrite requests carry policy, services and budgets but do not execute them.
 `zenmeta::rewrite::Context::new` performs admission checks; packet processing and

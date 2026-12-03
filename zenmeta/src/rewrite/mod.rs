@@ -42,15 +42,15 @@ impl<'a> Context<'a> {
                 other => Error::Stopped(other),
             })?;
         if self.input().len() > self.max_input() {
-            return Err(Error::Limit(zencodec::LimitKind::InputSize));
+            return Err(Error::Limit(zencodec::resources::LimitKind::InputSize));
         }
         Ok(())
     }
     /// Enforce the parsed/expanded packet or regenerated metadata budget.
-    pub fn packet(&self, size: usize) -> Result<(), Error> {
+    pub fn check_metadata_budget(&self, size: usize) -> Result<(), Error> {
         self.check()?;
         if size > self.max_metadata() {
-            Err(Error::Limit(zencodec::LimitKind::MetadataSize))
+            Err(Error::Limit(zencodec::resources::LimitKind::MetadataSize))
         } else {
             Ok(())
         }
@@ -73,7 +73,7 @@ impl<'a> Context<'a> {
     }
     /// Apply explicitly enabled descriptive XMP editing within packet limits.
     pub fn xmp(&self, xml: &[u8]) -> Result<Option<Vec<u8>>, Error> {
-        self.packet(xml.len())?;
+        self.check_metadata_budget(xml.len())?;
         if !self.edit_xmp() {
             self.check()?;
             return if self.policy().fields().xmp.keeps() {
@@ -90,14 +90,14 @@ impl<'a> Context<'a> {
             .services()?
             .rewrite_xmp(xml, self.max_metadata(), self.pulse())?;
         if let Some(ref bytes) = out {
-            self.packet(bytes.len())?;
+            self.check_metadata_budget(bytes.len())?;
         }
         self.check()?;
         Ok(out)
     }
     /// Normalize a known ICC profile while retaining rendering dependencies.
     pub fn icc(&self, bytes: &[u8]) -> Result<Option<Vec<u8>>, Error> {
-        self.packet(bytes.len())?;
+        self.check_metadata_budget(bytes.len())?;
         if matches!(self.policy().fields().icc, zencodec::IccRetention::Drop) {
             return Err(Error::Unsupported(
                 "removing an ICC profile requires explicit color conversion",
@@ -110,7 +110,7 @@ impl<'a> Context<'a> {
             .services()?
             .normalize_icc(bytes, self.max_metadata(), self.pulse())?;
         if let Some(ref bytes) = out {
-            self.packet(bytes.len())?;
+            self.check_metadata_budget(bytes.len())?;
             if bytes.len() < 128 || bytes.get(36..40) != Some(b"acsp") {
                 return Err(Error::Service("normalizer returned an invalid ICC header"));
             }
@@ -120,19 +120,19 @@ impl<'a> Context<'a> {
     }
     /// Expand a metadata packet through a bounded caller service.
     pub fn decompress(&self, kind: Compression, bytes: &[u8]) -> Result<Vec<u8>, Error> {
-        self.packet(bytes.len())?;
+        self.check_metadata_budget(bytes.len())?;
         let out = self
             .services()?
             .decompress(kind, bytes, self.max_metadata(), self.pulse())?;
-        self.packet(out.len())?;
+        self.check_metadata_budget(out.len())?;
         self.check()?;
         Ok(out)
     }
     /// Validate and filter EXIF while preserving orientation.
     pub fn exif(&self, bytes: &[u8]) -> Result<Vec<u8>, Error> {
-        self.packet(bytes.len())?;
+        self.check_metadata_budget(bytes.len())?;
         exif::validate(self, bytes)?;
-        let exif = zencodec::exif::Exif::parse(bytes).ok_or(Error::Malformed("EXIF"))?;
+        let exif = crate::exif::Exif::parse(bytes).ok_or(Error::Malformed("EXIF"))?;
         let orientation = exif.orientation().unwrap_or(Orientation::Identity);
         let filtered = crate::exif::filter(&exif, &self.policy().fields().exif);
         if filtered.orientation().unwrap_or(Orientation::Identity) != orientation {
@@ -141,7 +141,7 @@ impl<'a> Context<'a> {
             ));
         }
         let output = crate::exif::serialize(&filtered);
-        self.packet(output.len())?;
+        self.check_metadata_budget(output.len())?;
         Ok(output)
     }
 }
@@ -181,14 +181,16 @@ impl<'a> PlanBuilder<'a> {
             return Err(Error::Malformed("mixed rewrite inputs"));
         }
         if self.entries.len() >= req.max_carriers() {
-            return Err(Error::Limit(zencodec::LimitKind::MetadataCarriers));
+            return Err(Error::Limit(
+                zencodec::resources::LimitKind::MetadataCarriers,
+            ));
         }
         let added = bytes.as_ref().map_or(0, |b| b.len());
         let size = self
             .size
             .checked_add(added)
             .filter(|n| *n <= req.max_output())
-            .ok_or(Error::Limit(zencodec::LimitKind::OutputSize))?;
+            .ok_or(Error::Limit(zencodec::resources::LimitKind::OutputSize))?;
         let rewritten = self
             .rewritten
             .checked_add(
@@ -197,9 +199,13 @@ impl<'a> PlanBuilder<'a> {
                     .filter(|b| matches!(b, Cow::Owned(_)))
                     .map_or(0, |b| b.len()),
             )
-            .ok_or(Error::Limit(zencodec::LimitKind::MetadataRewriteSize))?;
+            .ok_or(Error::Limit(
+                zencodec::resources::LimitKind::MetadataRewriteSize,
+            ))?;
         if rewritten > req.max_metadata() {
-            return Err(Error::Limit(zencodec::LimitKind::MetadataRewriteSize));
+            return Err(Error::Limit(
+                zencodec::resources::LimitKind::MetadataRewriteSize,
+            ));
         }
         self.entries.try_reserve(1).map_err(|_| Error::Allocation)?;
         if bytes.is_some() {
@@ -315,13 +321,17 @@ impl<'a> PlanBuilder<'a> {
             .size
             .checked_add(other.size)
             .filter(|n| *n <= req.max_output())
-            .ok_or(Error::Limit(zencodec::LimitKind::OutputSize))?;
+            .ok_or(Error::Limit(zencodec::resources::LimitKind::OutputSize))?;
         let rewritten = self
             .rewritten
             .checked_add(other.rewritten)
-            .ok_or(Error::Limit(zencodec::LimitKind::MetadataRewriteSize))?;
+            .ok_or(Error::Limit(
+                zencodec::resources::LimitKind::MetadataRewriteSize,
+            ))?;
         if rewritten > req.max_metadata() {
-            return Err(Error::Limit(zencodec::LimitKind::MetadataRewriteSize));
+            return Err(Error::Limit(
+                zencodec::resources::LimitKind::MetadataRewriteSize,
+            ));
         }
         if self
             .entries
@@ -329,7 +339,9 @@ impl<'a> PlanBuilder<'a> {
             .checked_add(other.entries.len())
             .is_none_or(|n| n > req.max_carriers())
         {
-            return Err(Error::Limit(zencodec::LimitKind::MetadataCarriers));
+            return Err(Error::Limit(
+                zencodec::resources::LimitKind::MetadataCarriers,
+            ));
         }
         for entry in &other.entries {
             let range = entry.source_range();

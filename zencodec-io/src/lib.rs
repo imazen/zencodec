@@ -70,7 +70,6 @@ mod policy_decoder;
 pub use policy_decoder::{PolicyDecodeError, PolicyDecoder};
 mod controlled_stepper;
 pub use controlled_stepper::{ControlledEvent, ControlledStepper};
-pub mod storage;
 
 pub use drive::{
     DriveError, DriveOptions, DriveStats, coalesce_byte_ranges, coalesce_into, drive_from_read_at,
@@ -86,11 +85,7 @@ pub use window::ProtocolViolation;
 #[cfg(feature = "std")]
 pub use buffered::{BufferPolicy, BufferedReadAt};
 #[cfg(feature = "std")]
-// Retain the deprecated convenience for existing callers.
-#[allow(deprecated)]
-pub use encode_write::{
-    EncodeWriteError, EncodeWriteReport, encode_to_writer, write_pending, write_pending_animation,
-};
+pub use encode_write::{write_pending, write_pending_animation, write_pending_dyn};
 #[cfg(feature = "std")]
 pub use file::FileReadAt;
 #[cfg(feature = "std")]

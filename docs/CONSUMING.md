@@ -23,12 +23,12 @@ The flow is always **Config → Job → Encoder → output**.
 
 ```rust
 use zenjpeg::JpegEncoderConfig;
-use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
-use zenpixels::{PixelBuffer, PixelDescriptor};
+use zencodec::encode::{EncoderConfig, EncodeJob, Encoder, Fidelity};
+use zenpixels::{PixelBuf, PixelFormat};
 
 // 1. Create a reusable config (Clone + Send + Sync, share across threads)
 let config = JpegEncoderConfig::new()
-    .with_generic_quality(85.0);
+    .with_fidelity(Fidelity::codec_quality(85.0));
 
 // 2. Create a per-operation job
 let job = config.job();
@@ -184,9 +184,8 @@ if let Some([min, max]) = caps.quality_range() {
 }
 
 // Advanced encode paths
-if caps.push_rows()   { /* push_rows() + finish() is supported */ }
-if caps.streaming_output() { /* some configurations stream; begin() says which */ }
-if caps.encode_from() { /* encode_from() callback is supported */ }
+if caps.push_rows()   { /* EncodeJob::row_encoder() -> RowEncoder::push_rows() is supported */ }
+if caps.streaming_output() { /* some configurations stream; RowEncoder::plan().timing says which */ }
 if caps.animation() { /* animation_frame_encoder() works */ }
 ```
 
@@ -331,6 +330,7 @@ while let Some(frame) = frame_dec.render_next_frame(None)? {
 ### Encoding Animation
 
 ```rust
+use zencodec::animation::FrameDuration;
 use zencodec::encode::{EncodeJob, AnimationFrameEncoder};
 
 let job = config.job()
@@ -339,9 +339,9 @@ let job = config.job()
 
 let mut frame_enc = job.animation_frame_encoder()?;
 
-// Push full-canvas frames (pixels, duration_ms, stop token):
-frame_enc.push_frame(frame1_pixels, 100, None)?;
-frame_enc.push_frame(frame2_pixels, 100, None)?;
+// Push full-canvas frames (pixels, FrameDuration, stop/pulse):
+frame_enc.push_frame(frame1_pixels, FrameDuration::from_ms(100), None)?;
+frame_enc.push_frame(frame2_pixels, FrameDuration::from_ms(100), None)?;
 
 let output = frame_enc.finish(None)?;
 ```
@@ -448,40 +448,42 @@ are `Send`, so they go to `tokio::spawn`. To cancel while waiting for bytes,
 drop the future or race it in `tokio::select!`; the pulse stops a running batch
 within one step.
 
-**Transcode with bounded memory.** `tokio_io::transcode_async(decoder, encoder,
-&mut source, &mut writer, compute, opts, pulse)` routes rows into the encoder
-through `EncoderSink` and writes encoded bytes as they become available
-(encoders whose `begin` reports a streaming `OutputTiming`), so memory stays
+**Transcode with bounded memory.** `tokio_io::transcode_async(decoder, start,
+&mut source, &mut writer, compute, opts, pulse)` accepts any
+`RowEncodeStart + Send + 'static` (a typed `EncodeJob`, `Box<dyn DynEncodeJob + Send>`,
+`CodecSet::row_start(fmt)` / `row_start_or_buffered(fmt)`, `BufferedEncode`, or
+`StartedRowEncoder`), routes rows into the `RowEncoder` through `EncoderSink`,
+and writes encoded bytes as they become available (for encoders whose committed
+`RowEncoder::plan().timing` reports streaming `OutputTiming`), so memory stays
 at the input window, one strip and the encoder's unsent output.
 `EncoderSink::output_timing()` reports the encoder's answer once the decoder
 has declared the image. Synchronously, drive a decoder into
-`EncoderSink::new(encoder)` and call `write_pending` between steps.
+`EncoderSink::new(job)` (or `EncoderSink::buffered(encoder)` for one-shot-only
+codecs) and call `write_pending` between steps.
 
-**Stream an encode you feed yourself.** For an image already in memory,
-`zencodec_io::encode_to_writer` does the whole loop and falls back to a
-one-shot encode when the configuration can't encode from rows:
-
-```rust
-let config = config.with_prefer_streaming(true);  // codec-agnostic ask
-let enc = config.job().with_metadata_policy(meta, policy).encoder()?;
-let report = zencodec_io::encode_to_writer(enc, pixels, &mut out)?;
-```
-
-Feeding rows as they are produced, `begin` declares the image and says when
-bytes arrive; send what is pending after `begin` (the header) and after each
-strip. `write_pending` writes and consumes together, so the same bytes are
-never sent twice:
+**Stream an encode you feed yourself.** Build an `EncodeDeclaration` and call
+`EncodeJob::row_encoder(&decl)` (or `EncodeJob::buffered_row_encoder(&decl)` /
+`CodecSet::row_encoder_or_buffered(fmt, &decl)` to seamlessly bridge one-shot-only
+codecs via `BufferedRowEncoder` with honest `OutputTiming::AT_FINISH`).
+`enc.plan().timing` says when bytes arrive; send what is pending right after
+startup (the header) and after each strip. `write_pending` writes and consumes
+together, so the same bytes are never sent twice:
 
 ```rust
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 use zencodec_io::write_pending;
 
-let mut enc = config.job().with_metadata_policy(meta, policy).encoder()?;
-let timing = enc.begin(width, height, descriptor)?;
+let decl = EncodeDeclaration::new(width, height, pixel_format);
+let mut enc = config
+    .with_prefer_streaming(true)
+    .job()
+    .try_with_metadata_policy(meta, policy)?
+    .row_encoder(&decl)?;
+let timing = enc.plan().timing;
 if !timing.streams() {
     // Everything arrives from finish(): buffer, or send a Content-Length.
 }
-write_pending(&mut enc, &mut out)?;         // the header, right after begin
+write_pending(&mut enc, &mut out)?;         // the header, right after startup
 for strip in strips {                       // preferred_strip_height() rows each
     enc.push_rows(strip)?;
     write_pending(&mut enc, &mut out)?;
@@ -502,8 +504,10 @@ after each `push_frame`. Give the frame count when you know it; formats
 that write it first (APNG) can stream only then.
 
 `timing.lag_rows()` is the most rows the encoder holds before their bytes
-are pending. A configuration that cannot encode from rows fails at `begin`
-with `UnsupportedOperation::RowLevelEncode`. If `push_rows` or `finish` fails
+are pending. A configuration that cannot encode from rows fails at
+`EncodeJob::row_encoder` with `UnsupportedOperation::RowLevelEncode` (use
+`buffered_row_encoder` or `CodecSet::row_encoder_or_buffered` when whole-frame
+buffering is acceptable). If `push_rows` or `finish` fails
 after bytes went out, the file can't be completed: abort the transport
 (close the connection, abort the upload) instead of ending it normally.
 
@@ -557,7 +561,7 @@ output.into_vec();   // Vec<u8> — take ownership
 You can query how an image was originally encoded — useful for re-encoding at matching quality or for diagnostics. Available from both `ImageInfo` (after probe) and `DecodeOutput` (after decode):
 
 ```rust
-use zencodec::SourceEncodingDetails;
+use zencodec::decode::SourceEncodingDetails;
 
 // From probe (no decode needed):
 let info = job.probe(&data)?;
@@ -570,10 +574,10 @@ if let Some(details) = info.source_encoding_details() {
 // Or from decode output:
 let output = decoder.decode()?;
 if let Some(details) = output.source_encoding_details() {
-    // Generic quality on the 0-100 scale (same as with_generic_quality)
+    // Generic quality on the 0-100 scale
     if let Some(q) = details.source_generic_quality() {
         // Re-encode at matching quality:
-        let enc_config = JpegEncoderConfig::new().with_generic_quality(q);
+        let enc_config = JpegEncoderConfig::new().with_fidelity(Fidelity::codec_quality(q));
     }
 
     if details.is_lossless() {

@@ -1,7 +1,6 @@
 //! Resolve an actual source/encoder/output route before publishing bytes.
 use super::{
-    DecisionContext, DecisionRecord, OperationPolicy, PolicyFailure, PolicySet, Question,
-    Selection, policy,
+    DecisionContext, DecisionRecord, OperationPolicy, PolicyFailure, Question, Selection, policy,
 };
 use crate::{At, encode::OutputTiming};
 
@@ -78,7 +77,6 @@ pub fn resolve_output_schedule<R: OperationPolicy + ?Sized>(
     facts: OutputScheduleFacts,
     offers: &[OutputScheduleOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -97,7 +95,6 @@ pub fn resolve_output_schedule<R: OperationPolicy + ?Sized>(
         |choices| Question::OutputSchedule { facts, choices },
         Selection::OutputSchedule,
         resolver,
-        preset,
         pulse,
     )
 }
@@ -105,7 +102,7 @@ pub fn resolve_output_schedule<R: OperationPolicy + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operation::{Decision, DecisionCode};
+    use crate::operation::{Decision, DecisionCode, PolicySet};
     use core::convert::Infallible;
 
     fn facts() -> OutputScheduleFacts {
@@ -120,7 +117,6 @@ mod tests {
                 facts(),
                 &[offer],
                 &mut { required },
-                required,
                 Some(&crate::how_far::NoPulse),
             )
             .unwrap_err();
@@ -130,7 +126,6 @@ mod tests {
                 facts(),
                 &[offer],
                 &mut { required },
-                required,
                 Some(&crate::how_far::NoPulse),
             )
             .unwrap();
@@ -141,7 +136,6 @@ mod tests {
                     facts(),
                     &[offer],
                     &mut { required },
-                    required,
                     Some(&crate::how_far::NoPulse)
                 )
                 .is_err()
@@ -159,7 +153,6 @@ mod tests {
             facts(),
             &offers,
             &mut { required },
-            required,
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -172,7 +165,6 @@ mod tests {
                 facts(),
                 &offers[..1],
                 &mut { required },
-                required,
                 Some(&crate::how_far::NoPulse)
             )
             .is_err()
@@ -192,7 +184,6 @@ mod tests {
                 assert!(choices.is_empty());
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -213,7 +204,6 @@ mod tests {
                 token = Some(choices.first().unwrap().id());
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap();
@@ -223,7 +213,6 @@ mod tests {
             &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
                 Ok(Decision::Choose(token.unwrap()))
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();

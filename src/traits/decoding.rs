@@ -6,8 +6,8 @@ use alloc::boxed::Box;
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
 use crate::format::ImageFormat;
 use crate::orientation::OrientationHint;
-use crate::{DecodeCapabilities, DecodeOutput, ImageInfo, OutputInfo, ResourceLimits, StopToken};
-use zenpixels::PixelDescriptor;
+use crate::{DecodeCapabilities, DecodeOutput, ImageInfo, OutputInfo, ResourceLimits};
+use zenpixels::PixelFormat;
 
 use super::BoxedError;
 use super::decoder::{AnimationFrameDecoder, Decode, StreamingDecode};
@@ -49,9 +49,9 @@ pub trait DecoderConfig: Clone + Send + Sync {
 
     /// Pixel formats this decoder can produce natively.
     ///
-    /// Every descriptor is a guarantee: the decoder can produce this format
+    /// Every pixel format is a guarantee: the decoder can produce this format
     /// without lossy conversion. Must not be empty.
-    fn supported_descriptors() -> &'static [PixelDescriptor];
+    fn supported_pixel_formats() -> &'static [PixelFormat];
 
     /// Decoder capabilities (metadata support, cancellation, etc.).
     ///
@@ -143,7 +143,8 @@ pub trait DecodeJob<'a>: Sized {
     /// Streaming decoder type.
     ///
     /// Implements [`StreamingDecode`] for batch/scanline-level decode.
-    /// Set to `()` if the codec does not support streaming decode.
+    /// Set to [`Unsupported<Self::Error>`](super::Unsupported) if the codec does
+    /// not support streaming decode.
     type StreamDec: StreamingDecode<Error = Self::Error> + Send;
 
     /// Full-frame animation decoder type.
@@ -154,33 +155,12 @@ pub trait DecodeJob<'a>: Sized {
     /// across thread boundaries (e.g., in pipeline `Source` implementations).
     type AnimationFrameDec: AnimationFrameDecoder<Error = Self::Error> + Send + 'static;
 
-    /// Legacy cancellation-only adapter. Prefer the complete operation pulse.
-    #[deprecated(note = "use with_pulse; wrap cancellation-only controls in how_far::StopOnly")]
-    fn with_stop(self, stop: StopToken) -> Self {
-        self.with_pulse(how_far::SharedPulse::new(how_far::StopOnly::new(stop)))
-    }
-
     /// Retain progress, cancellation, phase planning and sharing for this job.
     /// Codecs must not erase this to a cancellation-only token.
     fn with_pulse(self, pulse: how_far::SharedPulse) -> Self;
 
     /// Override resource limits for this operation.
     fn with_limits(self, limits: ResourceLimits) -> Self;
-
-    /// Set decode security policy (controls metadata extraction, parsing strictness, etc.).
-    ///
-    /// # Note
-    ///
-    /// The default implementation is a no-op. This published setter is
-    /// best-effort; static capability flags do not confirm policy enforcement.
-    /// Use [`try_set_policy`](Self::try_set_policy) or
-    /// [`try_with_policy`](Self::try_with_policy) for a required policy.
-    #[deprecated(
-        note = "may silently ignore policy; use try_with_policy or a checked operation request"
-    )]
-    fn with_policy(self, _policy: crate::DecodePolicy) -> Self {
-        self
-    }
 
     /// Apply every specified policy field, or reject without changing this job.
     ///
@@ -264,7 +244,7 @@ pub trait DecodeJob<'a>: Sized {
     /// Hint: crop to this region in source coordinates.
     ///
     /// The decoder may adjust for block alignment (JPEG MCU boundaries).
-    fn with_crop_hint(self, _x: u32, _y: u32, _width: u32, _height: u32) -> Self {
+    fn with_crop_hint(self, _crop: zenpixels::PixelRect) -> Self {
         self
     }
 
@@ -365,8 +345,12 @@ pub trait DecodeJob<'a>: Sized {
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Self::Dec, Self::Error>;
+
+    /// Convert a [`SinkError`](crate::decode::SinkError) from the default
+    /// [`push_decoder`](Self::push_decoder) bridge into this codec's error type.
+    fn wrap_sink_error(err: crate::sink::SinkError) -> Self::Error;
 
     /// Decode directly into a caller-owned sink (push model).
     ///
@@ -377,15 +361,17 @@ pub trait DecodeJob<'a>: Sized {
     ///
     /// `preferred` is a ranked list of desired output formats.
     ///
-    /// Codecs with native row/strip streaming should write decoded rows
-    /// directly into the sink. Codecs that can only do one-shot decode
-    /// should call [`zencodec::helpers::copy_decode_to_sink()`](crate::helpers::copy_decode_to_sink) as a fallback.
+    /// Codecs with native row/strip streaming override this to write decoded rows
+    /// directly into the sink. The default delegates to
+    /// [`helpers::copy_decode_to_sink`](crate::helpers::copy_decode_to_sink).
     fn push_decoder(
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn crate::DecodeRowSink,
-        preferred: &[PixelDescriptor],
-    ) -> Result<OutputInfo, Self::Error>;
+        preferred: &[PixelFormat],
+    ) -> Result<OutputInfo, Self::Error> {
+        crate::helpers::copy_decode_to_sink(self, data, sink, preferred, Self::wrap_sink_error)
+    }
 
     /// Create a streaming decoder that yields scanline batches.
     ///
@@ -397,7 +383,7 @@ pub trait DecodeJob<'a>: Sized {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Self::StreamDec, Self::Error>;
 
     /// Create a full-frame animation decoder.
@@ -411,7 +397,7 @@ pub trait DecodeJob<'a>: Sized {
     fn animation_frame_decoder(
         self,
         data: Cow<'a, [u8]>,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Self::AnimationFrameDec, Self::Error>;
 
     // --- Type-erased convenience methods ---
@@ -425,15 +411,15 @@ pub trait DecodeJob<'a>: Sized {
     ///
     /// ```rust,ignore
     /// let decode = config.job()
-    ///     .with_crop_hint(0, 0, 800, 600)
-    ///     .dyn_decoder(data, &[PixelDescriptor::rgb8()])?;
+    ///     .with_crop_hint(zenpixels::PixelRect::new(0, 0, 800, 600))
+    ///     .dyn_decoder(data, &[PixelFormat::RGB8_SRGB])?;
     ///
     /// let output: DecodeOutput = decode.decode()?;
     /// ```
     fn dyn_decoder(
         self,
         data: Cow<'a, [u8]>,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Box<dyn DynDecoder + 'a>, BoxedError>
     where
         Self: 'a,
@@ -459,7 +445,7 @@ pub trait DecodeJob<'a>: Sized {
     fn dyn_animation_frame_decoder(
         self,
         data: Cow<'a, [u8]>,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Box<dyn DynAnimationFrameDecoder>, BoxedError>
     where
         Self: 'a,
@@ -486,7 +472,7 @@ pub trait DecodeJob<'a>: Sized {
     fn dyn_streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Box<dyn DynStreamingDecoder + 'a>, BoxedError>
     where
         Self: 'a,
@@ -540,7 +526,7 @@ pub trait DecodeJob<'a>: Sized {
     /// ```
     fn dyn_incremental_decoder(
         self,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<Box<super::incremental::DynIncrementalDecoder>, BoxedError> {
         let _ = preferred;
         Err(Box::new(
@@ -555,10 +541,10 @@ pub trait DecodeJob<'a>: Sized {
     /// [`erase_controlled`](crate::decode::erase_controlled) session. `storage`
     /// admits participating owned buffers; it is not a native-workspace bound.
     /// Preferred descriptors remain preferences. A required output is checked
-    /// before adoption by [`DecodeRequest`](crate::operation::DecodeRequest).
+    /// before adoption by [`DecodeOptions`](crate::operation::DecodeOptions).
     fn dyn_controlled_decoder(
         self,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
         storage: crate::storage::StorageBudget,
     ) -> Result<Box<super::control::DynControlledDecoder>, BoxedError> {
         let _ = (preferred, storage);
@@ -583,7 +569,7 @@ pub trait DecodeJob<'a>: Sized {
         self,
         source: &mut dyn crate::source::DynReadAt,
         sink: &mut dyn crate::DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, BoxedError> {
         let _ = (source, sink, preferred);
         Err(Box::new(

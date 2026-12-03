@@ -16,7 +16,7 @@ use crate::{
 use alloc::boxed::Box;
 use core::{error::Error as StdError, fmt};
 
-use zencodec::operation::{OperationPolicy, OperationReport, PolicySet, resolve_frame};
+use zencodec::operation::{OperationPolicy, OperationReport, resolve_frame};
 
 /// Which part of the controlled session failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,13 +87,12 @@ impl StdError for Error {
 /// including its queued frames/references. `reset` is available only while the
 /// operation remains healthy; after failure construct a fresh operation. Frames
 /// previously returned remain valid through their own native owners.
-pub struct PolicyDecoder<D, R> {
+pub struct VideoPolicyDecoder<D, R> {
     decoder: Option<D>,
     resolver: R,
-    preset: PolicySet,
     report: OperationReport,
 }
-impl<D, R> PolicyDecoder<D, R> {
+impl<D, R> VideoPolicyDecoder<D, R> {
     /// Wrap a native decoder and a built-in policy, application object or closure.
     /// Construction performs no decoding or policy decision. Native construction
     /// already happened; use [`Self::try_new`] to admit it before the factory runs.
@@ -101,17 +100,8 @@ impl<D, R> PolicyDecoder<D, R> {
         Self {
             decoder: Some(decoder),
             resolver,
-            preset: PolicySet::new(),
             report: OperationReport::default(),
         }
-    }
-    /// The built-in policy used when this resolver returns `UsePreset`.
-    /// During migration, these requirements and the policy argument
-    /// both apply. A bound policy supplies preferences in place of these.
-    #[deprecated(note = "Pass PolicySet or BoundPolicy as the operation policy argument")]
-    pub fn with_policy_set(mut self, preset: PolicySet) -> Self {
-        self.preset = preset;
-        self
     }
     /// Bounded decision history; also readable after terminal failure.
     pub fn report(&self) -> &OperationReport {
@@ -122,7 +112,7 @@ impl<D, R> PolicyDecoder<D, R> {
         self.decoder.is_none()
     }
 }
-impl<D: VideoDecoder, R: OperationPolicy> PolicyDecoder<D, R> {
+impl<D: VideoDecoder, R: OperationPolicy> VideoPolicyDecoder<D, R> {
     /// Check mandatory workspace requirements before constructing the native decoder.
     ///
     /// The factory is called once on admission, never on prior refusal/cancellation.
@@ -171,33 +161,19 @@ impl<D: VideoDecoder, R: OperationPolicy> PolicyDecoder<D, R> {
     fn run<T>(
         &mut self,
         pulse: Option<&dyn zencodec::Pulse>,
-        f: impl FnOnce(
-            &mut D,
-            &mut R,
-            PolicySet,
-            &mut OperationReport,
-        ) -> Result<T, SessionError<Error>>,
+        f: impl FnOnce(&mut D, &mut R, &mut OperationReport) -> Result<T, SessionError<Error>>,
     ) -> Result<T, SessionError<Error>> {
         // Taking ownership before any application/backend call makes unwinding
         // terminal too. The native backend drops with its queues on failure.
         let mut decoder = self.decoder.take().ok_or(SessionError::Finished)?;
         pulse.unwrap_or(&zencodec::NoPulse).check()?;
         // A frame's eventual publication cannot discharge earlier native workspace.
-        // Keep both legacy and bound requirements, without inventing route evidence.
-        for required in [Some(self.preset), self.resolver.requirements()]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(required) = self.resolver.requirements() {
             required.check_workspace(None).map_err(|cause| {
                 SessionError::Codec(Error::new(Stage::Policy, &self.report, cause))
             })?;
         }
-        let output = f(
-            &mut decoder,
-            &mut self.resolver,
-            self.preset,
-            &mut self.report,
-        )?;
+        let output = f(&mut decoder, &mut self.resolver, &mut self.report)?;
         self.decoder = Some(decoder);
         Ok(output)
     }
@@ -208,14 +184,14 @@ fn native<E: StdError + Send + Sync + 'static>(
 ) -> SessionError<Error> {
     error.map_codec(|error| Error::new(Stage::Decode, report, error))
 }
-impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for PolicyDecoder<D, R> {
+impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for VideoPolicyDecoder<D, R> {
     type Error = Error;
     fn configure(
         &mut self,
         config: &CodecConfig,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), SessionError<Error>> {
-        self.run(pulse, |decoder, _, _, report| {
+        self.run(pulse, |decoder, _, report| {
             decoder
                 .configure(config, pulse)
                 .map_err(|e| native(e, report))
@@ -226,7 +202,7 @@ impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for PolicyDecoder<D, R> {
         packet: &mut Packet,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<SendStatus, SessionError<Error>> {
-        self.run(pulse, |decoder, _, _, report| {
+        self.run(pulse, |decoder, _, report| {
             decoder.send(packet, pulse).map_err(|e| native(e, report))
         })
     }
@@ -234,16 +210,10 @@ impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for PolicyDecoder<D, R> {
         &mut self,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<Receive<Frame>, SessionError<Error>> {
-        self.run(pulse, |decoder, resolver, preset, report| {
+        self.run(pulse, |decoder, resolver, report| {
             let output = decoder.receive(pulse).map_err(|e| native(e, report))?;
             if let Receive::Ready(frame) = &output {
-                match resolve_frame(
-                    frame.interpretation(),
-                    frame.timing(),
-                    resolver,
-                    preset,
-                    pulse,
-                ) {
+                match resolve_frame(frame.interpretation(), frame.timing(), resolver, pulse) {
                     Ok(record) => report.record(record),
                     Err(error) => {
                         report.record(error.error().record());
@@ -258,14 +228,17 @@ impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for PolicyDecoder<D, R> {
             Ok(output)
         })
     }
-    fn end_input(&mut self) -> Result<(), SessionError<Error>> {
-        self.run(None, |decoder, _, _, report| {
-            decoder.end_input().map_err(|e| native(e, report))
+    fn end_input(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<Error>> {
+        self.run(pulse, |decoder, _, report| {
+            decoder.end_input(pulse).map_err(|e| native(e, report))
         })
     }
-    fn reset(&mut self) -> Result<(), SessionError<Error>> {
-        self.run(None, |decoder, _, _, report| {
-            decoder.reset().map_err(|e| native(e, report))
+    fn reset(&mut self, pulse: Option<&dyn zencodec::Pulse>) -> Result<(), SessionError<Error>> {
+        self.run(pulse, |decoder, _, report| {
+            decoder.reset(pulse).map_err(|e| native(e, report))
         })
     }
     fn stream_info(&self) -> Option<&VideoStreamInfo> {

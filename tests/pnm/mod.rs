@@ -8,16 +8,15 @@
 
 use std::borrow::Cow;
 
+use zencodec::advanced::Unsupported;
 use zencodec::decode::{Decode, DecodeCapabilities, DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeCapabilities, EncodeJob, EncodeOutput, Encoder, EncoderConfig};
-use zencodec::{
-    ImageFormat, ImageInfo, Metadata, ResourceLimits, Unsupported, UnsupportedOperation,
-};
+use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits, UnsupportedOperation};
 
 use enough::{Stop, StopReason};
 use whereat::{At, ErrorAtExt};
 use zencodec::decode::{DecodeOutput, OutputInfo};
-use zenpixels::{PixelBuffer, PixelDescriptor, PixelSlice};
+use zenpixels::{PixelBuf, PixelFormat, PixelView};
 
 // =========================================================================
 // Error
@@ -82,8 +81,9 @@ impl EncoderConfig for PnmEncoderConfig {
         ImageFormat::Pnm
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        &[PixelDescriptor::RGB8_SRGB, PixelDescriptor::GRAY8_SRGB]
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        static SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::GRAY8_SRGB];
+        SUPPORTED
     }
 
     fn capabilities() -> &'static EncodeCapabilities {
@@ -102,7 +102,8 @@ impl EncoderConfig for PnmEncoderConfig {
 impl EncodeJob for PnmEncodeJob {
     type Error = At<PnmError>;
     type Enc = PnmEnc;
-    type AnimationFrameEnc = (); // no animation
+    type RowEnc = Unsupported<At<PnmError>>;
+    type AnimationFrameEnc = Unsupported<At<PnmError>>; // no animation
 
     fn with_pulse(mut self, stop: zencodec::SharedPulse) -> Self {
         self.stop = Some(stop);
@@ -114,7 +115,7 @@ impl EncodeJob for PnmEncodeJob {
         self
     }
 
-    fn with_metadata(mut self, meta: Metadata) -> Self {
+    fn with_unfiltered_metadata(mut self, meta: Metadata) -> Self {
         self.metadata = Some(meta);
         self
     }
@@ -126,7 +127,14 @@ impl EncodeJob for PnmEncodeJob {
         Ok(PnmEnc { stop })
     }
 
-    fn animation_frame_encoder(self) -> Result<(), At<PnmError>> {
+    fn row_encoder(
+        self,
+        _declaration: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<Unsupported<At<PnmError>>, At<PnmError>> {
+        Err(PnmError::from(UnsupportedOperation::RowLevelEncode).start_at())
+    }
+
+    fn animation_frame_encoder(self) -> Result<Unsupported<At<PnmError>>, At<PnmError>> {
         Err(PnmError::from(UnsupportedOperation::AnimationEncode).start_at())
     }
 }
@@ -138,15 +146,15 @@ impl Encoder for PnmEnc {
         PnmError::from(op).start_at()
     }
 
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, At<PnmError>> {
-        let desc = pixels.descriptor();
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, At<PnmError>> {
+        let desc = pixels.format().clone();
         let w = pixels.width();
-        let h = pixels.rows();
+        let h = pixels.height();
 
-        let is_rgb = desc.layout() == zenpixels::ChannelLayout::Rgb
-            && desc.channel_type() == zenpixels::ChannelType::U8;
-        let is_gray = desc.layout() == zenpixels::ChannelLayout::Gray
-            && desc.channel_type() == zenpixels::ChannelType::U8;
+        let is_rgb = desc.layout().order() == zenpixels::ChannelOrder::Rgb
+            && desc.layout().sample() == zenpixels::SampleType::U8;
+        let is_gray = desc.layout().order() == zenpixels::ChannelOrder::Gray
+            && desc.layout().sample() == zenpixels::SampleType::U8;
 
         if !is_rgb && !is_gray {
             return Err(PnmError::InvalidData(format!(
@@ -217,8 +225,9 @@ impl DecoderConfig for PnmDecoderConfig {
         &[ImageFormat::Pnm]
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        &[PixelDescriptor::RGB8_SRGB, PixelDescriptor::GRAY8_SRGB]
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        static SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::GRAY8_SRGB];
+        SUPPORTED
     }
 
     fn capabilities() -> &'static DecodeCapabilities {
@@ -258,17 +267,21 @@ impl<'a> DecodeJob<'a> for PnmDecodeJob {
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, At<PnmError>> {
         let (w, h, is_gray) = parse_pnm_header(data).map_err(|e| e.start_at())?;
         let desc = if is_gray {
-            PixelDescriptor::GRAY8_SRGB
+            PixelFormat::GRAY8_SRGB
         } else {
-            PixelDescriptor::RGB8_SRGB
+            PixelFormat::RGB8_SRGB
         };
         Ok(OutputInfo::full_decode(w, h, desc))
+    }
+
+    fn wrap_sink_error(err: zencodec::decode::SinkError) -> At<PnmError> {
+        PnmError::InvalidData(err.to_string()).start_at()
     }
 
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<PnmDec<'a>, At<PnmError>> {
         let (w, h, _) = parse_pnm_header(&data).map_err(|e| e.start_at())?;
         self.limits
@@ -281,7 +294,7 @@ impl<'a> DecodeJob<'a> for PnmDecodeJob {
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn zencodec::decode::DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, At<PnmError>> {
         zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, |e| {
             PnmError::InvalidData(e.to_string()).start_at()
@@ -291,7 +304,7 @@ impl<'a> DecodeJob<'a> for PnmDecodeJob {
     fn streaming_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<Unsupported<At<PnmError>>, At<PnmError>> {
         Err(PnmError::from(UnsupportedOperation::RowLevelDecode).start_at())
     }
@@ -299,7 +312,7 @@ impl<'a> DecodeJob<'a> for PnmDecodeJob {
     fn animation_frame_decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<Unsupported<At<PnmError>>, At<PnmError>> {
         Err(PnmError::from(UnsupportedOperation::AnimationDecode).start_at())
     }
@@ -318,8 +331,8 @@ impl<'a> Decode for PnmDec<'a> {
             if pixel_data.len() < expected {
                 return Err(PnmError::InvalidData("truncated pixel data".into()).start_at());
             }
-            let desc = PixelDescriptor::GRAY8_SRGB;
-            let buf = PixelBuffer::from_vec(pixel_data[..expected].to_vec(), w, h, desc)
+            let desc = PixelFormat::GRAY8_SRGB;
+            let buf = PixelBuf::from_bytes(pixel_data[..expected].to_vec(), w, h, desc)
                 .map_err(|e| PnmError::InvalidData(format!("buffer error: {e}")).start_at())?;
             let info = ImageInfo::new(w, h, ImageFormat::Pnm);
             Ok(DecodeOutput::new(buf, info))
@@ -328,8 +341,8 @@ impl<'a> Decode for PnmDec<'a> {
             if pixel_data.len() < expected {
                 return Err(PnmError::InvalidData("truncated pixel data".into()).start_at());
             }
-            let desc = PixelDescriptor::RGB8_SRGB;
-            let buf = PixelBuffer::from_vec(pixel_data[..expected].to_vec(), w, h, desc)
+            let desc = PixelFormat::RGB8_SRGB;
+            let buf = PixelBuf::from_bytes(pixel_data[..expected].to_vec(), w, h, desc)
                 .map_err(|e| PnmError::InvalidData(format!("buffer error: {e}")).start_at())?;
             let info = ImageInfo::new(w, h, ImageFormat::Pnm);
             Ok(DecodeOutput::new(buf, info))

@@ -3,16 +3,17 @@
 use alloc::boxed::Box;
 
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
-use crate::fidelity::{Fidelity, LossyTarget};
+use crate::fidelity::Fidelity;
 use crate::format::ImageFormat;
 use crate::{EncodeCapabilities, EncodeOutput, Metadata, ResourceLimits, UnsupportedOperation};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 use super::BoxedError;
 use super::dyn_encoding::{
-    AnimationFrameEncoderShim, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder,
+    AnimationFrameEncoderShim, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynRowEncoder,
+    RowEncoderShim,
 };
-use super::encoder::{AnimationFrameEncoder, Encoder};
+use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 
 // ===========================================================================
 // Encoder configuration
@@ -23,9 +24,11 @@ use super::encoder::{AnimationFrameEncoder, Encoder};
 /// Implemented by each codec's config type. Config types are `Clone + Send +
 /// Sync` with no lifetimes — store them in structs, share across threads.
 ///
-/// Universal encoding parameters (quality, effort, lossless) have default
-/// no-op implementations. Use the corresponding getter to check if the
-/// codec accepted a value.
+/// Universal encoding parameters (`fidelity`, `effort`, `alpha_quality`,
+/// `prefer_streaming`) have default no-op implementations. Use the
+/// corresponding getter (`resolved_target_fidelity`, `generic_effort`,
+/// `alpha_quality`, `prefers_streaming`) or checked `try_with_fidelity` to
+/// verify what the codec accepted.
 ///
 /// The `job()` method consumes the config and creates a per-operation
 /// [`EncodeJob`] that owns it. Clone the config first if you need to
@@ -42,31 +45,15 @@ pub trait EncoderConfig: Clone + Send + Sync {
 
     /// Pixel formats this encoder accepts natively (without internal conversion).
     ///
-    /// Every descriptor in this list is a guarantee: the corresponding
-    /// per-format encode trait is implemented and will work without format
-    /// conversion. Must not be empty.
-    fn supported_descriptors() -> &'static [PixelDescriptor];
+    /// Every pixel format in this list is a guarantee: the encoder accepts this
+    /// format without implicit format conversion. Must not be empty.
+    fn supported_pixel_formats() -> &'static [PixelFormat];
 
     /// Encoder capabilities (metadata support, cancellation, etc.).
     ///
     /// Returns a static reference describing what this encoder supports.
     fn capabilities() -> &'static EncodeCapabilities {
         &EncodeCapabilities::EMPTY
-    }
-
-    /// Set encoding quality on a calibrated 0.0--100.0 scale.
-    ///
-    /// "Generic" because this is the codec-agnostic quality knob. Individual
-    /// codecs may also have format-specific quality methods on their config types.
-    ///
-    /// # Note
-    ///
-    /// The default implementation is a no-op. Not all codecs support quality
-    /// tuning. Use [`generic_quality()`](EncoderConfig::generic_quality) after
-    /// calling this to verify the codec accepted the value -- it returns `None`
-    /// if the codec does not support quality settings.
-    fn with_generic_quality(self, _quality: f32) -> Self {
-        self
     }
 
     /// Set encoding effort (higher = slower, better compression).
@@ -86,20 +73,6 @@ pub trait EncoderConfig: Clone + Send + Sync {
         self
     }
 
-    /// Enable or disable lossless encoding.
-    ///
-    /// When lossless is enabled, quality is ignored.
-    ///
-    /// # Note
-    ///
-    /// The default implementation is a no-op. Not all codecs support lossless
-    /// mode. Use [`is_lossless()`](EncoderConfig::is_lossless) after calling
-    /// this to verify the codec accepted the value -- it returns `None` if the
-    /// codec does not support lossless encoding.
-    fn with_lossless(self, _lossless: bool) -> Self {
-        self
-    }
-
     /// Set independent alpha channel quality on a calibrated 0.0--100.0 scale.
     ///
     /// # Note
@@ -113,7 +86,7 @@ pub trait EncoderConfig: Clone + Send + Sync {
     }
 
     /// Prefer (or not) a configuration whose output streams: one for which
-    /// [`Encoder::begin`](crate::encode::Encoder::begin) reports
+    /// [`RowEncoder::plan`](crate::encode::RowEncoder::plan) reports
     /// [`OutputTiming::streaming`](crate::encode::OutputTiming::streaming),
     /// trading size or speed where the format needs it (fixed entropy tables
     /// and a sequential scan for JPEG; no whole-image reductions for PNG).
@@ -121,7 +94,7 @@ pub trait EncoderConfig: Clone + Send + Sync {
     /// A codec-agnostic caller (a server choosing chunked transfer, a pipeline
     /// with a memory budget) asks with this; the codec decides what it means.
     /// Settings made explicitly through the codec's own API still win, and
-    /// `begin` reports what the encoder will actually do, so a caller never
+    /// startup reports what the encoder will actually do, so a caller never
     /// needs to know which knob produced it.
     ///
     /// # Note
@@ -141,64 +114,31 @@ pub trait EncoderConfig: Clone + Send + Sync {
         None
     }
 
-    /// Current generic quality value, or `None` if the codec has no quality tuning.
-    fn generic_quality(&self) -> Option<f32> {
-        None
-    }
-
     /// Current generic effort value, or `None` if the codec has no effort tuning.
     fn generic_effort(&self) -> Option<i32> {
         None
     }
 
-    /// Current lossless setting, or `None` if the codec doesn't support it.
-    fn is_lossless(&self) -> Option<bool> {
-        None
-    }
-
-    /// Set the encode [`Fidelity`] — a lossy [`LossyTarget`] or lossless.
+    /// Set the encode [`Fidelity`] — a lossy [`LossyTarget`](crate::encode::LossyTarget) or lossless.
     ///
-    /// Infallible and **best-effort**: the codec does what it can and silently
-    /// substitutes the rest. Read what it resolved to with
-    /// [`resolved_target_fidelity`](Self::resolved_target_fidelity).
+    /// Infallible and **best-effort**: the codec honors targets it supports and
+    /// substitutes or ignores unsupported ones. Read what it actually resolved
+    /// to with [`resolved_target_fidelity`](Self::resolved_target_fidelity), or
+    /// use [`try_with_fidelity`](Self::try_with_fidelity) to reject silent
+    /// substitution.
     ///
-    /// The default bridges to the legacy [`with_generic_quality`](Self::with_generic_quality)
-    /// / [`with_lossless`](Self::with_lossless) setters, so a codec that has not
-    /// implemented native fidelity still behaves sensibly. Codecs override to
-    /// honor targets natively.
-    fn with_fidelity(self, fidelity: Fidelity) -> Self {
-        match fidelity {
-            // Default fallback. Only the 0–100-scaled targets map to the generic
-            // quality dial — a butteraugli *distance* has no honest
-            // codec-agnostic → 0–100 conversion, so the default just selects
-            // lossy and leaves quality at the codec default (visible through
-            // `resolved_target_fidelity`). Codecs override to honor butteraugli
-            // / SSIM2 / zensim / their native scale precisely.
-            Fidelity::Lossy(
-                LossyTarget::ApproxSsim2(q)
-                | LossyTarget::ApproxZensimB(q)
-                | LossyTarget::CodecSpecificQuality(q),
-            ) => self.with_lossless(false).with_generic_quality(q),
-            Fidelity::Lossy(LossyTarget::ApproxButteraugli(_)) => self.with_lossless(false),
-            Fidelity::Lossless => self.with_lossless(true),
-        }
+    /// The default implementation is a no-op (for codecs without a fidelity
+    /// control, e.g. fixed-lossless formats that report `None` from
+    /// `resolved_target_fidelity` or override both methods to accept only
+    /// `Fidelity::Lossless`).
+    fn with_fidelity(self, _fidelity: Fidelity) -> Self {
+        self
     }
 
     /// The fidelity the codec actually resolved to, or `None` if it has no
     /// fidelity control.
-    ///
-    /// The default derives from [`is_lossless`](Self::is_lossless) and
-    /// [`generic_quality`](Self::generic_quality), so codecs that only implement
-    /// the legacy getters still report a `Fidelity`. Codecs that honor a target
-    /// natively override this to report precisely.
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
-        if self.is_lossless() == Some(true) {
-            return Some(Fidelity::Lossless);
-        }
-        // The default codec stored a generic quality; report it on the
-        // codec-specific scale. Codecs that honor a metric/budget natively
-        // override this to report precisely.
-        self.generic_quality().map(Fidelity::codec_quality)
+        None
     }
 
     /// Select a target only if the configuration reports that exact target.
@@ -286,13 +226,12 @@ pub trait EncoderConfig: Clone + Send + Sync {
     ///
     /// ```rust,ignore
     /// let out = zenjpeg::JpegEncoderConfig::new()
-    ///     .with_generic_quality(85.0)
+    ///     .with_fidelity(Fidelity::codec_quality(85.0))
     ///     .encode(pixels)?;
     /// ```
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error>
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error>
     where
         Self: Sized,
-        <Self::Job as EncodeJob>::Enc: Encoder<Error = Self::Error>,
     {
         self.job().encoder()?.encode(pixels)
     }
@@ -305,29 +244,34 @@ pub trait EncoderConfig: Clone + Send + Sync {
 /// Per-operation encode job.
 ///
 /// Created by [`EncoderConfig::job()`]. Binds metadata, limits, and
-/// cancellation for a single encode operation. Produces either an `Enc`
-/// (single image via per-format traits) or a `AnimationFrameEnc` (animation
-/// via full-frame encoder).
+/// cancellation for a single encode operation. Produces a one-shot [`Encoder`],
+/// a streaming [`RowEncoder`], or an [`AnimationFrameEncoder`].
 pub trait EncodeJob: Sized {
     /// The codec-specific error type.
     type Error: core::error::Error + Send + Sync + 'static;
 
-    /// Single-image encoder type (implements [`Encoder`]).
-    type Enc: Sized + 'static;
+    /// Single-image one-shot encoder type.
+    ///
+    /// Animation-only codecs that do not support still encoding set
+    /// `type Enc = Unsupported<Self::Error>`.
+    type Enc: Encoder<Error = Self::Error> + 'static;
 
-    /// Full-frame animation encoder type (implements [`AnimationFrameEncoder`]).
+    /// Started row-level / streaming encoder type.
+    ///
+    /// Codecs that do not support row-level encoding set
+    /// `type RowEnc = Unsupported<Self::Error>`.
+    type RowEnc: RowEncoder<Error = Self::Error> + 'static;
+
+    /// Full-frame animation encoder type.
+    ///
+    /// Codecs that do not support animation encoding set
+    /// `type AnimationFrameEnc = Unsupported<Self::Error>`.
     ///
     /// Must be `'static` and `Send` — frame encoders own their configuration
     /// (clone configs, convert stop tokens to owned form). This lets
     /// callers use the encoder independently of the job's scope and across
     /// thread boundaries (e.g., in pipeline `Sink` implementations).
-    type AnimationFrameEnc: Sized + Send + 'static;
-
-    /// Legacy cancellation-only adapter. Prefer the complete operation pulse.
-    #[deprecated(note = "use with_pulse; wrap cancellation-only controls in how_far::StopOnly")]
-    fn with_stop(self, stop: crate::StopToken) -> Self {
-        self.with_pulse(how_far::SharedPulse::new(how_far::StopOnly::new(stop)))
-    }
+    type AnimationFrameEnc: AnimationFrameEncoder<Error = Self::Error> + Send + 'static;
 
     /// Retain progress, cancellation, phase planning and sharing for this job.
     /// Codecs must not erase this to a cancellation-only token.
@@ -336,19 +280,12 @@ pub trait EncodeJob: Sized {
     /// Override resource limits for this operation.
     fn with_limits(self, limits: ResourceLimits) -> Self;
 
-    /// Set encode security policy (controls metadata embedding, etc.).
+    /// Configured resource limits, if retained by this job.
     ///
-    /// # Note
-    ///
-    /// The default implementation is a no-op. This published setter is
-    /// best-effort; static capability flags do not confirm policy enforcement.
-    /// Use [`try_set_policy`](Self::try_set_policy) or
-    /// [`try_with_policy`](Self::try_with_policy) for a required policy.
-    #[deprecated(
-        note = "may silently ignore policy; use try_with_policy or a checked operation request"
-    )]
-    fn with_policy(self, _policy: crate::EncodePolicy) -> Self {
-        self
+    /// Used by [`buffered_row_encoder`](Self::buffered_row_encoder) to cap
+    /// full-raster buffering to [`ResourceLimits::max_memory_bytes`]. Default: `None`.
+    fn resource_limits(&self) -> Option<ResourceLimits> {
+        None
     }
 
     /// Apply every specified policy field, or reject without changing this job.
@@ -463,42 +400,15 @@ pub trait EncodeJob: Sized {
         Ok(self)
     }
 
-    /// Filter metadata by an explicit retention policy, then configure embedding.
-    /// This setter is best-effort, not a checked output-retention guarantee.
-    /// Metadata retention is a privacy decision, so the policy is
-    /// required: [`MetadataPolicy::Web`](crate::MetadataPolicy::Web) is the
-    /// privacy-safe choice (strips GPS/camera/timestamps/thumbnail/XMP, keeps
-    /// orientation + rights + color signaling);
-    /// [`PreserveExact`](crate::MetadataPolicy::PreserveExact) keeps fields in the
-    /// filtered record; unsupported codec carriers can still be omitted.
+    /// Attach raw, unfiltered metadata (ICC, EXIF, XMP) for best-effort
+    /// embedding without policy checks.
     ///
-    /// A *provided* method (no codec change): it filters via
-    /// [`Metadata::filtered`](crate::Metadata::filtered) — which also reconciles
-    /// the embedded EXIF orientation tag — then hands the result to the codec's
-    /// [`with_metadata`](Self::with_metadata). The codec embeds what its format
-    /// supports and skips the rest.
-    #[deprecated(
-        note = "best-effort retention may omit supplied fields; use try_with_metadata_policy or try_set_metadata_policy"
-    )]
-    #[must_use]
-    #[allow(deprecated)] // Published provided method retains its no-zenmeta behavior.
-    fn with_metadata_policy(self, meta: Metadata, policy: crate::MetadataPolicy) -> Self {
-        #[allow(deprecated)]
-        self.with_metadata(meta.filtered(&policy))
-    }
-
-    /// Set metadata (ICC, EXIF, XMP) to embed in the output, **without choosing a
-    /// retention policy**. Codecs implement this (store the bytes); callers should
-    /// prefer [`try_with_metadata_policy`](Self::try_with_metadata_policy) so the
-    /// privacy/retention decision is explicit.
-    ///
-    /// Takes ownership — callers that need to reuse the metadata should `.clone()`
-    /// first (the `Arc<[u8]>` fields make cloning a cheap ref-count bump). The
-    /// codec embeds what the format supports and silently skips the rest.
-    #[deprecated(note = "embeds metadata without an explicit retention policy; use \
-                try_with_metadata_policy(meta, policy) — e.g. MetadataPolicy::Web \
-                (privacy-safe) or MetadataPolicy::PreserveExact")]
-    fn with_metadata(self, meta: Metadata) -> Self;
+    /// **Prefer [`try_with_metadata_policy`](Self::try_with_metadata_policy)**
+    /// whenever policy-checked retention or PII stripping matters. This raw
+    /// primitive embeds only the carriers the format supports and silently
+    /// skips unsupported ones; callers that need to reuse `meta` should
+    /// `.clone()` first (`Arc<[u8]>` makes cloning cheap).
+    fn with_unfiltered_metadata(self, meta: Metadata) -> Self;
 
     /// Set animation canvas dimensions.
     ///
@@ -529,8 +439,8 @@ pub trait EncodeJob: Sized {
     ///
     /// The codec encodes [`gain_map.pixels`](crate::gainmap::DecodedGainMap::pixels)
     /// in its own image codec, serializes
-    /// [`gain_map.metadata`](crate::gainmap::DecodedGainMap::metadata) via
-    /// [`serialize_iso21496_fmt`](crate::gainmap::serialize_iso21496_fmt) for the
+    /// [`gain_map.metadata`](crate::gainmap::DecodedGainMap::metadata) (for example
+    /// via `zenmeta::gainmap::serialize_iso21496_metadata`) for the
     /// target container, and muxes the result into the output. This is the
     /// universal entry point — pass-through across formats and tone-map/generate
     /// both reduce to it (decode/compute → pixels → here).
@@ -563,10 +473,7 @@ pub trait EncodeJob: Sized {
     fn with_gain_map_pixels(
         self,
         _gain_map: crate::gainmap::DecodedGainMap,
-    ) -> Result<Self, Self::Error>
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    ) -> Result<Self, Self::Error> {
         Err(<Self::Enc as Encoder>::reject(
             UnsupportedOperation::GainMapEncode,
         ))
@@ -598,10 +505,7 @@ pub trait EncodeJob: Sized {
     fn with_gain_map_encoded(
         self,
         _gain_map: crate::gainmap::GainMapSource,
-    ) -> Result<Self, Self::Error>
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    ) -> Result<Self, Self::Error> {
         Err(<Self::Enc as Encoder>::reject(
             UnsupportedOperation::GainMapEncode,
         ))
@@ -649,8 +553,9 @@ pub trait EncodeJob: Sized {
     /// Bind the full image interpretation and actual destination access. Do not
     /// read pixels, publish bytes, allocate native image state or start workers.
     /// The caller must retain this same job and declaration through admission,
-    /// then compare the result of `Encoder::begin_declared` before any effects.
-    /// Unknown carrier evidence is not proof of absence or privacy compliance.
+    /// then compare [`RowEncoder::plan`] from [`Self::row_encoder`] before any
+    /// effects. Unknown carrier evidence is not proof of absence or privacy
+    /// compliance.
     ///
     /// The default explicitly refuses. Planning uses the existing boxed error
     /// envelope so even jobs with no single-image encoder need no new associated
@@ -658,7 +563,7 @@ pub trait EncodeJob: Sized {
     /// the box; never stringify them. Successful planning allocates no error box.
     fn plan_encode(
         &self,
-        _declaration: &crate::encode::EncodeDeclaration<'_>,
+        _declaration: &crate::encode::EncodeDeclaration,
     ) -> Result<crate::encode::EncodePlan, super::BoxedError> {
         Err(alloc::boxed::Box::new(
             crate::UnsupportedOperation::EncodePlanning,
@@ -668,19 +573,56 @@ pub trait EncodeJob: Sized {
     /// Create a one-shot encoder for a single image.
     fn encoder(self) -> Result<Self::Enc, Self::Error>;
 
+    /// Start a row-level / streaming encoder for `declaration`.
+    ///
+    /// Validates geometry, pixel format, color space, exact-depth claims, and
+    /// destination [`OutputAccess`](crate::output_patch::OutputAccess) upfront.
+    /// The returned [`RowEncoder`] is already started and exposes its committed
+    /// [`EncodePlan`](crate::encode::EncodePlan) through [`RowEncoder::plan`].
+    ///
+    /// Codecs that do not support native row-level encoding reject with
+    /// [`UnsupportedOperation::RowLevelEncode`]; callers that want row-pushing
+    /// over whole-frame codecs can use
+    /// [`buffered_row_encoder`](Self::buffered_row_encoder).
+    fn row_encoder(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Self::RowEnc, Self::Error>;
+
+    /// Wrap this job's one-shot [`Encoder`] in a [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder)
+    /// so rows can be pushed to any codec (including whole-frame formats).
+    ///
+    /// Buffers the full raster in memory (`OutputTiming::AT_FINISH`) and
+    /// passes it to [`Encoder::encode_in_place`] on completion. Honors
+    /// [`ResourceLimits::max_memory_bytes`] when reported by
+    /// [`resource_limits`](Self::resource_limits).
+    fn buffered_row_encoder(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<
+        crate::encode::BufferedRowEncoder<Self::Enc>,
+        crate::encode::BufferedRowError<Self::Error>,
+    > {
+        let max_bytes = self
+            .resource_limits()
+            .and_then(|l| l.max_memory_bytes)
+            .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
+        let enc = self
+            .encoder()
+            .map_err(crate::encode::BufferedRowError::Encoder)?;
+        crate::encode::BufferedRowEncoder::with_max_bytes(enc, declaration, max_bytes)
+    }
+
     /// One-shot: encode `pixels` with this job's configuration.
     ///
-    /// The common tail after `with_metadata_policy` / `with_limits` /
-    /// `with_policy` — equivalent to `self.encoder()?.encode(pixels)`. This is
+    /// The common tail after `try_with_metadata_policy` / `with_limits` /
+    /// `try_with_policy` — equivalent to `self.encoder()?.encode(pixels)`. This is
     /// the job-level analog of [`EncoderConfig::encode`], which encodes with
     /// *default* job settings; use this when you have configured the job first.
     /// For streaming row-push or animation, take the encoder yourself with
-    /// [`encoder()`](Self::encoder) /
+    /// [`row_encoder()`](Self::row_encoder) /
     /// [`animation_frame_encoder()`](Self::animation_frame_encoder).
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error>
-    where
-        Self::Enc: Encoder<Error = Self::Error>,
-    {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         self.encoder()?.encode(pixels)
     }
 
@@ -701,7 +643,7 @@ pub trait EncodeJob: Sized {
     ///
     /// The returned job can move to another thread. The job must own its data
     /// and implement `Send`; borrowed or non-`Send` jobs can use typed drivers.
-    /// Codecs without animation use `AnimationFrameEnc = ()` as usual.
+    /// Codecs without animation or row encoding use `Unsupported<Self::Error>`.
     /// This allocates one adapter box and does not clone codec configuration.
     ///
     /// Unlike [`dyn_encoder`](Self::dyn_encoder), this leaves encoder creation
@@ -709,49 +651,47 @@ pub trait EncodeJob: Sized {
     fn into_dyn_job(self) -> Box<dyn DynEncodeJob + Send>
     where
         Self: Send + 'static,
-        Self::Enc: Encoder + Send,
-        Self::AnimationFrameEnc: AnimationFrameEncoder,
+        Self::Enc: Send,
+        Self::RowEnc: Send,
     {
         super::dyn_encoding::erase_send_job(self)
     }
 
     /// Create a type-erased one-shot encoder.
     ///
-    /// Returns a boxed [`DynEncoder`] that accepts any [`PixelSlice`](zenpixels::PixelSlice)
+    /// Returns a boxed [`DynEncoder`] that accepts any [`PixelView`](zenpixels::PixelView)
     /// (type-erased) and produces encoded output. All configuration —
-    /// both universal ([`EncoderConfig::with_generic_quality`]) and
+    /// both universal ([`EncoderConfig::with_fidelity`]) and
     /// codec-specific (methods on the concrete config type) — is
     /// applied *before* this call.
-    ///
-    /// Only available when `Enc` implements [`Encoder`].
-    ///
-    /// # Example
-    ///
-    /// ```rust,ignore
-    /// // Codec-specific options on the concrete type
-    /// let config = JpegConfig::new()
-    ///     .set_chroma_subsampling(ChromaSubsampling::Yuv444)
-    ///     .with_generic_quality(92.0);
-    ///
-    /// // Erase the codec type
-    /// let encode = config.job()
-    ///     .try_with_metadata_policy(meta, MetadataPolicy::Web)?
-    ///     .dyn_encoder()?;
-    ///
-    /// // No generics from here on
-    /// let output = encode.encode(pixels)?;
-    /// ```
     fn dyn_encoder(self) -> Result<Box<dyn DynEncoder>, BoxedError>
     where
-        Self::Enc: Encoder + Send,
+        Self::Enc: Send,
     {
         let enc = self.encoder().map_err(|e| Box::new(e) as BoxedError)?;
         Ok(Box::new(super::dyn_encoding::EncoderShim(enc)))
     }
 
-    /// Create a type-erased full-frame animation encoder.
+    /// Create a type-erased started row encoder for `declaration`.
     ///
-    /// Only available when `AnimationFrameEnc` implements [`AnimationFrameEncoder`].
+    /// Validates `declaration`'s format and exact-depth claim before invoking
+    /// [`Self::row_encoder`].
+    fn dyn_row_encoder(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError>
+    where
+        Self::RowEnc: Send,
+    {
+        declaration.validate_format()?;
+        declaration.validate_exact_depth()?;
+        let enc = self
+            .row_encoder(declaration)
+            .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(Box::new(RowEncoderShim(enc)))
+    }
+
+    /// Create a type-erased full-frame animation encoder.
     ///
     /// # Example
     ///
@@ -760,14 +700,11 @@ pub trait EncodeJob: Sized {
     ///     .with_loop_count(Some(0))
     ///     .dyn_animation_frame_encoder()?;
     ///
-    /// enc.push_frame(frame1_pixels, 100, None)?;
-    /// enc.push_frame(frame2_pixels, 100, None)?;
+    /// enc.push_frame(frame1_pixels, FrameDuration::from_millis(100), None)?;
+    /// enc.push_frame(frame2_pixels, FrameDuration::from_millis(100), None)?;
     /// let output = enc.finish(None)?;
     /// ```
-    fn dyn_animation_frame_encoder(self) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError>
-    where
-        Self::AnimationFrameEnc: AnimationFrameEncoder + Send,
-    {
+    fn dyn_animation_frame_encoder(self) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError> {
         let enc = self
             .animation_frame_encoder()
             .map_err(|e| Box::new(e) as BoxedError)?;

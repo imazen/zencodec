@@ -7,7 +7,7 @@
 //! # Choosing a starting point
 //!
 //! For **untrusted input** (network bytes, user uploads, third-party data),
-//! prefer [`DecodePolicy::strict()`] as the starting point and selectively
+//! prefer [`DecodePolicy::untrusted_minimal()`] as the starting point and selectively
 //! re-enable features the application actually needs. This is the
 //! recommended default for any service that processes bytes it did not
 //! produce itself. Pair this with
@@ -20,7 +20,7 @@
 //!
 //! # Named levels
 //!
-//! - [`DecodePolicy::strict()`] — **recommended for untrusted input.**
+//! - [`DecodePolicy::untrusted_minimal()`] — **recommended for untrusted input.**
 //!   Minimal attack surface: no ICC/EXIF/XMP extraction, no progressive,
 //!   no animation, strict spec parsing, no truncated input.
 //! - [`DecodePolicy::none()`] / [`EncodePolicy::none()`] — all defaults
@@ -29,30 +29,32 @@
 //!   trusted input).
 //!
 //! Individual flags can be overridden after constructing a named level
-//! — e.g. `DecodePolicy::strict().with_allow_icc(true)` for strict-but-with-color.
+//! — e.g. `DecodePolicy::untrusted_minimal().with_allow_icc(true)` for minimal-but-with-color.
 
 /// Decode security policy.
 ///
 /// Controls what features a decoder is permitted to use when processing
-/// untrusted input. Codecs check these flags and skip or reject
-/// accordingly; unrecognized flags are ignored.
+/// untrusted input. Codecs enforce these flags via
+/// [`DecodeJob::try_with_policy`](crate::decode::DecodeJob::try_with_policy) /
+/// [`DecodeJob::try_set_policy`](crate::decode::DecodeJob::try_set_policy)
+/// and reject unsupported flags rather than ignoring them.
 ///
-/// # Recommended: start strict for untrusted input
+/// # Recommended: start minimal for untrusted input
 ///
 /// When decoding bytes from the network, end users, or any third-party
-/// source, use [`DecodePolicy::strict()`] as the starting point and
+/// source, use [`DecodePolicy::untrusted_minimal()`] as the starting point and
 /// selectively enable the features the application actually needs.
 /// `DecodePolicy::default()` returns [`DecodePolicy::none()`] (all
-/// `None` — each codec's own default applies) for backwards compatibility,
-/// but this is **not** the safest choice for untrusted input.
+/// `None` — each codec's own default applies) for convenience on trusted
+/// pipelines, but this is **not** the safest choice for untrusted input.
 ///
 /// # Example
 ///
 /// ```
 /// use zencodec::decode::DecodePolicy;
 ///
-/// // Start strict, then allow ICC (needed for color management)
-/// let policy = DecodePolicy::strict().with_allow_icc(true);
+/// // Start minimal, then allow ICC (needed for color management)
+/// let policy = DecodePolicy::untrusted_minimal().with_allow_icc(true);
 /// assert_eq!(policy.allow_icc, Some(true));
 /// assert_eq!(policy.allow_exif, Some(false));
 /// ```
@@ -98,9 +100,13 @@ impl DecodePolicy {
         }
     }
 
-    /// Minimal attack surface: no metadata extraction, no progressive,
-    /// no animation, strict parsing.
-    pub const fn strict() -> Self {
+    /// Minimal attack surface for untrusted input: denies ICC/EXIF/XMP
+    /// extraction, progressive/interlaced scans, animation, and truncated
+    /// input, and enables strict spec parsing (`strict = Some(true)`).
+    ///
+    /// To enable only strict parsing without turning off metadata/features,
+    /// use `DecodePolicy::none().with_strict(true)`.
+    pub const fn untrusted_minimal() -> Self {
         Self {
             allow_icc: Some(false),
             allow_exif: Some(false),
@@ -224,29 +230,21 @@ impl DecodePolicy {
     }
 }
 
-/// Output-emission policy for an encode or transcode: which color carrier to
-/// emit and a coarse per-channel embed gate. Two concerns that apply at
-/// different stages.
+/// Output-emission policy for an encode or transcode: color-carrier emission
+/// and strictness.
 ///
 /// - [`color`](Self::color) — color-carrier emission (ICC bytes vs CICP code
 ///   points). The codec reads it during encode via
 ///   [`resolve_color`](Self::resolve_color) and feeds it to
-///   [`resolve_color_emit`](crate::resolve_color_emit). `None` defers to the
+///   [`resolve_color_emit`](crate::color::resolve_color_emit). `None` defers to the
 ///   codec's default.
-/// - [`embed_icc`](Self::embed_icc) / [`embed_exif`](Self::embed_exif) /
-///   [`embed_xmp`](Self::embed_xmp) — a coarse, best-effort per-channel embed
-///   gate handed to the codec via
-///   [`EncodeJob::with_policy`](crate::encode::EncodeJob::with_policy).
-///   Tri-state (`None` = codec default, `Some(true/false)` = embed/strip),
-///   whole-channel only. Best-effort: the `with_policy` default is a no-op, so a
-///   codec that does not implement it silently ignores this gate.
+/// - [`strict`](Self::strict) — refuse instead of degrading (e.g. when the target
+///   format cannot carry the input's color description).
 ///
-/// Field-level metadata filtering is separate: choose a
-/// [`MetadataPolicy`](crate::MetadataPolicy) and apply it at
-/// [`EncodeJob::with_metadata_policy`](crate::encode::EncodeJob::with_metadata_policy),
-/// which filters the record *before* it reaches the codec. Filtering does not
-/// guarantee that every retained field is embedded. The coarse `embed_*`
-/// gates here are not a substitute — for privacy, set a policy.
+/// Metadata retention and privacy filtering live separately in
+/// [`MetadataPolicy`](crate::MetadataPolicy), applied via
+/// [`EncodeJob::try_with_metadata_policy`](crate::encode::EncodeJob::try_with_metadata_policy)
+/// or [`EncodeJob::try_set_metadata_policy`](crate::encode::EncodeJob::try_set_metadata_policy).
 ///
 /// # Example
 ///
@@ -256,9 +254,7 @@ impl DecodePolicy {
 ///
 /// // Prefer compact color carriers (CICP code points over embedded ICC bytes).
 /// let policy = EncodePolicy::none().with_color(ColorEmitPolicy::Compact);
-///
-/// // Coarse legacy gate: ask the codec to strip every metadata channel.
-/// let policy = EncodePolicy::strip_all();
+/// assert_eq!(policy.color, Some(ColorEmitPolicy::Compact));
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -267,12 +263,6 @@ pub struct EncodePolicy {
     /// defers to the codec's default. The codec reads it during encode via
     /// [`resolve_color`](EncodePolicy::resolve_color).
     pub color: Option<crate::ColorEmitPolicy>,
-    /// Embed ICC color profiles in the output.
-    pub embed_icc: Option<bool>,
-    /// Embed EXIF metadata in the output.
-    pub embed_exif: Option<bool>,
-    /// Embed XMP metadata in the output.
-    pub embed_xmp: Option<bool>,
     /// Refuse instead of degrading: when `Some(true)`, an encode the caller
     /// asked for exactly, but which the target can only approximate, fails
     /// rather than being approximated. The encode-side twin of
@@ -284,9 +274,6 @@ pub struct EncodePolicy {
     pub strict: Option<bool>,
 }
 
-// No longer a 3-byte gate: EncodePolicy now bundles the color + metadata
-// policies. Keep a loose upper bound to catch accidental bloat (e.g. a field
-// that pulls in a Vec/Arc).
 const _: () = assert!(core::mem::size_of::<EncodePolicy>() <= 32);
 
 impl EncodePolicy {
@@ -294,78 +281,7 @@ impl EncodePolicy {
     pub const fn none() -> Self {
         Self {
             color: None,
-            embed_icc: None,
-            embed_exif: None,
-            embed_xmp: None,
             strict: None,
-        }
-    }
-
-    /// Coarse, best-effort gate asking the codec to embed no metadata. For
-    /// explicit record filtering choose a [`MetadataPolicy`](crate::MetadataPolicy) at
-    /// [`EncodeJob::with_metadata_policy`](crate::encode::EncodeJob::with_metadata_policy);
-    /// these `embed_*` flags only reach codecs that implement `with_policy`.
-    pub const fn strip_all() -> Self {
-        Self {
-            color: None,
-            embed_icc: Some(false),
-            embed_exif: Some(false),
-            embed_xmp: Some(false),
-            strict: None,
-        }
-    }
-
-    /// Coarse, best-effort gate asking the codec to embed all metadata (see
-    /// [`strip_all`](Self::strip_all) for explicit record filtering).
-    pub const fn preserve_all() -> Self {
-        Self {
-            color: None,
-            embed_icc: Some(true),
-            embed_exif: Some(true),
-            embed_xmp: Some(true),
-            strict: None,
-        }
-    }
-
-    /// Override ICC embedding.
-    pub const fn with_embed_icc(mut self, v: bool) -> Self {
-        self.embed_icc = Some(v);
-        self
-    }
-
-    /// Override EXIF embedding.
-    pub const fn with_embed_exif(mut self, v: bool) -> Self {
-        self.embed_exif = Some(v);
-        self
-    }
-
-    /// Override XMP embedding.
-    pub const fn with_embed_xmp(mut self, v: bool) -> Self {
-        self.embed_xmp = Some(v);
-        self
-    }
-
-    /// Resolve ICC embedding flag.
-    pub const fn resolve_icc(&self, default: bool) -> bool {
-        match self.embed_icc {
-            Some(v) => v,
-            None => default,
-        }
-    }
-
-    /// Resolve EXIF embedding flag.
-    pub const fn resolve_exif(&self, default: bool) -> bool {
-        match self.embed_exif {
-            Some(v) => v,
-            None => default,
-        }
-    }
-
-    /// Resolve XMP embedding flag.
-    pub const fn resolve_xmp(&self, default: bool) -> bool {
-        match self.embed_xmp {
-            Some(v) => v,
-            None => default,
         }
     }
 
@@ -420,15 +336,13 @@ mod tests {
     #[test]
     fn encode_strict_is_opt_in() {
         assert!(!EncodePolicy::none().resolve_strict(false));
-        assert!(!EncodePolicy::preserve_all().resolve_strict(false));
         assert!(EncodePolicy::none().with_strict(true).resolve_strict(false));
         assert!(!EncodePolicy::none().with_strict(false).resolve_strict(true));
-        assert_eq!(EncodePolicy::strip_all().strict, None);
     }
 
     #[test]
-    fn decode_strict_denies_all() {
-        let p = DecodePolicy::strict();
+    fn decode_untrusted_minimal_denies_all() {
+        let p = DecodePolicy::untrusted_minimal();
         assert_eq!(p.allow_icc, Some(false));
         assert_eq!(p.allow_exif, Some(false));
         assert_eq!(p.allow_animation, Some(false));
@@ -445,9 +359,9 @@ mod tests {
 
     #[test]
     fn decode_builder_overrides() {
-        let p = DecodePolicy::strict().with_allow_icc(true);
+        let p = DecodePolicy::untrusted_minimal().with_allow_icc(true);
         assert_eq!(p.allow_icc, Some(true));
-        assert_eq!(p.allow_exif, Some(false)); // still strict
+        assert_eq!(p.allow_exif, Some(false)); // still minimal
     }
 
     #[test]
@@ -456,55 +370,36 @@ mod tests {
         assert!(p.resolve_icc(true));
         assert!(!p.resolve_icc(false));
 
-        let p = DecodePolicy::strict();
+        let p = DecodePolicy::untrusted_minimal();
         assert!(!p.resolve_icc(true)); // explicit false overrides default true
     }
 
     #[test]
     fn encode_none_is_all_none() {
         let p = EncodePolicy::none();
-        assert_eq!(p.embed_icc, None);
-        assert_eq!(p.embed_exif, None);
-        assert_eq!(p.embed_xmp, None);
+        assert_eq!(p.color, None);
+        assert_eq!(p.strict, None);
     }
 
     #[test]
-    fn encode_strip_all() {
-        let p = EncodePolicy::strip_all();
-        assert_eq!(p.embed_icc, Some(false));
-        assert_eq!(p.embed_exif, Some(false));
-        assert_eq!(p.embed_xmp, Some(false));
-    }
-
-    #[test]
-    fn encode_preserve_all() {
-        let p = EncodePolicy::preserve_all();
-        assert_eq!(p.embed_icc, Some(true));
-        assert_eq!(p.embed_exif, Some(true));
-        assert_eq!(p.embed_xmp, Some(true));
-    }
-
-    #[test]
-    fn encode_builder_overrides() {
-        let p = EncodePolicy::strip_all().with_embed_icc(true);
-        assert_eq!(p.embed_icc, Some(true));
-        assert_eq!(p.embed_exif, Some(false)); // still stripped
-    }
-
-    #[test]
-    fn encode_resolve_with_default() {
-        let p = EncodePolicy::none();
-        assert!(p.resolve_icc(true));
-        assert!(!p.resolve_icc(false));
-
-        let p = EncodePolicy::strip_all();
-        assert!(!p.resolve_icc(true));
+    fn encode_color_and_strict_builders() {
+        let p = EncodePolicy::none()
+            .with_color(crate::ColorEmitPolicy::Compact)
+            .with_strict(true);
+        assert_eq!(p.color, Some(crate::ColorEmitPolicy::Compact));
+        assert_eq!(p.strict, Some(true));
+        assert_eq!(
+            p.resolve_color(crate::ColorEmitPolicy::Balanced),
+            crate::ColorEmitPolicy::Compact
+        );
     }
 
     #[test]
     fn static_construction() {
-        static _DECODE: DecodePolicy = DecodePolicy::strict().with_allow_icc(true);
-        static _ENCODE: EncodePolicy = EncodePolicy::strip_all().with_embed_icc(true);
+        static _DECODE: DecodePolicy = DecodePolicy::untrusted_minimal().with_allow_icc(true);
+        static _ENCODE: EncodePolicy = EncodePolicy::none()
+            .with_color(crate::ColorEmitPolicy::Compact)
+            .with_strict(true);
     }
 
     #[test]

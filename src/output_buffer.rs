@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 /// Bookkeeping for a streaming encoder's output.
 ///
 /// An encoder that streams appends bytes as it produces them, and a driver
-/// takes them with [`Encoder::pending_output`](crate::encode::Encoder::pending_output)
-/// and [`consume_output`](crate::encode::Encoder::consume_output), or with
-/// [`take_output`](crate::encode::Encoder::take_output). This type is that
+/// takes them with [`RowEncoder::pending_output`](crate::encode::RowEncoder::pending_output)
+/// and [`consume_output`](crate::encode::RowEncoder::consume_output), or with
+/// [`take_output`](crate::encode::RowEncoder::take_output). This type is that
 /// buffer, so an encoder doesn't write it again: it keeps the consumed
 /// prefix cheap to drop, counts every byte handed out for
 /// `max_output_bytes`, clamps an over-large consume, and hands the whole

@@ -4,12 +4,33 @@
 
 zencodec is the shared trait crate that defines the common API for all zen\* image codecs.
 
-zencodec contains no pixel encoding or decoding logic — that lives in the individual codec crates. It does include shared metadata parsing needed for nearly every image format: pixel-descriptor derivation from CICP/ICC metadata (with identification delegated to `zenpixels::icc`, covering 163 RGB + 18 grayscale web-corpus profiles), EXIF orientation extraction, ISO 21496-1 gain map parsing and serialization, and format detection via magic bytes. `no_std` compatible (requires `alloc`), `forbid(unsafe_code)`.
+zencodec contains no pixel encoding or decoding logic — that lives in the individual codec crates. It keeps color, orientation, and codec-facing contracts always on: CICP/ICC emission policy (with profile identification and CICP helpers delegated to `zenpixels`), bounded classic-TIFF EXIF orientation reading/patching, lightweight `metadata_rewrite` plans, `GainMapInfo`/`DecodedGainMap` (backed by `zenpixels::GainMapMetadata`), and format detection via magic bytes. Full EXIF IFD tree parsing/filtering/serialization, XMP, and ISO 21496-1 wire parsing/serialization live strictly above `zencodec` in the optional `zenmeta` crate so apps only pay that binary weight when needed. `no_std` compatible (requires `alloc`), zero `libm`, `forbid(unsafe_code)`.
 
 Import as `zencodec` — `zencodec::encode`, `zencodec::decode`, and the shared
 types (metadata, limits, format detection, color emission) at the root.
 
-[Visual guide](https://imazen.github.io/zencodec/) — consumer, adapter, and implementor journeys, with tested examples and an interactive transport lab. [Guide source and checks](https://github.com/imazen/zencodec/blob/main/docs/SITE.md).
+[Visual guide](https://imazen.github.io/zencodec/) — consumer, adapter, and implementor journeys, with tested examples and an interactive transport lab. Explore the interactive [Type & Architecture Atlas](https://imazen.github.io/zencodec/atlas.html) to see how all 8 workspace crates and `zenpixels` nest together. [Guide source and checks](https://github.com/imazen/zencodec/blob/main/docs/SITE.md).
+
+## zenpixels 0.5 and zencodec 0.3
+
+Import `PixelFormat`, `SampleLayout`, `PixelView`, `PixelViewMut`, `PixelBuf`,
+`PixelRect`, and `GainMapMetadata` directly from `zenpixels`. A `PixelFormat`
+describes both memory layout and current color. A decoded owner also carries
+source provenance through `DecodeOutput::buffer()`. Borrow with
+`PixelBuf::as_view()`. Use `PixelBuf::from_bytes` when adopting byte storage
+and propagate the constructor error. Advertise supported formats in an explicit
+static slice via `supported_pixel_formats()`.
+
+Native frame adapters share stack-allocated `PlanarLayout`, `PlanarView`, and
+`PlaneBuf` directly from `zenpixels 0.5.1` (re-exported through `zencodec::plane`),
+keeping chroma siting, code placement, float value mapping, and accounted plane
+owners with zero translation glue in `zencodec-render`. Simple still-only codecs
+can implement [`zencodec::advanced::StillEncoder`] /
+[`zencodec::advanced::StillDecoder`] with [`StillEncoderConfig`] /
+[`StillDecoderConfig`] instead of writing the three-layer trait stack by hand.
+The workspace keeps its exact 8 crates (`zencodec`, `zencodec-io`,
+`zencodec-coroutine`, `zencodec-media`, `zencodec-render`, optional `zenmeta`,
+`zencodec-testkit`, `zencodec-media-testkit`) with zero new crates added.
 
 ## Quick start
 
@@ -32,15 +53,16 @@ changes only the config type:
 ```rust,ignore
 use std::borrow::Cow;
 use zenjpeg::{JpegEncoderConfig, JpegDecoderConfig};
-use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
+use zencodec::encode::{EncoderConfig, EncodeJob, Encoder, Fidelity};
 use zencodec::decode::{DecoderConfig, DecodeJob, Decode};
 
-// Encode. `with_generic_quality` is the codec-agnostic knob on a calibrated
-// 0.0..=100.0 scale (NOT 0.0..=1.0); higher is better. Read it back with
-// `generic_quality()` — `None` means the codec has no quality dial.
-let config = JpegEncoderConfig::new().with_generic_quality(85.0);
-// (assuming pixels: PixelSlice from your pipeline)
-let output = config.job().encoder()?.encode(pixels.as_slice())?;
+// Encode. `with_fidelity` is the codec-agnostic quality dial: `Fidelity::Lossless`,
+// perceptual targets (`Fidelity::ssim2`, `butteraugli`, `zensim_a`/`zensim_b`), or
+// `Fidelity::codec_quality(q)`. Read back what the codec resolved via
+// `resolved_target_fidelity()`.
+let config = JpegEncoderConfig::new().with_fidelity(Fidelity::codec_quality(85.0));
+// `pixels` is a zenpixels::PixelBuf from your pipeline.
+let output = config.job().encoder()?.encode(pixels.as_view())?;
 let jpeg_bytes = output.into_vec();
 
 // Decode
@@ -58,7 +80,9 @@ When default job settings are fine, each config trait ships one-shot
 conveniences — `EncoderConfig::encode`, `DecoderConfig::decode` / `probe`:
 
 ```rust,ignore
-let jpeg = JpegEncoderConfig::new().with_generic_quality(85.0).encode(pixels)?;
+let jpeg = JpegEncoderConfig::new()
+    .with_fidelity(Fidelity::codec_quality(85.0))
+    .encode(pixels)?;
 let info = JpegDecoderConfig::new().probe(jpeg.data())?;   // header only
 let image = JpegDecoderConfig::new().decode(jpeg.data())?; // full decode
 ```
@@ -77,14 +101,18 @@ HEIC, DNG before TIFF), and encoding is keyed by `ImageFormat`. The set is
 
 ```rust,ignore
 use std::sync::LazyLock;
+use zencodec::encode::{EncoderConfig, Fidelity};
 use zencodec::{CodecSet, ImageFormat, ResourceLimits};
 
 static CODECS: LazyLock<CodecSet> = LazyLock::new(|| {
     CodecSet::new()
-        .with_limits(ResourceLimits::default())
+        .with_limits(ResourceLimits::for_untrusted_input())
         .with_decoder(zenjpeg::JpegDecoderConfig::new())
         .with_decoder(zenpng::PngDecoderConfig::new())
-        .with_encoder(zenjpeg::JpegEncoderConfig::new().with_generic_quality(85.0))
+        .with_encoder(
+            zenjpeg::JpegEncoderConfig::new()
+                .with_fidelity(Fidelity::codec_quality(85.0)),
+        )
 });
 
 let image = CODECS.decode(&bytes)?;                            // detect → decode
@@ -125,7 +153,7 @@ Executor   →  borrows pixel data or file bytes, consumes self to produce outpu
 ```
 
 ```text
-ENCODE:  EncoderConfig → EncodeJob → Encoder / AnimationFrameEncoder
+ENCODE:  EncoderConfig → EncodeJob → Encoder (one-shot) / RowEncoder (streaming) / AnimationFrameEncoder
 DECODE:  DecoderConfig → DecodeJob<'a> → Decode / StreamingDecode / AnimationFrameDecoder
 ```
 
@@ -134,7 +162,7 @@ Config lives in a struct and gets shared across threads. A web server keeps one 
 Each layer also has object-safe `Dyn*` variants for codec-agnostic dispatch:
 
 ```text
-DynEncoderConfig → DynEncodeJob → DynEncoder / DynAnimationFrameEncoder
+DynEncoderConfig → DynEncodeJob → DynEncoder / DynRowEncoder / DynAnimationFrameEncoder
 DynDecoderConfig → DynDecodeJob → DynDecoder / DynStreamingDecoder / DynAnimationFrameDecoder
 ```
 
@@ -148,8 +176,7 @@ the shared codec configuration stays unchanged. Pulse carries cancellation,
 progress and phase planning. Calls that only borrow the control accept
 `Option<&dyn Pulse>`: pass `None` unless you want additional per-call control.
 `None` never disables a job’s retained cancellation or mandatory limits. Jobs
-that retain controls use `SharedPulse`. The old `with_stop` method
-is a deprecated cancellation-only adapter.
+that retain controls use `SharedPulse`.
 
 ### Constructing `ResourceLimits`
 
@@ -277,10 +304,10 @@ A codec surfaces errors one of two ways; both let you route on a coarse
 
 ```rust,ignore
 use zencodec::enough::StopReason;
-use zencodec::{
-    CategorizedError, CodecErrorExt, ErrorCategory, ImageError, InvalidKind, RequestError,
-    ResourceError,
+use zencodec::errors::{
+    CategorizedError, ImageError, InvalidKind, RequestError, ResourceError,
 };
+use zencodec::{CodecErrorExt, ErrorCategory};
 
 // Typed path shown here via `category()`; on a `Box<dyn Error>` from dyn dispatch
 // use `e.error_category()` and match `Some(..)` / `None` instead. The origin-first
@@ -395,13 +422,17 @@ probes and writes its rows once the input is complete, with pixels identical
 to its push path. zenbitmaps decodes rows as bytes arrive; codecs built on
 `WholeFileIncremental` emit rows only at the end.
 
-`Encoder::begin` declares the image size up front and returns an
-`OutputTiming`: whether this encoder, with its configuration, hands out
-encoded bytes through `pending_output` as rows arrive, and how many rows it
-holds back. A streaming decode-to-encode transcode holds one strip and a
-bounded window rather than two whole images. JPEG with fixed Huffman tables,
-PNM, QOI and IMIJ row groups stream; optimized-table JPEG and bottom-up BMP
-answer `AT_FINISH`.
+`EncodeJob::row_encoder(&EncodeDeclaration)` declares the image geometry, pixel
+format, color space, and destination access up front and returns a started
+[`RowEncoder`] whose committed `plan()` reports its `OutputTiming` (whether this
+configuration hands out encoded bytes through `pending_output` as rows arrive,
+and how many rows it holds back). A streaming decode-to-encode transcode holds
+one strip and a bounded window rather than two whole images. JPEG with fixed
+Huffman tables, PNM, QOI and IMIJ row groups stream; optimized-table JPEG and
+bottom-up BMP answer `AT_FINISH`. Codecs that only implement one-shot `Encoder`
+still plug into any row-push pipeline via `BufferedRowEncoder` /
+`EncodeJob::buffered_row_encoder` / `CodecSet::row_start_or_buffered` (which
+honestly report `OutputTiming::AT_FINISH`).
 
 The loops live outside this crate, in the workspace's
 [`zencodec-io`](https://github.com/imazen/zencodec/tree/main/zencodec-io):
@@ -442,9 +473,7 @@ let cfg = my_encoder_config
 - **`CodecSpecificQuality(q)`** — the codec's own native quality scale (meaning differs per codec).
 
 These are **blind, single-pass**: the target maps to a native dial in one encode,
-no re-encode loop. A codec that hasn't implemented native fidelity still behaves
-sensibly — the default bridges to the legacy `with_lossless` / `with_generic_quality`
-setters. Read back what the codec resolved to with
+no re-encode loop. Read back what the codec resolved to with
 `resolved_target_fidelity() -> Option<Fidelity>`.
 
 > A `LosslessMode` container variant (lossless coding within a loss budget — the
@@ -458,36 +487,39 @@ setters. Read back what the codec resolved to with
 
 **Color management is not the codec's job.** Decoders return native pixels with ICC/CICP metadata. Encoders accept pixels as-is and embed the provided metadata. The caller handles CMS transforms.
 
-**Format negotiation over conversion.** Decoders take a ranked `&[PixelDescriptor]` preference list and pick the first they can produce without lossy conversion. Pass `&[]` for native format.
+**Format negotiation over conversion.** Decoders take a ranked `&[PixelFormat]` preference list and pick the first they can produce without lossy conversion. Pass `&[]` for native format.
 
 **Capabilities over try/catch.** Codecs declare their capabilities as const `EncodeCapabilities` / `DecodeCapabilities` structs. Check before calling instead of catching `UnsupportedOperation` errors.
 
-**Pixel types from `zenpixels`.** All pixel interchange types (`PixelSlice`, `PixelBuffer`, `PixelDescriptor`, etc.) are defined in the `zenpixels` crate. All zen\* crates depend on `zenpixels` directly.
+**Pixel types from `zenpixels`.** All pixel interchange types (`PixelView`, `PixelBuf`, `PixelFormat`, etc.) are defined in the `zenpixels` crate. All zen\* crates depend on `zenpixels` directly.
 
 ## Metadata Retention
 
-Re-encode and recompress pipelines need to decide what metadata survives. `Metadata::filtered` applies a `MetadataPolicy`, so callers never hand-parse EXIF:
+Re-encode and recompress pipelines need to decide what metadata survives. Core `zencodec` carries `Metadata`, `MetadataPolicy`, `ExifPolicy`, always-on classic-TIFF orientation reading/patching, and `metadata_rewrite` plans. When you need tag-level EXIF tree filtering, serialization, or rights stamping, opt into the companion `zenmeta` crate (`zenmeta::metadata::filter` and `zenmeta::exif::Exif`):
 
 ```rust,ignore
-use zencodec::{MetadataPolicy, MetadataFields, IccRetention, exif::{ExifPolicy, Retention}};
+use zencodec::advanced::MetadataFields;
+use zencodec::exif::{ExifPolicy, Retention};
+use zencodec::{IccRetention, MetadataPolicy};
+use zenmeta::metadata;
 
 // Decode → filter → re-encode. `Web` (recommended for publishing) keeps the ICC profile
 // (unless a redundant sRGB), EXIF orientation + rights, and CICP/HDR color
 // signaling — and strips GPS, timestamps, camera info, thumbnail, and XMP.
-let kept = decoded_meta.filtered(&MetadataPolicy::Web);
+let kept = metadata::filter(&decoded_meta, &MetadataPolicy::Web);
 
 // Presets: PreserveExact (keep all, incl. duplicate sRGB), Preserve (drop dup
 // sRGB), Web, ColorAndRotation (only what places pixels), Custom.
-let minimal = decoded_meta.filtered(&MetadataPolicy::ColorAndRotation);
+let minimal = metadata::filter(&decoded_meta, &MetadataPolicy::ColorAndRotation);
 
 // Per-field control — drop only the thumbnail, keep everything else:
 let policy = MetadataPolicy::Custom(
     MetadataFields::KEEP_ALL.with_exif(ExifPolicy::KEEP_ALL.with_thumbnail(Retention::Discard)),
 );
-let no_thumb = decoded_meta.filtered(&policy);
+let no_thumb = metadata::filter(&decoded_meta, &policy);
 ```
 
-`MetadataFields` encapsulates EXIF in an `ExifPolicy` with twelve keep/discard categories — `orientation`, `rights`, `thumbnail`, `gps`, `datetimes`, `time_offsets`, `camera`, `device_ids`, `camera_owner`, `image_unique_id`, `color`, `other` — and ICC retention through `IccRetention`. EXIF passes through byte-unchanged when no category is dropped and its orientation agrees with `Metadata::orientation`; filtering may otherwise rewrite it, including reconciling orientation. CICP/HDR are color *signaling* (dropping them changes displayed pixels), so the presets keep them; a `Custom` policy can drop them. The structured parser/editor is public as [`zencodec::exif::Exif`](https://docs.rs/zencodec) (`parse` → `filtered`/edit → `to_bytes`) for direct EXIF work — including setting Copyright/Artist (`set_copyright` / `set_artist`, with a `TextEncoding` choice of Exif 2.x ASCII or Exif 3.0 UTF-8) and Orientation (`set_orientation`, insert-or-replace).
+`MetadataFields` encapsulates EXIF in an `ExifPolicy` with twelve keep/discard categories — `orientation`, `rights`, `thumbnail`, `gps`, `datetimes`, `time_offsets`, `camera`, `device_ids`, `camera_owner`, `image_unique_id`, `color`, `other` — and ICC retention through `IccRetention`. EXIF passes through byte-unchanged when no category is dropped and its orientation agrees with `Metadata::orientation`; filtering may otherwise rewrite it, including reconciling orientation. CICP/HDR are color *signaling* (dropping them changes displayed pixels), so the presets keep them; a `Custom` policy can drop them. The structured parser/editor lives in optional [`zenmeta::exif::Exif`](https://docs.rs/zenmeta) (`parse` → `filtered`/edit → `to_bytes`) for direct EXIF work — including setting Copyright/Artist (`set_copyright` / `set_artist`, with a `TextEncoding` choice of Exif 2.x ASCII or Exif 3.0 UTF-8) and Orientation (`set_orientation`, insert-or-replace).
 
 **Choose metadata retention explicitly.** Use the checked setter when the
 encoder must honor the policy-filtered record:
@@ -509,60 +541,74 @@ container contains no PII. `ColorAndRotation` removes attribution but retains
 color signaling. `PreserveExact` requires the filtered record to survive, subject
 to the documented orientation reconciliation.
 
-Both `with_metadata` and the best-effort `with_metadata_policy` are deprecated.
-The latter filters before handing metadata to the codec but cannot guarantee
-output retention; its warning is a migration aid, not enforcement. The checked
-setter does not certify unreported or opaque data as PII-free. See
+For raw, policy-unchecked embedding, `with_unfiltered_metadata` /
+`set_unfiltered_metadata` bypass policy checks; prefer `try_with_metadata_policy` /
+`try_set_metadata_policy` whenever PII stripping or required retention matters.
+The checked setter does not certify unreported or opaque data as PII-free. See
 [metadata/transcoding policy](https://github.com/imazen/zencodec/blob/main/docs/policy-transcoding.md).
 
-To **stamp** rights in one line — `Metadata::none().with_copyright("© 2026 You")` builds (or merges into) the EXIF blob (ASCII); or build it directly with `Exif::new(TextEncoding::Ascii).set_copyright(…)` → `to_bytes()` — `Exif::new` requires the Exif 2.x-vs-3.0 field-type choice (type 129 is read by almost nothing, so it's never a silent default).
+To **stamp** rights in one line — `zenmeta::metadata::with_copyright(Metadata::none(), "© 2026 You")` builds (or merges into) the EXIF blob (ASCII); or build it directly with `zenmeta::exif::Exif::new(TextEncoding::Ascii).set_copyright(…)` → `to_bytes()` — `Exif::new` requires the Exif 2.x-vs-3.0 field-type choice (type 129 is read by almost nothing, so it's never a silent default).
 
 Metadata retention, color emission, and orientation are the three *correctness* signals an encode has to get right; [docs/correctness-model.md](https://github.com/imazen/zencodec/blob/main/docs/correctness-model.md) describes how the framework resolves each one before the codec runs so a codec can't quietly clobber it. The [`zencodec-testkit`](https://github.com/imazen/zencodec/tree/main/zencodec-testkit) crate verifies a codec honors that contract — `check_metadata_no_leak` re-parses the embedded EXIF to prove a policy's drops actually happened, and `check_cross_path_pixel_equivalence` diffs every feeding mode.
 
 ## Color Emission
 
-The encode-side dual of color resolution: which color carriers (ICC vs CICP) should an encode *write*? `resolve_color_emit` decides — a pure, `no_std`, CMS-free function of the source color, the target's carrier capabilities, and a policy:
+Pass the source provenance, current pixel interpretation and target capabilities
+to the color resolver before creating an output header.
 
 ```rust,ignore
-use zencodec::{resolve_color_emit, ColorEmitPolicy, IccDisposition};
+use zencodec::color::resolve_color_emit;
+use zencodec::ColorEmitPolicy;
 
-let plan = resolve_color_emit(&source_color, &target_caps, ColorEmitPolicy::Balanced);
-// plan.cicp: Option<Cicp>   — write this CICP (JXL/AVIF/HEIC nclx, PNG cICP) if the format carries it
-// plan.icc:  IccDisposition — KeepSource | SynthesizeFrom(Cicp) | Drop
+let plan = resolve_color_emit(&source_color, &pixels.format().color, &target_caps,
+                              ColorEmitPolicy::Balanced)?;
 ```
 
-`ColorEmitPolicy` picks the tradeoff: `Compatibility` (widest reader support), `Balanced` (default — CICP where it's a spec-mandated *safe sole carrier*, an ICC companion otherwise), `Compact` (smallest — prefer CICP, drop the ICC), `Verbatim` (carry the source's signals unchanged), or `Custom(ColorEmitFields)`. A target advertises its carriers via `EncodeCapabilities::{cicp_is_valid_carrier, cicp_safe_sole_carrier}`. The plan never emits a redundant `SynthesizeFrom(sRGB)`; a codec lowers a `SynthesizeFrom` through `zenpixels-convert`'s transfer-aware `synthesize_icc_for_cicp` (a bundled `const` profile, or — with its `cms-moxcms` feature — a generated one) so an HDR transfer is not mis-tagged with an SDR profile. ICC synthesis is best-effort: callers must handle unavailable synthesis or container carriers rather than assume every plan preserves the color description. The names carry the emit direction so they can't be confused with the decode-side `SourceColor`. Design + rejected alternatives: [docs/color-emit-model.md](https://github.com/imazen/zencodec/blob/main/docs/color-emit-model.md).
+The resolver admits ICC and CICP only when the target supports the carrier.
+It returns a typed refusal when no permitted carrier expresses the current
+color. Lower `SynthesizeFrom` with `SynthesizedIcc::for_cicp` and
+`SynthesizeGrayFrom` with `SynthesizedIcc::for_gray_cicp`. A missing required
+profile must fail before publication unless the plan carries equivalent CICP.
+HLG uses native CICP when supported. Gray and GrayAlpha use the same color model.
+See [the color emission contract](docs/color-emit-model.md).
 
 ## What's in this crate
 
 | Module | Contents |
 |--------|----------|
-| `zencodec::encode` | `EncoderConfig`, `EncodeJob`, `Encoder`, `AnimationFrameEncoder`, `EncodeOutput`, `EncodeCapabilities`, `EncodePolicy`, `best_encode_format`, dyn dispatch traits (`DynEncoderConfig`, `DynEncodeJob`, `DynEncoder`, `DynAnimationFrameEncoder`) |
-| `zencodec::decode` | `DecoderConfig`, `DecodeJob`, `Decode`, `StreamingDecode`, `AnimationFrameDecoder`, sans-I/O `IncrementalDecode` (`Input`, `InputRequest`, `Event`, `Progress`, `StepError`, `Fused`, `erase_incremental`, `DynIncrementalDecoder`), `DecodeOutput`, `DecodeCapabilities`, `DecodePolicy`, `DecodeRowSink`, `SinkError`, `OutputInfo`, `SourceEncodingDetails`, `negotiate_pixel_format`, `is_format_available`, dyn dispatch traits (`DynDecoderConfig`, `DynDecodeJob`, `DynDecoder`, `DynStreamingDecoder`, `DynAnimationFrameDecoder`) |
+| `zencodec::encode` | `EncoderConfig`, `EncodeJob`, `Encoder` (one-shot), `RowEncoder` (streaming/replay), `BufferedRowEncoder`, `RowEncodeStart` (+ `BufferedEncode`, `BufferedEncodeJob`, `StartedRowEncoder`, `RowEncodeFn`, `CodecSetRowStart`, `DynRowAdapter`), `AnimationFrameEncoder`, `EncodeDeclaration`, `EncodePlan`, `EncodeOutput`, `EncodeCapabilities`, `EncodePolicy`, `Fidelity`, `LossyTarget`, `best_encode_format`, dyn dispatch traits (`DynEncoderConfig`, `DynEncodeJob`, `DynEncoder`, `DynRowEncoder`, `DynAnimationFrameEncoder`) |
+| `zencodec::decode` | `DecoderConfig`, `DecodeJob`, `Decode`, `StreamingDecode`, `AnimationFrameDecoder`, sans-I/O `IncrementalDecode` (`Input`, `InputRequest`, `Event`, `Progress`, `StepError`, `FusedIncrementalDecoder`, `erase_incremental`, `DynIncrementalDecoder`), `DecodeOutput`, `DecodeCapabilities`, `DecodePolicy`, `DecodeRowSink`, `RowStrip`, `StripDimensions`, `SinkError`, `OutputInfo`, `SourceEncodingDetails`, `negotiate_pixel_format`, `is_format_available`, dyn dispatch traits (`DynDecoderConfig`, `DynDecodeJob`, `DynDecoder`, `DynStreamingDecoder`, `DynAnimationFrameDecoder`) |
+| `zencodec::color` | `resolve_color_emit`, `ColorEmitPolicy`, `ColorEmitPlan`, `ColorEmitFields`, `ColorAuthority`, `IccDisposition`, `CicpEmission`, `SynthesizedIcc`, `TargetColorCapabilities`, `ColorEmitError` |
+| `zencodec::errors` | `CodecError`, `CodecErrorExt`, `CategorizedError`, `ErrorCategory`, `ImageError`, `RequestError`, `ResourceError`, `InvalidKind`, `PolicyScope`, `IoErrorKind`, `InternalKind`, `UnsupportedOperation`, `LimitExceeded`, `LimitKind`, `find_cause` |
+| `zencodec::animation` | `AnimationFrame`, `OwnedAnimationFrame`, `FrameDuration`, `TimingQuantizer`, `TrackTiming`, `PresentationMap` |
+| `zencodec::resources` | `ResourceLimits`, `AllocPreference`, `LimitExceeded`, `LimitKind`, `ThreadingPolicy` |
+| `zencodec::advanced` | Codec-authoring helpers: `StillEncoder`/`StillEncoderConfig`/`StillEncodeJob`/`StillEncodeExec`, `StillDecoder`/`StillDecoderConfig`/`StillDecodeJob`/`StillDecodeExec`, `Unsupported`, `Extensions`, `ImageFormatDefinition`, `MetadataFields`, `Supplements`, and re-exports of `helpers`, `plane`, `sample`, `frame`, `collection`, `storage` |
 | `zencodec::source` | `ReadAt` (random-access source: `read_at`, batched `read_many_at`, `as_slice`), object-safe `DynReadAt`, `SliceReadAt`, `ReadAtShim`, `SourceError`, `AccessPattern` |
 | `zencodec::estimate` | `ResourceEstimate` (predicted peak memory / wall + CPU time / core-scaling, all `Option`), `ComputeEnvironment` (cores, RAM, `SimdTier`), `ImageCharacteristics`, `SimdTier`, `ThreadingInformation` — codec-agnostic resource estimation, surfaced via `EncoderConfig::estimate_encode_resources` / `DecoderConfig::estimate_decode_resources` |
-| `zencodec::gainmap` | `GainMapInfo`, `GainMapParams`, `GainMapChannel`, `GainMapDirection`, `GainMapPresence`, `Iso21496Format` (wire-format variant: `AvifTmap`, `JxlJhgm`, `JpegApp2BodyWithUrn`; the original `JpegApp2` is deprecated since 0.1.20), `ISO_21496_1_URN`, `ISO_21496_1_PRIMARY_APP2_BODY`, `serialize_iso21496_fmt` / `serialize_iso21496_fmt_into` / `parse_iso21496_fmt`, `GainMapParseError` — cross-codec gain map types and wire-format helpers (ISO 21496-1) |
-| `zencodec::exif` | Structured EXIF/TIFF: `Exif` (borrowing parse → prune → serialize), `ExifPolicy` (7 keep/discard categories), `Retention`, `ByteOrder`, `retain` |
-| `zencodec::helpers` | Codec implementation helpers (not consumer API) — shared boilerplate for trait implementors, plus the lightweight `parse_exif_orientation` accessor |
+| `zencodec::gainmap` | `GainMapInfo`, `DecodedGainMap`, `GainMapDirection`, `GainMapPresence`, plus re-exports of `zenpixels::{GainMapMetadata, GainMapChannel}` — lightweight cross-codec gain-map carriers (wire ISO 21496-1 parsing/serialization lives in optional `zenmeta::gainmap`) |
+| `zencodec::exif` | Always-on bounded classic-TIFF EXIF orientation reader/patcher (`extract_orientation`, `patch_orientation`) and policy types (`ExifPolicy`, `Retention`, `ByteOrder`). Full IFD tree parsing, filtering, and serialization live in optional `zenmeta::exif` |
+| `zencodec::helpers` | Codec implementation helpers (not consumer API) — shared boilerplate for trait implementors, plus CICP name re-exports from `zenpixels::cicp` |
 | `zencodec::prelude` | One-import bundle of every encode/decode trait (generic + dyn) |
-| root | `CodecSet` / `CodecSetError` (multi-codec registry: registration-derived detection, format-keyed encode, shareable app-wide), `ImageFormat`, `ImageFormatDefinition`, `ImageFormatRegistry` (format detection via `ImageFormatRegistry::detect()`), `ImageInfo`, `Metadata`, `MetadataPolicy`, `MetadataFields`, `IccRetention`, `Exif`, `ExifPolicy`, `Retention`, `ByteOrder`, `Orientation`, `OrientationHint`, `ResourceLimits`, `AllocPreference`, `LimitExceeded`, `ThreadingPolicy`, `UnsupportedOperation`, `CodecErrorExt`, `find_cause`, `Unsupported`, `Extensions`, `AnimationFrame`, `OwnedAnimationFrame`, `resolve_color_emit`, `ColorEmitPolicy`, `ColorEmitPlan`, `ColorEmitFields`, `IccDisposition`, `CicpEmission`, `ColorAuthority`, `Cicp`, `ContentLightLevel`, `MasteringDisplay`, `Pulse`, `SharedPulse`, `NoPulse` (legacy `StopToken` / `Unstoppable`) |
+| root | Everyday caller allowlist: `CodecSet`, `CodecSetError`, `CodecSetIncrementalDecoder`, `TranscodeBarrier`, `ImageFormat`, `ImageFormatRegistry`, `ColorEmitPolicy`, `Cicp`, `ContentLightLevel`, `MasteringDisplay`, `ImageInfo`, `ImageSequence`, `Resolution`, `ResolutionUnit`, `SourceColor`, `IccRetention`, `Metadata`, `MetadataPolicy`, `Orientation`, `OrientationHint`, `LimitExceeded`, `ResourceLimits`, `ThreadingPolicy`, `UnsupportedOperation`, `CodecError`, `CodecErrorExt`, `ErrorCategory`, `find_cause`, `Pulse`, `SharedPulse`, `NoPulse`, `how_far`, `StopToken`, `Unstoppable`, `enough`, `whereat`, `At`, `ErrorAtExt`, `ResultAtExt` |
 
 The full API is always available. The only feature, `std`, lets
 `ErrorCategory::Io` carry a `std::io::ErrorKind`.
 
-Workspace helpers include `zencodec-io` (drivers for slices, `ReadAt`
-sources, `std::io::Read` streams and tokio), `zencodec-coroutine` (`async`-authored
-incremental decoders) and `zencodec-testkit` (conformance checks for codec
-crates). I/O and coroutine are unpublished; testkit has a published 0.1.0 and
-prepares an independently versioned 0.2.0.
+Workspace companions include `zenmeta` (optional EXIF IFD tree/filtering, XMP,
+ISO 21496-1 wire codec, auditing, and container rewriters — sitting strictly
+above `zencodec`), `zencodec-io` (drivers for slices, `ReadAt` sources,
+`std::io::Read` streams and tokio), `zencodec-coroutine` (`async`-authored
+incremental decoders), `zencodec-media` (video sessions & muxers),
+`zencodec-render` (canvas + planar video renderer), `zencodec-testkit`, and
+`zencodec-media-testkit`.
 
 ## Limitations
 
 - Contains no codec logic — traits, types, and format detection only.
 - `ImageFormat` enum is not extensible at runtime (the `Custom` variant requires a `&'static` definition).
-- `no_std` + `alloc` by default, including ICC parsing; checked on a freestanding
-  target. Portable gain-map metadata math uses `libm`. The optional `std` feature
-  enables I/O error kinds and preserves platform math.
+- `no_std` + `alloc` by default, including ICC parsing and zero `libm` dependency;
+  checked on freestanding (`thumbv7em-none-eabihf`) and `wasm32-wasip1` targets.
+  The optional `std` feature enables `std::io::ErrorKind` conversions.
 
 ## MSRV
 

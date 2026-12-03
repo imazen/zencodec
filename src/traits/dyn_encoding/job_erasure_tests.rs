@@ -22,20 +22,21 @@ struct Job {
 impl EncodeJob for Job {
     type Error = UnsupportedOperation;
     type Enc = Started;
-    type AnimationFrameEnc = ();
+    type RowEnc = crate::traits::Unsupported<UnsupportedOperation>;
+    type AnimationFrameEnc = crate::traits::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
     }
     fn with_limits(self, _: ResourceLimits) -> Self {
         self
     }
-    fn with_metadata(self, _: Metadata) -> Self {
+    fn with_unfiltered_metadata(self, _: Metadata) -> Self {
         self
     }
     fn extensions(&self) -> Option<&dyn Any> {
         Some(self.owned.as_ref())
     }
-    fn plan_encode(&self, _: &EncodeDeclaration<'_>) -> Result<EncodePlan, BoxedError> {
+    fn plan_encode(&self, _: &EncodeDeclaration) -> Result<EncodePlan, BoxedError> {
         self.owned.plans.fetch_add(1, Ordering::SeqCst);
         Ok(EncodePlan::rows(OutputTiming::AT_FINISH))
     }
@@ -43,7 +44,13 @@ impl EncodeJob for Job {
         self.starts.fetch_add(1, Ordering::SeqCst);
         Ok(Started(self.owned))
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn row_encoder(
+        self,
+        _: &EncodeDeclaration,
+    ) -> Result<crate::traits::Unsupported<UnsupportedOperation>, Self::Error> {
+        Err(UnsupportedOperation::RowLevelEncode)
+    }
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
         Err(UnsupportedOperation::AnimationEncode)
     }
 }
@@ -53,7 +60,7 @@ impl Encoder for Started {
     fn reject(error: Self::Error) -> Self::Error {
         error
     }
-    fn encode(self, _: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
+    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         assert_eq!(self.0.plans.load(Ordering::SeqCst), 1);
         Err(UnsupportedOperation::RowLevelEncode)
     }
@@ -77,7 +84,7 @@ fn job() -> (Job, Arc<AtomicUsize>, Arc<AtomicUsize>) {
 fn configured_job_erasure_keeps_prepared_owner_without_startup_or_clone() {
     let (job, drops, starts) = job();
     let address = job.owned.as_ref() as *const Owned;
-    job.plan_encode(&EncodeDeclaration::new(1, 1, PixelDescriptor::RGB8_SRGB))
+    job.plan_encode(&EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB))
         .unwrap();
     let erased: Box<dyn DynEncodeJob + Send> = job.into_dyn_job();
     let retained = erased
@@ -195,15 +202,16 @@ impl core::error::Error for MetadataRefusal {}
 impl EncodeJob for CheckedMetadataJob {
     type Error = UnsupportedOperation;
     type Enc = Started;
-    type AnimationFrameEnc = ();
+    type RowEnc = crate::traits::Unsupported<UnsupportedOperation>;
+    type AnimationFrameEnc = crate::traits::Unsupported<UnsupportedOperation>;
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
     }
     fn with_limits(self, _: ResourceLimits) -> Self {
         self
     }
-    fn with_metadata(self, _: Metadata) -> Self {
-        panic!("checked path called best-effort setter")
+    fn with_unfiltered_metadata(self, _: Metadata) -> Self {
+        panic!("checked path called unfiltered setter")
     }
     fn try_set_metadata_policy(
         &mut self,
@@ -213,10 +221,11 @@ impl EncodeJob for CheckedMetadataJob {
         if meta.content_light_level.is_some() {
             return Err(Box::new(MetadataRefusal));
         }
-        #[allow(deprecated)]
-        {
-            self.metadata = meta.filtered(&policy);
-        }
+        self.metadata = if matches!(policy, crate::MetadataPolicy::PreserveExact) {
+            meta
+        } else {
+            Metadata::none()
+        };
         Ok(())
     }
     fn extensions(&self) -> Option<&dyn Any> {
@@ -225,7 +234,13 @@ impl EncodeJob for CheckedMetadataJob {
     fn encoder(self) -> Result<Started, Self::Error> {
         self.inner.encoder()
     }
-    fn animation_frame_encoder(self) -> Result<(), Self::Error> {
+    fn row_encoder(
+        self,
+        _: &EncodeDeclaration,
+    ) -> Result<crate::traits::Unsupported<UnsupportedOperation>, Self::Error> {
+        Err(UnsupportedOperation::RowLevelEncode)
+    }
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
         Err(UnsupportedOperation::AnimationEncode)
     }
 }

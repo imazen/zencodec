@@ -1,15 +1,15 @@
 //! Admission follows real packet and picture owners across queue/epoch changes.
 use std::sync::Arc;
-use zencodec_io::storage::{StorageBudget, StorageError};
+use zencodec::sample::SampleEncoding;
+use zencodec::sample::{ChromaSiting, ChromaSubsampling};
+use zencodec::storage::{BudgetError as StorageError, StorageBudget};
 use zencodec_media::{
     frame::{
-        Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlane, OwnedPlanes, PlaneRole,
-        Presentation,
+        Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlanes, PlaneFormat,
+        PlaneRole, Presentation,
     },
     packet::{Packet, PacketAddition, PacketPayload},
 };
-use zenpixels::sample::SampleEncoding;
-use zenpixels::sample::{ChromaSiting, ChromaSubsampling};
 
 #[test]
 fn deferred_admission_blocks_competitors_and_transfers_the_same_charge() {
@@ -73,33 +73,23 @@ fn ten_gib_reservation_can_be_declined_without_materializing_pixels() {
 
 /// Accounted storage handed to [`frame`]; planes are 3x2 with stride 4.
 enum Data {
-    AccountedU8(zencodec_io::storage::SharedStorage<u8>),
-    AccountedU16(zencodec_io::storage::SharedStorage<u16>),
+    AccountedU8(zencodec::storage::SharedStorage<u8>),
+    AccountedU16(zencodec::storage::SharedStorage<u16>),
 }
 
 fn frame(data: Data, encoding: SampleEncoding, epoch: u32) -> Frame {
-    use zenpixels::plane::Plane;
+    let fmt = PlaneFormat::new(PlaneRole::Y, encoding.storage())
+        .try_with_packing(encoding.to_bit_packing().unwrap())
+        .unwrap();
     let plane = match data {
-        Data::AccountedU8(s) => OwnedPlane::AccountedU8(Plane::new(s, 3, 2, 4).unwrap()),
-        Data::AccountedU16(s) => OwnedPlane::AccountedU16(Plane::new(s, 3, 2, 4).unwrap()),
+        Data::AccountedU8(s) => zencodec::plane::PlaneBuf::from_external(s, 3, 2, 4, fmt).unwrap(),
+        Data::AccountedU16(s) => zencodec::plane::PlaneBuf::from_external(s, 3, 2, 8, fmt).unwrap(),
     };
-    let picture = OwnedPlanes::new(vec![plane], encoding).unwrap();
+    let picture = OwnedPlanes::new(vec![plane]);
     let interpretation = FrameInterpretation::new(
         FrameGeometry::full(3, 2),
-        zenpixels::plane::PlanarLayout::new(
-            (vec![PlaneRole::Luma])
-                .into_iter()
-                .map(|role| {
-                    zenpixels::plane::PlaneSpec::new(
-                        role,
-                        zenpixels::plane::PlaneEncoding::Code(encoding),
-                    )
-                })
-                .collect(),
-            ChromaSubsampling::Mono,
-            ChromaSiting::Unknown,
-        )
-        .expect("valid fixture layout"),
+        zencodec::plane::PlanarLayout::new(&[fmt], ChromaSubsampling::Mono, ChromaSiting::Unknown)
+            .expect("valid fixture layout"),
     )
     .with_config_epoch(epoch);
     Frame::new(
@@ -145,7 +135,7 @@ fn retained_old_epoch_frames_remain_charged_after_queue_and_decoder_handles_drop
         .copy_from_slice(&[1, 2, 3, 99, 4, 5, 6, 98]);
     let old = frame(
         Data::AccountedU8(old.freeze()),
-        SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap(),
+        SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap(),
         0,
     );
     let retained = old.clone();
@@ -154,7 +144,7 @@ fn retained_old_epoch_frames_remain_charged_after_queue_and_decoder_handles_drop
     drop(old); // decoder/queue released its handle
     let new = frame(
         Data::AccountedU8(budget.bytes(8).unwrap().freeze()),
-        SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap(),
+        SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap(),
         1,
     );
     assert_eq!(budget.reserved_bytes(), 16);
@@ -163,8 +153,8 @@ fn retained_old_epoch_frames_remain_charged_after_queue_and_decoder_handles_drop
     assert_eq!(new.interpretation().config_epoch, 1);
     let mapped = retained.map().unwrap();
     let plane = mapped.plane(0).unwrap();
-    assert!(matches!(plane, zenpixels::plane::AnyPlane::U8(p) if p.row(0).unwrap() == [1, 2, 3]));
-    assert!(matches!(plane, zenpixels::plane::AnyPlane::U8(p) if p.row(1).unwrap() == [4, 5, 6]));
+    assert_eq!(plane.row_as::<u8>(0).unwrap(), &[1, 2, 3]);
+    assert_eq!(plane.row_as::<u8>(1).unwrap(), &[4, 5, 6]);
     drop(mapped);
     drop(retained);
     assert_eq!(
@@ -185,19 +175,15 @@ fn ten_bit_strided_planes_keep_native_words_and_their_full_charge() {
     words
         .as_mut_slice()
         .copy_from_slice(&[0, 512, 1023, 65535, 1, 511, 1022, 65534]);
-    let encoding = SampleEncoding::new(zenpixels::ChannelType::U16, 10, 0).unwrap();
+    let encoding = SampleEncoding::new(zenpixels::SampleType::U16, 10, 0).unwrap();
     let frame = frame(Data::AccountedU16(words.freeze()), encoding, 5);
     let clone = frame.clone();
     drop(frame);
     assert_eq!(budget.reserved_bytes(), 16);
     let mapped = clone.map().unwrap();
     let plane = mapped.plane(0).unwrap();
-    assert!(
-        matches!(plane, zenpixels::plane::AnyPlane::U16(p) if p.row(0).unwrap() == [0, 512, 1023])
-    );
-    assert!(
-        matches!(plane, zenpixels::plane::AnyPlane::U16(p) if p.row(1).unwrap() == [1, 511, 1022])
-    );
+    assert_eq!(plane.row_as::<u16>(0).unwrap(), &[0, 512, 1023]);
+    assert_eq!(plane.row_as::<u16>(1).unwrap(), &[1, 511, 1022]);
     assert_eq!(
         clone
             .interpretation()

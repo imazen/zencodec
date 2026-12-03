@@ -4,28 +4,31 @@
 //! - One-shot decode (Decode)
 //! - Streaming decode (StreamingDecode)
 //! - Full-frame animation decode (AnimationFrameDecoder)
-//! - One-shot encode (Encoder) with push_rows + encode_from
+//! - One-shot encode (Encoder)
+//! - Streaming row encode (RowEncoder)
 //! - Full-frame animation encode (AnimationFrameEncoder)
 //!
 //! Used to exercise trait paths that the PNM codec doesn't cover.
 
 use std::borrow::Cow;
 
+use zencodec::animation::AnimationFrame;
 use zencodec::decode::{
     AnimationFrameDecoder, DecodeCapabilities, DecodeJob, DecodeOutput, DecoderConfig, OutputInfo,
     StreamingDecode,
 };
 use zencodec::encode::{
-    AnimationFrameEncoder, EncodeCapabilities, EncodeJob, EncodeOutput, Encoder, EncoderConfig,
+    AnimationFrameEncoder, EncodeCapabilities, EncodeDeclaration, EncodeJob, EncodeOutput,
+    EncodePlan, Encoder, EncoderConfig, OutputTiming, RowEncoder,
 };
+use zencodec::output_patch::OutputFinish;
 use zencodec::{
-    AnimationFrame, ImageFormat, ImageInfo, ImageSequence, Metadata, ResourceLimits,
-    UnsupportedOperation,
+    ImageFormat, ImageInfo, ImageSequence, Metadata, ResourceLimits, UnsupportedOperation,
 };
 
 use enough::{Stop, StopReason};
 use zencodec::decode::{DecodeRowSink, SinkError};
-use zenpixels::{PixelBuffer, PixelDescriptor, PixelSlice, PixelSliceMut};
+use zenpixels::{PixelBuf, PixelFormat, PixelView};
 
 // =========================================================================
 // Error
@@ -90,12 +93,12 @@ impl From<zencodec::LimitExceeded> for MockError {
 
 const HEADER_SIZE: usize = 4 + 4 + 4 + 4 + 1;
 
-fn encode_mock_data(frames: &[(PixelSlice<'_>, u32)]) -> Vec<u8> {
+fn encode_mock_data(frames: &[(PixelView<'_>, u32)]) -> Vec<u8> {
     assert!(!frames.is_empty());
     let (first, _) = &frames[0];
     let w = first.width();
-    let h = first.rows();
-    let bpp = first.descriptor().bytes_per_pixel();
+    let h = first.height();
+    let bpp = first.format().clone().layout().bytes_per_pixel();
     let frame_count = frames.len() as u32;
 
     let mut data = Vec::new();
@@ -107,7 +110,7 @@ fn encode_mock_data(frames: &[(PixelSlice<'_>, u32)]) -> Vec<u8> {
 
     for (ps, duration_ms) in frames {
         data.extend_from_slice(&duration_ms.to_le_bytes());
-        for y in 0..ps.rows() {
+        for y in 0..ps.height() {
             data.extend_from_slice(ps.row(y));
         }
     }
@@ -128,10 +131,10 @@ fn parse_mock_header(data: &[u8]) -> Result<(u32, u32, u32, u8), MockError> {
     Ok((w, h, fc, bpp))
 }
 
-fn descriptor_for_bpp(bpp: u8) -> PixelDescriptor {
+fn descriptor_for_bpp(bpp: u8) -> PixelFormat {
     match bpp {
-        3 => PixelDescriptor::RGB8_SRGB,
-        4 => PixelDescriptor::RGBA8_SRGB,
+        3 => PixelFormat::RGB8_SRGB,
+        4 => PixelFormat::RGBA8_SRGB,
         _ => unreachable!(),
     }
 }
@@ -159,8 +162,9 @@ impl DecoderConfig for MockDecoderConfig {
         &[ImageFormat::Pnm]
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        &[PixelDescriptor::RGB8_SRGB, PixelDescriptor::RGBA8_SRGB]
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        static SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
+        SUPPORTED
     }
 
     fn capabilities() -> &'static DecodeCapabilities {
@@ -190,6 +194,33 @@ pub struct MockDecodeJob {
     pub ext: MockDecodeExtensions,
 }
 
+impl MockDecodeJob {
+    fn still_geometry(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<([u32; 4], zencodec::Orientation), MockError> {
+        let [x, y, w, h] = self
+            .crop
+            .map_or([0, 0, width, height], |(x, y, w, h)| [x, y, w, h]);
+        if w == 0
+            || h == 0
+            || x.checked_add(w).is_none_or(|end| end > width)
+            || y.checked_add(h).is_none_or(|end| end > height)
+        {
+            return Err(MockError::InvalidData("crop outside mock image".into()));
+        }
+        let orientation = match self.orientation {
+            Some(
+                zencodec::OrientationHint::CorrectAndTransform(o)
+                | zencodec::OrientationHint::ExactTransform(o),
+            ) => o,
+            _ => zencodec::Orientation::Identity,
+        };
+        Ok(([x, y, w, h], orientation))
+    }
+}
+
 impl<'a> DecodeJob<'a> for MockDecodeJob {
     type Error = MockError;
     type Dec = MockDec<'a>;
@@ -206,14 +237,21 @@ impl<'a> DecodeJob<'a> for MockDecodeJob {
         self
     }
 
-    fn with_policy(mut self, policy: zencodec::decode::DecodePolicy) -> Self {
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::decode::DecodePolicy,
+    ) -> Result<(), UnsupportedOperation> {
         self.policy = Some(policy);
+        Ok(())
+    }
+
+    fn with_crop_hint(mut self, crop: zencodec::PixelRect) -> Self {
+        self.crop = Some((crop.x, crop.y, crop.width, crop.height));
         self
     }
 
-    fn with_crop_hint(mut self, x: u32, y: u32, width: u32, height: u32) -> Self {
-        self.crop = Some((x, y, width, height));
-        self
+    fn wrap_sink_error(err: zencodec::decode::SinkError) -> MockError {
+        MockError::InvalidData(err.to_string())
     }
 
     fn with_orientation(mut self, hint: zencodec::OrientationHint) -> Self {
@@ -250,27 +288,39 @@ impl<'a> DecodeJob<'a> for MockDecodeJob {
 
     fn output_info(&self, data: &[u8]) -> Result<OutputInfo, MockError> {
         let (w, h, _fc, bpp) = parse_mock_header(data)?;
-        Ok(OutputInfo::full_decode(w, h, descriptor_for_bpp(bpp)))
+        let (crop, orientation) = self.still_geometry(w, h)?;
+        let (w, h) = orientation.output_dimensions(crop[2], crop[3]);
+        let mut info = OutputInfo::full_decode(w, h, descriptor_for_bpp(bpp))
+            .with_orientation_applied(orientation);
+        if self.crop.is_some() {
+            info = info.with_crop_applied(crop);
+        }
+        Ok(info)
     }
 
     fn decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<MockDec<'a>, MockError> {
         let (w, h, _, _) = parse_mock_header(&data)?;
         self.limits.check_dimensions(w, h)?;
         if let Some(ref stop) = self.stop {
             stop.check()?;
         }
-        Ok(MockDec { data })
+        let (crop, orientation) = self.still_geometry(w, h)?;
+        Ok(MockDec {
+            data,
+            crop,
+            orientation,
+        })
     }
 
     fn push_decoder(
         self,
         data: Cow<'a, [u8]>,
         sink: &mut dyn DecodeRowSink,
-        preferred: &[PixelDescriptor],
+        preferred: &[PixelFormat],
     ) -> Result<OutputInfo, MockError> {
         zencodec::helpers::copy_decode_to_sink(self, data, sink, preferred, MockError::Sink)
     }
@@ -278,7 +328,7 @@ impl<'a> DecodeJob<'a> for MockDecodeJob {
     fn streaming_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<MockStreamDec<'a>, MockError> {
         let (w, h, _, bpp) = parse_mock_header(&data)?;
         self.limits.check_dimensions(w, h)?;
@@ -294,7 +344,7 @@ impl<'a> DecodeJob<'a> for MockDecodeJob {
     fn animation_frame_decoder(
         self,
         data: Cow<'a, [u8]>,
-        _preferred: &[PixelDescriptor],
+        _preferred: &[PixelFormat],
     ) -> Result<MockAnimationFrameDec, MockError> {
         let (w, h, fc, bpp) = parse_mock_header(&data)?;
         self.limits.check_dimensions(w, h)?;
@@ -315,6 +365,8 @@ impl<'a> DecodeJob<'a> for MockDecodeJob {
 #[derive(Debug)]
 pub struct MockDec<'a> {
     data: Cow<'a, [u8]>,
+    crop: [u32; 4],
+    orientation: zencodec::Orientation,
 }
 
 impl<'a> zencodec::decode::Decode for MockDec<'a> {
@@ -329,8 +381,20 @@ impl<'a> zencodec::decode::Decode for MockDec<'a> {
             return Err(MockError::InvalidData("truncated frame data".into()));
         }
         let pixels = &self.data[data_start..data_start + frame_size];
-        let buf = PixelBuffer::from_vec(pixels.to_vec(), w, h, desc)
+        let [cx, cy, cw, ch] = self.crop;
+        let (dw, dh) = self.orientation.output_dimensions(cw, ch);
+        let mut buf = PixelBuf::new(dw, dh, desc)
             .map_err(|e| MockError::InvalidData(format!("buffer: {e}")))?;
+        let mut output = buf.as_view_mut();
+        let bpp = bpp as usize;
+        for y in 0..ch {
+            for x in 0..cw {
+                let (dx, dy) = self.orientation.map_pixel_coordinates((x, y), (cw, ch));
+                let src = ((cy + y) as usize * w as usize + (cx + x) as usize) * bpp;
+                let dst = dx as usize * bpp;
+                output.row_mut(dy)[dst..dst + bpp].copy_from_slice(&pixels[src..src + bpp]);
+            }
+        }
         let info = ImageInfo::new(w, h, ImageFormat::Pnm);
         Ok(DecodeOutput::new(buf, info))
     }
@@ -349,7 +413,7 @@ pub struct MockStreamDec<'a> {
 impl<'a> StreamingDecode for MockStreamDec<'a> {
     type Error = MockError;
 
-    fn next_batch(&mut self) -> Result<Option<(u32, PixelSlice<'_>)>, MockError> {
+    fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, MockError> {
         if self.current_row >= self.height {
             return Ok(None);
         }
@@ -361,8 +425,14 @@ impl<'a> StreamingDecode for MockStreamDec<'a> {
         }
         let desc = descriptor_for_bpp(self.bpp);
         let row_data = &self.data[offset..offset + row_bytes];
-        let ps = PixelSlice::new(row_data, self.width, 1, row_bytes, desc)
-            .map_err(|e| MockError::InvalidData(format!("slice: {e}")))?;
+        let ps = PixelView::new_with_format_cow(
+            row_data,
+            self.width,
+            1,
+            row_bytes,
+            zenpixels::FormatCow::from_owned(desc),
+        )
+        .map_err(|e| MockError::InvalidData(format!("slice: {e}")))?;
         let y = self.current_row;
         self.current_row += 1;
         Ok(Some((y, ps)))
@@ -384,6 +454,13 @@ pub struct MockAnimationFrameDec {
     frame_count: u32,
     bpp: u8,
     current_frame: u32,
+}
+
+impl MockAnimationFrameDec {
+    pub fn pixel_address(&self, index: usize) -> *const u8 {
+        let span = self.width as usize * self.height as usize * self.bpp as usize;
+        self.data[HEADER_SIZE + 4 + index * (4 + span)..].as_ptr()
+    }
 }
 
 impl AnimationFrameDecoder for MockAnimationFrameDec {
@@ -442,16 +519,36 @@ impl AnimationFrameDecoder for MockAnimationFrameDec {
         let desc = descriptor_for_bpp(self.bpp);
         let row_bytes = self.width as usize * self.bpp as usize;
 
-        let ps = PixelSlice::new(
+        let ps = PixelView::new_with_format_cow(
             &self.data[pixel_start..pixel_end],
             self.width,
             self.height,
             row_bytes,
-            desc,
+            zenpixels::FormatCow::from_owned(desc),
         )
         .map_err(|e| MockError::InvalidData(format!("frame slice: {e}")))?;
 
-        let frame = AnimationFrame::new(ps, duration_ms, self.current_frame);
+        let frame = match duration_ms {
+            // Reserved fixture markers encode distinct rational source timings.
+            0xFFFF_FFF0 | 0xFFFF_FFF1 => {
+                use zencodec::{
+                    animation::FrameDuration,
+                    time::{TimeBase, Timestamp},
+                };
+                let (numerator, denominator, ticks) = if duration_ms == 0xFFFF_FFF0 {
+                    (1, 24, 17)
+                } else {
+                    (7, 120, 22)
+                };
+                AnimationFrame::with_duration(
+                    ps,
+                    FrameDuration::new(numerator, denominator).unwrap(),
+                    self.current_frame,
+                )
+                .with_pts(Some(Timestamp::new(ticks, TimeBase::new(1, 120).unwrap())))
+            }
+            _ => AnimationFrame::new(ps, duration_ms, self.current_frame),
+        };
         self.current_frame += 1;
         Ok(Some(frame))
     }
@@ -488,18 +585,16 @@ pub struct MockDecodeExtensions {
 
 #[derive(Clone, Debug)]
 pub struct MockEncoderConfig {
-    quality: Option<f32>,
+    fidelity: Option<zencodec::encode::Fidelity>,
     effort: Option<i32>,
-    lossless: Option<bool>,
     alpha_quality: Option<f32>,
 }
 
 impl MockEncoderConfig {
     pub fn new() -> Self {
         Self {
-            quality: None,
+            fidelity: None,
             effort: None,
-            lossless: None,
             alpha_quality: None,
         }
     }
@@ -511,7 +606,6 @@ static MOCK_ENCODE_CAPS: EncodeCapabilities = EncodeCapabilities::new()
     .with_native_alpha(true)
     .with_animation(true)
     .with_push_rows(true)
-    .with_encode_from(true)
     .with_stop(true)
     .with_icc(true)
     .with_exif(true)
@@ -526,26 +620,26 @@ impl EncoderConfig for MockEncoderConfig {
         ImageFormat::Pnm
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
-        &[PixelDescriptor::RGB8_SRGB, PixelDescriptor::RGBA8_SRGB]
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        static SUPPORTED: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
+        SUPPORTED
     }
 
     fn capabilities() -> &'static EncodeCapabilities {
         &MOCK_ENCODE_CAPS
     }
 
-    fn with_generic_quality(mut self, quality: f32) -> Self {
-        self.quality = Some(quality);
+    fn with_fidelity(mut self, fidelity: zencodec::encode::Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
         self
+    }
+
+    fn resolved_target_fidelity(&self) -> Option<zencodec::encode::Fidelity> {
+        self.fidelity
     }
 
     fn with_generic_effort(mut self, effort: i32) -> Self {
         self.effort = Some(effort);
-        self
-    }
-
-    fn with_lossless(mut self, lossless: bool) -> Self {
-        self.lossless = Some(lossless);
         self
     }
 
@@ -554,16 +648,8 @@ impl EncoderConfig for MockEncoderConfig {
         self
     }
 
-    fn generic_quality(&self) -> Option<f32> {
-        self.quality
-    }
-
     fn generic_effort(&self) -> Option<i32> {
         self.effort
-    }
-
-    fn is_lossless(&self) -> Option<bool> {
-        self.lossless
     }
 
     fn alpha_quality(&self) -> Option<f32> {
@@ -596,6 +682,7 @@ pub struct MockEncodeJob {
 impl EncodeJob for MockEncodeJob {
     type Error = MockError;
     type Enc = MockEnc;
+    type RowEnc = MockRowEnc;
     type AnimationFrameEnc = MockAnimationFrameEnc;
 
     fn with_pulse(mut self, stop: zencodec::SharedPulse) -> Self {
@@ -608,12 +695,24 @@ impl EncodeJob for MockEncodeJob {
         self
     }
 
-    fn with_policy(mut self, policy: zencodec::encode::EncodePolicy) -> Self {
+    fn try_set_policy(
+        &mut self,
+        policy: zencodec::encode::EncodePolicy,
+    ) -> Result<(), UnsupportedOperation> {
         self.policy = Some(policy);
-        self
+        Ok(())
     }
 
-    fn with_metadata(mut self, meta: Metadata) -> Self {
+    fn try_set_metadata_policy(
+        &mut self,
+        meta: Metadata,
+        policy: zencodec::MetadataPolicy,
+    ) -> Result<(), zencodec::encode::BoxedError> {
+        self.metadata = Some(zenmeta::metadata::filter(&meta, &policy));
+        Ok(())
+    }
+
+    fn with_unfiltered_metadata(mut self, meta: Metadata) -> Self {
         self.metadata = Some(meta);
         self
     }
@@ -637,11 +736,17 @@ impl EncodeJob for MockEncodeJob {
     }
 
     fn encoder(self) -> Result<MockEnc, MockError> {
-        Ok(MockEnc {
+        Ok(MockEnc)
+    }
+
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<MockRowEnc, MockError> {
+        Ok(MockRowEnc {
+            plan: EncodePlan::rows(OutputTiming::AT_FINISH),
             accumulated: Vec::new(),
-            width: None,
-            height: None,
-            desc: None,
+            width: declaration.width,
+            height: declaration.height,
+            rows_pushed: 0,
+            desc: declaration.pixel_format.clone(),
         })
     }
 
@@ -653,14 +758,9 @@ impl EncodeJob for MockEncodeJob {
     }
 }
 
-// --- Single-image encoder (supports all three paths) ---
+// --- One-shot single-image encoder ---
 
-pub struct MockEnc {
-    accumulated: Vec<u8>,
-    width: Option<u32>,
-    height: Option<u32>,
-    desc: Option<PixelDescriptor>,
-}
+pub struct MockEnc;
 
 impl Encoder for MockEnc {
     type Error = MockError;
@@ -669,88 +769,70 @@ impl Encoder for MockEnc {
         MockError::Unsupported(op)
     }
 
-    fn preferred_strip_height(&self) -> u32 {
-        4
-    }
-
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, MockError> {
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, MockError> {
         let frame = (pixels, 0u32);
         let data = encode_mock_data(&[frame]);
         Ok(EncodeOutput::new(data, ImageFormat::Pnm))
     }
+}
 
-    fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), MockError> {
-        if self.width.is_none() {
-            self.width = Some(rows.width());
-            self.height = Some(0);
-            self.desc = Some(rows.descriptor());
+// --- Row-level single-image encoder ---
+
+pub struct MockRowEnc {
+    plan: EncodePlan,
+    accumulated: Vec<u8>,
+    width: u32,
+    height: u32,
+    rows_pushed: u32,
+    desc: PixelFormat,
+}
+
+impl RowEncoder for MockRowEnc {
+    type Error = MockError;
+
+    fn reject(op: UnsupportedOperation) -> MockError {
+        MockError::Unsupported(op)
+    }
+
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
+    }
+
+    fn preferred_strip_height(&self) -> u32 {
+        4
+    }
+
+    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), MockError> {
+        if rows.width() != self.width {
+            return Err(MockError::InvalidData("width mismatch".into()));
         }
-        let h = self.height.as_mut().unwrap();
-        for y in 0..rows.rows() {
+        for y in 0..rows.height() {
             self.accumulated.extend_from_slice(rows.row(y));
-            *h += 1;
+            self.rows_pushed += 1;
         }
         Ok(())
     }
 
-    fn finish(self) -> Result<EncodeOutput, MockError> {
-        let w = self
-            .width
-            .ok_or(MockError::InvalidData("no rows pushed".into()))?;
-        let h = self.height.unwrap();
-        let desc = self.desc.unwrap();
-        let buf = PixelBuffer::from_vec(self.accumulated, w, h, desc)
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, MockError> {
+        if self.rows_pushed != self.height {
+            return Err(MockError::InvalidData("row count mismatch".into()));
+        }
+        let buf = PixelBuf::from_bytes(self.accumulated, self.width, self.height, self.desc)
             .map_err(|e| MockError::InvalidData(format!("buffer: {e}")))?;
-        let ps = buf.as_slice();
+        let ps = buf.as_view();
         let frame = (ps, 0u32);
         let data = encode_mock_data(&[frame]);
-        Ok(EncodeOutput::new(data, ImageFormat::Pnm))
-    }
-
-    fn encode_from(
-        self,
-        source: &mut dyn FnMut(u32, PixelSliceMut<'_>) -> usize,
-    ) -> Result<EncodeOutput, MockError> {
-        // Pull rows one at a time using a fixed 4-row strip
-        let strip_height = 4u32;
-        let mut all_data = Vec::new();
-        let mut y = 0u32;
-        let mut total_h = 0u32;
-        let w = 4u32; // fixed for simplicity
-        let desc = PixelDescriptor::RGB8_SRGB;
-        let bpp = desc.bytes_per_pixel();
-        let row_bytes = w as usize * bpp;
-
-        loop {
-            let mut strip_buf = vec![0u8; strip_height as usize * row_bytes];
-            let rows_written = {
-                let ps = PixelSliceMut::new(&mut strip_buf, w, strip_height, row_bytes, desc)
-                    .map_err(|e| MockError::InvalidData(format!("pull buf: {e}")))?;
-                source(y, ps)
-            };
-            if rows_written == 0 {
-                break;
-            }
-            all_data.extend_from_slice(&strip_buf[..rows_written * row_bytes]);
-            total_h += rows_written as u32;
-            y += rows_written as u32;
-        }
-
-        if total_h == 0 {
-            return Err(MockError::InvalidData("no rows from source".into()));
-        }
-        let buf = PixelBuffer::from_vec(all_data, w, total_h, desc)
-            .map_err(|e| MockError::InvalidData(format!("buffer: {e}")))?;
-        let ps = buf.as_slice();
-        let data = encode_mock_data(&[(ps, 0)]);
-        Ok(EncodeOutput::new(data, ImageFormat::Pnm))
+        Ok(OutputFinish::forward(EncodeOutput::new(
+            data,
+            ImageFormat::Pnm,
+        )))
     }
 }
 
 // --- Full-frame animation encoder ---
 
 pub struct MockAnimationFrameEnc {
-    frames: Vec<(Vec<u8>, u32, u32, u32, PixelDescriptor)>, // data, w, h, duration, desc
+    frames: Vec<(Vec<u8>, u32, u32, u32, PixelFormat)>, // data, w, h, duration, desc
     #[allow(dead_code)]
     loop_count: Option<u32>,
 }
@@ -764,22 +846,29 @@ impl AnimationFrameEncoder for MockAnimationFrameEnc {
 
     fn push_frame(
         &mut self,
-        pixels: PixelSlice<'_>,
-        duration_ms: u32,
+        pixels: PixelView<'_>,
+        duration: zencodec::animation::FrameDuration,
         stop: Option<&dyn zencodec::Pulse>,
-    ) -> Result<(), MockError> {
+    ) -> Result<zencodec::animation::FrameDuration, MockError> {
         if let Some(s) = stop {
             s.check()?;
         }
+        let duration_ms = u32::try_from(
+            duration
+                .ticks_at(1000)
+                .map_err(|e| MockError::InvalidData(e.to_string()))?,
+        )
+        .map_err(|_| MockError::InvalidData("duration overflow".into()))?;
         let w = pixels.width();
-        let h = pixels.rows();
-        let desc = pixels.descriptor();
-        let mut data = Vec::with_capacity(w as usize * h as usize * desc.bytes_per_pixel());
+        let h = pixels.height();
+        let desc = pixels.format().clone();
+        let mut data =
+            Vec::with_capacity(w as usize * h as usize * desc.layout().bytes_per_pixel());
         for y in 0..h {
             data.extend_from_slice(pixels.row(y));
         }
         self.frames.push((data, w, h, duration_ms, desc));
-        Ok(())
+        Ok(zencodec::animation::FrameDuration::from_millis(duration_ms))
     }
 
     fn finish(self, stop: Option<&dyn zencodec::Pulse>) -> Result<EncodeOutput, MockError> {
@@ -791,17 +880,17 @@ impl AnimationFrameEncoder for MockAnimationFrameEnc {
         }
 
         // Build slices for encode_mock_data
-        let bufs: Vec<PixelBuffer> = self
+        let bufs: Vec<PixelBuf> = self
             .frames
             .iter()
             .map(|(data, w, h, _, desc)| {
-                PixelBuffer::from_vec(data.clone(), *w, *h, *desc).unwrap()
+                PixelBuf::from_bytes(data.clone(), *w, *h, desc.clone()).unwrap()
             })
             .collect();
-        let frame_refs: Vec<(PixelSlice<'_>, u32)> = bufs
+        let frame_refs: Vec<(PixelView<'_>, u32)> = bufs
             .iter()
             .zip(self.frames.iter())
-            .map(|(buf, (_, _, _, dur, _))| (buf.as_slice(), *dur))
+            .map(|(buf, (_, _, _, dur, _))| (buf.as_view(), *dur))
             .collect();
 
         let data = encode_mock_data(&frame_refs);

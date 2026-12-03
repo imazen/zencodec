@@ -4,29 +4,13 @@
 //! operations. Mapping borrows native storage without conversion. Media codec
 //! sessions and accounted software allocations stay outside this crate.
 
-pub use crate::frame_storage::{Frame, MapError, MappedPlanes, Picture, PlaneError, Presentation};
-use zenpixels::{
-    plane::{PlanarLayout, PlaneEncoding},
-    sample::SampleEncoding,
-};
-
+pub use crate::frame_storage::{Frame, MapError, MappedPlanes, Picture, Presentation};
+use crate::sample::SampleEncoding;
 use crate::time::Timestamp;
-use zenpixels::Cicp;
+use core::fmt;
+use zenpixels::{AlphaMode, Cicp, ColorSpace};
 
-pub use zenpixels::plane::{AnyPlane, PlaneRef, PlaneRole};
-
-/// A rectangle in coded coordinates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Crop {
-    /// Left edge.
-    pub x: u32,
-    /// Top edge.
-    pub y: u32,
-    /// Width.
-    pub width: u32,
-    /// Height.
-    pub height: u32,
-}
+pub use zenpixels::{PixelRect, PlanarLayout, PlanarView, PlaneFormat, PlaneRole, PlaneView};
 
 /// The shape of a decoded picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,7 +22,7 @@ pub struct FrameGeometry {
     pub coded_height: u32,
     /// Visible region in coded coordinates. Odd origins are kept, so the
     /// chroma phase of a cropped 4:2:0 picture stays known.
-    pub crop: Crop,
+    pub crop: PixelRect,
     /// Intended display size, when the stream says so; pixels are not
     /// resized.
     pub render: Option<(u32, u32)>,
@@ -50,7 +34,7 @@ impl FrameGeometry {
         Self {
             coded_width: width,
             coded_height: height,
-            crop: Crop {
+            crop: PixelRect {
                 x: 0,
                 y: 0,
                 width,
@@ -93,7 +77,7 @@ impl ColorClaim {
 /// Everything needed to interpret the samples of one frame. Immutable and
 /// shared through `Arc`: a configuration change makes a new one, and a frame
 /// keeps the one it was decoded under.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FrameInterpretation {
     /// Picture shape.
@@ -103,6 +87,11 @@ pub struct FrameInterpretation {
     pub layout: PlanarLayout,
     /// Colour claims.
     pub color: ColorClaim,
+    /// Interpretation of these samples, including authoritative ICC/CICP and HDR anchors.
+    /// Absence is unknown, never an sRGB assumption. Source claims stay in `color`.
+    pub color_space: Option<ColorSpace>,
+    /// Actual alpha association, present exactly for a real alpha plane.
+    pub alpha_mode: Option<AlphaMode>,
     /// The codec configuration epoch it was decoded under.
     pub config_epoch: u32,
 }
@@ -114,20 +103,32 @@ impl FrameInterpretation {
             geometry,
             layout,
             color: ColorClaim::default(),
+            color_space: None,
+            alpha_mode: None,
             config_epoch: 0,
         }
+    }
+
+    /// Retain the current sample color interpretation without reading or converting pixels.
+    pub fn with_color_space(mut self, color_space: ColorSpace) -> Self {
+        self.color_space = Some(color_space);
+        self
+    }
+
+    /// Declare real alpha association. Mapping validates it against the layout.
+    pub fn with_alpha_mode(mut self, alpha: AlphaMode) -> Self {
+        self.alpha_mode = Some(alpha);
+        self
     }
 
     /// A common integer encoding only when every plane has exactly that encoding.
     /// Mixed-depth or floating-point layouts return `None`.
     pub fn uniform_code_encoding(&self) -> Option<SampleEncoding> {
-        let PlaneEncoding::Code(first) = self.layout.planes().first()?.encoding() else {
-            return None;
-        };
+        let first = self.layout.planes().first()?.sample_encoding()?;
         self.layout
             .planes()
             .iter()
-            .all(|p| p.encoding() == PlaneEncoding::Code(first))
+            .all(|p| p.sample_encoding() == Some(first))
             .then_some(first)
     }
 
@@ -141,6 +142,20 @@ impl FrameInterpretation {
     pub fn with_config_epoch(mut self, epoch: u32) -> Self {
         self.config_epoch = epoch;
         self
+    }
+}
+
+// Opaque profile bytes never enter routine diagnostics.
+impl fmt::Debug for FrameInterpretation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrameInterpretation")
+            .field("geometry", &self.geometry)
+            .field("layout", &self.layout)
+            .field("color", &self.color)
+            .field("has_color_space", &self.color_space.is_some())
+            .field("alpha_mode", &self.alpha_mode)
+            .field("config_epoch", &self.config_epoch)
+            .finish()
     }
 }
 

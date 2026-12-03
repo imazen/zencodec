@@ -29,7 +29,10 @@
 #[cfg(test)]
 use alloc::vec::Vec;
 
-use zencodec::GainMapParams as GainMapMetadata;
+use zenpixels::{
+    GainMapChannels, GainMapColorSpace, GainMapComponent, GainMapMetadata, SignedFraction,
+    UnsignedFraction,
+};
 
 /// Apple MakerNote tag IDs (per exiftool `Apple.pm`).
 pub mod tags {
@@ -109,30 +112,34 @@ impl AppleHdrInfo {
     }
 }
 
-/// Map recovered Apple headroom to the canonical [`GainMapMetadata`]
-/// (= `zencodec::GainMapParams`).
+/// Map recovered Apple headroom to the canonical [`GainMapMetadata`].
 ///
 /// The base image is SDR (`base_hdr_headroom = 0`); the alternate (HDR)
 /// headroom is the computed stops value (already log2-domain, matching
-/// `GainMapParams`). Per-channel gain spans `[0, stops]` in log2 with unit
+/// [`GainMapMetadata`]). Per-channel gain spans `[0, stops]` in log2 with unit
 /// gamma — the Apple convention where the `[0,1]` gain-map image scales
 /// luminance from SDR up to the headroom. Returns `None` when no `0x21`
-/// headroom tag is present.
+/// headroom tag is present or the headroom is zero/non-representable.
 ///
 /// **Note:** the per-channel curve is the documented Apple convention; the
 /// gain-map round-trip test is the authority on fidelity.
 pub fn from_apple_headroom(info: &AppleHdrInfo) -> Option<GainMapMetadata> {
     let stops = info.headroom_stops()?;
-    // `GainMapParams` is `#[non_exhaustive]`: build via Default + field set.
-    let mut params = GainMapMetadata::default();
-    params.base_hdr_headroom = 0.0;
-    params.alternate_hdr_headroom = stops;
-    for ch in &mut params.channels {
-        ch.min = 0.0;
-        ch.max = stops;
-        ch.gamma = 1.0;
-    }
-    Some(params)
+    let max_gain = crate::rational::f64_to_signed_fraction(stops)?;
+    let alt_headroom = crate::rational::f64_to_unsigned_fraction(stops)?;
+    let comp = GainMapComponent::new(
+        SignedFraction::ZERO,
+        max_gain,
+        UnsignedFraction::ONE,
+        SignedFraction::ONE_64TH,
+        SignedFraction::ONE_64TH,
+    )?;
+    GainMapMetadata::new(
+        GainMapChannels::Shared(comp),
+        UnsignedFraction::ZERO,
+        alt_headroom,
+        GainMapColorSpace::Base,
+    )
 }
 
 /// Extract Apple HDR info directly from EXIF TIFF bytes (e.g. the payload of a
@@ -373,6 +380,7 @@ fn parse_makernote_with_mode(maker: &[u8], mode: Interpretation) -> Option<Apple
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // `Compatibility` is exercised by the test-only parity suite
 enum Interpretation {
     Strict,
     Compatibility,
@@ -389,11 +397,7 @@ impl Interpretation {
 }
 
 /// Compatibility with ultrahdr-core 0.6.0's published Apple helpers.
-///
-/// These operations preserve first-match EXIF selection, last-readable-value
-/// MakerNote selection, malformed-entry tolerance, and the historical numeric
-/// interpretation. Use the parent module's strict operations for validation.
-/// No value copies are needed; directory work is bounded by TIFF's u16 count.
+/// Production callers should prefer the strict module-level functions.
 pub mod compatibility {
     use super::{AppleHdrInfo, Interpretation};
 
@@ -709,14 +713,15 @@ mod tests {
             hdr_image_type: Some(3),
         };
         let p = from_apple_headroom(&hi).unwrap();
-        assert!((p.alternate_hdr_headroom - 3.0).abs() < 1e-9);
-        assert_eq!(p.base_hdr_headroom, 0.0);
-        for ch in &p.channels {
-            assert_eq!(ch.min, 0.0);
-            assert!((ch.max - 3.0).abs() < 1e-9);
-            assert_eq!(ch.gamma, 1.0);
+        assert!((p.alternate_hdr_headroom().to_f64() - 3.0).abs() < 1e-9);
+        assert_eq!(p.base_hdr_headroom().to_f64(), 0.0);
+        for c in 0..3 {
+            let ch = p.channel(c);
+            assert_eq!(ch.min_gain_stops().to_f64(), 0.0);
+            assert!((ch.max_gain_stops().to_f64() - 3.0).abs() < 1e-9);
+            assert_eq!(ch.gamma().to_f64(), 1.0);
         }
-        assert!(p.validate().is_ok());
+        assert!(p.is_valid());
     }
 
     /// Build a big-endian Apple MakerNote blob carrying the three HDR tags and

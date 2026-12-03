@@ -46,19 +46,17 @@ extern crate std;
 
 whereat::define_at_crate_info!();
 
+pub mod advanced;
 pub mod animation;
+mod buffered_row_encoder;
 mod capabilities;
 pub mod collection;
-/// Cross-codec color-signaling emission policy (ICC vs CICP). See
-/// `docs/color-emit-model.md`.
-mod color;
-mod cost;
+pub mod color;
 mod detect;
 mod encode_plan;
 mod encode_pull;
 mod error;
 pub mod estimate;
-/// Structured EXIF/TIFF parsing, pruning, and serialization.
 pub mod exif;
 mod extensions;
 mod fidelity;
@@ -69,11 +67,6 @@ mod frame_storage;
 pub mod gainmap;
 /// Codec implementation helpers (not consumer API).
 pub mod helpers;
-/// Lightweight ICC profile inspection (tag extraction, no full parse).
-// Kept `pub` — privatizing it removes `zencodec::icc` from the public API, a
-// breaking change. The removal stays in CHANGELOG's QUEUED BREAKING CHANGES for
-// a future major; do not ship it in a patch/minor.
-pub mod icc;
 pub mod image;
 mod info;
 pub mod inventory;
@@ -86,9 +79,14 @@ pub mod operation;
 mod orientation;
 mod output;
 mod output_buffer;
+mod output_info;
 /// Shared sans-I/O finish patches for image and container output.
 pub mod output_patch;
+pub mod plane;
 mod policy;
+pub mod resources;
+mod row_start;
+pub mod sample;
 mod set;
 mod sink;
 pub mod source;
@@ -97,57 +95,51 @@ pub mod time;
 mod traits;
 
 // =========================================================================
-// Public root: shared types used by both encode and decode
+// Public root: everyday shared types used by both encode and decode
 // =========================================================================
 
-pub use color::{
-    CicpEmission, ColorEmitFields, ColorEmitPlan, ColorEmitPolicy, IccDisposition,
-    resolve_color_emit,
-};
-// `ByteOrder` is intentionally NOT re-exported at the root: it is a TIFF/EXIF
-// header detail used only within the `exif` module, and the bare name is too
-// generic for the crate root. Reach it as `exif::ByteOrder`.
-pub use exif::{Exif, ExifPolicy, Retention, TextEncoding};
-pub use extensions::Extensions;
-pub use format::{ImageFormat, ImageFormatDefinition, ImageFormatRegistry};
-pub use gainmap::{
-    GainMapChannel, GainMapDirection, GainMapInfo, GainMapParams, GainMapPresence, GainMapRender,
-    ISO_21496_1_PRIMARY_APP2_BODY, ISO_21496_1_URN, Iso21496Format,
-};
-#[allow(deprecated)]
-pub use icc::icc_extract_cicp;
+// Registry & format detection
+pub use format::{ImageFormat, ImageFormatRegistry};
+pub use set::{CodecSet, CodecSetError, CodecSetIncrementalDecoder, TranscodeBarrier};
+
+// Image descriptors, metadata & color intent
+pub use color::ColorEmitPolicy;
 pub use info::{
     Cicp, ContentLightLevel, ImageInfo, ImageSequence, MasteringDisplay, Resolution,
-    ResolutionUnit, SourceColor, Supplements,
+    ResolutionUnit, SourceColor,
 };
+pub use zenpixels::PixelRect;
 mod resolution;
-pub use limits::{AllocPreference, LimitExceeded, LimitKind, ResourceLimits, ThreadingPolicy};
-pub use metadata::{IccRetention, Metadata, MetadataFields, MetadataPolicy};
+pub use metadata::{IccRetention, Metadata, MetadataPolicy};
 pub use orientation::{Orientation, OrientationHint};
-pub use output::{AnimationFrame, OwnedAnimationFrame};
-pub use resolution::ResolutionError;
-pub use set::{CodecSet, CodecSetError, CodecSetIncrementalDecoder, TranscodeBarrier};
-pub use zenpixels::ColorAuthority;
 
+// Limits & cooperative cancellation
+pub use limits::{LimitExceeded, ResourceLimits, ThreadingPolicy};
+
+// Essential caller error surface (full taxonomy lives in `zencodec::errors`)
 pub use capabilities::UnsupportedOperation;
-pub use detect::SourceEncodingDetails;
-pub use error::{
-    CategorizedError, CodecError, CodecErrorExt, CodecIoKind, ErrorCategory, ImageError,
-    InternalKind, InvalidKind, PolicyKind, RequestError, ResourceError, StreamOffset,
-    UnsupportedImageKind, find_cause,
-};
-pub use traits::Unsupported;
+pub use error::{CodecError, CodecErrorExt, ErrorCategory, find_cause};
+
+/// Full error taxonomy and categorization traits.
+///
+/// Everyday callers only need the root error items ([`CodecError`],
+/// [`CodecErrorExt`], [`ErrorCategory`], [`LimitExceeded`],
+/// [`UnsupportedOperation`], [`find_cause`]). Codec authors and policy engines
+/// matching fine-grained error kinds use this module.
+pub mod errors {
+    pub use crate::capabilities::UnsupportedOperation;
+    pub use crate::error::{
+        CategorizedError, CodecError, CodecErrorExt, CodecIoKind, ErrorCategory, ImageError,
+        InternalKind, InvalidKind, PolicyKind, RequestError, ResourceError, StreamOffset,
+        UnsupportedImageKind, find_cause,
+    };
+    pub use crate::limits::{LimitExceeded, LimitKind};
+    pub use crate::resolution::ResolutionError;
+}
 
 // =========================================================================
 // Crate-level re-exports (qualified access, not individual types)
 // =========================================================================
-//
-/// Owned, clonable, type-erased stop token.
-///
-/// Re-exported from [`almost_enough::StopToken`]. Wraps any `Stop` in an
-/// enum that avoids vtable dispatch for `Stopper`/`SyncStopper`/`Unstoppable`,
-/// collapses nested tokens, and is `Clone + Send + Sync + 'static`.
-pub use almost_enough::StopToken;
 pub use enough;
 pub use enough::Unstoppable;
 pub use how_far;
@@ -172,9 +164,14 @@ pub use whereat::{At, ErrorAtExt, ResultAtExt};
 // =========================================================================
 
 pub(crate) use capabilities::{DecodeCapabilities, EncodeCapabilities};
-pub(crate) use cost::OutputInfo;
+pub(crate) use error::{CategorizedError, InternalKind, ResourceError};
+pub(crate) use extensions::Extensions;
+pub(crate) use gainmap::GainMapRender;
+pub(crate) use limits::LimitKind;
 pub(crate) use output::{DecodeOutput, EncodeOutput};
+pub(crate) use output_info::OutputInfo;
 pub(crate) use policy::{DecodePolicy, EncodePolicy};
+pub(crate) use resolution::ResolutionError;
 pub(crate) use sink::DecodeRowSink;
 
 // =========================================================================
@@ -187,26 +184,37 @@ pub(crate) use sink::DecodeRowSink;
 ///
 /// ```text
 ///                                  ┌→ Enc (implements Encoder)
-/// EncoderConfig → EncodeJob ──────┤
+/// EncoderConfig → EncodeJob ──────┼→ RowEnc (implements RowEncoder)
 ///                                  └→ AnimationFrameEnc (implements AnimationFrameEncoder)
 /// ```
 ///
 /// # Object-safe dyn dispatch
 ///
 /// ```text
-/// DynEncoderConfig → DynEncodeJob → DynEncoder / DynAnimationFrameEncoder
+/// DynEncoderConfig → DynEncodeJob → DynEncoder / DynRowEncoder / DynAnimationFrameEncoder
 /// ```
 ///
 /// Codec implementors implement the generic traits. Dispatch callers
 /// use the `Dyn*` variants for codec-agnostic operation.
 pub mod encode {
     // Traits — config, job, execution
-    pub use crate::traits::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig};
+    pub use crate::traits::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 
     // Object-safe dyn dispatch
     pub use crate::traits::{
         BoxedError, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynEncoderConfig,
+        DynRowEncoder,
     };
+
+    // Row startup & buffering adapters
+    pub use crate::buffered_row_encoder::{
+        BufferedRowEncoder, BufferedRowError, DynOneShotAdapter,
+    };
+    pub use crate::row_start::{
+        BufferedEncode, BufferedEncodeJob, DynRowAdapter, RowEncodeFn, RowEncodeStart,
+        StartedRowEncoder, StartedRowError,
+    };
+    pub use crate::set::CodecSetRowStart;
 
     // Types
     pub use crate::capabilities::EncodeCapabilities;
@@ -218,10 +226,11 @@ pub mod encode {
     pub use crate::fidelity::{
         Fidelity, FidelityRejection, FidelitySelectionError, FidelityTargetError, LossyTarget,
     };
-    pub use crate::negotiate::best_encode_format;
+    pub use crate::negotiate::{best_encode_format, best_encode_layout};
     pub use crate::output::{AnimationOutputTiming, EncodeOutput, OutputTiming};
     pub use crate::output_buffer::OutputBuffer;
     pub use crate::policy::{EncodeOrientation, EncodePolicy};
+    pub use crate::traits::Unsupported;
 }
 
 /// Decode traits, types, and configuration.
@@ -243,9 +252,6 @@ pub mod encode {
 /// Codec implementors implement the generic traits. Dispatch callers
 /// use the `Dyn*` variants for codec-agnostic operation.
 pub mod decode {
-    #[allow(deprecated)]
-    pub use crate::traits::Request;
-
     pub use crate::traits::{
         BoundaryAction, BoundaryId, ControlError, ControlledIncrementalDecode, ControlledProgress,
         DecodeBoundary, DynControlledDecoder, InterpretationFacts, InterpretationState,
@@ -254,31 +260,35 @@ pub mod decode {
     // Traits — config, job, execution
     pub use crate::traits::{
         AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecoderConfig, ErasedError, Event,
-        Fused, IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress, StepError,
-        StreamingDecode, erase_incremental,
+        FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress,
+        StepError, StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch
     pub use crate::traits::{
         BoxedError, DynAnimationFrameDecoder, DynDecodeJob, DynDecoder, DynDecoderConfig,
-        DynIncrementalDecoder, DynStreamingDecoder, IncrementalDecoderShim,
+        DynIncrementalDecoder, DynStreamingDecoder, ErasedIncrementalDecoder,
     };
 
     // Types
     pub use crate::capabilities::DecodeCapabilities;
-    pub use crate::cost::OutputInfo;
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
+    pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::policy::DecodePolicy;
-    pub use crate::sink::{DecodeRowSink, SinkError};
+    pub use crate::sink::{DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions};
     pub use crate::traits::ByteRange;
 
-    pub use crate::negotiate::{is_format_available, negotiate_pixel_format};
+    pub use crate::negotiate::{
+        FormatMatch, FormatSelection, is_format_available, negotiate_pixel_format,
+        negotiate_pixel_format_for_depth, negotiate_pixel_format_match,
+    };
 
     // Source encoding detection
     pub use crate::detect::SourceEncodingDetails;
 
     // Shared types re-exported for convenience (commonly needed alongside decode)
-    pub use crate::info::{EmbeddedMetadata, SourceColor};
+    pub use crate::info::{ColorAuthority, EmbeddedMetadata, SourceColor};
+    pub use crate::traits::Unsupported;
 
     // Gain-map decode intent + decoded payloads (the math stays in `ultrahdr-core`).
     pub use crate::gainmap::{DecodedGainMap, GainMapRender};
@@ -298,7 +308,8 @@ pub mod prelude {
     };
     pub use crate::encode::{
         AnimationFrameEncoder, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder,
-        DynEncoderConfig, EncodeJob, Encoder, EncoderConfig,
+        DynEncoderConfig, DynRowEncoder, EncodeJob, Encoder, EncoderConfig, RowEncodeStart,
+        RowEncoder,
     };
     pub use how_far::{Pulse, SharedPulse};
 }

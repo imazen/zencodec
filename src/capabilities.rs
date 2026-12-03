@@ -21,27 +21,29 @@ use core::fmt;
 /// ```
 /// use zencodec::UnsupportedOperation;
 ///
-/// let op = UnsupportedOperation::DecodeInto;
-/// assert_eq!(format!("{op}"), "unsupported operation: decode_into");
+/// let op = UnsupportedOperation::PushDecode;
+/// assert_eq!(format!("{op}"), "unsupported operation: push_decode");
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UnsupportedOperation {
-    /// `Encoder::push_rows()` + `finish()` (row-level encode).
+    /// `RowEncoder::push_rows()` + `finish_output()` (row-level encode).
     RowLevelEncode,
-    /// `Encoder::encode_from()` (pull-from-source encode).
+    /// `RowEncoder::pull_rows()` (encoder-driven row replay encode).
     PullEncode,
+    /// Ordered seek-back finish patches that cannot be dropped by a forward-only caller.
+    FinishPatches,
     /// All `AnimationFrameEncoder` methods (animation encoding).
     AnimationEncode,
-    /// `Decoder::decode_into()` (decode into caller buffer).
-    DecodeInto,
-    /// `Decoder::decode_rows()` (row-level decode).
+    /// `DecodeJob::push_decoder()` (native push-decode into caller row sink).
+    PushDecode,
+    /// `StreamingDecode` / `DecodeJob::streaming_decoder()` (pull row-level decode).
     RowLevelDecode,
     /// All `AnimationFrameDecoder` methods (animation decoding).
     AnimationDecode,
     /// A specific pixel format is not supported.
     PixelFormat,
-    /// All `MultiPageDecoder` methods (multi-image decode).
+    /// Multi-image container decoding (e.g. TIFF, HEIF, ICO).
     MultiImageDecode,
     /// Gain-map embedding on encode
     /// ([`with_gain_map_pixels`](crate::encode::EncodeJob::with_gain_map_pixels) /
@@ -74,11 +76,12 @@ impl UnsupportedOperation {
         match self {
             Self::RowLevelEncode => "row_level_encode",
             Self::PullEncode => "pull_encode",
+            Self::FinishPatches => "finish_patches",
             Self::AnimationEncode => "animation_encode",
             Self::AnimationTiming => "animation_timing",
             Self::DecodePolicy => "decode_policy",
             Self::EncodePolicy => "encode_policy",
-            Self::DecodeInto => "decode_into",
+            Self::PushDecode => "push_decode",
             Self::RowLevelDecode => "row_level_decode",
             Self::AnimationDecode => "animation_decode",
             Self::PixelFormat => "pixel_format",
@@ -143,8 +146,8 @@ pub struct EncodeCapabilities {
     animation: bool,
     animation_timing: bool,
     push_rows: bool,
+    pull_rows: bool,
     streaming_output: bool,
-    encode_from: bool,
     // Format capabilities
     lossy: bool,
     lossless: bool,
@@ -187,8 +190,8 @@ impl EncodeCapabilities {
             animation: false,
             animation_timing: false,
             push_rows: false,
+            pull_rows: false,
             streaming_output: false,
-            encode_from: false,
             lossy: false,
             lossless: false,
             hdr: false,
@@ -257,26 +260,26 @@ impl EncodeCapabilities {
     pub const fn animation(&self) -> bool {
         self.animation
     }
-    /// Whether `push_rows()` / `finish()` work (row-level encode).
+    /// Whether `push_rows()` / `finish_output()` work (row-level push encode).
     pub const fn push_rows(&self) -> bool {
         self.push_rows
     }
+    /// Whether `pull_rows()` works (encoder-driven row replay encode).
+    pub const fn pull_rows(&self) -> bool {
+        self.pull_rows
+    }
     /// Whether encoded bytes can become available through
-    /// [`Encoder::pending_output`](crate::encode::Encoder::pending_output)
+    /// [`RowEncoder::pending_output`](crate::encode::RowEncoder::pending_output)
     /// while rows are pushed, after
-    /// [`Encoder::begin`](crate::encode::Encoder::begin) declared the image.
+    /// [`EncodeJob::row_encoder`](crate::encode::EncodeJob::row_encoder) starts the image.
     ///
     /// This is the codec-wide answer: some configuration streams. Whether a
-    /// given encoder does is what `begin` returns, as an
-    /// [`OutputTiming`](crate::encode::OutputTiming). Codecs that must
+    /// given row encoder does is reported by
+    /// [`RowEncoder::plan`](crate::encode::RowEncoder::plan) (`plan().timing`). Codecs that must
     /// seek back in every configuration (container sizes, trailing
-    /// indexes) leave it `false` and hold their output until `finish`.
+    /// indexes) leave it `false` and hold their output until `finish_output`.
     pub const fn streaming_output(&self) -> bool {
         self.streaming_output
-    }
-    /// Whether `encode_from()` works (pull-from-source encode).
-    pub const fn encode_from(&self) -> bool {
-        self.encode_from
     }
     /// Whether the codec supports lossy encoding.
     pub const fn lossy(&self) -> bool {
@@ -340,9 +343,10 @@ impl EncodeCapabilities {
         self.effort_range
     }
 
-    /// Meaningful quality range `[min, max]` on the calibrated 0.0–100.0 scale.
+    /// Meaningful codec-specific quality range `[min, max]` for
+    /// [`LossyTarget::CodecSpecificQuality`](crate::encode::LossyTarget::CodecSpecificQuality).
     ///
-    /// `None` means the codec is lossless-only.
+    /// `None` means the codec is lossless-only or does not expose a numeric quality range.
     pub const fn quality_range(&self) -> Option<[f32; 2]> {
         self.quality_range
     }
@@ -374,17 +378,18 @@ impl EncodeCapabilities {
     /// assert!(CAPS.supports(UnsupportedOperation::AnimationEncode));
     /// assert!(CAPS.supports(UnsupportedOperation::RowLevelEncode));
     /// assert!(!CAPS.supports(UnsupportedOperation::PullEncode));
-    /// assert!(!CAPS.supports(UnsupportedOperation::DecodeInto));
+    /// assert!(!CAPS.supports(UnsupportedOperation::PushDecode));
     /// ```
     pub const fn supports(&self, op: UnsupportedOperation) -> bool {
         match op {
             UnsupportedOperation::RowLevelEncode => self.push_rows,
-            UnsupportedOperation::PullEncode => self.encode_from,
+            UnsupportedOperation::PullEncode => self.pull_rows,
+            UnsupportedOperation::FinishPatches => false,
             UnsupportedOperation::AnimationEncode => self.animation,
             UnsupportedOperation::GainMapEncode => self.gain_map,
             UnsupportedOperation::Inventory => false,
             UnsupportedOperation::AnimationTiming => self.animation_timing,
-            UnsupportedOperation::DecodeInto
+            UnsupportedOperation::PushDecode
             | UnsupportedOperation::DecodePolicy
             | UnsupportedOperation::EncodePolicy
             | UnsupportedOperation::EncodeOrientation
@@ -456,19 +461,19 @@ impl EncodeCapabilities {
         self.animation = v;
         self
     }
-    /// Set whether row-level (`push_rows`/`finish`) encoding is supported.
+    /// Set whether row-level (`push_rows`/`finish_output`) encoding is supported.
     pub const fn with_push_rows(mut self, v: bool) -> Self {
         self.push_rows = v;
+        self
+    }
+    /// Set whether encoder-driven row replay (`pull_rows`) encoding is supported.
+    pub const fn with_pull_rows(mut self, v: bool) -> Self {
+        self.pull_rows = v;
         self
     }
     /// Set whether encoded output streams while rows are pushed.
     pub const fn with_streaming_output(mut self, v: bool) -> Self {
         self.streaming_output = v;
-        self
-    }
-    /// Set whether pull-from-source (`encode_from`) encoding is supported.
-    pub const fn with_encode_from(mut self, v: bool) -> Self {
-        self.encode_from = v;
         self
     }
     /// Set whether lossy encoding is supported.
@@ -566,7 +571,8 @@ impl fmt::Debug for EncodeCapabilities {
             .field("native_f32", &self.native_f32)
             .field("native_alpha", &self.native_alpha)
             .field("push_rows", &self.push_rows)
-            .field("encode_from", &self.encode_from)
+            .field("pull_rows", &self.pull_rows)
+            .field("streaming_output", &self.streaming_output)
             .field("enforces_max_pixels", &self.enforces_max_pixels)
             .field("enforces_max_memory", &self.enforces_max_memory)
             .field("threads_supported_range", &self.threads_supported_range);
@@ -617,7 +623,7 @@ pub struct DecodeCapabilities {
     animation: bool,
     multi_image: bool,
     cheap_probe: bool,
-    decode_into: bool,
+    push_decoder: bool,
     streaming: bool,
     incremental: bool,
     seekable: bool,
@@ -660,7 +666,7 @@ impl DecodeCapabilities {
             animation: false,
             multi_image: false,
             cheap_probe: false,
-            decode_into: false,
+            push_decoder: false,
             streaming: false,
             incremental: false,
             seekable: false,
@@ -718,9 +724,9 @@ impl DecodeCapabilities {
     pub const fn cheap_probe(&self) -> bool {
         self.cheap_probe
     }
-    /// Whether `decode_into()` is implemented.
-    pub const fn decode_into(&self) -> bool {
-        self.decode_into
+    /// Whether native `push_decoder()` (streaming directly into a [`DecodeRowSink`](crate::DecodeRowSink)) is implemented.
+    pub const fn push_decoder(&self) -> bool {
+        self.push_decoder
     }
     /// Whether `StreamingDecode` / `streaming_decoder()` is implemented.
     pub const fn streaming(&self) -> bool {
@@ -833,16 +839,16 @@ impl DecodeCapabilities {
     ///
     /// static CAPS: DecodeCapabilities = DecodeCapabilities::new()
     ///     .with_animation(true)
-    ///     .with_decode_into(true);
+    ///     .with_push_decoder(true);
     ///
     /// assert!(CAPS.supports(UnsupportedOperation::AnimationDecode));
-    /// assert!(CAPS.supports(UnsupportedOperation::DecodeInto));
+    /// assert!(CAPS.supports(UnsupportedOperation::PushDecode));
     /// assert!(!CAPS.supports(UnsupportedOperation::RowLevelDecode));
     /// assert!(!CAPS.supports(UnsupportedOperation::RowLevelEncode));
     /// ```
     pub const fn supports(&self, op: UnsupportedOperation) -> bool {
         match op {
-            UnsupportedOperation::DecodeInto => self.decode_into,
+            UnsupportedOperation::PushDecode => self.push_decoder,
             UnsupportedOperation::RowLevelDecode => self.streaming,
             UnsupportedOperation::IncrementalDecode => self.incremental,
             UnsupportedOperation::SeekableDecode => self.seekable,
@@ -857,6 +863,7 @@ impl DecodeCapabilities {
             | UnsupportedOperation::MetadataRetention
             | UnsupportedOperation::RowLevelEncode
             | UnsupportedOperation::PullEncode
+            | UnsupportedOperation::FinishPatches
             | UnsupportedOperation::AnimationEncode
             | UnsupportedOperation::GainMapEncode
             | UnsupportedOperation::PixelFormat => false,
@@ -905,9 +912,9 @@ impl DecodeCapabilities {
         self.cheap_probe = v;
         self
     }
-    /// Set whether `decode_into()` is implemented.
-    pub const fn with_decode_into(mut self, v: bool) -> Self {
-        self.decode_into = v;
+    /// Set whether native `push_decoder()` (streaming directly into a [`DecodeRowSink`](crate::DecodeRowSink)) is implemented.
+    pub const fn with_push_decoder(mut self, v: bool) -> Self {
+        self.push_decoder = v;
         self
     }
     /// Set whether `StreamingDecode` / `streaming_decoder()` is supported.
@@ -1008,8 +1015,11 @@ impl fmt::Debug for DecodeCapabilities {
             .field("animation", &self.animation)
             .field("multi_image", &self.multi_image)
             .field("cheap_probe", &self.cheap_probe)
-            .field("decode_into", &self.decode_into)
+            .field("push_decoder", &self.push_decoder)
             .field("streaming", &self.streaming)
+            .field("incremental", &self.incremental)
+            .field("seekable", &self.seekable)
+            .field("access_pattern", &self.access_pattern)
             .field("hdr", &self.hdr)
             .field("gain_map", &self.gain_map)
             .field("inventory", &self.inventory)
@@ -1040,7 +1050,6 @@ mod tests {
         assert!(!caps.stop());
         assert!(!caps.animation());
         assert!(!caps.push_rows());
-        assert!(!caps.encode_from());
         assert!(!caps.lossy());
         assert!(!caps.lossless());
         assert!(!caps.hdr());
@@ -1065,7 +1074,7 @@ mod tests {
         assert!(!caps.stop());
         assert!(!caps.animation());
         assert!(!caps.cheap_probe());
-        assert!(!caps.decode_into());
+        assert!(!caps.push_decoder());
         assert!(!caps.streaming());
         assert!(!caps.hdr());
         assert!(!caps.native_gray());
@@ -1188,7 +1197,7 @@ mod tests {
     fn encode_supports() {
         let caps = EncodeCapabilities::new()
             .with_push_rows(true)
-            .with_encode_from(true)
+            .with_pull_rows(true)
             .with_animation(true);
         assert!(caps.supports(UnsupportedOperation::RowLevelEncode));
         assert!(caps.supports(UnsupportedOperation::PullEncode));
@@ -1199,25 +1208,33 @@ mod tests {
                 .with_gain_map(true)
                 .supports(UnsupportedOperation::GainMapEncode)
         );
-        assert!(!caps.supports(UnsupportedOperation::DecodeInto));
+        assert!(!caps.supports(UnsupportedOperation::PushDecode));
         assert!(!caps.supports(UnsupportedOperation::RowLevelDecode));
         assert!(!caps.supports(UnsupportedOperation::AnimationDecode));
         assert!(!caps.supports(UnsupportedOperation::PixelFormat));
+        let dbg = alloc::format!("{caps:?}");
+        assert!(dbg.contains("streaming_output"));
+        assert!(dbg.contains("pull_rows"));
     }
 
     #[test]
     fn decode_supports() {
         let caps = DecodeCapabilities::new()
-            .with_decode_into(true)
+            .with_push_decoder(true)
             .with_streaming(true)
             .with_animation(true);
-        assert!(caps.supports(UnsupportedOperation::DecodeInto));
+        assert!(caps.supports(UnsupportedOperation::PushDecode));
         assert!(caps.supports(UnsupportedOperation::RowLevelDecode));
         assert!(caps.supports(UnsupportedOperation::AnimationDecode));
         assert!(!caps.supports(UnsupportedOperation::RowLevelEncode));
         assert!(!caps.supports(UnsupportedOperation::PullEncode));
         assert!(!caps.supports(UnsupportedOperation::AnimationEncode));
         assert!(!caps.supports(UnsupportedOperation::PixelFormat));
+        let dbg = alloc::format!("{caps:?}");
+        assert!(dbg.contains("push_decoder"));
+        assert!(dbg.contains("incremental"));
+        assert!(dbg.contains("seekable"));
+        assert!(dbg.contains("access_pattern"));
     }
 
     #[test]
@@ -1228,7 +1245,7 @@ mod tests {
             UnsupportedOperation::RowLevelEncode,
             UnsupportedOperation::PullEncode,
             UnsupportedOperation::AnimationEncode,
-            UnsupportedOperation::DecodeInto,
+            UnsupportedOperation::PushDecode,
             UnsupportedOperation::RowLevelDecode,
             UnsupportedOperation::AnimationDecode,
             UnsupportedOperation::GainMapEncode,
@@ -1252,8 +1269,8 @@ mod tests {
             "unsupported operation: row_level_encode"
         );
         assert_eq!(
-            alloc::format!("{}", UnsupportedOperation::DecodeInto),
-            "unsupported operation: decode_into"
+            alloc::format!("{}", UnsupportedOperation::PushDecode),
+            "unsupported operation: push_decode"
         );
         assert_eq!(
             alloc::format!("{}", UnsupportedOperation::PixelFormat),
@@ -1284,7 +1301,7 @@ mod tests {
 
     #[test]
     fn unsupported_operation_is_error() {
-        let op = UnsupportedOperation::DecodeInto;
+        let op = UnsupportedOperation::PushDecode;
         let err: &dyn core::error::Error = &op;
         assert!(err.source().is_none());
     }
@@ -1292,11 +1309,11 @@ mod tests {
     #[test]
     fn unsupported_operation_eq_hash() {
         assert_eq!(
-            UnsupportedOperation::DecodeInto,
-            UnsupportedOperation::DecodeInto
+            UnsupportedOperation::PushDecode,
+            UnsupportedOperation::PushDecode
         );
         assert_ne!(
-            UnsupportedOperation::DecodeInto,
+            UnsupportedOperation::PushDecode,
             UnsupportedOperation::PullEncode
         );
     }

@@ -13,6 +13,10 @@ libfuzzer-sys = "0.4"
 [dependencies.zencodec]
 path = ".."
 
+[dependencies.zenmeta]
+path = "../zenmeta"
+features = ["gainmap", "audit", "xmp", "apple", "inventory", "rewrite"]
+
 [[bin]]
 name = "exif_parse"
 path = "fuzz_targets/exif_parse.rs"
@@ -48,10 +52,6 @@ test = false
 doc = false
 bench = false
 
-# Paired precision verifier; release requires these APIs in published zenpixels.
+# Standalone workspace: inherit the same pixel cohort as the codec traits.
 [patch.crates-io]
-# Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
-garb = { git = "https://github.com/imazen/garb", rev = "605276d717ea0b31a1cd2a36ae05301383c7b8b5" }
-linear-srgb = { git = "https://github.com/imazen/linear-srgb", rev = "52896f4b24664315586bd60e5f048253b1f69052" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "fde59b96632557592cffa9b7301acd8db96ed078" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }

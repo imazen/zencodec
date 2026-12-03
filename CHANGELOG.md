@@ -2,6 +2,73 @@
 
 ## Native image selection (unreleased experiment)
 
+### QUEUED BREAKING CHANGES
+
+- **Boundary cleanup, `zenpixels 0.5.1` deduplication, and interactive Type & Architecture Atlas (Stages A1, A2, B):**
+  - **Stage A1 (audit bugs, stack hygiene, policy overlap, crate hygiene):** Resolved 0.3 audit defects; replaced `zencodec::Rect` with `zenpixels::PixelRect`; renamed `zencodec_media::policy::PolicyDecoder` → `VideoPolicyDecoder` to eliminate collision with `zencodec_io::PolicyDecoder`; unified redundant `resolve_image_conversion` / `ImageConversionOffer` / `ComponentCodePlane` / `from_frame_pixels` paths onto `Frame::with_planar` + `FrameConversionOffer` + `resolve_frame_route`.
+  - **Stage A2 (always-on color/rotation vs optional `zenmeta`):** Slimmed `zencodec::exif` to bounded classic-TIFF orientation reader/patcher + policy types and kept `zencodec::metadata_rewrite` (261 LoC, zero deps) always on so codecs never depend on `zenmeta`. Moved full EXIF IFD tree/serializer, `Metadata::{filtered, with_copyright, with_artist}` → `zenmeta::metadata::{filter, with_copyright, with_artist}`, and ISO 21496-1 wire parsing/serialization (`IsoGainMapRecord`, `parse_iso21496_metadata`, `serialize_iso21496_metadata`) into optional `zenmeta` (`feature = "gainmap"`, pure-Rust integer continued fractions in `zenmeta::rational`). Converged `zencodec::gainmap` onto `zenpixels::GainMapMetadata`, deleted `src/gainmap/math.rs`, and dropped `libm` and `kamadak-exif` from `zencodec` (`cargo tree -p zencodec --no-default-features` has zero `libm`). Kept the exact 8 workspace crates with zero new crates.
+  - **Stage B (planar layout & CICP deduplication onto `zenpixels 0.5.1`):** Collapsed `src/plane.rs` (~1,300 LoC → 32 LoC re-exporting stack-allocated `Copy` `PlanarLayout`, `PlanarView`, `PlaneBuf`, `PlaneFormat`, `PlaneRole`, `PlaneView`, `SampleStride`, `LayoutError`), removed `SampleStorage` in favor of `zenpixels::ByteStorage`, made `Frame::with_planar` zero-alloc on the stack (`[PlaneView<'_>; 4]`), deduplicated `src/color.rs` and `src/helpers/cicp.rs` onto `zenpixels::Cicp` / `zenpixels::cicp`, and deleted 178 net LoC of planar translation glue from `zencodec-render/src/media.rs`.
+  - **Interactive Type & Architecture Atlas:** Added offline-safe dark-mode `docs/_site/atlas.html` (`docs/site/atlas.{mjs,css}` + `atlas-ui.mjs`) modeled on `zenpixels/site/types.html` with 5 architectural layers, 6 interactive nesting/interaction walkthroughs, sticky component inspector, searchable 8-crate directory, WCAG AA contrast checks, and Playwright browser coverage.
+
+- **Encoder surface streamlining (C4 + C2-light + C1):**
+  - **C4 (drop legacy quality/lossless & unify animation timing):** Removed `EncoderConfig::{with_generic_quality, generic_quality, with_lossless, is_lossless}` in favor of `with_fidelity` / `try_with_fidelity` / `resolved_target_fidelity` (keeping `with_generic_effort` and `with_alpha_quality`). Unified `AnimationFrameEncoder::push_frame` and `DynAnimationFrameEncoder::push_frame` onto `FrameDuration -> Result<FrameDuration, _>`, removing the raw `u32` ms `push_frame` and duplicate `push_frame_timed` (keeping `push_frame_exact`).
+  - **C2-light (`RowEncoder` split, `EncodeDeclaration` startup, `BufferedRowEncoder`, `RowEncodeStart`):**
+    - Removed `Encoder::encode_from` and `EncodeCapabilities::{encode_from, with_encode_from}`; slimmed `Encoder` / `DynEncoder` to one-shot `encode` / `encode_in_place` (+ `reject` on `Encoder`).
+    - Split streaming/replay row encoding into `RowEncoder` / `DynRowEncoder`, started directly via `EncodeJob::row_encoder(self, &EncodeDeclaration)` / `DynEncodeJob::into_row_encoder(&EncodeDeclaration)` with committed `RowEncoder::plan(&self) -> &EncodePlan` (eliminating `begin`, `begin_output`, and `begin_declared`).
+    - Added `BufferedRowEncoder<E>` (`with_max_bytes`, honest `OutputTiming::AT_FINISH`) + `EncodeJob::buffered_row_encoder` / `DynEncodeJob::into_buffered_row_encoder` so one-shot-only codecs participate cleanly in row-push pipelines without faking streaming.
+    - Added `RowEncodeStart` (`BufferedEncode<E>`, `BufferedEncodeJob<J>`, `StartedRowEncoder<R>`, `RowEncodeFn<F>`, `CodecSetRowStart`, `DynRowAdapter`) plus `CodecSet::{encode_job_send, encode_job_send_with, row_encoder, row_encoder_or_buffered, row_start, row_start_or_buffered}`.
+    - Updated `zencodec-io`: `EncoderSink<S: RowEncodeStart>` (`new`, `buffered`, `from_row_encoder`, `row_encoder`), `write_pending` / `write_pending_dyn`, `tokio_io::write_pending_async` / `write_pending_async_dyn`, `tokio_io::transcode_async` (accepting any `S: RowEncodeStart + Send + 'static` with `S::RowEnc: Send + 'static`, preserving `Send` futures and enabling `CodecSet::row_start_or_buffered` in `tokio::spawn` even for locally-registered codecs), and `row_encode::encode*` over `RowEncoder`.
+    - Verified zero `Send`/`Sync` auto-trait regressions across all 8 `docs/public-api/*.txt` snapshots, plus multi-threaded sync + `tokio::spawn` / `spawn_blocking` ergonomics tests.
+  - **C1 (narrow `zencodec` crate root exports):** Exposed `pub mod color` (including `ColorAuthority`) and `pub mod errors`, moved domain-specific types out of the crate root into `color`, `errors`, `animation`, `resources`, `exif`, and `advanced`, and retained a compact everyday caller allowlist at the `zencodec` root.
+
+- **zencodec 0.3 greenfield API cleanup (4-agent review):**
+  - Removed all pre-0.3 deprecated items (`zencodec::icc`, `decode::Request`, `encode::Request`, `metadata_rewrite::Request`, `with_stop`/`set_stop`, `with_policy`/`set_policy`, `with_metadata`/`set_metadata`, `with_metadata_policy`/`set_metadata_policy`, `encode_srgba8`, `ComputeEnvironment::new`, `Iso21496Format::JpegApp2`, `parse_iso21496`/`serialize_iso21496`/`from_f64`, `ThreadingPolicy` legacy aliases, `DecodeOutput`/`AnimationFrame::duration_ms`, `CodecSet::{with_stop, stop, with_fidelity_entry}`, `with_policy_set` on operations/collections/drivers, `zencodec_io::encode_to_writer`, `zencodec_media::container::apply_finish`, `zencodec_render::Renderer::render_with_preset`).
+  - Renamed `descriptor` terminology consistently to `pixel_format`: `supported_pixel_formats()`, `output_pixel_format()`, `DecodeOutput::pixel_format()`, `ImageCharacteristics::pixel_format()`, `EncodeDeclaration::pixel_format`, `InterpretationFacts::pixel_format`, `EncodeFacts::pixel_format`, `OperationError::OutputPixelFormat`, `pixel_format_for_decoded_pixels()`, `CoroutineContext::set_output_pixel_format()`.
+  - Clarified operation options & checked requirements: `DecodeRequest` → `DecodeOptions` (`require_policy`, `require_pixel_format`, `prefer_pixel_formats`), `EncodeRequest` → `EncodeOptions` (`require_fidelity`, `prefer_fidelities`, `require_policy`, `require_metadata_policy`, `require_resolution`, `require_orientation_mode`), `ImageFacts` → `ImageSummary`, `FrameFacts` → `FrameSummary`.
+  - Replaced raw positional `(y, height, width)` sink arguments with `RowStrip` and `StripDimensions` on `DecodeRowSink::{provide_next_buffer, provide_pass_buffer, provide_buffer_with_metadata}`; replaced `with_crop_hint(x, y, w, h)` with `Rect` (`zencodec::Rect`, removing duplicate `frame::Crop`).
+  - Renamed confusing items for clarity: `DecodePolicy::strict()` → `untrusted_minimal()`, `Fused` → `FusedIncrementalDecoder`, `IncrementalDecoderShim` → `ErasedIncrementalDecoder`, `SourcePrecision` → `SourceSampleFormat`, `CodePlane` → `ComponentCodePlane`, `SharedStorage::charged_bytes` → `backing_allocation_bytes`, `CodecSet::decode_as` → `decode_with_format`, `CodecSet::decode_preferring` → `decode_preferring_formats`, `ImageCharacteristics::input_bytes` → `uncompressed_frame_bytes`, `ResourceEstimate::with_peak_max` → `with_peak_memory_bytes_max` (+ `with_peak_memory_bytes_est`, `with_wall_ms`), `with_metadata`/`set_metadata` → `with_unfiltered_metadata`/`set_unfiltered_metadata`, `encode_srgba8` → `encode_in_place(PixelViewMut<'_>)`.
+  - Boxed `DecodeDetails` inside `DecodeOutput` (keeping `size_of::<DecodeOutput>() <= 200` bytes); removed `Copy` from `TimingQuantizer` (keeps `Clone`) to prevent accidental phase duplication; enforced `CodecSet` `max_input_bytes` on `probe`, `decode`, `decode_with_format`, `decode_preferring_formats`, `transcode`, and `DecodeOptions::decode`; fixed `CodecSet::push_decode_from_source` to return `Result<OutputInfo, CodecSetError>`.
+  - Added `zencodec::advanced` grouping codec-authoring traits/modules and introducing `StillEncoder`/`StillEncoderConfig` and `StillDecoder`/`StillDecoderConfig` single-trait wrappers for simple still-only codecs.
+  - **zenmeta:** de-abbreviated `ifd::walk` (`IfdWalkConfig`, `walk_ifd`, `Layout::{byte_order, is_big_tiff}`, `Entry::{offset, field_type, value_field_offset}`, `ValueLocation`, `Ifd::{offset, next_ifd_offset, last_entry_by_tag, first_unknown_type_entry}`, `Walk::{data, layout, absolute_offset, value_location, entry_bytes, entry_uints, find_entry}`, `Fate::disposition`, `PartCandidate::disposition`, `DecodedChunkGeometry::{row_bytes, active_rows, declared_rows, active_bytes}`), replaced `display::Error::Removed(&'static str)` with typed `Error::RemovedSignal(RenderSignal)`, replaced `xmp::gainmap` tuple returns with `ParsedGainMapXmp`, renamed `rewrite::Context::packet` → `check_metadata_budget`, removed `apple::GainMapMetadata` alias and test-gated `apple::compatibility`.
+- Integrate zenpixels 0.5 `main` (`43d428a2`) packed carriers and algebraic
+  `PixelFormat`. Active color is part of `PixelFormat`, while source-file
+  precedence remains in `SourceColor`. Native plane and exact-grid contracts are
+  available through `zencodec::plane` and `zencodec::sample`. Adopts
+  `SampleClaims`/`FloatClaims` (`RowMetadata::claims`, `assume_claims`),
+  `ColorSpace::diffuse_white`, and published crates.io `garb 0.2.9` /
+  `linear-srgb 0.6.14` (dropping git patches).
+- **Folded PR #214 (`zenmeta::xmp::gainmap`):** Added `Strictness::{Strict, Lenient}`,
+  `parse_xmp_with`, `validate_for_xmp`, `XmpError::MissingRequired { property }`,
+  container-directory validation, and checked `rdf:Seq` writers preserving exact
+  fixed-point decimal precision for tiny gain-map parameters.
+- **Ported PR #208 core contracts:**
+  - `LossyTarget::ApproxZensimA(f32)` / `Fidelity::zensim_a(f32)` and
+    `zencodec::decode::negotiate_pixel_format_for_depth`.
+  - Current `FrameInterpretation::{color_space, alpha_mode, with_color_space, with_alpha_mode}`
+    (redacting opaque ICC bytes in `Debug`), required `MappedPlanes::encoding`,
+    upfront-checked `Frame::map` / `Frame::with_planar` + `PlanarSlice<'a>`,
+    and `zencodec_media_testkit::check_frame_interchange`.
+  - Default-refusing mux presentation admission: `UnsupportedMedia::PresentationTimeline`,
+    `Muxer::begin_exact_presentation`, `DynMuxer::begin_exact_presentation`,
+    `PreparedOutput::preserving_presentation`, `Output::preserving_presentation`,
+    `DestinationFacts::exact_presentation`, and `VideoAnimationDecoder` refusal
+    for non-empty `TrackTiming`.
+  - Upgraded `apidoc` to `zenutils-apidoc 0.1.1` snapshotting all 8 crates into
+    `docs/public-api/`, switched the signature-browser catalog to build-only
+    caching (removing 17 committed `docs/code-api/*` files), and defaulted the
+    guide and Rustdoc reference to dark mode.
+- Fixed `wasm32-wasip1` build portability by using a `spin::Mutex<u64>` fallback
+  for `JobResources` counters on targets without 64-bit atomics.
+
+- zencodec 0.3 replaces the local sample types with zenpixels re-exports.
+  Exact sample facts retain independent color and alpha grids.
+- Animation sink completion carries exact timing. Erased frame decoders expose
+  borrowed rendering and owned copies return allocation failures.
+- Color emission, decoded ICC projection and ISO 21496-1 and XMP writers have
+  checked results. Binary gain maps preserve rational pairs and wire channel count.
+- Exact encode admission is separate from layout compatibility. Row adapters
+  preserve pixel evidence and validate sink lifecycle and declared geometry.
+
 ### Added
 
 - Testkit `check_metadata_retained` compares required resolved metadata against
@@ -45,11 +112,22 @@
 
 ### Deprecated
 
+- Deprecated zenpixels 0.5 migration shims remain available to codec adapters
+  during the rollout.
+
 - Best-effort `EncodeJob::with_metadata_policy` and
   `DynEncodeJob::set_metadata_policy`; use the checked metadata setters.
   Compatibility behavior remains unchanged and native support is explicit.
 
 ### Fixed
+
+- Color emission can project the coding of diffuse-white-anchored samples to
+  CICP, retain matching Adobe RGB and other recognized ICC profiles without a
+  CICP representation, and preserve BT.709 transfer aliases in verbatim CICP.
+- ISO gain-map projection derives reverse rendering from HDR-base headrooms
+  when the backward bit is clear and rejects a contradictory set bit at the
+  rendering boundary. Binary metadata round-trips the original bit.
+- Row metadata merging uses zenpixels' shared exact-depth grid union.
 
 - Coroutine polling preserves a native failure when cancellation is signalled
   during the same poll, retaining typed causes and terminal cleanup.

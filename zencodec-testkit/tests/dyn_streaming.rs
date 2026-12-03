@@ -1,18 +1,18 @@
-//! Streaming encode output through dyn dispatch. `DynEncoder` and
-//! `DynAnimationFrameEncoder` forward `begin`, `pending_output`,
+//! Streaming encode output through dyn dispatch. `DynRowEncoder` and
+//! `DynAnimationFrameEncoder` forward `pending_output`,
 //! `consume_output` and `take_output`, so a codec-agnostic pipeline streams
 //! exactly what the typed encoder does. A shim that dropped one of them would
 //! still produce a correct file, from `finish`, and no conformance check would
 //! notice: these tests require bytes before `finish` as well.
 
 use zencodec::encode::{
-    AnimationFrameEncoder, AnimationOutputTiming, DynEncoderConfig, EncodeJob, Encoder,
-    EncoderConfig, OutputTiming,
+    AnimationFrameEncoder, AnimationOutputTiming, DynEncoderConfig, EncodeDeclaration, EncodeJob,
+    EncoderConfig, OutputTiming, RowEncoder,
 };
 use zencodec_testkit::reference::ReferenceEncoderConfig;
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
-const DESC: PixelDescriptor = PixelDescriptor::RGBA8_SRGB;
+const DESC: PixelFormat = PixelFormat::RGBA8_SRGB;
 
 fn pixels(w: u32, h: u32, seed: u8) -> Vec<u8> {
     (0..w as usize * h as usize * 4)
@@ -26,17 +26,21 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
     let stride = w as usize * 4;
     let px = pixels(w, h, 3);
     let rows = |y: u32| {
-        PixelSlice::new(
+        PixelView::new_with_format_cow(
             &px[y as usize * stride..][..strip as usize * stride],
             w,
             strip,
             stride,
-            DESC,
+            zenpixels::FormatCow::from_owned(DESC),
         )
         .unwrap()
     };
-    let mut typed = ReferenceEncoderConfig::new().job().encoder().unwrap();
-    assert_eq!(typed.begin(w, h, DESC).unwrap(), OutputTiming::streaming(0));
+    let decl = EncodeDeclaration::new(w, h, DESC);
+    let mut typed = ReferenceEncoderConfig::new()
+        .job()
+        .row_encoder(&decl)
+        .unwrap();
+    assert_eq!(typed.plan().timing, OutputTiming::streaming(0));
     let mut want = Vec::new();
     for y in (0..h).step_by(strip as usize) {
         typed.take_output(&mut want);
@@ -48,14 +52,14 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
     for take in [false, true] {
         let cfg = ReferenceEncoderConfig::new();
         let dynamic: &dyn DynEncoderConfig = &cfg;
-        let mut enc = dynamic.dyn_job().into_encoder().unwrap();
-        assert_eq!(enc.begin(w, h, DESC).unwrap(), OutputTiming::streaming(0));
+        let mut enc = dynamic.dyn_job().into_row_encoder(&decl).unwrap();
+        assert_eq!(enc.plan().timing, OutputTiming::streaming(0));
         assert!(
             !enc.pending_output().is_empty(),
-            "the header is pending after begin"
+            "the header is pending after row_encoder"
         );
         let mut out = Vec::new();
-        let drain = |enc: &mut Box<dyn zencodec::encode::DynEncoder>, out: &mut Vec<u8>| {
+        let drain = |enc: &mut Box<dyn zencodec::encode::DynRowEncoder>, out: &mut Vec<u8>| {
             if take {
                 enc.take_output(out);
             } else {
@@ -87,7 +91,16 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
 fn dyn_animation_encoder_streams_what_the_typed_encoder_does() {
     let (w, h) = (12u32, 8u32);
     let frames: Vec<Vec<u8>> = (0..3).map(|i| pixels(w, h, i * 40)).collect();
-    let frame = |i: usize| PixelSlice::new(&frames[i], w, h, w as usize * 4, DESC).unwrap();
+    let frame = |i: usize| {
+        PixelView::new_with_format_cow(
+            &frames[i],
+            w,
+            h,
+            w as usize * 4,
+            zenpixels::FormatCow::from_owned(DESC),
+        )
+        .unwrap()
+    };
     let mut typed = ReferenceEncoderConfig::new()
         .job()
         .with_loop_count(Some(0))
@@ -101,7 +114,13 @@ fn dyn_animation_encoder_streams_what_the_typed_encoder_does() {
     let mut want = Vec::new();
     for i in 0..frames.len() {
         typed.take_output(&mut want);
-        typed.push_frame(frame(i), 40, None).unwrap();
+        typed
+            .push_frame(
+                frame(i),
+                zencodec::animation::FrameDuration::from_millis(40),
+                None,
+            )
+            .unwrap();
     }
     typed.take_output(&mut want);
     want.extend_from_slice(typed.finish(None).unwrap().data());
@@ -123,7 +142,12 @@ fn dyn_animation_encoder_streams_what_the_typed_encoder_does() {
             header = out.len();
         }
         assert!(a.pending_output().is_empty());
-        a.push_frame(frame(i), 40, None).unwrap();
+        a.push_frame(
+            frame(i),
+            zencodec::animation::FrameDuration::from_millis(40),
+            None,
+        )
+        .unwrap();
     }
     let n = a.pending_output().len();
     out.extend_from_slice(a.pending_output());

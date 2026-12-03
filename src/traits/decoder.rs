@@ -4,7 +4,7 @@ use crate::output::{AnimationFrame, OwnedAnimationFrame};
 use crate::sink::SinkError;
 use crate::{DecodeOutput, ImageInfo, OutputInfo};
 
-use zenpixels::PixelSlice;
+use zenpixels::PixelView;
 
 /// Single-image decode. Returns owned pixels.
 ///
@@ -26,7 +26,7 @@ pub trait Decode: Sized {
     /// an output raster or perform pixel/coefficient reconstruction. This is not
     /// a whole-operation memory bound. Native errors retain their original type;
     /// retained cancellation controls apply. The default does no work.
-    fn prepare_output(&mut self) -> Result<Option<zenpixels::PixelDescriptor>, Self::Error> {
+    fn prepare_output(&mut self) -> Result<Option<zenpixels::PixelFormat>, Self::Error> {
         Ok(None)
     }
 
@@ -51,9 +51,9 @@ pub trait Decode: Sized {
 /// ```text
 /// let job = config.job();
 /// let info = job.output_info(data)?;
-/// let mut dec = job.streaming_decoder(&[], data)?;
+/// let mut dec = job.streaming_decoder(data, &[])?;
 /// while let Some((y, strip)) = dec.next_batch()? {
-///     // process strip.rows() scanlines starting at row y
+///     // process strip.height() scanlines starting at row y
 /// }
 /// ```
 pub trait StreamingDecode {
@@ -67,7 +67,7 @@ pub trait StreamingDecode {
     ///
     /// Format preferences were bound at construction. The format remains
     /// consistent across all batches.
-    fn next_batch(&mut self) -> Result<Option<(u32, PixelSlice<'_>)>, Self::Error>;
+    fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, Self::Error>;
 
     /// Image metadata, available after construction.
     fn info(&self) -> &ImageInfo;
@@ -105,10 +105,8 @@ pub trait StreamingDecode {
 ///
 /// Because `AnimationFrameDec: 'static`, the decoder cannot borrow the
 /// job's pulse token. Instead, the caller passes a pulse token per call.
-/// Codecs that also stored an owned pulse at construction time (e.g. via
-/// [`Stopper`](https://docs.rs/almost-enough/latest/almost_enough/struct.Stopper.html))
-/// can combine the two with
-/// [`OrStop`](https://docs.rs/almost-enough/latest/almost_enough/struct.OrStop.html).
+/// Codecs that also stored an owned [`SharedPulse`](crate::SharedPulse) at
+/// construction time can combine the two with [`how_far::WithStop`].
 /// Pass `None` when cancellation is not needed.
 pub trait AnimationFrameDecoder: Sized {
     /// The codec-specific error type.
@@ -165,7 +163,8 @@ pub trait AnimationFrameDecoder: Sized {
     ///
     /// Default implementation calls [`render_next_frame()`](AnimationFrameDecoder::render_next_frame)
     /// and copies the pixel data. Codecs that produce owned data natively
-    /// may override for efficiency.
+    /// may override for efficiency. The default consumes the frame even if the
+    /// subsequent pixel copy fails.
     ///
     /// Pass `None` if cancellation is not needed.
     fn render_next_frame_owned(
@@ -173,7 +172,10 @@ pub trait AnimationFrameDecoder: Sized {
         pulse: Option<&dyn crate::Pulse>,
     ) -> Result<Option<OwnedAnimationFrame>, Self::Error> {
         match self.render_next_frame(pulse)? {
-            Some(frame) => Ok(Some(frame.to_owned_frame())),
+            Some(frame) => frame
+                .try_to_owned_frame()
+                .map(Some)
+                .map_err(|error| Self::wrap_sink_error(alloc::boxed::Box::new(error))),
             None => Ok(None),
         }
     }

@@ -6,7 +6,8 @@ use crate::{
     encode::Fidelity,
     how_far::NoPulse,
     operation::{
-        BoundPolicy, Decision, OutputSchedule, OutputScheduleOffer, Question, resolve_boundary,
+        BoundPolicy, Decision, OutputSchedule, OutputScheduleOffer, PolicySet, Question,
+        resolve_boundary,
     },
 };
 use core::convert::Infallible;
@@ -15,7 +16,7 @@ fn boundary(state: InterpretationState) -> DecodeBoundary {
     DecodeBoundary::new(InterpretationFacts::new(
         1,
         1,
-        Some(PixelDescriptor::RGB8_SRGB),
+        Some(PixelFormat::RGB8_SRGB),
         state,
     ))
     .unwrap()
@@ -28,7 +29,7 @@ fn offer() -> TranscodeOffer {
             preference_index: 0,
             resolution: None,
         },
-        PixelDescriptor::RGB8_SRGB,
+        PixelFormat::RGB8_SRGB,
         MetadataTransfer::DiscardDescriptive,
     );
     o.retains_opaque_profile = Some(false);
@@ -48,7 +49,7 @@ fn requirements() -> PolicySet {
 #[test]
 fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
     let good = offer();
-    let mut offers = [good; 6];
+    let mut offers: [_; 6] = core::array::from_fn(|_| good.clone());
     offers[0].metadata = MetadataTransfer::PreserveReported;
     offers[1].output_schedule = None;
     offers[2].output_schedule.as_mut().unwrap().schedule = OutputSchedule::Live;
@@ -77,7 +78,6 @@ fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
         boundary(InterpretationState::Final),
         &offers,
         &mut callback,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
@@ -89,7 +89,6 @@ fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
             boundary(InterpretationState::Final),
             &offers,
             &mut builtin,
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .unwrap()
@@ -105,7 +104,6 @@ fn combined_evidence_is_filtered_before_callback_and_builtin_selection() {
             boundary(InterpretationState::Final),
             &offers,
             &mut delegated,
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .unwrap()
@@ -120,37 +118,26 @@ fn complete_route_does_not_authorize_bare_decode_or_unqualified_workspace() {
     resolve_boundary(
         boundary(InterpretationState::Pending),
         &mut policy,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
     let final_boundary = boundary(InterpretationState::Final);
     resolve_transcode(
-        final_boundary,
+        final_boundary.clone(),
         &[offer()],
         &mut policy,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
     // Only the executing adapter directly resumes the held boundary, with its
     // private sink installed. A separate native-sink question remains unproven.
-    assert!(
-        resolve_boundary(
-            final_boundary,
-            &mut policy,
-            PolicySet::new(),
-            Some(&NoPulse)
-        )
-        .is_err()
-    );
+    assert!(resolve_boundary(final_boundary.clone(), &mut policy, Some(&NoPulse)).is_err());
     let mut workspace = requirements().with_workspace_limit(u64::MAX);
     assert!(
         resolve_transcode(
-            final_boundary,
+            final_boundary.clone(),
             &[offer()],
             &mut workspace,
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .is_err()
@@ -167,9 +154,8 @@ fn finish_first_without_wait_evidence_stays_unknown() {
     assert!(
         resolve_transcode(
             boundary(InterpretationState::Final),
-            &[o],
+            &[o.clone()],
             &mut requirements(),
-            PolicySet::new(),
             Some(&NoPulse)
         )
         .is_err()
@@ -179,9 +165,8 @@ fn finish_first_without_wait_evidence_stays_unknown() {
         .require_output_schedule(OutputSchedule::FinishFirst);
     resolve_transcode(
         boundary(InterpretationState::Final),
-        &[o],
+        &[o.clone()],
         &mut policy,
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap();
@@ -215,9 +200,8 @@ fn missing_or_contradictory_publication_evidence_names_both_requirements() {
         );
         let error = resolve_transcode(
             boundary(InterpretationState::Final),
-            &[candidate],
+            &[candidate.clone()],
             &mut policy,
-            PolicySet::new(),
             Some(&NoPulse),
         )
         .unwrap_err();

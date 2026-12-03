@@ -2,10 +2,14 @@
 //! `Exif::filtered(policy).to_bytes()` and `exif::retain` must not panic for
 //! any input or policy. The first byte seeds the 7-category policy bitmask.
 use libfuzzer_sys::fuzz_target;
-use zencodec::exif::{Exif, ExifPolicy, Retention, retain};
+use zenmeta::exif::{Exif, ExifPolicy, Retention, retain};
 
 fn ret(bit: bool) -> Retention {
-    if bit { Retention::Keep } else { Retention::Discard }
+    if bit {
+        Retention::Keep
+    } else {
+        Retention::Discard
+    }
 }
 
 fuzz_target!(|data: &[u8]| {

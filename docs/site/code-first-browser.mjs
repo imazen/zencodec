@@ -108,7 +108,10 @@ export async function checkCodeFirst(browser,url,output) {
     await page.waitForFunction(()=>document.querySelectorAll('.cf-signature').length===40);
     const before=parseInt(await page.locator('#cf-count').textContent());await page.locator('#cf-more').click();
     assert.equal(await page.locator('.cf-signature').count(),80);
-    await page.locator('#cf-legacy').uncheck();await page.waitForFunction(previous=>parseInt(document.getElementById('cf-count').textContent)<previous,before);
+    const hasDeprecated=await page.locator('.cf-signature .deprecated').count()>0;
+    await page.locator('#cf-legacy').uncheck();
+    if(hasDeprecated) await page.waitForFunction(previous=>parseInt(document.getElementById('cf-count').textContent)<previous,before);
+    else assert.ok(parseInt(await page.locator('#cf-count').textContent())<=before);
     assert.equal(await page.locator('.cf-signature .deprecated').count(),0);
     await page.locator('#cf-search').fill('no_such_signature_expected_zero');
     await page.waitForFunction(()=>document.getElementById('cf-count').textContent.startsWith('0 matching'));

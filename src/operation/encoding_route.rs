@@ -1,7 +1,7 @@
 //! Joint admission for one retained configured job and its executable routes.
 use super::{
     DecisionContext, DecisionRecord, EncodeFacts, EncodeOffer, MetadataTransfer, OperationPolicy,
-    OutputSchedule, OutputScheduleOffer, PolicyFailure, PolicySet, Question, Selection, policy,
+    OutputSchedule, OutputScheduleOffer, PolicyFailure, Question, Selection, policy,
 };
 use crate::{
     At,
@@ -95,7 +95,7 @@ impl EncodeEvidence {
 
 /// Bounded summary of the immutable declaration and configured job plan.
 /// ICC/color payloads and input owners remain borrowed only in the question.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct EncodeRouteFacts {
     /// Actual declared sample geometry and layout.
@@ -113,8 +113,8 @@ pub struct EncodeRouteFacts {
 }
 impl EncodeRouteFacts {
     /// Copy only bounded facts; do not clone materialized color carriers.
-    pub const fn new(
-        declaration: &EncodeDeclaration<'_>,
+    pub fn new(
+        declaration: &EncodeDeclaration,
         plan: &EncodePlan,
         evidence: EncodeEvidence,
     ) -> Self {
@@ -122,7 +122,7 @@ impl EncodeRouteFacts {
             pixels: EncodeFacts {
                 width: declaration.width,
                 height: declaration.height,
-                descriptor: declaration.descriptor,
+                pixel_format: declaration.pixel_format.clone(),
             },
             evidence,
             input: plan.input,
@@ -231,7 +231,7 @@ impl EncodeRouteOffer {
 /// The caller retains the same configured job, declaration, plan, input owners,
 /// destination and admitted storage. Check workspace before covered preparation;
 /// this later decision cannot retroactively admit that work. Revalidate source
-/// and destination after the callback, then compare `begin_declared`'s complete
+/// and destination after the callback, then compare `RowEncoder::plan`'s complete
 /// plan with this plan before any source read/publication. Never reconstruct the
 /// job or retry another route after a failure. Preserve the record on failure.
 ///
@@ -241,28 +241,26 @@ impl EncodeRouteOffer {
 /// Only compatible, mandatory-admitted original indices reach the callback.
 /// No owner or ICC payload is cloned into offers or the returned bounded record.
 pub fn resolve_encode_route<R: OperationPolicy + ?Sized>(
-    declaration: &EncodeDeclaration<'_>,
+    declaration: &EncodeDeclaration,
     plan: &EncodePlan,
     evidence: EncodeEvidence,
     offers: &[EncodeRouteOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
     let facts = EncodeRouteFacts::new(declaration, plan, evidence);
     policy::choose(
         offers,
-        DecisionContext::EncodeRoute(facts),
+        DecisionContext::EncodeRoute(facts.clone()),
         |choices| Question::EncodeRoute {
             declaration,
             plan,
-            facts,
+            facts: facts.clone(),
             choices,
         },
         Selection::EncodeRoute,
         resolver,
-        preset,
         pulse,
     )
 }

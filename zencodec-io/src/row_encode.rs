@@ -8,21 +8,21 @@
 //! confirmed destination appends. Partial output is never retried.
 //!
 //! ```
-//! use zencodec::{encode::Encoder, operation::PolicySet, storage::StorageBudget};
+//! use zencodec::{encode::RowEncodeStart, operation::PolicySet, storage::StorageBudget};
 //! use zencodec_io::row_encode::{self, Options, Raster};
-//! use zenpixels::PixelSlice;
-//! fn save<E: Encoder, W: std::io::Write>(
-//!     encoder: E, pixels: PixelSlice<'_>, writer: W,
+//! use zenpixels::PixelView;
+//! fn save<S: RowEncodeStart, W: std::io::Write>(
+//!     start: S, pixels: PixelView<'_>, writer: W,
 //! ) -> Result<row_encode::Completed, Box<dyn core::error::Error>> {
 //!     Ok(row_encode::encode(
-//!         encoder, Raster::new(pixels), writer, PolicySet::new(),
+//!         start, Raster::new(pixels), writer, PolicySet::new(),
 //!         Options::new(StorageBudget::new(64 * 1024 * 1024, 4096), 64 * 1024 * 1024),
 //!         None,
 //!     )?)
 //! }
 //! ```
 use crate::destination::{Destination, Forward};
-use alloc::{boxed::Box, collections::VecDeque, sync::Arc};
+use alloc::{boxed::Box, collections::VecDeque};
 use core::{
     error::Error,
     fmt,
@@ -34,54 +34,59 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
 };
 use zencodec::output_patch::OutputAccess;
+use zencodec::sample::ExactDepth;
 use zencodec::{
     At,
+    decode::RowMetadata,
     encode::{
-        DynEncodeJob, DynEncoder, EncodeDeclaration, EncodeJob, EncodeOutput, EncodePlan,
-        EncodePlanError, Encoder, InputRequirement,
+        DynEncodeJob, DynRowAdapter, EncodeDeclaration, EncodeJob, EncodePlan, EncodePlanError,
+        InputRequirement, RowEncodeStart, RowEncoder,
     },
     operation::{
         OperationPolicy, OperationReport, OutputSchedule, OutputScheduleFacts, OutputScheduleOffer,
-        OutputSource, PolicySet, StagingFacts, StagingKind, resolve_output_schedule,
+        OutputSource, StagingFacts, StagingKind, resolve_output_schedule,
     },
     storage::{OwnedStorage, StorageBudget},
 };
-use zenpixels::{ColorContext, PixelDescriptor, PixelSlice, PixelSliceMut, sample::ExactDepth};
+use zenpixels::{ColorSpace, PixelFormat, PixelView, PixelViewMut};
 
 mod planned;
 
 /// Fixed sample declaration for this operation. Color conversion is not implicit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Description {
     /// Width in samples.
     pub width: u32,
     /// Total rows.
     pub height: u32,
-    /// Complete sample descriptor accepted by the configured encoder.
-    pub descriptor: PixelDescriptor,
-    /// Original color context carried on every source and encoder row view.
-    pub color_context: Option<Arc<ColorContext>>,
+    /// Complete pixel format accepted by the configured encoder.
+    pub pixel_format: PixelFormat,
     /// Optional assertion about current canonical samples, checked before push.
     /// `Some` is strict: unsupported layouts refuse before startup, including
     /// full-storage CMYK claims. `None` does not restrict sample depth.
     /// It does not prove the encoder preserves samples or bound native memory.
     pub exact_depth: Option<ExactDepth>,
+    /// Optional evidence and provenance for the raster this source supplies.
+    pub pixel_metadata: Option<RowMetadata>,
 }
 impl Description {
     /// Construct a declaration; execution checks dimensions and size arithmetic.
-    pub const fn new(width: u32, height: u32, descriptor: PixelDescriptor) -> Self {
+    pub const fn new(width: u32, height: u32, pixel_format: PixelFormat) -> Self {
         Self {
             width,
             height,
-            descriptor,
-            color_context: None,
+            pixel_format,
             exact_depth: None,
+            pixel_metadata: None,
         }
     }
-    /// Attach the actual sample context without changing the descriptor.
-    pub fn with_color_context(mut self, context: Arc<ColorContext>) -> Self {
-        self.color_context = Some(context);
-        self
+    /// Declare the actual interpretation of the source samples.
+    pub fn with_color(
+        mut self,
+        color: ColorSpace,
+    ) -> Result<Self, zenpixels::At<zenpixels::ColorError>> {
+        self.pixel_format = PixelFormat::new(self.pixel_format.layout(), color)?;
+        Ok(self)
     }
 
     /// State a sample-grid claim; execution verifies each active row before push.
@@ -90,6 +95,36 @@ impl Description {
     pub const fn with_exact_depth(mut self, exact: ExactDepth) -> Self {
         self.exact_depth = Some(exact);
         self
+    }
+    /// Carry proven properties and provenance for every active source row.
+    /// An exact-depth claim is separately verified against each row.
+    pub fn with_pixel_metadata(mut self, mut metadata: RowMetadata) -> Self {
+        self.exact_depth = metadata.claims.depth.take().or(self.exact_depth);
+        self.pixel_metadata = Some(metadata);
+        self
+    }
+
+    fn encode_declaration(&self, access: OutputAccess) -> EncodeDeclaration {
+        let mut declaration =
+            EncodeDeclaration::new(self.width, self.height, self.pixel_format.clone())
+                .with_access(access);
+        if let Some(metadata) = self.pixel_metadata.clone() {
+            declaration = declaration.with_pixel_metadata(metadata);
+        }
+        if let Some(exact) = self.exact_depth {
+            declaration = declaration.with_exact_depth(exact);
+        }
+        declaration
+    }
+
+    fn attach_to_verified_rows<'a>(&'a self, view: PixelView<'a>) -> PixelView<'a> {
+        let view = if let Some(metadata) = &self.pixel_metadata {
+            metadata.attach(view)
+        } else {
+            view
+        };
+        let claims = view.attached_claims().with_depth(self.exact_depth);
+        view.with_assumed_claims(claims)
     }
 }
 /// A fixed-interpretation source, retained across policy and read on demand.
@@ -105,7 +140,7 @@ pub trait Source {
     /// Return a real immutable raster view retained for the entire operation.
     /// The default supplies no borrow. The driver uses this returned storage,
     /// never `mechanism()` or a capability flag, as exact replay evidence.
-    fn borrowed_pixels(&self) -> Option<PixelSlice<'_>> {
+    fn borrowed_pixels(&self) -> Option<PixelView<'_>> {
         None
     }
     /// Whether ordered traversals can restart at row zero without reconstructing
@@ -127,7 +162,7 @@ pub trait Source {
     fn read_rows(
         &mut self,
         first: u32,
-        rows: PixelSliceMut<'_>,
+        rows: PixelViewMut<'_>,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), Self::Error>;
 }
@@ -135,47 +170,56 @@ pub trait Source {
 /// An attached exact-depth claim is preserved and verified before each push.
 /// Unsupported claimed layouts refuse before startup; this is stricter than
 /// using an otherwise identical unclaimed view.
-pub struct Raster<'a>(PixelSlice<'a>);
+pub struct Raster<'a>(PixelView<'a>, Option<ExactDepth>);
 impl<'a> Raster<'a> {
     /// Retain the caller's raster borrow; source padding is not copied.
-    pub const fn new(pixels: PixelSlice<'a>) -> Self {
-        Self(pixels)
+    pub fn new(pixels: PixelView<'a>) -> Self {
+        let depth = pixels.attached_claims().depth;
+        Self(pixels, depth)
+    }
+
+    /// Retain separate color and alpha depth assertions for verification.
+    pub fn with_exact_depth(mut self, depth: ExactDepth) -> Self {
+        self.1 = Some(depth);
+        self
     }
 }
 impl Source for Raster<'_> {
     type Error = zencodec::CodecError;
     fn description(&self) -> Description {
-        let mut desc = Description::new(self.0.width(), self.0.rows(), self.0.descriptor());
-        desc.color_context = self.0.color_context().cloned();
-        desc.exact_depth = self.0.exact_depth();
+        let mut metadata = RowMetadata::from_view(&self.0);
+        metadata.claims.depth = self.1;
+        let mut desc = Description::new(self.0.width(), self.0.height(), self.0.format().clone());
+        if metadata != RowMetadata::default() {
+            desc = desc.with_pixel_metadata(metadata);
+        }
         desc
     }
     fn mechanism(&self) -> OutputSource {
         OutputSource::BorrowedRaster
     }
-    fn borrowed_pixels(&self) -> Option<PixelSlice<'_>> {
+    fn borrowed_pixels(&self) -> Option<PixelView<'_>> {
         Some(self.0.clone())
     }
     fn read_rows(
         &mut self,
         first: u32,
-        mut rows: PixelSliceMut<'_>,
+        mut rows: PixelViewMut<'_>,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), Self::Error> {
         let pulse = pulse.unwrap_or(&zencodec::NoPulse);
         if rows.width() != self.0.width()
-            || rows.descriptor() != self.0.descriptor()
-            || rows.color_context() != self.0.color_context()
+            || rows.format() != self.0.format()
             || first
-                .checked_add(rows.rows())
-                .is_none_or(|end| end > self.0.rows())
+                .checked_add(rows.height())
+                .is_none_or(|end| end > self.0.height())
         {
             return Err(zencodec::CodecError::new(
                 None,
-                zencodec::InvalidKind::Buffer.into(),
+                zencodec::errors::InvalidKind::Buffer.into(),
             ));
         }
-        for y in 0..rows.rows() {
+        for y in 0..rows.height() {
             pulse
                 .check()
                 .map_err(|r| zencodec::CodecError::new(None, r.into()))?;
@@ -190,7 +234,6 @@ pub struct Options {
     storage: StorageBudget,
     max_output_bytes: u64,
     batch_rows: NonZeroU32,
-    preset: PolicySet,
     disk: Option<Disk>,
     raw_disk: Option<planned::RawDisk>,
 }
@@ -202,7 +245,6 @@ impl Options {
             storage,
             max_output_bytes,
             batch_rows: NonZeroU32::new(16).unwrap(),
-            preset: PolicySet::new(),
             disk: None,
             raw_disk: None,
         }
@@ -257,14 +299,6 @@ impl Options {
     /// and follow the native encoder's requests; this does not bound their size.
     pub fn with_batch_rows(mut self, rows: NonZeroU32) -> Self {
         self.batch_rows = rows;
-        self
-    }
-    /// Built-in policy used when the supplied callback returns UsePreset.
-    /// During migration, these requirements and the policy argument
-    /// both apply. A bound policy supplies preferences in place of these.
-    #[deprecated(note = "Pass PolicySet or BoundPolicy as the operation policy argument")]
-    pub fn with_policy_set(mut self, preset: PolicySet) -> Self {
-        self.preset = preset;
         self
     }
 }
@@ -534,7 +568,7 @@ fn stage(
 /// cannot interrupt a blocking OS write. No retries or implicit finish on drop.
 /// `None` adds no per-call control. Controls retained by the encoder or source
 /// and all configured policy and resource requirements still apply.
-pub fn encode<E: Encoder, S: Source, W: Write, R: OperationPolicy>(
+pub fn encode<E: RowEncodeStart, S: Source, W: Write, R: OperationPolicy>(
     encoder: E,
     source: S,
     writer: W,
@@ -550,7 +584,7 @@ pub fn encode<E: Encoder, S: Source, W: Write, R: OperationPolicy>(
 /// before final tail writes. I/O failure can leave partial overwrites; their
 /// confirmed byte count is distinct from appended extent. No automatic spooling
 /// converts a forward destination into a seekable one.
-pub fn encode_to_destination<E: Encoder, S: Source, D: Destination, R: OperationPolicy>(
+pub fn encode_to_destination<E: RowEncodeStart, S: Source, D: Destination, R: OperationPolicy>(
     encoder: E,
     source: S,
     writer: D,
@@ -559,7 +593,10 @@ pub fn encode_to_destination<E: Encoder, S: Source, D: Destination, R: Operation
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>> {
     run_rows(
-        LegacyStartup(encoder),
+        DirectStartup {
+            starter: Some(encoder),
+            started: None,
+        },
         source,
         writer,
         resolver,
@@ -570,7 +607,7 @@ pub fn encode_to_destination<E: Encoder, S: Source, D: Destination, R: Operation
 
 /// Encode a configured job to a writer, admitting its plan before native startup.
 ///
-/// Unlike the raw-encoder adapter, this retains the lightweight job across policy
+/// Unlike the direct adapter, this retains the lightweight job across policy
 /// and supplies current color before header creation. `Rows` pushes strips;
 /// `Replay` fills native-owned strips. Unsupported preflight and whole-raster
 /// input refuse before encoder construction; there is no fallback.
@@ -586,7 +623,7 @@ pub fn encode_job<J: EncodeJob, S: Source, W: Write, R: OperationPolicy>(
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>>
 where
-    J::Enc: Encoder,
+    J::RowEnc: RowEncoder,
 {
     encode_job_to_destination(job, source, Forward(writer), resolver, options, pulse)
 }
@@ -595,8 +632,8 @@ where
 ///
 /// Sequence: admit preparation workspace, plan without native startup, admit
 /// the route policy, revalidate the retained
-/// source/destination, reserve driver rows, construct once, begin with current
-/// color, compare the complete plan, then read/publish. A refusal or startup
+/// source/destination, reserve driver rows, start once via [`EncodeJob::row_encoder`],
+/// compare [`RowEncoder::plan`], then read/publish. A refusal or startup
 /// failure never retries another route. Strict unknown workspace/wait evidence
 /// refuses; byte timing alone never establishes either bound.
 ///
@@ -611,7 +648,7 @@ pub fn encode_job_to_destination<J: EncodeJob, S: Source, D: Destination, R: Ope
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>>
 where
-    J::Enc: Encoder,
+    J::RowEnc: RowEncoder,
 {
     planned::run(
         PlannedStartup(job),
@@ -666,7 +703,7 @@ pub fn encode_dyn_job_to_destination<S: Source, D: Destination, R: OperationPoli
 
 fn validate_row_plan(
     plan: EncodePlan,
-    declaration: &EncodeDeclaration<'_>,
+    declaration: &EncodeDeclaration,
 ) -> Result<EncodePlan, Cause> {
     plan.validate(declaration)?;
     if matches!(plan.input, InputRequirement::WholeRaster) {
@@ -676,108 +713,61 @@ fn validate_row_plan(
 }
 
 trait RowStartup {
-    type Enc: Encoder;
-    // Preserve legacy allocation/start ordering on the existing raw adapter.
+    type Enc: RowEncoder;
+    // Preserve early buffer admission ordering on the direct row-start adapter.
     const EARLY_BUFFER: bool;
-    fn plan(&mut self, declaration: &EncodeDeclaration<'_>) -> Result<EncodePlan, Cause>;
-    fn start(
-        self,
-        declaration: &EncodeDeclaration<'_>,
-        plan: &EncodePlan,
-    ) -> Result<Self::Enc, Cause>;
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause>;
+    fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause>;
 }
-struct LegacyStartup<E>(E);
-impl<E: Encoder> RowStartup for LegacyStartup<E> {
-    type Enc = E;
+struct DirectStartup<S: RowEncodeStart> {
+    starter: Option<S>,
+    started: Option<S::RowEnc>,
+}
+impl<S: RowEncodeStart> RowStartup for DirectStartup<S> {
+    type Enc = S::RowEnc;
     const EARLY_BUFFER: bool = true;
-    fn plan(&mut self, declaration: &EncodeDeclaration<'_>) -> Result<EncodePlan, Cause> {
-        let timing = self.0.begin_output(
-            declaration.width,
-            declaration.height,
-            declaration.descriptor,
-            declaration.access,
-        )?;
-        Ok(EncodePlan::rows(timing))
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
+        let starter = self.starter.take().ok_or(Refusal::PullProtocol)?;
+        let enc = starter.start(declaration)?;
+        let plan = enc.plan().clone();
+        if plan.input != InputRequirement::Rows {
+            return Err(EncodePlanError::InputProtocol.into());
+        }
+        self.started = Some(enc);
+        Ok(plan)
     }
-    fn start(self, _: &EncodeDeclaration<'_>, _: &EncodePlan) -> Result<E, Cause> {
-        Ok(self.0)
+    fn start(self, _: &EncodeDeclaration, _: &EncodePlan) -> Result<Self::Enc, Cause> {
+        self.started.ok_or_else(|| Refusal::PullProtocol.into())
     }
 }
 struct PlannedStartup<J>(J);
 impl<J: EncodeJob> RowStartup for PlannedStartup<J>
 where
-    J::Enc: Encoder,
+    J::RowEnc: RowEncoder,
 {
-    type Enc = J::Enc;
+    type Enc = J::RowEnc;
     const EARLY_BUFFER: bool = false;
-    fn plan(&mut self, declaration: &EncodeDeclaration<'_>) -> Result<EncodePlan, Cause> {
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
         validate_row_plan(self.0.plan_encode(declaration)?, declaration)
     }
-    fn start(
-        self,
-        declaration: &EncodeDeclaration<'_>,
-        plan: &EncodePlan,
-    ) -> Result<Self::Enc, Cause> {
-        let mut encoder = self.0.encoder()?;
-        let observed = encoder.begin_declared(declaration)?;
-        plan.validate_started(&observed)?;
+    fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause> {
+        let encoder = self.0.row_encoder(declaration)?;
+        plan.validate_started(encoder.plan())?;
         Ok(encoder)
     }
 }
 
 struct DynPlannedStartup(Box<dyn DynEncodeJob>);
 impl RowStartup for DynPlannedStartup {
-    type Enc = DynRows;
+    type Enc = DynRowAdapter;
     const EARLY_BUFFER: bool = false;
-    fn plan(&mut self, declaration: &EncodeDeclaration<'_>) -> Result<EncodePlan, Cause> {
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
         validate_row_plan(self.0.plan_encode(declaration)?, declaration)
     }
-    fn start(
-        self,
-        declaration: &EncodeDeclaration<'_>,
-        plan: &EncodePlan,
-    ) -> Result<Self::Enc, Cause> {
-        let mut encoder = self.0.into_encoder()?;
-        let observed = encoder.begin_declared(declaration)?;
-        plan.validate_started(&observed)?;
-        Ok(DynRows(encoder))
-    }
-}
-
-// Private, already-started executor for the common loop. It does not pretend to
-// be a typed EncodeJob: that trait's checked setters have narrower error types.
-struct DynRows(Box<dyn DynEncoder>);
-impl Encoder for DynRows {
-    type Error = zencodec::decode::ErasedError;
-    fn reject(operation: zencodec::UnsupportedOperation) -> Self::Error {
-        Self::Error::new(Box::new(operation))
-    }
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
-        self.0.encode(pixels).map_err(Self::Error::new)
-    }
-    fn pending_output(&self) -> &[u8] {
-        self.0.pending_output()
-    }
-    fn consume_output(&mut self, n: usize) {
-        self.0.consume_output(n);
-    }
-    fn push_rows(&mut self, pixels: PixelSlice<'_>) -> Result<(), Self::Error> {
-        self.0.push_rows(pixels).map_err(Self::Error::new)
-    }
-    fn pull_rows(
-        &mut self,
-        rows: &mut dyn zencodec::encode::EncodeRows,
-        pulse: Option<&dyn zencodec::Pulse>,
-    ) -> Result<zencodec::encode::PullProgress, Self::Error> {
-        self.0.pull_rows(rows, pulse).map_err(Self::Error::new)
-    }
-    fn finish(self) -> Result<EncodeOutput, Self::Error> {
-        self.0.finish().map_err(Self::Error::new)
-    }
-    fn finish_output(
-        self,
-    ) -> Result<zencodec::output_patch::OutputFinish<EncodeOutput>, Self::Error> {
-        self.0.finish_output().map_err(Self::Error::new)
+    fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause> {
+        let encoder = self.0.into_row_encoder(declaration)?;
+        plan.validate_started(encoder.plan())?;
+        Ok(DynRowAdapter(encoder))
     }
 }
 
@@ -795,14 +785,12 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
     let mut patched_bytes = 0;
     let mut report = OperationReport::default();
     let bound_requirements = resolver.requirements();
-    let entry_requirements = options.preset;
     let run = || -> Result<OutputSchedule, Cause> {
         check(control)?;
         // This adapter has no qualified native preparation/workspace bound.
         // Refuse before asking the job to prepare any state. These checks do
         // not discharge the unchanged requirements at final route selection.
         boundary = Stage::Policy;
-        entry_requirements.check_workspace(None)?;
         if let Some(required) = bound_requirements {
             required.check_workspace(None)?;
         }
@@ -812,8 +800,9 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         if desc.width == 0 || desc.height == 0 {
             return Err(Refusal::Empty.into());
         }
+        desc.pixel_format.validate()?;
         let stride = (desc.width as usize)
-            .checked_mul(desc.descriptor.bytes_per_pixel())
+            .checked_mul(desc.pixel_format.layout().bytes_per_pixel())
             .ok_or(Refusal::Overflow)?;
         let rows = options.batch_rows.get().min(desc.height);
         let len = stride.checked_mul(rows as usize).ok_or(Refusal::Overflow)?;
@@ -827,14 +816,7 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         } else {
             OutputAccess::Forward
         };
-        let mut declaration =
-            EncodeDeclaration::new(desc.width, desc.height, desc.descriptor).with_access(access);
-        if let Some(color) = &desc.color_context {
-            declaration = declaration.with_color(color);
-        }
-        if let Some(exact) = desc.exact_depth {
-            declaration = declaration.with_exact_depth(exact);
-        }
+        let declaration = desc.encode_declaration(access);
         // Includes the legacy path, whose plan() may start native headers.
         // This validates structure only; planning must not read source samples.
         declaration.validate_exact_depth()?;
@@ -865,7 +847,6 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
             OutputScheduleFacts::new(timing, mechanism),
             offers,
             &mut resolver,
-            options.preset,
             pulse,
         ) {
             Ok(selected) => selected,
@@ -932,34 +913,31 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                 .ok_or(Refusal::Overflow)?;
             boundary = Stage::Read;
             validate_source(&source, &desc, mechanism)?;
-            let mut destination = PixelSliceMut::new(
+            let destination = PixelViewMut::new(
                 &mut buffer.as_mut_slice()[..size],
                 desc.width,
                 count,
                 stride,
-                desc.descriptor,
+                &desc.pixel_format,
             )?;
-            if let Some(context) = &desc.color_context {
-                destination = destination.with_color_context(context.clone());
-            }
             source.read_rows(y, destination, pulse)?;
             check(control)?;
             validate_source(&source, &desc, mechanism)?;
             boundary = Stage::Encode;
-            let mut pixels = PixelSlice::new(
+            let pixels = PixelView::new(
                 &buffer.as_slice()[..size],
                 desc.width,
                 count,
                 stride,
-                desc.descriptor,
+                &desc.pixel_format,
             )?;
             if let Some(exact) = desc.exact_depth {
                 // Check untagged rows written through the mutable source view.
                 // Per-row checks retain the first contradictory absolute row;
                 // nothing in this strip reaches the encoder until all pass.
-                for row in 0..pixels.rows() {
+                for row in 0..pixels.height() {
                     check(control)?;
-                    if !exact.holds_for(&pixels.sub_rows(row, 1))? {
+                    if !exact.holds_for(&pixels.sub_rows(row, 1)?)? {
                         return Err(ExactDepthContradiction {
                             first_row: y + row,
                             claim: exact,
@@ -972,14 +950,8 @@ fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                 boundary = Stage::Read;
                 validate_source(&source, &desc, mechanism)?;
                 boundary = Stage::Encode;
-                pixels = pixels.with_exact_depth(exact)?;
             }
-            // Grid verification needs no color context. Attach it only after
-            // scanning so its per-row borrowed views need no Arc clone/drop.
-            if let Some(context) = &desc.color_context {
-                pixels = pixels.with_color_context(context.clone());
-            }
-            encoder.push_rows(pixels)?;
+            encoder.push_rows(desc.attach_to_verified_rows(pixels))?;
             y += count;
         }
         drop(source);
@@ -1061,22 +1033,18 @@ mod tests {
     #[test]
     fn raster_honors_both_strides_and_refuses_context_mismatch_before_copy() {
         let input = [1, 2, 3, 99, 98, 97, 4, 5, 6];
-        let context = Arc::new(ColorContext::from_cicp(zencodec::Cicp::SRGB));
-        let pixels = PixelSlice::new(&input, 1, 2, 6, PixelDescriptor::RGB8_SRGB)
-            .unwrap()
-            .with_color_context(context.clone());
+        let spec = PixelFormat::RGB8_DISPLAY_P3;
+        let pixels = PixelView::new(&input, 1, 2, 6, &spec).unwrap();
         let mut source = Raster::new(pixels);
         let mut output = [77; 12];
-        let view = PixelSliceMut::new(&mut output, 1, 2, 9, PixelDescriptor::RGB8_SRGB).unwrap();
+        let view = PixelViewMut::new(&mut output, 1, 2, 9, &zenpixels::formats::RGB8_SRGB).unwrap();
         assert!(
             source
                 .read_rows(0, view, Some(&zencodec::how_far::NoPulse))
                 .is_err()
         );
         assert_eq!(output, [77; 12]);
-        let view = PixelSliceMut::new(&mut output, 1, 2, 9, PixelDescriptor::RGB8_SRGB)
-            .unwrap()
-            .with_color_context(context);
+        let view = PixelViewMut::new(&mut output, 1, 2, 9, &spec).unwrap();
         source
             .read_rows(0, view, Some(&zencodec::how_far::NoPulse))
             .unwrap();
@@ -1092,27 +1060,32 @@ mod patch_tests {
         encode::{EncodeOutput, OutputTiming},
         output_patch::{OutputFinish, Patch, PatchError},
     };
+    struct PatchingStart {
+        bad: bool,
+    }
+    impl RowEncodeStart for PatchingStart {
+        type RowEnc = Patching;
+        type Error = io::Error;
+        fn start(self, _: &EncodeDeclaration) -> Result<Patching, io::Error> {
+            Ok(Patching {
+                plan: EncodePlan::rows(OutputTiming::streaming(0).with_patches()),
+                pending: true,
+                bad: self.bad,
+            })
+        }
+    }
     struct Patching {
+        plan: EncodePlan,
         pending: bool,
         bad: bool,
     }
-    impl Encoder for Patching {
+    impl RowEncoder for Patching {
         type Error = io::Error;
         fn reject(op: zencodec::UnsupportedOperation) -> Self::Error {
             io::Error::other(op)
         }
-        fn encode(self, _: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
-            Err(io::Error::other("negotiated path only"))
-        }
-        fn begin_output(
-            &mut self,
-            _: u32,
-            _: u32,
-            _: PixelDescriptor,
-            _: OutputAccess,
-        ) -> Result<OutputTiming, Self::Error> {
-            self.pending = true;
-            Ok(OutputTiming::streaming(0).with_patches())
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
         }
         fn pending_output(&self) -> &[u8] {
             if self.pending { &[0, 0] } else { &[] }
@@ -1120,7 +1093,7 @@ mod patch_tests {
         fn consume_output(&mut self, _: usize) {
             self.pending = false;
         }
-        fn push_rows(&mut self, _: PixelSlice<'_>) -> Result<(), Self::Error> {
+        fn push_rows(&mut self, _: PixelView<'_>) -> Result<(), Self::Error> {
             Ok(())
         }
         fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
@@ -1158,7 +1131,7 @@ mod patch_tests {
         }
     }
     fn source() -> Raster<'static> {
-        Raster::new(PixelSlice::new(&[7, 8, 9], 1, 1, 3, PixelDescriptor::RGB8_SRGB).unwrap())
+        Raster::new(PixelView::new(&[7, 8, 9], 1, 1, 3, &zenpixels::formats::RGB8_SRGB).unwrap())
     }
     fn options() -> Options {
         Options::new(StorageBudget::new(1024, 16), 1024)
@@ -1232,13 +1205,10 @@ mod patch_tests {
                     cancel_on_restore: mode == 1,
                 };
                 let result = encode_to_destination(
-                    Patching {
-                        pending: false,
-                        bad: false,
-                    },
+                    PatchingStart { bad: false },
                     source(),
                     SeekBack::new(&mut writer).unwrap(),
-                    PolicySet::new().require_output_schedule(schedule),
+                    zencodec::operation::PolicySet::new().require_output_schedule(schedule),
                     options(),
                     Some(&pulse),
                 );
@@ -1267,10 +1237,7 @@ mod patch_tests {
         let mut bytes = alloc::vec::Vec::new();
         let error =
             encode(
-                Patching {
-                    pending: false,
-                    bad: false,
-                },
+                PatchingStart { bad: false },
                 source(),
                 &mut bytes,
                 |_: zencodec::operation::Question<'_>| -> Result<
@@ -1299,13 +1266,10 @@ mod patch_tests {
                 };
                 writer.cursor.set_position(6);
                 let result = encode_to_destination(
-                    Patching {
-                        pending: false,
-                        bad,
-                    },
+                    PatchingStart { bad },
                     source(),
                     SeekBack::new(&mut writer).unwrap(),
-                    PolicySet::new().require_output_schedule(schedule),
+                    zencodec::operation::PolicySet::new().require_output_schedule(schedule),
                     options(),
                     Some(&zencodec::how_far::NoPulse),
                 );

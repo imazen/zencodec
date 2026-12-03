@@ -4,12 +4,14 @@ mod requirements;
 pub use requirements::{PolicyRequirement, RequirementEvidence, UnmetRequirements};
 
 use super::{
-    FrameFacts, ImageFacts, MetadataTransfer, OperationPolicy, PublicationOffer, TranscodeOffer,
+    FrameSummary, ImageSummary, MetadataTransfer, OperationPolicy, PublicationOffer, TranscodeOffer,
 };
 use crate::decode::{BoundaryAction, DecodeBoundary, InterpretationFacts, InterpretationState};
 use crate::frame::{FrameInterpretation, FrameTiming};
+use crate::sample::ChromaSiting;
 use crate::{At, ImageFormat, encode::Fidelity};
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 use core::{
     convert::Infallible,
     error::Error,
@@ -17,8 +19,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use enough::StopReason;
-use zenpixels::PixelDescriptor;
-use zenpixels::sample::ChromaSiting;
+use zenpixels::PixelFormat;
 
 /// A token for one offer at one decision. Tokens cannot authorize a different
 /// operation or a later question, even if its alternatives look identical.
@@ -134,15 +135,13 @@ pub struct EncodeOffer {
 /// The qualified effect chosen at a policy boundary. Input facts remain in
 /// `DecisionContext`, including on refusal. No input bytes, paths, metadata
 /// payloads or application error text are copied into either diagnostic.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Selection {
     /// Joint input replay and output schedule for the retained configured job.
     EncodeRoute(super::EncodeRouteOffer),
     /// Retained source/encoder/output schedule before publication.
     OutputSchedule(super::OutputScheduleOffer),
-    /// Prepared conversion of a held image before destination writes.
-    ImageConversion(super::ImageConversionOffer),
     /// Prepared frame encoding and output continuity.
     FrameRoute(super::FrameRouteOffer),
     /// Publication of the exact held selected-image output.
@@ -162,21 +161,20 @@ pub enum Selection {
 
 /// The facts that prompted a question, retained even when no route was selected.
 /// This is diagnostic context, not authority to resume or execute anything.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
+#[allow(clippy::large_enum_variant)]
 pub enum DecisionContext {
     /// Bounded declaration and plan facts, without ICC payloads or input owners.
     EncodeRoute(super::EncodeRouteFacts),
     /// Actual byte availability and source ownership mechanism.
     OutputSchedule(super::OutputScheduleFacts),
-    /// Held image before executing a selected conversion route.
-    ImageConversion(ImageFacts),
     /// Held frame and output state before an encoding transition.
     FrameRoute(super::FrameRouteFacts),
     /// Selected native output before publication to the application.
-    Image(ImageFacts),
+    Image(ImageSummary),
     /// Native presentation before it reaches conversion or application output.
-    Frame(FrameFacts),
+    Frame(FrameSummary),
     /// Final interpretation for a coupled pixel-transcode route.
     Transcode(InterpretationFacts),
     /// Facts about the pixels awaiting an encoder configuration.
@@ -195,7 +193,7 @@ pub struct BoundaryOffer {
 }
 
 /// Facts about the actual pixels awaiting encoding.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct EncodeFacts {
     /// Image width.
@@ -203,20 +201,20 @@ pub struct EncodeFacts {
     /// Image height.
     pub height: u32,
     /// Current sample interpretation and layout; no implicit conversion is offered.
-    pub descriptor: PixelDescriptor,
+    pub pixel_format: PixelFormat,
 }
 
 /// One situational decision. Each variant carries only its own typed offers.
 ///
 /// Domains are added with their executing adapters. Selecting an alternative
 /// never authorizes the adapter to change its prepared effects afterward.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Question<'a> {
     /// Jointly admit input replay and output for one immutable configured job.
     EncodeRoute {
         /// Actual retained declaration, including current color and access.
-        declaration: &'a crate::encode::EncodeDeclaration<'a>,
+        declaration: &'a crate::encode::EncodeDeclaration,
         /// Borrowed effective plan; its owned ICC payload is never copied into reports.
         plan: &'a crate::encode::EncodePlan,
         /// Bounded job and plan summary for diagnostics.
@@ -230,15 +228,6 @@ pub enum Question<'a> {
         facts: super::OutputScheduleFacts,
         /// Executable alternatives with explicit retention uncertainty.
         choices: Choices<'a, super::OutputScheduleOffer>,
-    },
-    /// Choose a prepared conversion before its destination pixels are written.
-    ImageConversion {
-        /// Exact input retained by the adapter throughout this decision.
-        image: &'a crate::image::ImageOutput,
-        /// Source interpretation and ownership facts, without payloads.
-        facts: &'a ImageFacts,
-        /// Request-compatible retained conversion plans and their effects.
-        choices: Choices<'a, super::ImageConversionOffer>,
     },
     /// Choose among prepared encoding routes before accepting this frame or
     /// changing the destination's output sequence.
@@ -256,7 +245,7 @@ pub enum Question<'a> {
         /// The owned output remains held throughout the callback.
         image: &'a crate::image::ImageOutput,
         /// Borrowed diagnostic facts also copied into the bounded report.
-        facts: &'a ImageFacts,
+        facts: &'a ImageSummary,
         /// Prepared publication only; no transformation or privacy proof.
         choices: Choices<'a, PublicationOffer>,
     },
@@ -528,8 +517,7 @@ impl PolicySet {
         if self.require_extended_range
             && !matches!(
                 question,
-                Question::ImageConversion { .. }
-                    | Question::EncodeRoute { .. }
+                Question::EncodeRoute { .. }
                     | Question::FrameRoute { .. }
                     | Question::Boundary { .. }
             )
@@ -559,7 +547,7 @@ impl PolicySet {
                         self.unmet(Question::EncodeRoute {
                             declaration,
                             plan,
-                            facts,
+                            facts: facts.clone(),
                             choices: Choices {
                                 ticket: choices.ticket,
                                 entries: choices.entries,
@@ -586,28 +574,6 @@ impl PolicySet {
                             && self.output_wait_limit.is_none_or(|limit| {
                                 offer
                                     .wait_retained_upper_bound
-                                    .is_some_and(|bound| bound <= limit)
-                            })
-                    })
-                    .map(Decision::choose)
-                    .unwrap_or_else(|| Decision::decline(Decline::NoPreferredChoice)));
-            }
-            Question::ImageConversion { choices, .. } => {
-                // Conversion alone does not certify metadata or opaque-profile
-                // treatment. Do not silently ignore an existing obligation.
-                if self.metadata.is_some() || !self.allow_opaque_profiles {
-                    return Ok(Decision::decline(Decline::UnsupportedQuestion));
-                }
-                return Ok(choices
-                    .iter()
-                    .find(|choice| {
-                        let offer = choice.value();
-                        (offer.assumed_chroma_siting.is_none() || self.allow_assumed_siting)
-                            && offer.assumed_chroma_siting != Some(ChromaSiting::Unknown)
-                            && (!self.require_extended_range || offer.preserves_extended_range)
-                            && self.workspace_limit.is_none_or(|limit| {
-                                offer
-                                    .workspace_upper_bound
                                     .is_some_and(|bound| bound <= limit)
                             })
                     })
@@ -764,7 +730,7 @@ pub enum DecisionCode {
 
 /// Numeric/enum diagnostic record, deliberately excluding payloads, paths,
 /// profile names and callback error text. Native errors remain in `source()`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct DecisionRecord {
     /// Globally unique question identity (zero only if identity allocation failed).
@@ -790,11 +756,10 @@ pub struct DecisionRecord {
 /// Bounded decision report for a completed or failed operation.
 #[derive(Clone, Default)]
 pub struct OperationReport {
-    records: [Option<DecisionRecord>; 16],
-    head: usize,
-    count: usize,
+    records: Vec<DecisionRecord>,
     dropped: u64,
 }
+const _: () = assert!(core::mem::size_of::<OperationReport>() <= 64);
 impl fmt::Debug for OperationReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         struct Records<'a>(&'a OperationReport);
@@ -810,13 +775,11 @@ impl fmt::Debug for OperationReport {
     }
 }
 impl OperationReport {
+    const MAX_RECORDS: usize = 16;
+
     /// Records in decision order; older records are dropped when the bound fills.
     pub fn decisions(&self) -> impl Iterator<Item = &DecisionRecord> {
-        let first = self.count.min(self.records.len() - self.head);
-        self.records[self.head..self.head + first]
-            .iter()
-            .chain(self.records[..self.count - first].iter())
-            .filter_map(Option::as_ref)
+        self.records.iter()
     }
     /// Number of older records omitted from this bounded report.
     pub const fn dropped_decisions(&self) -> u64 {
@@ -824,14 +787,11 @@ impl OperationReport {
     }
     /// Append an adapter's decision, retaining only the bounded recent history.
     pub fn record(&mut self, record: DecisionRecord) {
-        if self.count == self.records.len() {
-            self.records[self.head] = Some(record);
-            self.head = (self.head + 1) % self.records.len();
+        if self.records.len() == Self::MAX_RECORDS {
+            self.records.remove(0);
             self.dropped = self.dropped.saturating_add(1);
-        } else {
-            self.records[self.count] = Some(record);
-            self.count += 1;
         }
+        self.records.push(record);
     }
 }
 
@@ -851,7 +811,7 @@ enum Cause {
 impl PolicyFailure {
     /// The numeric decision record that explains where this failure occurred.
     pub fn record(&self) -> DecisionRecord {
-        self.0.record
+        self.0.record.clone()
     }
     /// Cancellation reason, when the policy boundary was stopped.
     pub fn stop_reason(&self) -> Option<StopReason> {
@@ -918,16 +878,17 @@ pub(super) fn choose_encode<R: OperationPolicy + ?Sized>(
     facts: EncodeFacts,
     offers: &[EncodeOffer],
     resolver: &mut R,
-    preset: PolicySet,
     pulse: &dyn crate::Pulse,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     choose(
         offers,
-        DecisionContext::Encode(facts),
-        |choices| Question::Encode { facts, choices },
+        DecisionContext::Encode(facts.clone()),
+        |choices| Question::Encode {
+            facts: facts.clone(),
+            choices,
+        },
         Selection::Encode,
         resolver,
-        preset,
         pulse,
     )
 }
@@ -938,7 +899,6 @@ pub(super) fn choose_encode<R: OperationPolicy + ?Sized>(
 pub fn resolve_boundary<R: OperationPolicy + ?Sized>(
     boundary: DecodeBoundary,
     resolver: &mut R,
-    preset: PolicySet,
     pulse: Option<&dyn crate::Pulse>,
 ) -> Result<(BoundaryAction, DecisionRecord), At<PolicyFailure>> {
     let pulse = pulse.unwrap_or(&crate::NoPulse);
@@ -957,29 +917,58 @@ pub fn resolve_boundary<R: OperationPolicy + ?Sized>(
     };
     let (index, record) = choose(
         offers,
-        DecisionContext::Boundary(facts),
-        |choices| Question::Boundary { facts, choices },
+        DecisionContext::Boundary(facts.clone()),
+        |choices| Question::Boundary {
+            facts: facts.clone(),
+            choices,
+        },
         |offer| Selection::Boundary(offer.action),
         resolver,
-        preset,
         pulse,
     )?;
     Ok((offers[index].action, record))
 }
 
-pub(super) fn choose<'a, T: Copy, R: OperationPolicy + ?Sized>(
+fn redact_context(mut context: DecisionContext) -> DecisionContext {
+    use crate::helpers::redacted_spec;
+
+    match &mut context {
+        DecisionContext::EncodeRoute(facts) => {
+            facts.pixels.pixel_format = redacted_spec(&facts.pixels.pixel_format);
+        }
+        DecisionContext::Encode(facts) => {
+            facts.pixel_format = redacted_spec(&facts.pixel_format);
+        }
+        DecisionContext::Boundary(facts) | DecisionContext::Transcode(facts) => {
+            facts.pixel_format = facts.pixel_format.as_ref().map(redacted_spec);
+        }
+        DecisionContext::Image(facts) => {
+            facts.packed = facts.packed.as_ref().map(redacted_spec);
+        }
+        _ => {}
+    }
+    context
+}
+
+fn redact_selection(mut selection: Selection) -> Selection {
+    if let Selection::Transcode(offer) = &mut selection {
+        offer.output = crate::helpers::redacted_spec(&offer.output);
+    }
+    selection
+}
+
+pub(super) fn choose<'a, T: Clone, R: OperationPolicy + ?Sized>(
     offers: &'a [T],
     context: DecisionContext,
     question: impl Fn(Choices<'a, T>) -> Question<'a>,
     selection: impl FnOnce(T) -> Selection,
     resolver: &mut R,
-    preset: PolicySet,
     pulse: &dyn crate::Pulse,
 ) -> Result<(usize, DecisionRecord), At<PolicyFailure>> {
     let bound = resolver.requirements();
     let mut record = DecisionRecord {
         question: 0,
-        context,
+        context: redact_context(context),
         offered: offers.len().min(255) as u8,
         admitted: 0,
         unmet_requirements: UnmetRequirements::default(),
@@ -990,8 +979,10 @@ pub(super) fn choose<'a, T: Copy, R: OperationPolicy + ?Sized>(
     if offers.len() > MAX_OFFERS {
         return Err(At::wrap(PolicyFailure::new(record, Cause::Framework)).at());
     }
-    record.question = ticket(&NEXT_QUESTION)
-        .ok_or_else(|| At::wrap(PolicyFailure::new(record, Cause::Framework)).at())?;
+    let Some(id) = ticket(&NEXT_QUESTION) else {
+        return Err(At::wrap(PolicyFailure::new(record, Cause::Framework)).at());
+    };
+    record.question = id;
     if let Err(reason) = pulse.check() {
         record.code = DecisionCode::Stopped;
         return Err(At::wrap(PolicyFailure::new(record, Cause::Stopped(reason))).at());
@@ -1013,24 +1004,20 @@ pub(super) fn choose<'a, T: Copy, R: OperationPolicy + ?Sized>(
         return Err(At::wrap(PolicyFailure::new(record, Cause::EncodePlan(error))).at());
     }
     // Joint encode routes also enforce structural compatibility with an empty
-    // policy. Preserve the existing behavior for all other question domains.
-    let has_requirements = matches!(context, DecisionContext::EncodeRoute(_))
-        || preset.has_requirements()
+    // policy, and frame routes enforce `allow_assumed_chroma_siting(false)`
+    // whenever a bound PolicySet is active.
+    let has_requirements = matches!(&record.context, DecisionContext::EncodeRoute(_))
+        || (matches!(&record.context, DecisionContext::FrameRoute(_))
+            && bound.is_some_and(|b| !b.allow_assumed_siting))
         || bound.is_some_and(PolicySet::has_requirements);
     let mut admitted = if has_requirements { 0 } else { all };
+    let effective_policy = bound.unwrap_or_default();
     for index in 0..if has_requirements { offers.len() } else { 0 } {
-        let mut failures = preset.unmet(question(Choices {
+        let failures = effective_policy.unmet(question(Choices {
             ticket: record.question,
             entries: offers,
             admitted: 1u64 << index,
         }));
-        if let Some(required) = bound {
-            failures.merge(required.unmet(question(Choices {
-                ticket: record.question,
-                entries: offers,
-                admitted: 1u64 << index,
-            })));
-        }
         if failures.is_empty() {
             admitted |= 1u64 << index;
         } else {
@@ -1042,11 +1029,13 @@ pub(super) fn choose<'a, T: Copy, R: OperationPolicy + ?Sized>(
         record.code = DecisionCode::Declined;
         // Retain existing domain refusal causes; the record adds precise,
         // payload-free requirement evidence without breaking cause inspection.
-        let reason = [bound, Some(preset)]
-            .into_iter()
-            .flatten()
-            .filter(|set| set.has_requirements())
-            .find_map(|mut set| {
+        let reason = bound
+            .filter(|set| {
+                set.has_requirements()
+                    || (matches!(&record.context, DecisionContext::FrameRoute(_))
+                        && !set.allow_assumed_siting)
+            })
+            .and_then(|mut set| {
                 match set
                     .resolve_builtin(question(Choices {
                         ticket: record.question,
@@ -1070,11 +1059,16 @@ pub(super) fn choose<'a, T: Copy, R: OperationPolicy + ?Sized>(
     let question = question(choices);
     // The resolver acquires no resource-budget locks. Prepared jobs remain
     // owned by the caller of this function while application code runs.
-    let mut decision = resolver.decide(question).map_err(|error| {
-        record.code = DecisionCode::CallbackFailed;
-        At::wrap(PolicyFailure::new(record, Cause::Callback(Box::new(error))))
-            .at_named("application policy callback")
-    })?;
+    let mut decision = match resolver.decide(question.clone()) {
+        Ok(decision) => decision,
+        Err(error) => {
+            record.code = DecisionCode::CallbackFailed;
+            return Err(
+                At::wrap(PolicyFailure::new(record, Cause::Callback(Box::new(error))))
+                    .at_named("application policy callback"),
+            );
+        }
+    };
     if let Err(reason) = pulse.check() {
         record.code = DecisionCode::Stopped;
         return Err(At::wrap(PolicyFailure::new(record, Cause::Stopped(reason))).at());
@@ -1082,14 +1076,14 @@ pub(super) fn choose<'a, T: Copy, R: OperationPolicy + ?Sized>(
     if matches!(decision, Decision::UsePreset) {
         record.used_preset = true;
         decision = bound
-            .unwrap_or(preset)
+            .unwrap_or_default()
             .resolve_builtin(question)
             .unwrap_or_else(|never| match *never.error() {});
     }
     match decision {
         Decision::Choose(id) => match choices.selected(id) {
             Some(index) => {
-                record.selected = Some(selection(offers[index]));
+                record.selected = Some(redact_selection(selection(offers[index].clone())));
                 record.code = DecisionCode::Selected;
                 Ok((index, record))
             }
@@ -1118,7 +1112,7 @@ mod tests {
         .unwrap();
         let mut called = false;
         let error = resolve_boundary(
-            unavailable,
+            unavailable.clone(),
             &mut |question: Question<'_>| -> Result<Decision, At<Infallible>> {
                 let Question::Boundary { choices, .. } = question else {
                     panic!("wrong domain")
@@ -1127,7 +1121,6 @@ mod tests {
                 assert!(choices.is_empty());
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -1137,22 +1130,22 @@ mod tests {
         let DecisionContext::Boundary(facts) = error.error().record().context else {
             panic!("refusal lost its domain");
         };
-        assert_eq!(facts, unavailable.facts());
+        assert_eq!(&facts, unavailable.facts());
         assert_eq!(
             facts.unavailable,
             Some(crate::decode::InterpretationUnavailable::ForbiddenColorMetadata)
         );
         let mut misleading = facts;
         misleading.state = InterpretationState::Final;
-        misleading.descriptor = Some(PixelDescriptor::RGB8_SRGB);
-        assert!(!BoundaryAction::AdoptInterpretation.permits(misleading));
+        misleading.pixel_format = Some(PixelFormat::RGB8_SRGB);
+        assert!(!BoundaryAction::AdoptInterpretation.permits(&misleading));
 
         let mut token = None;
         choose_encode(
             EncodeFacts {
                 width: 2,
                 height: 3,
-                descriptor: PixelDescriptor::RGB8_SRGB,
+                pixel_format: PixelFormat::RGB8_SRGB,
             },
             &[EncodeOffer {
                 format: ImageFormat::Jpeg,
@@ -1167,14 +1160,13 @@ mod tests {
                 token = Some(choices.first().unwrap().id());
                 Ok(Decision::UsePreset)
             },
-            PolicySet::new(),
             &crate::how_far::NoPulse,
         )
         .unwrap();
         let final_facts = DecodeBoundary::new(InterpretationFacts::new(
             2,
             3,
-            Some(PixelDescriptor::RGB8_SRGB),
+            Some(PixelFormat::RGB8_SRGB),
             InterpretationState::Final,
         ))
         .unwrap();
@@ -1183,7 +1175,6 @@ mod tests {
             &mut |_: Question<'_>| -> Result<Decision, At<Infallible>> {
                 Ok(Decision::Choose(token.unwrap()))
             },
-            PolicySet::new(),
             Some(&crate::how_far::NoPulse),
         )
         .unwrap_err();
@@ -1206,7 +1197,7 @@ mod tests {
                 context: DecisionContext::Encode(EncodeFacts {
                     width: 2,
                     height: 3,
-                    descriptor: PixelDescriptor::RGB8_SRGB,
+                    pixel_format: PixelFormat::RGB8_SRGB,
                 }),
                 offered: 1,
                 admitted: 1,
@@ -1241,7 +1232,7 @@ mod tests {
                 context: DecisionContext::Encode(EncodeFacts {
                     width: question as u32,
                     height: 3,
-                    descriptor: PixelDescriptor::RGB8_SRGB,
+                    pixel_format: PixelFormat::RGB8_SRGB,
                 }),
                 offered: 1,
                 admitted: 1,
@@ -1250,11 +1241,11 @@ mod tests {
                 used_preset: question % 2 == 0,
                 code: DecisionCode::Declined,
             };
-            expected.push_back(record);
+            expected.push_back(record.clone());
             if expected.len() > 16 {
                 expected.pop_front();
             }
-            report.record(record);
+            report.record(record.clone());
             // Debug includes every retained field and must keep chronological order.
             assert_eq!(
                 alloc::format!("{:?}", report.decisions().collect::<Vec<_>>()),
@@ -1284,7 +1275,7 @@ mod tests {
             previous_questions = actual;
         }
         report.dropped = u64::MAX;
-        report.record(*expected.back().unwrap());
+        report.record(expected.back().unwrap().clone());
         assert_eq!(report.dropped_decisions(), u64::MAX);
         assert_eq!(report.decisions().count(), 16);
     }

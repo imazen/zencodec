@@ -14,8 +14,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use zencodec::exif::{Exif, ExifPolicy, Retention, TextEncoding};
-use zencodec::{IccRetention, Metadata, MetadataFields, MetadataPolicy, Orientation};
+use zencodec::advanced::MetadataFields;
+use zencodec::exif::{ExifPolicy, Retention};
+use zencodec::{IccRetention, Metadata, MetadataPolicy, Orientation};
+use zenmeta::exif::{Exif, TextEncoding};
 
 fn regression_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz-regression-seeds")
@@ -79,7 +81,7 @@ fn run_filter(data: &[u8]) {
             );
         }
     }
-    let _ = zencodec::exif::retain(rest, &policy);
+    let _ = zenmeta::exif::retain(rest, &policy);
 }
 
 /// Mirror of `exif_author`: the write API (`Exif::new` / edit-after-parse +
@@ -196,8 +198,8 @@ fn run_metadata_filtered(data: &[u8]) {
         ),
     };
 
-    let out = meta.filtered(&policy);
-    let out2 = out.filtered(&policy);
+    let out = zenmeta::metadata::filter(&meta, &policy);
+    let out2 = zenmeta::metadata::filter(&out, &policy);
     assert_eq!(out.exif, out2.exif, "filtered EXIF not idempotent");
     assert_eq!(out.orientation, out2.orientation);
 }

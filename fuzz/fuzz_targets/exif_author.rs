@@ -12,7 +12,7 @@
 //! - `cfg` bit 4: `set_artist(a)`
 use libfuzzer_sys::fuzz_target;
 use zencodec::Orientation;
-use zencodec::exif::{Exif, TextEncoding};
+use zenmeta::exif::{Exif, TextEncoding};
 
 /// Split a 1-byte-length-prefixed chunk off `data`, lossy-decoded to UTF-8.
 fn take_string(data: &mut &[u8]) -> String {
@@ -74,7 +74,11 @@ fuzz_target!(|data: &[u8]| {
     let out = x.to_bytes();
     let y = Exif::parse(&out).expect("authored output must parse");
     if cfg & 0x04 != 0 {
-        assert_eq!(y.orientation(), Some(orientation), "orientation not faithful");
+        assert_eq!(
+            y.orientation(),
+            Some(orientation),
+            "orientation not faithful"
+        );
     }
     if cfg & 0x08 != 0 {
         assert_eq!(
@@ -91,5 +95,9 @@ fuzz_target!(|data: &[u8]| {
         );
     }
     // Authored output is already canonical: re-serializing is a fixpoint.
-    assert_eq!(out, y.to_bytes(), "authored output not a serializer fixpoint");
+    assert_eq!(
+        out,
+        y.to_bytes(),
+        "authored output not a serializer fixpoint"
+    );
 });
