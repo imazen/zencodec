@@ -63,7 +63,7 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    #[cfg_attr(not(any(test, feature = "tokio")), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }

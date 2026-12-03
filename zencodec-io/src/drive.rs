@@ -25,6 +25,7 @@ pub struct DriveOptions {
     pub limits: crate::IoLimits,
     /// Scheduling quota for async cursors and compute batches, independent of output draining.
     pub work_quota: crate::WorkQuota,
+    output_flush_bytes: Option<usize>,
 }
 
 impl Default for DriveOptions {
@@ -34,6 +35,7 @@ impl Default for DriveOptions {
             read_size: 64 * 1024,
             limits: crate::IoLimits::unlimited(),
             work_quota: crate::WorkQuota::unlimited(),
+            output_flush_bytes: None,
         }
     }
 }
@@ -46,6 +48,7 @@ impl DriveOptions {
             read_size,
             limits: crate::IoLimits::unlimited(),
             work_quota: crate::WorkQuota::unlimited(),
+            output_flush_bytes: None,
         }
     }
 
@@ -59,6 +62,28 @@ impl DriveOptions {
     pub const fn with_work_quota(mut self, quota: crate::WorkQuota) -> Self {
         self.work_quota = quota;
         self
+    }
+
+    /// Pause a transcode batch and flush pending encoded output once the sink
+    /// holds at least `bytes` encoded bytes (`0` is clamped to `1`).
+    ///
+    /// This is strictly opt-in and independent of [`work_quota`](Self::work_quota):
+    /// work-quota yields remain pure CPU-scheduling checkpoints that do not force
+    /// output backpressure. Enable this for genuinely sequential streaming
+    /// configurations with bounded raw/intermediate state (such as sequential
+    /// unoptimized-Huffman JPEG or streaming PNG), where a small input chunk can
+    /// expand into many encoded rows and output backpressure keeps peak memory
+    /// bounded. Leave unset (`None`) for buffered encoders that retain a full
+    /// frame until finalization so a slow writer does not prolong raw retention.
+    pub const fn with_output_flush_bytes(mut self, bytes: usize) -> Self {
+        let clamped = if bytes == 0 { 1 } else { bytes };
+        self.output_flush_bytes = Some(clamped);
+        self
+    }
+
+    /// Configured pending-output flush threshold in bytes, if any.
+    pub const fn output_flush_bytes(&self) -> Option<usize> {
+        self.output_flush_bytes
     }
 }
 

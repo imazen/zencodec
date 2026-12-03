@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use zencodec::decode::{
-    BatchMeta, DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions,
+    BatchMeta, DecodeRowSink, OutputInfo, RowMetadata, RowStrip, SinkError, StripDimensions,
 };
 use zencodec::encode::{
     BufferedEncode, EncodeDeclaration, EncodeOutput, Encoder, OutputTiming, RowEncodeStart,
@@ -15,6 +15,50 @@ use zencodec::encode::{
 use zenpixels::{
     ByteStorage, ByteStorageMut, PixelBuf, PixelFormat, PixelStorage, PixelView, PixelViewMut,
 };
+
+/// A [`DecodeRowSink`] that also produces encoded output bytes incrementally.
+///
+/// Implemented by [`EncoderSink`] and available for custom streaming sinks
+/// (for example a row-transforming pipeline such as `zenpipe` feeding a
+/// [`RowEncoder`]). Drivers such as [`StillStreamPump`](crate::StillStreamPump)
+/// and `tokio_io::transcode_async_with_sink` drain [`pending_output`](Self::pending_output)
+/// between decode steps and finalize via [`finish_output`](Self::finish_output).
+pub trait OutputSink: DecodeRowSink {
+    /// Failure returned when finalizing encoded output.
+    type FinishError: core::error::Error + Send + Sync + 'static;
+
+    /// Output timing reported by the underlying encoder once declared, or
+    /// `None` before [`DecodeRowSink::begin`] succeeds.
+    fn output_timing(&self) -> Option<OutputTiming> {
+        None
+    }
+
+    /// Encoded bytes ready to send or flush downstream.
+    fn pending_output(&self) -> &[u8];
+
+    /// Mark the first `n` pending bytes as sent.
+    fn consume_output(&mut self, n: usize);
+
+    /// Append every pending byte to `into` and consume it.
+    fn take_output(&mut self, into: &mut Vec<u8>) {
+        let pending = self.pending_output();
+        if !pending.is_empty() {
+            into.extend_from_slice(pending);
+            let n = pending.len();
+            self.consume_output(n);
+        }
+    }
+
+    /// Validate that the decoder's completion metadata agrees with the rows
+    /// received by this sink. Default accepts any completed decode.
+    fn validate_completion(&self, _info: &OutputInfo) -> Result<(), SinkError> {
+        Ok(())
+    }
+
+    /// Push any pending buffered strip and finalize encoded output, returning
+    /// any bytes not already consumed via [`consume_output`](Self::consume_output).
+    fn finish_output(self) -> Result<EncodeOutput, Self::FinishError>;
+}
 
 /// Failure of [`EncoderSink::finish`].
 #[derive(Debug)]
@@ -132,6 +176,15 @@ impl<S: RowEncodeStart> EncoderSink<S> {
         self
     }
 
+    /// Allow strips of any height up to the image height (`NonZeroU32::MAX`).
+    ///
+    /// Useful for whole-frame push decoders or tests that deliver an entire
+    /// image in one strip instead of bounded MCU/scanline bands.
+    pub fn with_unbounded_buffer_rows(mut self) -> Self {
+        self.row_limit = core::num::NonZeroU32::MAX;
+        self
+    }
+
     /// What the started row encoder's [`plan`](RowEncoder::plan) reported:
     /// whether its bytes stream and how many rows it holds back. `None` until
     /// the decoder has declared the image.
@@ -221,11 +274,7 @@ impl<S: RowEncodeStart> EncoderSink<S> {
         Ok(())
     }
 
-    #[cfg(feature = "tokio")]
-    pub(crate) fn validate_completion(
-        &self,
-        info: &zencodec::decode::OutputInfo,
-    ) -> Result<(), SinkError> {
+    pub(crate) fn validate_completion(&self, info: &OutputInfo) -> Result<(), SinkError> {
         if self.finished
             && !self.failed
             && self.declaration.as_ref().is_some_and(|decl| {
@@ -384,6 +433,34 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
         self.push_pending()?;
         self.finished = true;
         Ok(())
+    }
+}
+
+impl<S: RowEncodeStart> OutputSink for EncoderSink<S> {
+    type FinishError = EncoderSinkError<<S::RowEnc as RowEncoder>::Error>;
+
+    fn output_timing(&self) -> Option<OutputTiming> {
+        EncoderSink::output_timing(self)
+    }
+
+    fn pending_output(&self) -> &[u8] {
+        EncoderSink::pending_output(self)
+    }
+
+    fn consume_output(&mut self, n: usize) {
+        EncoderSink::consume_output(self, n)
+    }
+
+    fn take_output(&mut self, into: &mut Vec<u8>) {
+        EncoderSink::take_output(self, into)
+    }
+
+    fn validate_completion(&self, info: &OutputInfo) -> Result<(), SinkError> {
+        EncoderSink::validate_completion(self, info)
+    }
+
+    fn finish_output(self) -> Result<EncodeOutput, Self::FinishError> {
+        EncoderSink::finish(self)
     }
 }
 

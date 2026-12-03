@@ -59,7 +59,11 @@ use zenpixels::{PixelBuf, PixelFormat, PixelViewMut};
 
 use crate::admission::{self, InputError};
 use crate::drive::{DriveOptions, Progressor};
-use crate::window::{ProtocolViolation, Window, check_consumed, check_need, read_target};
+use crate::encoder_sink::OutputSink;
+use crate::stepper::slice_span;
+use crate::window::{
+    IoScratch, ProtocolViolation, Window, check_consumed, check_need, read_target,
+};
 
 // ───────────────────────────── sources and compute ─────────────────────────────
 
@@ -95,6 +99,13 @@ pub trait AsyncSource: Send {
 
     /// Total length if known without reading ahead.
     fn len_hint(&self) -> Option<u64> {
+        None
+    }
+
+    /// If the entire source is already resident in shared memory, return a cheap
+    /// handle to it so async drivers can step straight over sub-slices without
+    /// copying into a driver-owned input window.
+    fn as_shared_bytes(&self) -> Option<alloc::sync::Arc<[u8]>> {
         None
     }
 
@@ -141,6 +152,10 @@ impl AsyncSource for BytesSource {
 
     fn len_hint(&self) -> Option<u64> {
         Some(self.0.len() as u64)
+    }
+
+    fn as_shared_bytes(&self) -> Option<alloc::sync::Arc<[u8]>> {
+        Some(alloc::sync::Arc::clone(&self.0))
     }
 
     async fn len(&mut self) -> Result<u64, BoxedError> {
@@ -362,17 +377,82 @@ impl<E: core::error::Error + 'static> core::error::Error for AsyncDriveError<E> 
 
 // ───────────────────────────── resumable decode ─────────────────────────────
 
+/// Backing input owned by one compute batch: either a driver-managed sliding
+/// [`Window`] or a zero-copy shared byte buffer from [`AsyncSource::as_shared_bytes`].
+enum BatchInput {
+    Window(Window),
+    Shared {
+        bytes: alloc::sync::Arc<[u8]>,
+        start: usize,
+        end: usize,
+        window: usize,
+        scratch: IoScratch,
+    },
+}
+
+impl BatchInput {
+    fn from_source<Src: AsyncSource + ?Sized>(
+        source: &Src,
+        opts: DriveOptions,
+        scratch: IoScratch,
+    ) -> Self {
+        if let Some(bytes) = source.as_shared_bytes() {
+            Self::Shared {
+                bytes,
+                start: 0,
+                end: 0,
+                window: opts.read_size.max(1),
+                scratch,
+            }
+        } else {
+            let mut window = Window::from_scratch(scratch, opts.limits.max_input_bytes());
+            window.total = source.len_hint();
+            Self::Window(window)
+        }
+    }
+
+    #[inline]
+    fn input(&self) -> zencodec::decode::Input<'_> {
+        match self {
+            Self::Window(w) => w.input(),
+            Self::Shared {
+                bytes, start, end, ..
+            } => zencodec::decode::Input::new(*start as u64, &bytes[*start..*end])
+                .with_total_len(bytes.len() as u64),
+        }
+    }
+
+    #[inline]
+    fn consume(&mut self, n: usize) {
+        match self {
+            Self::Window(w) => w.consume(n),
+            Self::Shared { start, end, .. } => {
+                *start += n.min(*end - *start);
+            }
+        }
+    }
+
+    fn into_scratch(self) -> IoScratch {
+        match self {
+            Self::Window(w) => w.into_scratch(),
+            Self::Shared { scratch, .. } => scratch,
+        }
+    }
+}
+
 /// What one compute batch hands back.
 struct Batch<D: IncrementalDecode, S> {
     decoder: D,
     sink: S,
-    window: Window,
+    input: BatchInput,
     outcome: Result<BatchEnd, BatchFail<D>>,
 }
 
 enum BatchEnd {
     /// The decoder's `requested()` holds what it needs.
     Need,
+    /// Pending encoded output reached `DriveOptions::output_flush_bytes`.
+    FlushOutput,
     Yield,
     Done(OutputInfo),
 }
@@ -382,11 +462,11 @@ enum BatchFail<D: IncrementalDecode> {
     Protocol(ProtocolViolation),
 }
 
-/// Step until the decoder needs input or finishes.
+/// Step until the decoder needs input, hits work quota, or finishes.
 fn run_batch<D, S>(
     mut decoder: D,
     mut sink: S,
-    mut window: Window,
+    mut input_state: BatchInput,
     pulse: Option<SharedPulse>,
     quota: crate::WorkQuota,
 ) -> Batch<D, S>
@@ -406,24 +486,41 @@ where
         {
             break Err(BatchFail::Step(StepError::Cancelled(reason)));
         }
-        let input = window.input();
-        let p = match decoder.step(input, &mut sink, pulse_ref) {
-            Ok(p) => p,
-            Err(e) => break Err(BatchFail::Step(e)),
+        let offered_len = {
+            let input = input_state.input();
+            let offered_len = input.bytes.len();
+            let p = match decoder.step(input, &mut sink, pulse_ref) {
+                Ok(p) => p,
+                Err(e) => break Err(BatchFail::Step(e)),
+            };
+            steps += 1;
+            if let Err(v) = check_consumed(p.consumed, offered_len) {
+                break Err(BatchFail::Protocol(v));
+            }
+            progress.observe(&decoder, &p.event);
+            if p.event == Event::Need
+                && let Err(v) = check_need(decoder.requested(), &input, p.consumed)
+            {
+                break Err(BatchFail::Protocol(v));
+            }
+            (p.consumed, p.event)
         };
-        steps += 1;
-        if let Err(v) = check_consumed(p.consumed, input.bytes.len()) {
-            break Err(BatchFail::Protocol(v));
-        }
-        progress.observe(&decoder, &p.event);
-        if p.event == Event::Need
-            && let Err(v) = check_need(decoder.requested(), &input, p.consumed)
-        {
-            break Err(BatchFail::Protocol(v));
-        }
-        window.consume(p.consumed);
-        match p.event {
-            Event::Need => break Ok(BatchEnd::Need),
+        let (consumed, event) = offered_len;
+        input_state.consume(consumed);
+        match event {
+            Event::Need => match &mut input_state {
+                BatchInput::Shared {
+                    bytes,
+                    start,
+                    end,
+                    window,
+                    ..
+                } => {
+                    (*start, *end) =
+                        slice_span(*start, *end, *window, bytes.len(), decoder.requested());
+                }
+                BatchInput::Window(_) => break Ok(BatchEnd::Need),
+            },
             Event::Done(info) => break Ok(BatchEnd::Done(info)),
             _ => continue,
         }
@@ -431,7 +528,73 @@ where
     Batch {
         decoder,
         sink,
-        window,
+        input: input_state,
+        outcome,
+    }
+}
+
+/// Step a transcoding batch until the decoder needs input, pending encoded
+/// output reaches `output_flush_bytes`, work quota expires, or decoding finishes.
+fn run_batch_output<D, S>(
+    mut decoder: D,
+    mut sink: S,
+    mut input_state: BatchInput,
+    pulse: Option<SharedPulse>,
+    quota: crate::WorkQuota,
+    output_flush_bytes: Option<usize>,
+) -> Batch<D, S>
+where
+    D: IncrementalDecode,
+    S: OutputSink,
+{
+    let pulse_ref: Option<&dyn Pulse> = pulse.as_ref().map(|p| p as &dyn Pulse);
+    let mut progress = Progressor::new(pulse_ref);
+    let mut steps = 0usize;
+    let outcome = loop {
+        if steps == quota.max_steps() {
+            break Ok(BatchEnd::Yield);
+        }
+        if let Some(pulse) = pulse_ref
+            && let Err(reason) = pulse.check()
+        {
+            break Err(BatchFail::Step(StepError::Cancelled(reason)));
+        }
+        let (consumed, event) = {
+            let input = input_state.input();
+            let offered_len = input.bytes.len();
+            let p = match decoder.step(input, &mut sink, pulse_ref) {
+                Ok(p) => p,
+                Err(e) => break Err(BatchFail::Step(e)),
+            };
+            steps += 1;
+            if let Err(v) = check_consumed(p.consumed, offered_len) {
+                break Err(BatchFail::Protocol(v));
+            }
+            progress.observe(&decoder, &p.event);
+            if p.event == Event::Need
+                && let Err(v) = check_need(decoder.requested(), &input, p.consumed)
+            {
+                break Err(BatchFail::Protocol(v));
+            }
+            (p.consumed, p.event)
+        };
+        input_state.consume(consumed);
+        match event {
+            Event::Need => break Ok(BatchEnd::Need),
+            Event::Done(info) => break Ok(BatchEnd::Done(info)),
+            _ => {
+                if let Some(limit) = output_flush_bytes
+                    && sink.pending_output().len() >= limit
+                {
+                    break Ok(BatchEnd::FlushOutput);
+                }
+            }
+        }
+    };
+    Batch {
+        decoder,
+        sink,
+        input: input_state,
         outcome,
     }
 }
@@ -578,14 +741,25 @@ pub struct AsyncCursor {
 impl AsyncCursor {
     /// A cursor with the given read sizes.
     pub fn new(opts: DriveOptions) -> Self {
+        Self::with_scratch(opts, IoScratch::new())
+    }
+
+    /// A cursor reusing an existing [`IoScratch`] input window buffer.
+    pub fn with_scratch(opts: DriveOptions, scratch: IoScratch) -> Self {
+        let limit = opts.limits.max_input_bytes();
         Self {
             opts,
-            window: Window::new(),
+            window: Window::from_scratch(scratch, limit),
             fetched: Vec::new(),
             started: false,
             steps_since_yield: 0,
             pending_request: None,
         }
+    }
+
+    /// Reclaim the cursor's input window allocation for reuse on another drive.
+    pub fn into_scratch(self) -> IoScratch {
+        self.window.into_scratch()
     }
 
     /// Retained driver-owned payload capacity, excluding source caches and outputs.
@@ -852,10 +1026,44 @@ where
     C: Compute + 'a,
 {
     async move {
-        let mut state = Some((decoder, sink, Window::new()));
-        if let Some((_, _, w)) = state.as_mut() {
-            w.total = source.len_hint();
-        }
+        let (info, sink, _) = decode_async_with_scratch(
+            decoder,
+            sink,
+            source,
+            compute,
+            opts,
+            pulse,
+            IoScratch::new(),
+        )
+        .await?;
+        Ok((info, sink))
+    }
+}
+
+/// Like [`decode_async`], reusing `scratch` for the driver-owned input window
+/// and returning it on completion.
+///
+/// When `source` implements [`AsyncSource::as_shared_bytes`], the decoder steps
+/// zero-copy over shared sub-slices and `scratch` is returned untouched.
+#[allow(clippy::manual_async_fn)]
+pub fn decode_async_with_scratch<'a, D, S, Src, C>(
+    decoder: D,
+    sink: S,
+    source: &'a mut Src,
+    compute: C,
+    opts: DriveOptions,
+    pulse: Option<SharedPulse>,
+    scratch: IoScratch,
+) -> impl Future<Output = Result<(OutputInfo, S, IoScratch), AsyncDriveError<D::Error>>> + Send + 'a
+where
+    D: IncrementalDecode + Send + 'static,
+    S: DecodeRowSink + Send + 'static,
+    Src: AsyncSource + ?Sized,
+    C: Compute + 'a,
+{
+    async move {
+        let input_state = BatchInput::from_source(source, opts, scratch);
+        let mut state = Some((decoder, sink, input_state));
         let mut fetched = Vec::new();
         let mut requests: Vec<InputRequest> = Vec::new();
         loop {
@@ -864,17 +1072,17 @@ where
             {
                 return Err(AsyncDriveError::Cancelled(r));
             }
-            let (decoder, sink, window) = state.take().expect("restored after every batch");
+            let (decoder, sink, input_state) = state.take().expect("restored after every batch");
             let pulse_for_batch = pulse.clone();
             let batch = run_on(&compute, move || {
-                run_batch(decoder, sink, window, pulse_for_batch, opts.work_quota)
+                run_batch(decoder, sink, input_state, pulse_for_batch, opts.work_quota)
             })
             .await
             .map_err(widen)?;
             let Batch {
                 decoder,
                 sink,
-                mut window,
+                mut input,
                 outcome,
             } = batch;
             // A successful final step may itself signal cancellation. Do not
@@ -884,30 +1092,44 @@ where
                 check_shared_pulse(pulse.as_ref())?;
             }
             match outcome {
-                Ok(BatchEnd::Done(info)) => return Ok((info, sink)),
+                Ok(BatchEnd::Done(info)) => return Ok((info, sink, input.into_scratch())),
                 Ok(BatchEnd::Yield) => crate::work_quota::yield_once().await,
-                Ok(BatchEnd::Need) => {
-                    // Copied into a reused list: the decoder is not `Sync`, so it
-                    // cannot be borrowed across the reads.
-                    admission::copy_requests(decoder.requested(), opts.limits, &mut requests)
-                        .map_err(AsyncDriveError::Input)?;
-                    fill(source, &mut window, &mut fetched, &requests, opts).await?;
-                }
+                Ok(BatchEnd::FlushOutput) => {}
+                Ok(BatchEnd::Need) => match &mut input {
+                    BatchInput::Window(window) => {
+                        // Copied into a reused list: the decoder is not `Sync`, so it
+                        // cannot be borrowed across the reads.
+                        admission::copy_requests(decoder.requested(), opts.limits, &mut requests)
+                            .map_err(AsyncDriveError::Input)?;
+                        fill(source, window, &mut fetched, &requests, opts).await?;
+                    }
+                    BatchInput::Shared {
+                        bytes,
+                        start,
+                        end,
+                        window,
+                        ..
+                    } => {
+                        (*start, *end) =
+                            slice_span(*start, *end, *window, bytes.len(), decoder.requested());
+                    }
+                },
                 Err(BatchFail::Step(e)) => return Err(AsyncDriveError::Step(e)),
                 Err(BatchFail::Protocol(v)) => return Err(AsyncDriveError::Protocol(v)),
             }
-            state = Some((decoder, sink, window));
+            state = Some((decoder, sink, input));
         }
     }
 }
 
 /// Decode from an async source straight into a streaming encoder, writing
-/// encoded bytes to `out` when a batch needs input or finishes. A work-quota
-/// yield alone does not drain output. This does not establish an end-to-end
-/// memory bound: codec-owned raw/intermediate state and caller-owned
-/// input can remain live while the output is stalled. The current driver also
-/// drains pending output before finalizing the encoder. Select an operation
-/// strategy based on the actual configuration's retention and release behavior.
+/// encoded bytes to `out` when a batch needs input, reaches
+/// [`DriveOptions::output_flush_bytes`], or finishes. A work-quota yield alone
+/// does not drain output. This does not establish an end-to-end memory bound:
+/// codec-owned raw/intermediate state and caller-owned input can remain live
+/// while the output is stalled. The current driver also drains pending output
+/// before finalizing the encoder. Select an operation strategy based on the
+/// actual configuration's retention and release behavior.
 ///
 /// The row encoder is started through [`RowEncodeStart::start`] when the
 /// decoder reaches its header; an encoder whose committed
@@ -918,6 +1140,12 @@ where
 /// [`BufferedEncode`](zencodec::encode::BufferedEncode) /
 /// [`CodecSet::row_start_or_buffered`](zencodec::CodecSet::row_start_or_buffered))
 /// writes everything at the end. Returns the number of bytes written.
+///
+/// To customize the [`EncoderSink`](crate::EncoderSink) (for example
+/// [`with_unbounded_buffer_rows`](crate::EncoderSink::with_unbounded_buffer_rows))
+/// or insert a custom [`OutputSink`] (such as a streaming pixel transform
+/// pipeline), use [`transcode_async_with_sink`] or
+/// [`transcode_async_with_sink_and_scratch`].
 ///
 /// Cancellation is checked before publishing each successful batch, before
 /// finalization executes on the compute executor, after finalization, and after
@@ -945,32 +1173,105 @@ where
     W: tokio::io::AsyncWrite + Unpin + Send + ?Sized,
     C: Compute + 'a,
 {
+    transcode_async_with_sink(
+        decoder,
+        crate::EncoderSink::new(encoder),
+        source,
+        out,
+        compute,
+        opts,
+        pulse,
+    )
+}
+
+/// Like [`transcode_async`], accepting any caller-configured [`OutputSink`]
+/// (such as a configured [`EncoderSink`](crate::EncoderSink) or a custom
+/// row-transforming pipeline).
+#[allow(clippy::manual_async_fn)]
+pub fn transcode_async_with_sink<'a, D, S, Src, W, C>(
+    decoder: D,
+    sink: S,
+    source: &'a mut Src,
+    out: &'a mut W,
+    compute: C,
+    opts: DriveOptions,
+    pulse: Option<SharedPulse>,
+) -> impl Future<Output = Result<u64, AsyncDriveError<D::Error>>> + Send + 'a
+where
+    D: IncrementalDecode + Send + 'static,
+    S: OutputSink + Send + 'static,
+    Src: AsyncSource + ?Sized,
+    W: tokio::io::AsyncWrite + Unpin + Send + ?Sized,
+    C: Compute + 'a,
+{
+    async move {
+        let (written, _) = transcode_async_with_sink_and_scratch(
+            decoder,
+            sink,
+            source,
+            out,
+            compute,
+            opts,
+            pulse,
+            IoScratch::new(),
+        )
+        .await?;
+        Ok(written)
+    }
+}
+
+/// Like [`transcode_async_with_sink`], reusing `scratch` for the driver-owned
+/// input window and returning it on completion alongside the total bytes written.
+#[allow(clippy::manual_async_fn, clippy::too_many_arguments)]
+pub fn transcode_async_with_sink_and_scratch<'a, D, S, Src, W, C>(
+    decoder: D,
+    sink: S,
+    source: &'a mut Src,
+    out: &'a mut W,
+    compute: C,
+    opts: DriveOptions,
+    pulse: Option<SharedPulse>,
+    scratch: IoScratch,
+) -> impl Future<Output = Result<(u64, IoScratch), AsyncDriveError<D::Error>>> + Send + 'a
+where
+    D: IncrementalDecode + Send + 'static,
+    S: OutputSink + Send + 'static,
+    Src: AsyncSource + ?Sized,
+    W: tokio::io::AsyncWrite + Unpin + Send + ?Sized,
+    C: Compute + 'a,
+{
     async move {
         use tokio::io::AsyncWriteExt;
         let mut written = 0u64;
-        let mut state = Some((decoder, crate::EncoderSink::new(encoder), Window::new()));
-        if let Some((_, _, w)) = state.as_mut() {
-            w.total = source.len_hint();
-        }
+        let input_state = BatchInput::from_source(source, opts, scratch);
+        let mut state = Some((decoder, sink, input_state));
         let mut fetched = Vec::new();
         let mut requests: Vec<InputRequest> = Vec::new();
+        let flush_bytes = opts.output_flush_bytes();
         loop {
             if let Some(p) = &pulse
                 && let Err(r) = p.check()
             {
                 return Err(AsyncDriveError::Cancelled(r));
             }
-            let (decoder, sink, window) = state.take().expect("restored after every batch");
+            let (decoder, sink, input_state) = state.take().expect("restored after every batch");
             let pulse_for_batch = pulse.clone();
             let batch = run_on(&compute, move || {
-                run_batch(decoder, sink, window, pulse_for_batch, opts.work_quota)
+                run_batch_output(
+                    decoder,
+                    sink,
+                    input_state,
+                    pulse_for_batch,
+                    opts.work_quota,
+                    flush_bytes,
+                )
             })
             .await
             .map_err(widen)?;
             let Batch {
                 decoder,
                 mut sink,
-                mut window,
+                mut input,
                 outcome,
             } = batch;
             if outcome.is_ok() {
@@ -981,7 +1282,12 @@ where
                     .map_err(|error| AsyncDriveError::Step(StepError::Sink(error)))?;
             }
             let pending = sink.pending_output().len();
-            if pending > 0 && matches!(outcome, Ok(BatchEnd::Need | BatchEnd::Done(_))) {
+            if pending > 0
+                && matches!(
+                    outcome,
+                    Ok(BatchEnd::Need | BatchEnd::FlushOutput | BatchEnd::Done(_))
+                )
+            {
                 out.write_all(sink.pending_output())
                     .await
                     .map_err(AsyncDriveError::Write)?;
@@ -993,13 +1299,14 @@ where
             }
             match outcome {
                 Ok(BatchEnd::Yield) => crate::work_quota::yield_once().await,
+                Ok(BatchEnd::FlushOutput) => {}
                 Ok(BatchEnd::Done(_)) => {
                     // Finalization can perform most of a buffered encoder's CPU
                     // work. Keep it on the same executor as row processing.
                     let finish_pulse = pulse.clone();
                     let rest = run_on(&compute, move || {
                         check_shared_pulse::<core::convert::Infallible>(finish_pulse.as_ref())?;
-                        sink.finish()
+                        sink.finish_output()
                             .map_err(|e| AsyncDriveError::Step(StepError::Sink(Box::new(e))))
                     })
                     .await
@@ -1012,19 +1319,31 @@ where
                     check_shared_pulse(pulse.as_ref())?;
                     out.flush().await.map_err(AsyncDriveError::Write)?;
                     check_shared_pulse(pulse.as_ref())?;
-                    return Ok(written + rest.data().len() as u64);
+                    return Ok((written + rest.data().len() as u64, input.into_scratch()));
                 }
-                Ok(BatchEnd::Need) => {
-                    // Copied into a reused list: the decoder is not `Sync`, so it
-                    // cannot be borrowed across the reads.
-                    admission::copy_requests(decoder.requested(), opts.limits, &mut requests)
-                        .map_err(AsyncDriveError::Input)?;
-                    fill(source, &mut window, &mut fetched, &requests, opts).await?;
-                }
+                Ok(BatchEnd::Need) => match &mut input {
+                    BatchInput::Window(window) => {
+                        // Copied into a reused list: the decoder is not `Sync`, so it
+                        // cannot be borrowed across the reads.
+                        admission::copy_requests(decoder.requested(), opts.limits, &mut requests)
+                            .map_err(AsyncDriveError::Input)?;
+                        fill(source, window, &mut fetched, &requests, opts).await?;
+                    }
+                    BatchInput::Shared {
+                        bytes,
+                        start,
+                        end,
+                        window,
+                        ..
+                    } => {
+                        (*start, *end) =
+                            slice_span(*start, *end, *window, bytes.len(), decoder.requested());
+                    }
+                },
                 Err(BatchFail::Step(e)) => return Err(AsyncDriveError::Step(e)),
                 Err(BatchFail::Protocol(v)) => return Err(AsyncDriveError::Protocol(v)),
             }
-            state = Some((decoder, sink, window));
+            state = Some((decoder, sink, input));
         }
     }
 }
