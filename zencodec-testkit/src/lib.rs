@@ -88,6 +88,8 @@ use std::sync::Arc;
 
 use whereat::At;
 use zencodec::CodecErrorExt;
+use zencodec::advanced::MetadataFields;
+use zencodec::color::ColorAuthority;
 use zencodec::decode::{
     AnimationFrameDecoder, Decode, DecodeJob, DecodeOutput, DecodeRowSink, DecoderConfig,
     DynDecoderConfig, RowStrip, SinkError, StreamingDecode, StripDimensions,
@@ -102,9 +104,8 @@ use zencodec::gainmap::{
     GainMapSource,
 };
 use zencodec::{
-    Cicp, CodecError, ColorAuthority, ContentLightLevel, ErrorCategory, ImageFormat,
-    MasteringDisplay, Metadata, MetadataFields, MetadataPolicy, Orientation, SourceColor,
-    UnsupportedOperation,
+    Cicp, CodecError, ContentLightLevel, ErrorCategory, ImageFormat, MasteringDisplay, Metadata,
+    MetadataPolicy, Orientation, SourceColor, UnsupportedOperation,
 };
 use zenpixels::{
     AlignedSamples, ByteStorage, ColorSpace, PixelBuf, PixelFormat, PixelStorage, PixelView,
@@ -1582,9 +1583,9 @@ where
             "Web + camera/timestamps",
             MetadataPolicy::Custom(
                 MetadataPolicy::Web.fields().with_exif(
-                    zencodec::ExifPolicy::ATTRIBUTED_ORIENTATION
-                        .with_camera(zencodec::Retention::Keep)
-                        .with_datetimes(zencodec::Retention::Keep),
+                    zencodec::exif::ExifPolicy::ATTRIBUTED_ORIENTATION
+                        .with_camera(zencodec::exif::Retention::Keep)
+                        .with_datetimes(zencodec::exif::Retention::Keep),
                 ),
             ),
         ),
@@ -3698,7 +3699,7 @@ where
 /// It bounds the config, job, and leaf executor on both sides. The optional stub
 /// associated types (`AnimationFrameEnc`, `StreamDec`, `AnimationFrameDec`) are
 /// intentionally *not* bound: a still-only codec legitimately uses `()` /
-/// [`Unsupported`](zencodec::Unsupported), whose `Error` is
+/// [`Unsupported`](zencodec::advanced::Unsupported), whose `Error` is
 /// [`UnsupportedOperation`], not the envelope.
 ///
 /// Not part of [`check_all`] — the testkit's own [`reference`](mod@reference)
@@ -3780,9 +3781,9 @@ where
 /// Whether `cat` is an acceptable category for a truncated / incomplete input.
 ///
 /// TRUE for the whole image-bytes-origin cluster — [`ErrorCategory::Image`] with any
-/// [`ImageError`](zencodec::ImageError): [`UnexpectedEof`](zencodec::ImageError::UnexpectedEof)
-/// (the ideal), [`Malformed`](zencodec::ImageError::Malformed), or
-/// [`Unsupported`](zencodec::ImageError::Unsupported). A truncated prefix legitimately
+/// [`ImageError`](zencodec::errors::ImageError): [`UnexpectedEof`](zencodec::errors::ImageError::UnexpectedEof)
+/// (the ideal), [`Malformed`](zencodec::errors::ImageError::Malformed), or
+/// [`Unsupported`](zencodec::errors::ImageError::Unsupported). A truncated prefix legitimately
 /// reads as *client-supplied incomplete data* (an HTTP 4xx): this early it may look
 /// cut-short, corrupt, or unrecognizable, and a codec that can't yet tell those apart
 /// is still safe as long as it stays inside the `Image` arm.
@@ -3826,9 +3827,9 @@ fn truncation_lengths(len: usize) -> Vec<usize> {
 /// This enforces the one part of the [`ErrorCategory`] taxonomy that IS broadly
 /// distinguishable: whatever a codec's exact error, cutting a known-good image
 /// short must land in the *incomplete-input* set
-/// ([`UnexpectedEof`](zencodec::ImageError::UnexpectedEof)
+/// ([`UnexpectedEof`](zencodec::errors::ImageError::UnexpectedEof)
 /// is ideal, but the rest of the image-bytes-origin [`Image`](ErrorCategory::Image) arm
-/// ([`Malformed`](zencodec::ImageError::Malformed) / [`Unsupported`](zencodec::ImageError::Unsupported))
+/// ([`Malformed`](zencodec::errors::ImageError::Malformed) / [`Unsupported`](zencodec::errors::ImageError::Unsupported))
 /// is tolerated because a truncated prefix can genuinely look malformed). It catches the real bug class
 /// where a codec reads a length field out of truncated data and OOMs, or funnels a
 /// truncation into [`Internal`](ErrorCategory::Internal) — a 5xx for a 4xx-class
@@ -4173,7 +4174,7 @@ mod tests {
 
     #[test]
     fn metadata_check_catches_identifiers_alongside_retained_camera_tags() {
-        use zencodec::{ExifPolicy, Retention};
+        use zencodec::exif::{ExifPolicy, Retention};
         let rich = Metadata::none().with_exif(fixtures::rich_exif_le());
         let base = ExifPolicy::ATTRIBUTED_ORIENTATION
             .with_camera(Retention::Keep)
@@ -4428,7 +4429,8 @@ mod tests {
     #[test]
     fn reference_cancellation_is_classifiable() {
         use enough::{Stop, StopReason};
-        use zencodec::{CategorizedError, CodecErrorExt, ErrorCategory};
+        use zencodec::errors::CategorizedError;
+        use zencodec::{CodecErrorExt, ErrorCategory};
 
         // A token already in the stopped state — the codec's first check fires.
         struct Cancelled;
@@ -4483,7 +4485,9 @@ mod tests {
         // the originating codec name, so it can tell codecs apart generically.
         assert_eq!(
             erased.error_category(),
-            Some(ErrorCategory::Image(zencodec::ImageError::Malformed))
+            Some(ErrorCategory::Image(
+                zencodec::errors::ImageError::Malformed
+            ))
         );
         assert_eq!(
             erased.codec_error().and_then(CodecError::codec),
@@ -4519,7 +4523,7 @@ mod tests {
         // Total category + codec name via the concrete envelope:
         assert_eq!(
             err.error().category(),
-            ErrorCategory::Image(zencodec::ImageError::Malformed)
+            ErrorCategory::Image(zencodec::errors::ImageError::Malformed)
         );
         assert_eq!(
             err.error().codec(),
@@ -4528,7 +4532,9 @@ mod tests {
         // Same category via the generic Option recovery:
         assert_eq!(
             err.error_category(),
-            Some(ErrorCategory::Image(zencodec::ImageError::Malformed))
+            Some(ErrorCategory::Image(
+                zencodec::errors::ImageError::Malformed
+            ))
         );
         // The trace was started by the bridge's `.start_at()`.
         let dbg = format!("{err:?}");
@@ -4718,7 +4724,7 @@ mod tests {
     #[test]
     fn incomplete_input_category_policy() {
         use zencodec::enough::StopReason;
-        use zencodec::{
+        use zencodec::errors::{
             CodecIoKind, ErrorCategory as E, ImageError, InternalKind, InvalidKind, LimitKind,
             PolicyKind, RequestError, ResourceError, UnsupportedImageKind, UnsupportedOperation,
         };
@@ -5355,7 +5361,7 @@ mod tests {
 
         let err = At::wrap(CodecError::new(
             Some("demo-codec"),
-            zencodec::ErrorCategory::Image(zencodec::ImageError::Malformed),
+            zencodec::ErrorCategory::Image(zencodec::errors::ImageError::Malformed),
         ))
         .at_crate(&CODEC_CRATE)
         .at()

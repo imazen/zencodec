@@ -18,7 +18,9 @@ use how_far::{
     SharedPulse, Total,
 };
 
-use crate::limits::{AllocPreference, LimitExceeded, ResourceLimits, ThreadingPolicy};
+pub use crate::limits::{
+    AllocPreference, LimitExceeded, LimitKind, ResourceLimits, ThreadingPolicy,
+};
 use crate::storage::StorageBudget;
 
 #[cfg(target_has_atomic = "64")]

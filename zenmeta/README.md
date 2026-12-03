@@ -11,7 +11,8 @@ the TIFF/BigTIFF walker used with codec-specific consumption rules. All features
 `no_std + alloc`; no unsafe code is used.
 
 ```rust
-use zencodec::{GainMapParams, Metadata, MetadataPolicy};
+use zencodec::gainmap::GainMapParams;
+use zencodec::{Metadata, MetadataPolicy};
 
 let metadata = Metadata::none();
 let params = GainMapParams::default();

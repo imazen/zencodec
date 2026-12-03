@@ -237,7 +237,7 @@ impl DecodePolicy {
 /// - [`color`](Self::color) — color-carrier emission (ICC bytes vs CICP code
 ///   points). The codec reads it during encode via
 ///   [`resolve_color`](Self::resolve_color) and feeds it to
-///   [`resolve_color_emit`](crate::resolve_color_emit). `None` defers to the
+///   [`resolve_color_emit`](crate::color::resolve_color_emit). `None` defers to the
 ///   codec's default.
 /// - [`embed_icc`](Self::embed_icc) / [`embed_exif`](Self::embed_exif) /
 ///   [`embed_xmp`](Self::embed_xmp) — a coarse per-channel embed gate handed

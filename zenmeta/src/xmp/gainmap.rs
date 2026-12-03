@@ -84,7 +84,7 @@ impl core::error::Error for XmpError {}
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedGainMapXmp {
     /// Decoded gain-map numeric parameters (`hdrgm:*`).
-    pub params: zencodec::GainMapParams,
+    pub params: zencodec::gainmap::GainMapParams,
     /// Optional `Item:Length` (in bytes) of the secondary gain-map image from
     /// `Container:Directory`, when present in the same XMP packet.
     pub gain_map_byte_len: Option<usize>,
@@ -110,7 +110,7 @@ pub struct ParsedGainMapXmp {
 /// ```
 /// use zenmeta::xmp::gainmap::{generate_xmp, parse_xmp};
 ///
-/// let mut params = zencodec::GainMapParams::default();
+/// let mut params = zencodec::gainmap::GainMapParams::default();
 /// for c in &mut params.channels {
 ///     c.max = 2.0;
 ///     c.gamma = 1.0;
@@ -122,7 +122,7 @@ pub struct ParsedGainMapXmp {
 /// assert!((parsed.params.channels[0].max - 2.0).abs() < 1e-5);
 /// ```
 pub fn generate_xmp(
-    metadata: &zencodec::GainMapParams,
+    metadata: &zencodec::gainmap::GainMapParams,
     gainmap_length: usize,
 ) -> Result<String, XmpError> {
     let items = alloc::vec![
@@ -177,7 +177,9 @@ pub fn generate_primary_xmp_with_items(items: &[ContainerItem]) -> String {
 /// `Container:Directory` XMP, this matches libultrahdr's canonical
 /// output. Refuses parameters [`validate_for_xmp`] rejects and writes
 /// distinct per-channel values as an `rdf:Seq` of three Reals.
-pub fn generate_gainmap_xmp(metadata: &zencodec::GainMapParams) -> Result<String, XmpError> {
+pub fn generate_gainmap_xmp(
+    metadata: &zencodec::gainmap::GainMapParams,
+) -> Result<String, XmpError> {
     validate_for_xmp(metadata)?;
     Ok(write_packet(metadata, None))
 }
@@ -188,7 +190,7 @@ pub fn generate_gainmap_xmp(metadata: &zencodec::GainMapParams) -> Result<String
 /// first item is not the sole `Primary`, whose secondary items lack a
 /// length, or that contain multiple `GainMap` items.
 pub fn generate_xmp_with_items(
-    metadata: &zencodec::GainMapParams,
+    metadata: &zencodec::gainmap::GainMapParams,
     items: &[ContainerItem],
 ) -> Result<String, XmpError> {
     validate_for_xmp(metadata)?;
@@ -215,7 +217,10 @@ fn push_channel_property(attrs: &mut String, elements: &mut String, name: &str, 
     }
 }
 
-fn write_packet(metadata: &zencodec::GainMapParams, items: Option<&[ContainerItem]>) -> String {
+fn write_packet(
+    metadata: &zencodec::gainmap::GainMapParams,
+    items: Option<&[ContainerItem]>,
+) -> String {
     use core::fmt::Write;
     let mut attrs = String::new();
     let mut elements = String::new();
@@ -288,12 +293,12 @@ pub enum Strictness {
 /// Check gain-map parameters against what gain-map XMP can carry and what
 /// conformant readers accept.
 ///
-/// Beyond [`zencodec::GainMapParams::validate`] (finite values, gamma > 0,
+/// Beyond [`zencodec::gainmap::GainMapParams::validate`] (finite values, gamma > 0,
 /// min ≤ max): offsets ≥ 0, `HDRCapacityMin` ≥ 0 and `HDRCapacityMax` >
 /// `HDRCapacityMin`, an SDR base, and the base image's colour space. The
 /// last two have no XMP representation (`BaseRenditionIsHDR` must be
 /// `False`); carry such maps in ISO 21496-1 metadata instead.
-pub fn validate_for_xmp(metadata: &zencodec::GainMapParams) -> Result<(), XmpError> {
+pub fn validate_for_xmp(metadata: &zencodec::gainmap::GainMapParams) -> Result<(), XmpError> {
     metadata
         .validate()
         .map_err(|e| XmpError::Invalid(e.to_string()))?;
@@ -409,7 +414,7 @@ pub fn parse_xmp_with(xmp: &str, strictness: Strictness) -> Result<ParsedGainMap
             "HDR-base XMP requires a supported inverse reconstruction path".into(),
         ));
     }
-    let mut metadata = zencodec::GainMapParams::default();
+    let mut metadata = zencodec::gainmap::GainMapParams::default();
     for (name, field) in [
         ("GainMapMin", 0),
         ("GainMapMax", 1),
@@ -495,7 +500,7 @@ fn numeric_values(
 /// Parse numeric parameters and container items. Invalid packets yield no
 /// metadata; use [`parse_xmp`] when a diagnostic error is required.
 #[must_use]
-pub fn parse_xmp_full(xmp: &str) -> (Option<zencodec::GainMapParams>, Vec<ContainerItem>) {
+pub fn parse_xmp_full(xmp: &str) -> (Option<zencodec::gainmap::GainMapParams>, Vec<ContainerItem>) {
     if xmp.len() > MAX_XMP_LENGTH {
         return (None, Vec::new());
     }
@@ -560,8 +565,8 @@ pub(super) fn checked_items_in_namespace(
 mod tests {
     use super::*;
 
-    fn test_metadata() -> zencodec::GainMapParams {
-        let mut m = zencodec::GainMapParams::default();
+    fn test_metadata() -> zencodec::gainmap::GainMapParams {
+        let mut m = zencodec::gainmap::GainMapParams::default();
         for channel in &mut m.channels {
             channel.min = 0.0;
             channel.max = 2.0;
@@ -574,7 +579,7 @@ mod tests {
         m
     }
 
-    fn multi_channel_metadata() -> zencodec::GainMapParams {
+    fn multi_channel_metadata() -> zencodec::gainmap::GainMapParams {
         let mut m = test_metadata();
         m.channels[0].min = 1.0;
         m.channels[1].min = 2.0;
@@ -981,7 +986,7 @@ mod tests {
     // from this crate. Default + field assignment is the only option;
     // silence the clippy lint that wants struct literals.
     #[allow(clippy::field_reassign_with_default)]
-    fn arb_gainmap_params() -> impl Strategy<Value = zencodec::GainMapParams> {
+    fn arb_gainmap_params() -> impl Strategy<Value = zencodec::gainmap::GainMapParams> {
         let ch_arb = (
             -100.0f64..100.0, // min
             -100.0f64..100.0, // max
@@ -990,7 +995,7 @@ mod tests {
             0.0f64..1.0,      // alternate_offset (must be >= 0)
         )
             .prop_map(|(min, max, gamma, bo, ao)| {
-                let mut c = zencodec::GainMapChannel::default();
+                let mut c = zencodec::gainmap::GainMapChannel::default();
                 c.min = min.min(max);
                 c.max = min.max(max);
                 c.gamma = gamma;
@@ -1005,7 +1010,7 @@ mod tests {
             0.01f64..10.0, // HDRCapacityMax - HDRCapacityMin: greater than 0
         )
             .prop_map(|(channels, base_hr, span)| {
-                let mut m = zencodec::GainMapParams::default();
+                let mut m = zencodec::gainmap::GainMapParams::default();
                 m.channels = channels;
                 m.base_hdr_headroom = base_hr;
                 m.alternate_hdr_headroom = base_hr + span;

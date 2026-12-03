@@ -263,7 +263,7 @@ impl Metadata {
     ///
     /// A **gain map** is a *separate plane* (not a field of [`Metadata`] — it
     /// lives at the encode-request / codec-output layer with its
-    /// [`GainMapInfo`](crate::GainMapInfo)). The base image, its HDR signaling,
+    /// [`GainMapInfo`](crate::gainmap::GainMapInfo)). The base image, its HDR signaling,
     /// and the gain map together reconstruct the HDR rendition. That coupling
     /// is the hazard:
     ///
@@ -397,7 +397,8 @@ pub enum IccRetention {
 /// struct-update syntax. Drop only GPS, keep all else:
 ///
 /// ```
-/// use zencodec::{MetadataFields, exif::{ExifPolicy, Retention}};
+/// use zencodec::advanced::MetadataFields;
+/// use zencodec::exif::{ExifPolicy, Retention};
 /// let fields = MetadataFields::KEEP_ALL
 ///     .with_exif(ExifPolicy::KEEP_ALL.with_gps(Retention::Discard));
 /// ```

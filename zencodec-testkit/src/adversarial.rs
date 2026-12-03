@@ -251,7 +251,7 @@ mod tests {
             PrefixCase {
                 end: 0,
                 outcome: PrefixOutcome::Reject(ExpectedError::Category(ErrorCategory::Image(
-                    zencodec::ImageError::Malformed,
+                    zencodec::errors::ImageError::Malformed,
                 ))),
             },
             PrefixCase {
@@ -264,7 +264,7 @@ mod tests {
         let cases = [PrefixCase {
             end: complete - 1,
             outcome: PrefixOutcome::Reject(ExpectedError::Category(ErrorCategory::Image(
-                zencodec::ImageError::Malformed,
+                zencodec::errors::ImageError::Malformed,
             ))),
         }];
         check_decode_prefix_cases(MinimalDecoderConfig::default(), bytes.data(), &cases).unwrap();
@@ -665,8 +665,9 @@ mod prefix_tests {
         let raw = [49, 78, 128];
         let expected = PixelView::new(&raw, 1, 1, 3, &zenpixels::formats::RGB8_SRGB).unwrap();
         bytes.extend_from_slice(&[0xE3; 128]);
-        let incomplete =
-            ExpectedError::Category(ErrorCategory::Image(zencodec::ImageError::Malformed));
+        let incomplete = ExpectedError::Category(ErrorCategory::Image(
+            zencodec::errors::ImageError::Malformed,
+        ));
         check_decode_prefix_cases(
             crate::MinimalDecoderConfig::default(),
             &bytes,

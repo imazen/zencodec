@@ -380,7 +380,7 @@ impl From<&std::io::Error> for CodecIoKind {
 /// # Example
 ///
 /// ```rust
-/// use zencodec::{CategorizedError, ErrorCategory, ImageError, UnsupportedOperation};
+/// use zencodec::errors::{CategorizedError, ErrorCategory, ImageError, UnsupportedOperation};
 ///
 /// #[derive(Debug)]
 /// enum MyError {
@@ -506,10 +506,10 @@ impl CategorizedError for LimitExceeded {
 /// # Example
 ///
 /// ```rust
-/// use zencodec::{
-///     At, CategorizedError, CodecError, ErrorAtExt, ErrorCategory, ImageError, RequestError,
-///     UnsupportedOperation,
+/// use zencodec::errors::{
+///     CategorizedError, CodecError, ErrorCategory, ImageError, RequestError, UnsupportedOperation,
 /// };
+/// use zencodec::{At, ErrorAtExt};
 ///
 /// // A codec's native error declares its name once and maps its variants:
 /// #[derive(Debug)]
@@ -734,7 +734,8 @@ impl core::error::Error for CodecError {
 /// "where did it fail". The unit is bytes from the start of the encoded input.
 ///
 /// ```rust
-/// use zencodec::{At, CodecError, ErrorAtExt, ErrorCategory, ImageError, StreamOffset};
+/// use zencodec::errors::{CodecError, ErrorCategory, ImageError, StreamOffset};
+/// use zencodec::{At, ErrorAtExt};
 ///
 /// // A codec attaches the offset where parsing failed to its error's trace:
 /// let err: At<CodecError> = CodecError::new(Some("zenjpeg"), ErrorCategory::Image(ImageError::Malformed))

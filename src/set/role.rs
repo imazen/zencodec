@@ -217,7 +217,7 @@ impl FactoryRole for ImageEncodeRole {
 /// `(source_format, target_format)`.
 ///
 /// This trait is provisional and will be extended to carry a prepared effect offer
-/// and the run's [`JobResources`](crate::JobResources) controls before stabilization.
+/// and the run's [`JobResources`](crate::resources::JobResources) controls before stabilization.
 pub trait EncodedTransformFactory: Send + Sync {
     /// Human-readable transform capability summary.
     fn describe(&self) -> &'static str;

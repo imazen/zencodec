@@ -28,7 +28,7 @@
 
 use alloc::vec::Vec;
 
-use zencodec::GainMapParams as GainMapMetadata;
+use zencodec::gainmap::GainMapParams as GainMapMetadata;
 
 /// Apple MakerNote tag IDs (per exiftool `Apple.pm`).
 pub mod tags {

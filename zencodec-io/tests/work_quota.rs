@@ -204,21 +204,22 @@ impl RowEncoder for Raw {
     }
 }
 // The authored wire format is intentionally only a byte oracle.
-static RAW_FORMAT: zencodec::ImageFormatDefinition = zencodec::ImageFormatDefinition::new(
-    "quota-raw",
-    None,
-    "Quota byte oracle",
-    "qraw",
-    &["qraw"],
-    "application/x-quota-raw",
-    &["application/x-quota-raw"],
-    true,
-    false,
-    true,
-    false,
-    4,
-    |bytes| bytes.starts_with(b"RAW!"),
-);
+static RAW_FORMAT: zencodec::advanced::ImageFormatDefinition =
+    zencodec::advanced::ImageFormatDefinition::new(
+        "quota-raw",
+        None,
+        "Quota byte oracle",
+        "qraw",
+        &["qraw"],
+        "application/x-quota-raw",
+        &["application/x-quota-raw"],
+        true,
+        false,
+        true,
+        false,
+        4,
+        |bytes| bytes.starts_with(b"RAW!"),
+    );
 
 struct Writer {
     steps: Arc<AtomicUsize>,

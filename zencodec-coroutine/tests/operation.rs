@@ -9,8 +9,8 @@ use std::{
     },
 };
 use zencodec::{
-    At, CodecSet, ImageFormat, ImageFormatDefinition, ImageInfo, ResourceLimits, SharedPulse,
-    UnsupportedOperation,
+    At, CodecSet, ImageFormat, ImageInfo, ResourceLimits, SharedPulse, UnsupportedOperation,
+    advanced::ImageFormatDefinition,
     decode::*,
     operation::{Decision, DecodeOptions, OperationError, PolicySet, Question},
     source::{AccessPattern, SliceReadAt},
@@ -67,8 +67,8 @@ impl Decode for Never {
 impl<'a> DecodeJob<'a> for Config {
     type Error = CoroutineError;
     type Dec = Never;
-    type StreamDec = zencodec::Unsupported<CoroutineError>;
-    type AnimationFrameDec = zencodec::Unsupported<CoroutineError>;
+    type StreamDec = zencodec::advanced::Unsupported<CoroutineError>;
+    type AnimationFrameDec = zencodec::advanced::Unsupported<CoroutineError>;
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
     }

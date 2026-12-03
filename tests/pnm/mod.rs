@@ -8,11 +8,10 @@
 
 use std::borrow::Cow;
 
+use zencodec::advanced::Unsupported;
 use zencodec::decode::{Decode, DecodeCapabilities, DecodeJob, DecoderConfig};
 use zencodec::encode::{EncodeCapabilities, EncodeJob, EncodeOutput, Encoder, EncoderConfig};
-use zencodec::{
-    ImageFormat, ImageInfo, Metadata, ResourceLimits, Unsupported, UnsupportedOperation,
-};
+use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits, UnsupportedOperation};
 
 use enough::{Stop, StopReason};
 use whereat::{At, ErrorAtExt};

@@ -7,7 +7,7 @@ use std::cell::Cell;
 thread_local! {
     static FAIL_BYTES: Cell<usize> = const { Cell::new(0) };
 }
-use zencodec::AnimationFrame;
+use zencodec::animation::AnimationFrame;
 use zenpixels::{PixelBuf, PixelFormat};
 
 struct OddBytes;

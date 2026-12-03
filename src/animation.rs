@@ -1,6 +1,9 @@
-//! Exact animation timing. Transport source values without a browser playback
-//! clamp; zero-duration display policy and format quantization belong to callers.
+//! Exact animation timing and frame types. Transport source values without a
+//! browser playback clamp; zero-duration display policy and format quantization
+//! belong to callers.
 use core::{fmt, num::NonZeroU32};
+
+pub use crate::output::{AnimationFrame, OwnedAnimationFrame};
 
 /// A nonnegative rational number of seconds, reduced to canonical form.
 ///

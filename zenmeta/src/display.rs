@@ -2,7 +2,8 @@
 //! Extract vendor/XMP parameters into [`GainMapParams`] before calling this.
 //! Container writers must regenerate gain-map discovery/parameters separately
 //! from source XMP, and filter metadata inside encoded auxiliary images too.
-use zencodec::{GainMapParams, Metadata, MetadataPolicy};
+use zencodec::gainmap::GainMapParams;
+use zencodec::{Metadata, MetadataPolicy};
 
 /// A rendering-critical signal that a metadata policy attempted to remove.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

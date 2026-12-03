@@ -711,7 +711,7 @@ struct Unplanned;
 impl EncodeJob for Unplanned {
     type Error = UnsupportedOperation;
     type Enc = OneShotOnly;
-    type RowEnc = zencodec::Unsupported<UnsupportedOperation>;
+    type RowEnc = zencodec::advanced::Unsupported<UnsupportedOperation>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -728,7 +728,7 @@ impl EncodeJob for Unplanned {
     fn row_encoder(
         self,
         _: &EncodeDeclaration,
-    ) -> Result<zencodec::Unsupported<UnsupportedOperation>, Self::Error> {
+    ) -> Result<zencodec::advanced::Unsupported<UnsupportedOperation>, Self::Error> {
         Err(UnsupportedOperation::RowLevelEncode)
     }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {
@@ -739,7 +739,7 @@ struct PlannedButNoDeclaredStart;
 impl EncodeJob for PlannedButNoDeclaredStart {
     type Error = UnsupportedOperation;
     type Enc = OneShotOnly;
-    type RowEnc = zencodec::Unsupported<UnsupportedOperation>;
+    type RowEnc = zencodec::advanced::Unsupported<UnsupportedOperation>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -759,7 +759,7 @@ impl EncodeJob for PlannedButNoDeclaredStart {
     fn row_encoder(
         self,
         _: &EncodeDeclaration,
-    ) -> Result<zencodec::Unsupported<UnsupportedOperation>, Self::Error> {
+    ) -> Result<zencodec::advanced::Unsupported<UnsupportedOperation>, Self::Error> {
         Err(UnsupportedOperation::EncodePlanning)
     }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {

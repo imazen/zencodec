@@ -1,9 +1,10 @@
 //! Observations for the published-contract audit, not regression expectations.
 //! Re-run after contract changes; output is allowed to change as gaps are fixed.
 use std::borrow::Cow;
+use zencodec::color::resolve_color_emit;
 use zencodec::encode::EncodeCapabilities;
 use zencodec::metadata_rewrite::{Action, Entry, Plan};
-use zencodec::{ColorEmitPolicy, SourceColor, UnsupportedOperation, resolve_color_emit};
+use zencodec::{ColorEmitPolicy, SourceColor, UnsupportedOperation};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bytes = [1_u8];

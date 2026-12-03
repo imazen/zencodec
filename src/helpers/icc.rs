@@ -224,7 +224,7 @@ mod tests {
         let sc = SourceColor::default()
             .with_cicp(Cicp::DISPLAY_P3)
             .with_icc_profile(fake_icc)
-            .with_color_authority(crate::ColorAuthority::Cicp);
+            .with_color_authority(crate::color::ColorAuthority::Cicp);
         let desc = pixel_format_for_decoded_pixels(SampleLayout::RGB8, &sc, None).unwrap();
         assert_eq!(describe_color(desc.color()).1, Transfer::Srgb);
         assert_eq!(describe_color(desc.color()).0, Primaries::DisplayP3);
@@ -240,7 +240,7 @@ mod tests {
         let sc = SourceColor::default()
             .with_cicp(Cicp::DISPLAY_P3)
             .with_icc_profile(fake_icc)
-            .with_color_authority(crate::ColorAuthority::Icc);
+            .with_color_authority(crate::color::ColorAuthority::Icc);
         let desc = pixel_format_for_decoded_pixels(SampleLayout::RGB8, &sc, None).unwrap();
         assert_eq!(describe_color(desc.color()).1, Transfer::Unknown);
         assert_eq!(describe_color(desc.color()).0, Primaries::Unknown);
@@ -375,7 +375,7 @@ mod tests {
         SourceColor::default()
             .with_cicp(c)
             .with_icc_profile(icc)
-            .with_color_authority(crate::ColorAuthority::Cicp)
+            .with_color_authority(crate::color::ColorAuthority::Cicp)
     }
 
     use Primaries as CP;

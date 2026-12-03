@@ -346,7 +346,8 @@ fn ranked_alpha_corrected_animation_and_exact_begin_admission() {
 
 #[test]
 fn independent_metadata_inspection_rejects_substitution_and_missing_authority() {
-    use zencodec::{Cicp, ColorAuthority, Metadata, SourceColor};
+    use zencodec::color::ColorAuthority;
+    use zencodec::{Cicp, Metadata, SourceColor};
     use zencodec_testkit::{check_metadata_inspector, check_source_color_fixture};
     use zenpixels_convert::icc_profiles::SynthesizedIcc;
 

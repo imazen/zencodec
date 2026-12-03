@@ -43,6 +43,8 @@ use std::borrow::Cow;
 
 use enough::StopReason;
 use whereat::At;
+use zencodec::advanced::ImageFormatDefinition;
+use zencodec::animation::AnimationFrame;
 use zencodec::decode::{
     AnimationFrameDecoder, BatchMeta, Decode, DecodeCapabilities, DecodeJob, DecodeOutput,
     DecodeRowSink, DecoderConfig, Event, IncrementalDecode, Input, InputRequest, MetadataUpdate,
@@ -53,6 +55,7 @@ use zencodec::encode::{
     EncodeOutput, EncodePlan, EncodePolicy, Encoder, EncoderConfig, OutputBuffer, OutputTiming,
     RowEncoder,
 };
+use zencodec::errors::{CategorizedError, CodecIoKind, ImageError};
 use zencodec::gainmap::{
     DecodedGainMap, GainMapInfo, GainMapPresence, GainMapRender, GainMapSource, Iso21496Format,
     parse_iso21496_fmt, serialize_iso21496_fmt,
@@ -60,9 +63,8 @@ use zencodec::gainmap::{
 use zencodec::output_patch::OutputFinish;
 use zencodec::source::{AccessPattern, DynReadAt};
 use zencodec::{
-    AnimationFrame, CategorizedError, Cicp, CodecError, CodecIoKind, ContentLightLevel,
-    ErrorCategory, ImageFormat, ImageFormatDefinition, ImageInfo, ImageSequence, MasteringDisplay,
-    Metadata, Orientation, ResourceLimits, SharedPulse, UnsupportedOperation,
+    Cicp, CodecError, ContentLightLevel, ErrorCategory, ImageFormat, ImageInfo, ImageSequence,
+    MasteringDisplay, Metadata, Orientation, ResourceLimits, SharedPulse, UnsupportedOperation,
 };
 use zenpixels::{IccColorSpace, PixelBuf, PixelFormat, PixelView};
 
@@ -130,7 +132,7 @@ impl CategorizedError for RefError {
     fn category(&self) -> ErrorCategory {
         match self {
             Self::Unsupported(e) => e.category(),
-            Self::Invalid(_) => ErrorCategory::Image(zencodec::ImageError::Malformed),
+            Self::Invalid(_) => ErrorCategory::Image(ImageError::Malformed),
             Self::Cancelled(r) => r.category(),
             Self::Limit(e) => e.category(),
             Self::Sink(_) => ErrorCategory::Io(CodecIoKind::opaque()),

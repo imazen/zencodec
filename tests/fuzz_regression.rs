@@ -14,8 +14,9 @@
 use std::fs;
 use std::path::PathBuf;
 
+use zencodec::advanced::MetadataFields;
 use zencodec::exif::{Exif, ExifPolicy, Retention, TextEncoding};
-use zencodec::{IccRetention, Metadata, MetadataFields, MetadataPolicy, Orientation};
+use zencodec::{IccRetention, Metadata, MetadataPolicy, Orientation};
 
 fn regression_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz-regression-seeds")

@@ -3,7 +3,7 @@
 //! A decoder is simulated by filling each strip; no codec runs here.
 
 use zenbench::prelude::*;
-use zencodec::AnimationFrame;
+use zencodec::animation::AnimationFrame;
 use zencodec::decode::{DecodeRowSink, RowStrip};
 use zencodec_io::CollectSink;
 use zenpixels::{PixelBuf, PixelFormat};

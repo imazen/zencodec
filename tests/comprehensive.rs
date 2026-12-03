@@ -12,6 +12,8 @@ use zencodec::helpers::codec_spec;
 
 use mock_anim::{MockDecoderConfig, MockEncoderConfig};
 
+use zencodec::advanced::MetadataFields;
+use zencodec::animation::{AnimationFrame, OwnedAnimationFrame};
 use zencodec::decode::{
     AnimationFrameDecoder, Decode, DecodeCapabilities, DecodeJob, DecodeOutput, DecodePolicy,
     DecoderConfig, DynDecoderConfig, OutputInfo, StreamingDecode,
@@ -21,9 +23,8 @@ use zencodec::encode::{
     EncodeOutput, EncodePolicy, Encoder, EncoderConfig, RowEncoder,
 };
 use zencodec::{
-    AnimationFrame, CodecErrorExt, ImageFormat, ImageInfo, ImageSequence, LimitExceeded, Metadata,
-    MetadataFields, MetadataPolicy, Orientation, OrientationHint, ResourceLimits, ThreadingPolicy,
-    UnsupportedOperation,
+    CodecErrorExt, ImageFormat, ImageInfo, ImageSequence, LimitExceeded, Metadata, MetadataPolicy,
+    Orientation, OrientationHint, ResourceLimits, ThreadingPolicy, UnsupportedOperation,
 };
 use zenpixels::{PixelBuf, PixelFormat, PixelView};
 
@@ -2225,8 +2226,8 @@ fn owned_animation_frame_extras_roundtrip() {
     }
 
     let buf = make_rgb8_buffer(2, 2);
-    let mut frame = zencodec::OwnedAnimationFrame::new(buf, 100, 0)
-        .with_extras(FrameMeta { is_keyframe: true });
+    let mut frame =
+        OwnedAnimationFrame::new(buf, 100, 0).with_extras(FrameMeta { is_keyframe: true });
 
     assert_eq!(
         frame.extras::<FrameMeta>(),

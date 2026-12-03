@@ -1,7 +1,8 @@
 //! Required density cannot silently take an unsupported default path.
 use zencodec::{
-    CodecSet, ImageFormat, Resolution, ResolutionError, ResolutionUnit,
+    CodecSet, ImageFormat, Resolution, ResolutionUnit,
     encode::{DynEncoderConfig, EncodeJob, Encoder, EncoderConfig},
+    errors::ResolutionError,
     operation::{Decision, EncodeOptions, OperationError, Question},
 };
 use zencodec_testkit::ReferenceEncoderConfig;

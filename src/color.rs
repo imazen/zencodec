@@ -1,9 +1,11 @@
-//! Internal: color-signaling emission policy (ICC profile vs CICP code points).
+//! Color-signaling emission policy (ICC profile vs CICP code points) and
+//! color authority rules.
 //!
-//! This module is private — its types (`ColorEmitPolicy`, `ColorEmitFields`,
-//! `ColorEmitPlan`, `IccDisposition`, `CicpEmission`) and `resolve_color_emit`
-//! are re-exported at the crate root. The public overview lives on
-//! `ColorEmitPolicy`; the full per-format design is in `docs/color-emit-model.md`.
+//! [`ColorEmitPolicy`] is also re-exported at the crate root for everyday
+//! callers; the full emission plan types ([`ColorEmitFields`], [`ColorEmitPlan`],
+//! [`IccDisposition`], [`CicpEmission`], [`ColorEmitError`]), [`ColorAuthority`],
+//! and [`resolve_color_emit`] live here. The full per-format design is in
+//! `docs/color-emit-model.md`.
 
 use zenpixels::icc;
 use zenpixels::{Cicp, ColorSpace, HlgMode, IccColorSpace, Primaries, SignalRange, Transfer};
@@ -11,6 +13,8 @@ use zenpixels::{Cicp, ColorSpace, HlgMode, IccColorSpace, Primaries, SignalRange
 use crate::capabilities::EncodeCapabilities;
 use crate::info::{AuthoritativeColor, SourceColor};
 use crate::metadata::IccRetention;
+
+pub use crate::info::ColorAuthority;
 
 /// How an image's color *description* (ICC profile vs CICP code points) is
 /// emitted when encoding or transcoding — the obvious, intent-named knob.
@@ -455,7 +459,6 @@ fn icc_matches_active_color(profile: &[u8], color: &ColorSpace) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ColorAuthority;
 
     // Capability fixtures matching the 2026 reliability findings.
     fn caps_jxl() -> EncodeCapabilities {

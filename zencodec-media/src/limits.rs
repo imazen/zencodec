@@ -5,11 +5,11 @@
 //! session hold before any pixel exists: packet sizes, track counts, header
 //! and index sizes, queue depths. Each is checked before the allocation it
 //! guards. A refusal is a [`MediaLimitExceeded`] naming the
-//! [`zencodec::LimitKind`].
+//! [`zencodec::resources::LimitKind`].
 
 use core::fmt;
 
-use zencodec::LimitKind;
+use zencodec::resources::LimitKind;
 
 /// Caps on container structure and queue depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

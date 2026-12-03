@@ -1,4 +1,7 @@
-use zencodec::{GainMapParams, Metadata, MetadataFields, MetadataPolicy, Retention};
+use zencodec::advanced::MetadataFields;
+use zencodec::exif::Retention;
+use zencodec::gainmap::GainMapParams;
+use zencodec::{Metadata, MetadataPolicy};
 use zenpixels::hdr::DiffuseWhite;
 #[test]
 fn source_xmp_is_dropped_but_render_fields_survive() {

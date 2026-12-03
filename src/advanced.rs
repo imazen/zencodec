@@ -20,10 +20,7 @@ use crate::decode::{
     SinkError,
 };
 use crate::encode::{EncodeCapabilities, EncodeJob, EncodeOutput, Encoder, EncoderConfig};
-use crate::{
-    ImageFormat, ImageInfo, Metadata, ResourceLimits, SharedPulse, Unsupported,
-    UnsupportedOperation,
-};
+use crate::{ImageFormat, ImageInfo, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation};
 
 // Re-export advanced codec-authoring and driver primitives in one discoverable place.
 pub use crate::decode::{
@@ -38,7 +35,16 @@ pub use crate::encode::{
     OrientationPlan, OutputPhase, OutputTiming, PullProgress, RowDemand, RowFillError,
     SourcePasses,
 };
+pub use crate::extensions::Extensions;
+pub use crate::format::ImageFormatDefinition;
 pub use crate::helpers;
+pub use crate::info::Supplements;
+pub use crate::metadata::MetadataFields;
+pub use crate::set::{
+    EncodedTransformFactory, EncodedTransformRole, FactoryRole, ImageDecodeRole,
+    ImageEncodeFactory, ImageEncodeRole, NamedFactory, RegistrationError, RegistrationId,
+};
+pub use crate::traits::Unsupported;
 
 // =========================================================================
 // StillEncoder / StillEncoderConfig

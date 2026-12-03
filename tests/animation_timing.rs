@@ -1,5 +1,4 @@
-use zencodec::animation::{FrameDuration, TimingError};
-use zencodec::{AnimationFrame, OwnedAnimationFrame};
+use zencodec::animation::{AnimationFrame, FrameDuration, OwnedAnimationFrame, TimingError};
 use zenpixels::{PixelBuf, PixelFormat};
 
 #[test]

@@ -1,13 +1,15 @@
 //! A published-style implementor with a native error that cannot construct an
 //! UnsupportedOperation. Adding inventory must not impose a new trait bound.
 use std::borrow::Cow;
+use zencodec::animation::AnimationFrame;
 use zencodec::decode::{
     AnimationFrameDecoder, Decode, DecodeJob, DecodeOutput, DecodeRowSink, DecoderConfig,
     DynDecoderConfig, OutputInfo, SinkError, StreamingDecode,
 };
+use zencodec::errors::RequestError;
 use zencodec::{
-    AnimationFrame, CodecErrorExt, ErrorCategory, ImageFormat, ImageInfo, RequestError,
-    ResourceLimits, SharedPulse, UnsupportedOperation,
+    CodecErrorExt, ErrorCategory, ImageFormat, ImageInfo, ResourceLimits, SharedPulse,
+    UnsupportedOperation,
 };
 use zenpixels::{PixelFormat, PixelView};
 

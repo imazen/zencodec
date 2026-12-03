@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 
+use zencodec::animation::AnimationFrame;
 use zencodec::decode::{
     AnimationFrameDecoder, DecodeCapabilities, DecodeJob, DecodeOutput, DecoderConfig, OutputInfo,
     StreamingDecode,
@@ -22,8 +23,7 @@ use zencodec::encode::{
 };
 use zencodec::output_patch::OutputFinish;
 use zencodec::{
-    AnimationFrame, ImageFormat, ImageInfo, ImageSequence, Metadata, ResourceLimits,
-    UnsupportedOperation,
+    ImageFormat, ImageInfo, ImageSequence, Metadata, ResourceLimits, UnsupportedOperation,
 };
 
 use enough::{Stop, StopReason};

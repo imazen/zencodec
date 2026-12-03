@@ -29,7 +29,7 @@
 #[cfg(test)]
 use alloc::vec::Vec;
 
-use zencodec::GainMapParams;
+use zencodec::gainmap::GainMapParams;
 
 /// Apple MakerNote tag IDs (per exiftool `Apple.pm`).
 pub mod tags {

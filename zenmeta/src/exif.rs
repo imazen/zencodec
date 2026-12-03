@@ -1,6 +1,6 @@
 //! EXIF rewrite entry points using zencodec's interchange types.
 use alloc::{borrow::Cow, vec::Vec};
-use zencodec::{Exif, ExifPolicy};
+use zencodec::exif::{Exif, ExifPolicy};
 
 /// Filter a parsed EXIF tree. Opaque offset-bearing metadata is not relocated.
 pub fn filter<'a>(exif: &Exif<'a>, policy: &ExifPolicy) -> Exif<'a> {

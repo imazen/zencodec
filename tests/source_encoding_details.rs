@@ -2,7 +2,7 @@
 //! rustdoc JSON currently omits these methods; the site supplements its catalog
 //! from their declarations, and this test checks that callers can use them.
 
-use zencodec::SourceEncodingDetails;
+use zencodec::decode::SourceEncodingDetails;
 
 struct Probe {
     quality: f32,

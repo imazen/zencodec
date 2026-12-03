@@ -1,11 +1,12 @@
 //! Fixture-driven checks for contracts introduced after the published testkit.
 use super::*;
+use zencodec::ResourceLimits;
 use zencodec::animation::FrameDuration;
 use zencodec::decode::DecodePolicy;
 use zencodec::encode::DynEncoderConfig;
 use zencodec::encode::EncodePolicy;
+use zencodec::errors::{LimitKind, ResourceError};
 use zencodec::metadata_rewrite::{Error as RewriteError, Plan, RewriteRequest};
-use zencodec::{LimitKind, ResourceLimits};
 
 /// Verify source timing through borrowed, owned and erased animation decoders.
 /// `expected` names every displayed frame; zero-duration compositing helpers
@@ -193,7 +194,7 @@ pub fn check_inventory_input_limit<D: DecoderConfig + 'static>(
                 return Err(fail(CHECK, "boundary inventories disagree"));
             }
         } else {
-            let wanted = Some(ErrorCategory::Resource(zencodec::ResourceError::Limits(
+            let wanted = Some(ErrorCategory::Resource(ResourceError::Limits(
                 LimitKind::InputSize,
             )));
             let a = a

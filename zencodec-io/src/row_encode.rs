@@ -216,7 +216,7 @@ impl Source for Raster<'_> {
         {
             return Err(zencodec::CodecError::new(
                 None,
-                zencodec::InvalidKind::Buffer.into(),
+                zencodec::errors::InvalidKind::Buffer.into(),
             ));
         }
         for y in 0..rows.height() {

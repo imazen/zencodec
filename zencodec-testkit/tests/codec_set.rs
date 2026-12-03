@@ -657,8 +657,8 @@ fn registered_custom_formats_survive_exact_allowlists_and_decode_pixels() {
 #[test]
 fn named_ranked_send_encoder_retains_send_on_second_provider_and_unifies_role_queries() {
     use std::sync::Arc;
+    use zencodec::advanced::{ImageDecodeRole, ImageEncodeRole, NamedFactory, RegistrationId};
     use zencodec::encode::{EncodeCapabilities, Fidelity, FidelityTargetError};
-    use zencodec::{ImageDecodeRole, ImageEncodeRole, NamedFactory, RegistrationId};
 
     #[derive(Clone)]
     struct TaggedEncoder {
@@ -792,11 +792,11 @@ fn named_ranked_send_encoder_retains_send_on_second_provider_and_unifies_role_qu
 #[test]
 fn raw_image_role_validates_keys_and_enforces_admitted_format_subset_uniformly() {
     use std::sync::Arc;
-    use zencodec::decode::DecodeCapabilities;
-    use zencodec::encode::DynEncoderConfig;
-    use zencodec::{
+    use zencodec::advanced::{
         ImageDecodeRole, ImageEncodeFactory, ImageEncodeRole, NamedFactory, RegistrationError,
     };
+    use zencodec::decode::DecodeCapabilities;
+    use zencodec::encode::DynEncoderConfig;
     use zencodec_testkit::reference::RefDecodeJob;
 
     struct LocalEnc(ReferenceEncoderConfig);

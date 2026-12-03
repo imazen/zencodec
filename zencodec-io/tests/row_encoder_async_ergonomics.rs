@@ -12,6 +12,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use zencodec::advanced::Unsupported;
 use zencodec::decode::{
     BatchMeta, DecodeRowSink, Event, IncrementalDecode, Input, InputRequest, MetadataUpdate,
     OutputInfo, Progress, RowStrip, StepError,
@@ -23,8 +24,7 @@ use zencodec::encode::{
 };
 use zencodec::output_patch::OutputFinish;
 use zencodec::{
-    CodecSet, ImageFormat, ImageInfo, Metadata, ResourceLimits, SharedPulse, Unsupported,
-    UnsupportedOperation,
+    CodecSet, ImageFormat, ImageInfo, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation,
 };
 use zencodec_io::DriveOptions;
 use zencodec_io::tokio_io::{BytesSource, Job, transcode_async, write_pending_async_dyn};

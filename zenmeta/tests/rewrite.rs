@@ -4,12 +4,12 @@ use zenmeta::rewrite::Context;
 
 #[test]
 fn filtering_preserves_orientation_and_rejects_corrupt_pointers() {
-    let mut exif = zencodec::Exif::new(zencodec::TextEncoding::Ascii);
+    let mut exif = zencodec::exif::Exif::new(zencodec::exif::TextEncoding::Ascii);
     exif.set_orientation(zencodec::Orientation::Rotate90);
     exif.set_artist("private artist");
     let context = Context::new(&RewriteRequest::new(b"")).unwrap();
     let output = context.exif(&zenmeta::exif::serialize(&exif)).unwrap();
-    let parsed = zencodec::Exif::parse(&output).unwrap();
+    let parsed = zencodec::exif::Exif::parse(&output).unwrap();
     assert_eq!(parsed.orientation(), Some(zencodec::Orientation::Rotate90));
     assert!(!output.windows(14).any(|w| w == b"private artist"));
     assert!(context.exif(b"II*\0\xff\xff\xff\xff").is_err());
@@ -34,7 +34,7 @@ fn metadata_services_cannot_return_over_budget_packets() {
         .with_xmp_editing(true);
     assert_eq!(
         Context::new(&request).unwrap().xmp(b"small"),
-        Err(Error::Limit(zencodec::LimitKind::MetadataSize))
+        Err(Error::Limit(zencodec::resources::LimitKind::MetadataSize))
     );
 }
 
@@ -65,7 +65,7 @@ fn preserving_xmp_needs_no_editor_and_keeps_exact_packet_bytes() {
     let bounded = request.with_metadata_limit(1);
     assert_eq!(
         Context::new(&bounded).unwrap().xmp(xml),
-        Err(Error::Limit(zencodec::LimitKind::MetadataSize))
+        Err(Error::Limit(zencodec::resources::LimitKind::MetadataSize))
     );
 }
 
@@ -114,7 +114,7 @@ fn empty_and_service_requests_are_validated_by_zenmeta() {
     ));
     assert!(matches!(
         Context::new(&RewriteRequest::new(b"123").with_byte_limits(2, 10)),
-        Err(Error::Limit(zencodec::LimitKind::InputSize))
+        Err(Error::Limit(zencodec::resources::LimitKind::InputSize))
     ));
 }
 
@@ -156,7 +156,7 @@ fn replacing_context_input_cannot_bypass_input_budget() {
     .with_input(b"123");
     assert_eq!(
         context.xmp(b"a"),
-        Err(Error::Limit(zencodec::LimitKind::InputSize))
+        Err(Error::Limit(zencodec::resources::LimitKind::InputSize))
     );
 }
 
@@ -182,7 +182,7 @@ fn overlapping_exif_values_obey_expanded_metadata_budget() {
     .unwrap();
     assert_eq!(
         context.exif(&exif),
-        Err(Error::Limit(zencodec::LimitKind::MetadataSize))
+        Err(Error::Limit(zencodec::resources::LimitKind::MetadataSize))
     );
 
     // Identical aliases are shared by the serializer, unlike overlapping windows.
@@ -254,7 +254,7 @@ fn cancellation_prevents_calling_a_packet_service() {
 #[test]
 fn typed_plan_limits_distinguish_carriers_output_and_regenerated_metadata() {
     use std::borrow::Cow;
-    use zencodec::{LimitKind, metadata_rewrite::Action};
+    use zencodec::{metadata_rewrite::Action, resources::LimitKind};
     use zenmeta::rewrite::PlanBuilder;
     let input = b"abcd";
     let request = RewriteRequest::new(input)

@@ -3,8 +3,9 @@
 //! bytes and apply every policy. Must never panic, and the result must be
 //! internally consistent (re-filtering is idempotent under the same policy).
 use libfuzzer_sys::fuzz_target;
+use zencodec::advanced::MetadataFields;
 use zencodec::exif::{ExifPolicy, Retention};
-use zencodec::{IccRetention, Metadata, MetadataFields, MetadataPolicy};
+use zencodec::{IccRetention, Metadata, MetadataPolicy};
 
 fuzz_target!(|data: &[u8]| {
     let (sel, rest) = match data.split_first() {
