@@ -10,7 +10,35 @@ enum CancelAt {
     Flush,
 }
 
+struct FinalizationProbeStart {
+    pulse: RecordingPulse,
+    at: CancelAt,
+    calls: Arc<AtomicUsize>,
+    dropped: Option<Arc<AtomicBool>>,
+}
+impl zencodec::encode::RowEncodeStart for FinalizationProbeStart {
+    type RowEnc = FinalizationProbe;
+    type Error = EncErr;
+    fn start(
+        self,
+        decl: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<FinalizationProbe, EncErr> {
+        Ok(FinalizationProbe {
+            plan: zencodec::encode::EncodePlan::rows(zencodec::encode::OutputTiming::streaming(
+                decl.height.saturating_sub(1),
+            )),
+            pulse: self.pulse,
+            at: self.at,
+            calls: self.calls,
+            remaining: decl.height,
+            pending: Vec::new(),
+            dropped: self.dropped,
+        })
+    }
+}
+
 struct FinalizationProbe {
+    plan: zencodec::encode::EncodePlan,
     pulse: RecordingPulse,
     at: CancelAt,
     calls: Arc<AtomicUsize>,
@@ -25,24 +53,13 @@ impl Drop for FinalizationProbe {
         }
     }
 }
-impl zencodec::encode::Encoder for FinalizationProbe {
+impl zencodec::encode::RowEncoder for FinalizationProbe {
     type Error = EncErr;
     fn reject(_: zencodec::UnsupportedOperation) -> EncErr {
         EncErr
     }
-    fn encode(self, _: PixelView<'_>) -> Result<zencodec::encode::EncodeOutput, EncErr> {
-        Err(EncErr)
-    }
-    fn begin(
-        &mut self,
-        _: u32,
-        h: u32,
-        _: PixelFormat,
-    ) -> Result<zencodec::encode::OutputTiming, EncErr> {
-        self.remaining = h;
-        Ok(zencodec::encode::OutputTiming::streaming(
-            h.saturating_sub(1),
-        ))
+    fn plan(&self) -> &zencodec::encode::EncodePlan {
+        &self.plan
     }
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), EncErr> {
         self.remaining -= rows.height();
@@ -57,7 +74,9 @@ impl zencodec::encode::Encoder for FinalizationProbe {
     fn consume_output(&mut self, n: usize) {
         self.pending.drain(..n);
     }
-    fn finish(self) -> Result<zencodec::encode::EncodeOutput, EncErr> {
+    fn finish_output(
+        self,
+    ) -> Result<zencodec::output_patch::OutputFinish<zencodec::encode::EncodeOutput>, EncErr> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if matches!(self.at, CancelAt::Finish | CancelAt::FinishError) {
             self.pulse.cancel();
@@ -65,9 +84,8 @@ impl zencodec::encode::Encoder for FinalizationProbe {
         if self.at == CancelAt::FinishError {
             return Err(EncErr);
         }
-        Ok(zencodec::encode::EncodeOutput::new(
-            b"tail".to_vec(),
-            ImageFormat::Png,
+        Ok(zencodec::output_patch::OutputFinish::forward(
+            zencodec::encode::EncodeOutput::new(b"tail".to_vec(), ImageFormat::Png),
         ))
     }
 }
@@ -127,12 +145,10 @@ async fn transcode_cancellation_prevents_later_finalization_effects() {
         let pulse = RecordingPulse::default();
         let calls = Arc::new(AtomicUsize::new(0));
         let wrote_prefix = Arc::new(AtomicBool::new(false));
-        let encoder = FinalizationProbe {
+        let encoder = FinalizationProbeStart {
             pulse: pulse.clone(),
             at,
             calls: calls.clone(),
-            remaining: 0,
-            pending: Vec::new(),
             dropped: None,
         };
         let mut writer = PublicationWriter {
@@ -254,12 +270,10 @@ async fn request_abort_releases_transcode_at_stalled_prefix_tail_and_flush() {
         let cancel = pulse.clone();
         let dropped = Arc::new(AtomicBool::new(false));
         let calls = Arc::new(AtomicUsize::new(0));
-        let encoder = FinalizationProbe {
+        let encoder = FinalizationProbeStart {
             pulse: pulse.clone(),
             at: CancelAt::Never,
             calls: calls.clone(),
-            remaining: 0,
-            pending: Vec::new(),
             dropped: Some(dropped.clone()),
         };
         let (ready, started) = tokio::sync::oneshot::channel();

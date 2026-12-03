@@ -64,7 +64,7 @@ impl fmt::Display for RowFillError {
 }
 impl core::error::Error for RowFillError {}
 
-/// Driver-owned row acquisition used by [`crate::encode::Encoder::pull_rows`].
+/// Driver-owned row acquisition used by [`crate::encode::RowEncoder::pull_rows`].
 ///
 /// Fill every active sample or fail. Padding is not a sample. The driver
 /// validates pass order, geometry, interpretation and any exact-depth assertion

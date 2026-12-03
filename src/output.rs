@@ -29,8 +29,8 @@ pub struct EncodeOutput {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<EncodeOutput>() == 96);
 
-/// When an encoder's bytes become available, as reported by
-/// [`Encoder::begin`](crate::encode::Encoder::begin).
+/// When a row encoder's bytes become available, as reported by
+/// [`RowEncoder::plan`](crate::encode::RowEncoder::plan).
 ///
 /// [`EncodeCapabilities::streaming_output`](crate::encode::EncodeCapabilities::streaming_output)
 /// says a codec *can* stream. This says whether *this* encoder, with its
@@ -54,15 +54,15 @@ pub struct OutputTiming {
 
 impl OutputTiming {
     /// All encoded bytes arrive from
-    /// [`Encoder::finish`](crate::encode::Encoder::finish);
-    /// [`pending_output`](crate::encode::Encoder::pending_output) stays empty.
+    /// [`RowEncoder::finish_output`](crate::encode::RowEncoder::finish_output);
+    /// [`pending_output`](crate::encode::RowEncoder::pending_output) stays empty.
     pub const AT_FINISH: Self = Self {
         lag_rows: None,
         patches: false,
     };
 
     /// Encoded bytes stream through
-    /// [`pending_output`](crate::encode::Encoder::pending_output) as rows
+    /// [`pending_output`](crate::encode::RowEncoder::pending_output) as rows
     /// are pushed, holding back at most `lag_rows` pushed rows.
     ///
     /// Once more than `lag_rows` rows have been pushed, every row but the
@@ -72,7 +72,7 @@ impl OutputTiming {
     /// covers whatever the encoder must see before it can commit a row:
     /// a block row, a lookahead window, an adaptive-quantization delay.
     /// Report an upper bound, below the image height; `0` means each row is
-    /// written as it arrives. See [`Encoder::begin`](crate::encode::Encoder::begin)
+    /// written as it arrives. See [`RowEncoder`](crate::encode::RowEncoder)
     /// for how the lag is counted.
     pub const fn streaming(lag_rows: u32) -> Self {
         Self {
@@ -81,8 +81,9 @@ impl OutputTiming {
         }
     }
 
-    /// Require ordered finish patches. Only `Encoder::begin_output` may return
-    /// this layout, and only after accepting a seek-back destination.
+    /// Require ordered finish patches. Only a row encoder started with a
+    /// seek-back [`OutputAccess`](crate::output_patch::OutputAccess) may report
+    /// this layout.
     pub const fn with_patches(mut self) -> Self {
         self.patches = true;
         self

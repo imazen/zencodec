@@ -2,7 +2,7 @@
 //!
 //! Mirrors the generic encode hierarchy with dyn-safe traits:
 //!
-//!   DynEncoderConfig → DynEncodeJob → DynEncoder / DynAnimationFrameEncoder
+//!   DynEncoderConfig → DynEncodeJob → DynEncoder / DynRowEncoder / DynAnimationFrameEncoder
 //!
 //! Each layer is a separate trait with blanket impls via private shim structs.
 //! Every method from the generic traits is exposed.
@@ -28,26 +28,26 @@ use crate::{EncodeCapabilities, EncodeOutput, Metadata, ResourceLimits};
 use zenpixels::{PixelFormat, PixelView, PixelViewMut};
 
 use super::BoxedError;
-use super::encoder::{AnimationFrameEncoder, Encoder};
+use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 use super::encoding::{EncodeJob, EncoderConfig};
 
 // ===========================================================================
 // DynEncoder
 // ===========================================================================
 
-/// Object-safe single-image encoder.
+/// Object-safe one-shot single-image encoder.
 ///
 /// Wraps [`Encoder`] for dyn dispatch. Produced by
 /// [`DynEncodeJob::into_encoder`].
 ///
-/// Encoders may borrow job-scoped data (pulse tokens, metadata) so they
-/// are not guaranteed `'static`. Attach codec-specific output data via
+/// For streaming strip-by-strip or replay encoding, see [`DynRowEncoder`]
+/// (produced by [`DynEncodeJob::into_row_encoder`] or
+/// [`DynEncodeJob::into_buffered_row_encoder`]).
+///
+/// Attach codec-specific output data via
 /// [`EncodeOutput::with_extras`](crate::EncodeOutput::with_extras) instead
 /// of downcasting.
 pub trait DynEncoder: Send {
-    /// Suggested strip height for optimal row-level encoding.
-    fn preferred_strip_height(&self) -> u32;
-
     /// Encode a complete image from type-erased pixels (consumes self).
     fn encode(self: Box<Self>, pixels: PixelView<'_>) -> Result<EncodeOutput, BoxedError>;
 
@@ -59,93 +59,6 @@ pub trait DynEncoder: Send {
     ) -> Result<EncodeOutput, BoxedError> {
         self.encode(pixels.as_view())
     }
-
-    /// Push scanline rows incrementally.
-    fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), BoxedError>;
-
-    /// Declare the image before the first `push_rows` and learn when its
-    /// bytes arrive; see [`Encoder::begin`](super::Encoder::begin).
-    /// The default refuses with [`crate::UnsupportedOperation::RowLevelEncode`],
-    /// leaving one-shot encoding available.
-    fn begin(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelFormat,
-    ) -> Result<crate::encode::OutputTiming, BoxedError> {
-        let _ = (width, height, descriptor);
-        Err(Box::new(crate::UnsupportedOperation::RowLevelEncode))
-    }
-
-    /// Start the complete admitted declaration; see `Encoder::begin_declared`.
-    /// Direct implementations default to explicit refusal, without legacy startup.
-    fn begin_declared(
-        &mut self,
-        _declaration: &crate::encode::EncodeDeclaration,
-    ) -> Result<crate::encode::EncodePlan, BoxedError> {
-        Err(Box::new(crate::UnsupportedOperation::EncodePlanning))
-    }
-
-    /// Encoder-driven row acquisition; see [`Encoder::pull_rows`].
-    /// The default refuses before calling the source or changing state.
-    fn pull_rows(
-        &mut self,
-        _rows: &mut dyn crate::encode::EncodeRows,
-        _pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<crate::encode::PullProgress, BoxedError> {
-        Err(Box::new(crate::UnsupportedOperation::PullEncode))
-    }
-
-    /// Prepare actual destination access; see [`Encoder::begin_output`].
-    fn begin_output(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelFormat,
-        access: crate::output_patch::OutputAccess,
-    ) -> Result<crate::encode::OutputTiming, BoxedError> {
-        let _ = access;
-        self.begin(width, height, descriptor)
-    }
-    /// Complete negotiated bytes and patches; see [`Encoder::finish_output`].
-    fn finish_output(
-        self: Box<Self>,
-    ) -> Result<crate::output_patch::OutputFinish<EncodeOutput>, BoxedError> {
-        Ok(crate::output_patch::OutputFinish::new(
-            self.finish()?,
-            alloc::vec::Vec::new(),
-        ))
-    }
-
-    /// Encoded bytes ready to send; see
-    /// [`Encoder::pending_output`](super::Encoder::pending_output).
-    fn pending_output(&self) -> &[u8] {
-        &[]
-    }
-
-    /// Mark pending bytes as sent; see
-    /// [`Encoder::consume_output`](super::Encoder::consume_output).
-    fn consume_output(&mut self, n: usize) {
-        let _ = n;
-    }
-
-    /// Append pending bytes to `into` and consume them; see
-    /// [`Encoder::take_output`](super::Encoder::take_output).
-    fn take_output(&mut self, into: &mut alloc::vec::Vec<u8>) {
-        let pending = self.pending_output();
-        let n = pending.len();
-        into.extend_from_slice(pending);
-        self.consume_output(n);
-    }
-
-    /// Finalize after push_rows. Returns encoded output.
-    fn finish(self: Box<Self>) -> Result<EncodeOutput, BoxedError>;
-
-    /// Encode by pulling rows from a source callback.
-    fn encode_from(
-        self: Box<Self>,
-        source: &mut dyn FnMut(u32, PixelViewMut<'_>) -> usize,
-    ) -> Result<EncodeOutput, BoxedError>;
 }
 
 impl core::fmt::Debug for dyn DynEncoder + '_ {
@@ -157,50 +70,6 @@ impl core::fmt::Debug for dyn DynEncoder + '_ {
 pub(super) struct EncoderShim<E>(pub(super) E);
 
 impl<E: Encoder + Send> DynEncoder for EncoderShim<E> {
-    fn pull_rows(
-        &mut self,
-        rows: &mut dyn crate::encode::EncodeRows,
-        pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<crate::encode::PullProgress, BoxedError> {
-        self.0
-            .pull_rows(rows, pulse)
-            .map_err(|error| Box::new(error) as BoxedError)
-    }
-
-    fn begin_declared(
-        &mut self,
-        declaration: &crate::encode::EncodeDeclaration,
-    ) -> Result<crate::encode::EncodePlan, BoxedError> {
-        declaration.validate_format()?;
-        declaration.validate_exact_depth()?;
-        self.0
-            .begin_declared(declaration)
-            .map_err(|error| Box::new(error) as BoxedError)
-    }
-
-    fn begin_output(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelFormat,
-        access: crate::output_patch::OutputAccess,
-    ) -> Result<crate::encode::OutputTiming, BoxedError> {
-        self.0
-            .begin_output(width, height, descriptor, access)
-            .map_err(|e| Box::new(e) as BoxedError)
-    }
-    fn finish_output(
-        self: Box<Self>,
-    ) -> Result<crate::output_patch::OutputFinish<EncodeOutput>, BoxedError> {
-        self.0
-            .finish_output()
-            .map_err(|e| Box::new(e) as BoxedError)
-    }
-
-    fn preferred_strip_height(&self) -> u32 {
-        self.0.preferred_strip_height()
-    }
-
     fn encode(self: Box<Self>, pixels: PixelView<'_>) -> Result<EncodeOutput, BoxedError> {
         self.0.encode(pixels).map_err(|e| Box::new(e) as BoxedError)
     }
@@ -213,6 +82,101 @@ impl<E: Encoder + Send> DynEncoder for EncoderShim<E> {
             .encode_in_place(pixels)
             .map_err(|e| Box::new(e) as BoxedError)
     }
+}
+
+// ===========================================================================
+// DynRowEncoder
+// ===========================================================================
+
+/// Object-safe started row-level / streaming single-image encoder.
+///
+/// Wraps [`RowEncoder`] for dyn dispatch. Produced by
+/// [`DynEncodeJob::into_row_encoder`] (native streaming) or
+/// [`DynEncodeJob::into_buffered_row_encoder`] (buffered over any one-shot
+/// encoder).
+pub trait DynRowEncoder: Send {
+    /// Committed [`EncodePlan`](crate::encode::EncodePlan) for this started row encoder.
+    fn plan(&self) -> &crate::encode::EncodePlan;
+
+    /// Output timing committed by [`plan()`](Self::plan).
+    fn output_timing(&self) -> crate::encode::OutputTiming {
+        self.plan().timing
+    }
+
+    /// Suggested strip height for optimal row-level encoding.
+    fn preferred_strip_height(&self) -> u32 {
+        0
+    }
+
+    /// Push scanline rows incrementally; see [`RowEncoder::push_rows`].
+    fn push_rows(&mut self, _rows: PixelView<'_>) -> Result<(), BoxedError> {
+        Err(Box::new(crate::UnsupportedOperation::RowLevelEncode))
+    }
+
+    /// Encoder-driven row acquisition; see [`RowEncoder::pull_rows`].
+    /// The default refuses before calling the source or changing state.
+    fn pull_rows(
+        &mut self,
+        _rows: &mut dyn crate::encode::EncodeRows,
+        _pulse: Option<&dyn crate::Pulse>,
+    ) -> Result<crate::encode::PullProgress, BoxedError> {
+        Err(Box::new(crate::UnsupportedOperation::PullEncode))
+    }
+
+    /// Encoded bytes ready to send; see [`RowEncoder::pending_output`].
+    fn pending_output(&self) -> &[u8] {
+        &[]
+    }
+
+    /// Mark pending bytes as sent; see [`RowEncoder::consume_output`].
+    fn consume_output(&mut self, n: usize) {
+        let _ = n;
+    }
+
+    /// Append pending bytes to `into` and consume them; see [`RowEncoder::take_output`].
+    fn take_output(&mut self, into: &mut alloc::vec::Vec<u8>) {
+        let pending = self.pending_output();
+        let n = pending.len();
+        into.extend_from_slice(pending);
+        self.consume_output(n);
+    }
+
+    /// Complete negotiated bytes and patches; see [`RowEncoder::finish_output`].
+    fn finish_output(
+        self: Box<Self>,
+    ) -> Result<crate::output_patch::OutputFinish<EncodeOutput>, BoxedError>;
+
+    /// Complete a forward-only row encode, refusing if finish patches would be
+    /// discarded; see [`RowEncoder::finish`].
+    fn finish(self: Box<Self>) -> Result<EncodeOutput, BoxedError> {
+        let finished = self.finish_output()?;
+        if !finished.patches.is_empty() {
+            return Err(Box::new(crate::UnsupportedOperation::FinishPatches));
+        }
+        Ok(finished.tail)
+    }
+}
+
+impl core::fmt::Debug for dyn DynRowEncoder + '_ {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DynRowEncoder").finish_non_exhaustive()
+    }
+}
+
+pub(crate) struct RowEncoderShim<R>(pub(crate) R);
+
+impl<R: RowEncoder + Send> DynRowEncoder for RowEncoderShim<R> {
+    fn plan(&self) -> &crate::encode::EncodePlan {
+        self.0.plan()
+    }
+
+    fn output_timing(&self) -> crate::encode::OutputTiming {
+        self.0.output_timing()
+    }
+
+    fn preferred_strip_height(&self) -> u32 {
+        self.0.preferred_strip_height()
+    }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), BoxedError> {
         self.0
@@ -220,15 +184,14 @@ impl<E: Encoder + Send> DynEncoder for EncoderShim<E> {
             .map_err(|e| Box::new(e) as BoxedError)
     }
 
-    fn begin(
+    fn pull_rows(
         &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelFormat,
-    ) -> Result<crate::encode::OutputTiming, BoxedError> {
+        rows: &mut dyn crate::encode::EncodeRows,
+        pulse: Option<&dyn crate::Pulse>,
+    ) -> Result<crate::encode::PullProgress, BoxedError> {
         self.0
-            .begin(width, height, descriptor)
-            .map_err(|e| Box::new(e) as BoxedError)
+            .pull_rows(rows, pulse)
+            .map_err(|error| Box::new(error) as BoxedError)
     }
 
     fn pending_output(&self) -> &[u8] {
@@ -243,17 +206,16 @@ impl<E: Encoder + Send> DynEncoder for EncoderShim<E> {
         self.0.take_output(into)
     }
 
-    fn finish(self: Box<Self>) -> Result<EncodeOutput, BoxedError> {
-        self.0.finish().map_err(|e| Box::new(e) as BoxedError)
+    fn finish_output(
+        self: Box<Self>,
+    ) -> Result<crate::output_patch::OutputFinish<EncodeOutput>, BoxedError> {
+        self.0
+            .finish_output()
+            .map_err(|e| Box::new(e) as BoxedError)
     }
 
-    fn encode_from(
-        self: Box<Self>,
-        source: &mut dyn FnMut(u32, PixelViewMut<'_>) -> usize,
-    ) -> Result<EncodeOutput, BoxedError> {
-        self.0
-            .encode_from(source)
-            .map_err(|e| Box::new(e) as BoxedError)
+    fn finish(self: Box<Self>) -> Result<EncodeOutput, BoxedError> {
+        self.0.finish().map_err(|e| Box::new(e) as BoxedError)
     }
 }
 
@@ -520,8 +482,33 @@ pub trait DynEncodeJob {
         self.into_encoder()?.encode(pixels)
     }
 
-    /// Create the single-image encoder (consumes this job).
+    /// Create the one-shot single-image encoder (consumes this job).
     fn into_encoder(self: Box<Self>) -> Result<Box<dyn DynEncoder>, BoxedError>;
+
+    /// Start a row-level / streaming encoder for `declaration` (consumes this job).
+    fn into_row_encoder(
+        self: Box<Self>,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError>;
+
+    /// Start a buffered row encoder over this job's one-shot [`DynEncoder`]
+    /// (consumes this job).
+    ///
+    /// Buffers the full raster in memory (`OutputTiming::AT_FINISH`) and
+    /// encodes via [`DynEncoder::encode_in_place`] on finish. Works for any
+    /// codec, including whole-frame formats without native row encoding.
+    fn into_buffered_row_encoder(
+        self: Box<Self>,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError> {
+        let enc = self.into_encoder()?;
+        let buffered = crate::buffered_row_encoder::BufferedRowEncoder::new(
+            crate::buffered_row_encoder::DynOneShotAdapter(enc),
+            declaration,
+        )
+        .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(Box::new(RowEncoderShim(buffered)))
+    }
 
     /// Create the full-frame animation encoder (consumes this job).
     ///
@@ -535,6 +522,7 @@ pub(crate) fn erase_send_job<J>(job: J) -> Box<dyn DynEncodeJob + Send>
 where
     J: EncodeJob + Send + 'static,
     J::Enc: Encoder + Send,
+    J::RowEnc: RowEncoder + Send,
     J::AnimationFrameEnc: AnimationFrameEncoder,
 {
     Box::new(EncodeJobShim(Some(job)))
@@ -575,6 +563,7 @@ impl<J> DynEncodeJob for EncodeJobShim<J>
 where
     J: EncodeJob,
     J::Enc: Encoder + Send,
+    J::RowEnc: RowEncoder + Send,
     J::AnimationFrameEnc: AnimationFrameEncoder,
 {
     fn plan_encode(
@@ -659,6 +648,19 @@ where
         let job = self.take()?;
         let enc = job.encoder().map_err(|e| Box::new(e) as BoxedError)?;
         Ok(Box::new(EncoderShim(enc)))
+    }
+
+    fn into_row_encoder(
+        mut self: Box<Self>,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError> {
+        declaration.validate_format()?;
+        declaration.validate_exact_depth()?;
+        let job = self.take()?;
+        let enc = job
+            .row_encoder(declaration)
+            .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(Box::new(RowEncoderShim(enc)))
     }
 
     fn into_animation_frame_encoder(
@@ -770,6 +772,7 @@ impl<C> DynEncoderConfig for C
 where
     C: EncoderConfig + 'static,
     <C::Job as EncodeJob>::Enc: Encoder + Send,
+    <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
     <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     fn as_any(&self) -> &dyn Any {
@@ -818,56 +821,50 @@ where
 }
 
 #[cfg(test)]
-mod begin_dispatch_tests {
+mod row_encoder_dispatch_tests {
     use super::*;
     use crate::UnsupportedOperation;
+    use crate::encode::{EncodePlan, OutputTiming};
+    use crate::output_patch::OutputFinish;
 
-    // Exercise both defaults independently: ordinary erased encoders delegate
-    // through EncoderShim, but callers may also implement DynEncoder directly.
-    struct OneShot;
+    struct MinimalRowEnc {
+        plan: EncodePlan,
+    }
 
-    impl Encoder for OneShot {
+    impl MinimalRowEnc {
+        fn new() -> Self {
+            Self {
+                plan: EncodePlan::rows(OutputTiming::AT_FINISH),
+            }
+        }
+    }
+
+    impl RowEncoder for MinimalRowEnc {
         type Error = UnsupportedOperation;
 
         fn reject(op: UnsupportedOperation) -> Self::Error {
             op
         }
 
-        fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-            // Only a dispatch fixture; this test does not encode an image.
-            Ok(EncodeOutput::new(alloc::vec::Vec::new(), ImageFormat::Png))
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
+        }
+
+        fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+            Ok(OutputFinish::forward(EncodeOutput::new(
+                alloc::vec::Vec::new(),
+                ImageFormat::Png,
+            )))
         }
     }
 
-    impl DynEncoder for OneShot {
-        fn preferred_strip_height(&self) -> u32 {
-            Encoder::preferred_strip_height(self)
+    impl DynRowEncoder for MinimalRowEnc {
+        fn plan(&self) -> &EncodePlan {
+            RowEncoder::plan(self)
         }
 
-        fn encode(self: Box<Self>, pixels: PixelView<'_>) -> Result<EncodeOutput, BoxedError> {
-            Encoder::encode(*self, pixels).map_err(Into::into)
-        }
-
-        fn encode_in_place(
-            self: Box<Self>,
-            pixels: PixelViewMut<'_>,
-        ) -> Result<EncodeOutput, BoxedError> {
-            Encoder::encode_in_place(*self, pixels).map_err(Into::into)
-        }
-
-        fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), BoxedError> {
-            Encoder::push_rows(self, rows).map_err(Into::into)
-        }
-
-        fn finish(self: Box<Self>) -> Result<EncodeOutput, BoxedError> {
-            Encoder::finish(*self).map_err(Into::into)
-        }
-
-        fn encode_from(
-            self: Box<Self>,
-            source: &mut dyn FnMut(u32, PixelViewMut<'_>) -> usize,
-        ) -> Result<EncodeOutput, BoxedError> {
-            Encoder::encode_from(*self, source).map_err(Into::into)
+        fn finish_output(self: Box<Self>) -> Result<OutputFinish<EncodeOutput>, BoxedError> {
+            RowEncoder::finish_output(*self).map_err(Into::into)
         }
     }
 
@@ -882,15 +879,20 @@ mod begin_dispatch_tests {
     }
 
     #[test]
-    fn default_pull_refuses_before_source_for_typed_shim_and_direct_dyn() {
-        let mut typed = OneShot;
+    fn default_pull_and_push_refuse_before_source_for_typed_shim_and_direct_dyn() {
+        let mut typed = MinimalRowEnc::new();
         assert_eq!(
-            Encoder::pull_rows(&mut typed, &mut NoFill, Some(&crate::how_far::NoPulse)),
+            RowEncoder::pull_rows(&mut typed, &mut NoFill, Some(&crate::how_far::NoPulse)),
             Err(UnsupportedOperation::PullEncode)
         );
+        let pixels = zenpixels::PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
+        assert_eq!(
+            RowEncoder::push_rows(&mut typed, pixels.as_view()),
+            Err(UnsupportedOperation::RowLevelEncode)
+        );
         for mut erased in [
-            Box::new(EncoderShim(OneShot)) as Box<dyn DynEncoder>,
-            Box::new(OneShot) as Box<dyn DynEncoder>,
+            Box::new(RowEncoderShim(MinimalRowEnc::new())) as Box<dyn DynRowEncoder>,
+            Box::new(MinimalRowEnc::new()) as Box<dyn DynRowEncoder>,
         ] {
             let error = erased
                 .pull_rows(&mut NoFill, Some(&crate::how_far::NoPulse))
@@ -899,47 +901,13 @@ mod begin_dispatch_tests {
                 error.downcast_ref::<UnsupportedOperation>(),
                 Some(&UnsupportedOperation::PullEncode)
             );
-            let pixels = zenpixels::PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
-            assert!(erased.encode(pixels.as_view()).is_ok());
-        }
-    }
-
-    #[test]
-    fn direct_dyn_declared_start_refuses_without_losing_one_shot() {
-        let mut encoder: Box<dyn DynEncoder> = Box::new(OneShot);
-        let declaration = crate::encode::EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB);
-        let error = encoder.begin_declared(&declaration).unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<UnsupportedOperation>(),
-            Some(&UnsupportedOperation::EncodePlanning)
-        );
-        assert!(encoder.pending_output().is_empty());
-        let pixels = zenpixels::PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
-        assert!(encoder.encode(pixels.as_view()).is_ok());
-    }
-
-    #[test]
-    fn default_begin_refuses_rows_for_typed_shim_and_direct_dyn_encoders() {
-        let pixels = zenpixels::PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
-        let mut typed = OneShot;
-        assert_eq!(
-            Encoder::begin(&mut typed, 1, 1, PixelFormat::RGB8_SRGB),
-            Err(UnsupportedOperation::RowLevelEncode)
-        );
-        assert!(Encoder::encode(typed, pixels.as_view()).is_ok());
-
-        let encoders: [Box<dyn DynEncoder>; 2] =
-            [Box::new(EncoderShim(OneShot)), Box::new(OneShot)];
-        for mut encoder in encoders {
-            let error = encoder
-                .begin(1, 1, PixelFormat::RGB8_SRGB)
-                .expect_err("one-shot default must refuse before accepting any rows");
+            let push_err = erased.push_rows(pixels.as_view()).unwrap_err();
             assert_eq!(
-                error.downcast_ref::<UnsupportedOperation>(),
+                push_err.downcast_ref::<UnsupportedOperation>(),
                 Some(&UnsupportedOperation::RowLevelEncode)
             );
-            assert!(encoder.pending_output().is_empty());
-            assert!(encoder.encode(pixels.as_view()).is_ok());
+            assert!(erased.pending_output().is_empty());
+            assert!(erased.finish().is_ok());
         }
     }
 }
@@ -1045,31 +1013,33 @@ mod timing_dispatch_tests {
 #[cfg(test)]
 mod negotiated_output_tests {
     use super::*;
+    use crate::encode::{EncodeDeclaration, EncodePlan, OutputTiming};
     use crate::output_patch::{OutputAccess, OutputFinish, Patch};
-    struct Patching(bool);
-    impl Encoder for Patching {
+
+    struct Patching {
+        plan: EncodePlan,
+    }
+
+    impl Patching {
+        fn start(declaration: &EncodeDeclaration) -> Result<Self, crate::UnsupportedOperation> {
+            if declaration.access != OutputAccess::SeekBack {
+                return Err(crate::UnsupportedOperation::RowLevelEncode);
+            }
+            Ok(Self {
+                plan: EncodePlan::rows(OutputTiming::AT_FINISH.with_patches()),
+            })
+        }
+    }
+
+    impl RowEncoder for Patching {
         type Error = crate::UnsupportedOperation;
         fn reject(op: Self::Error) -> Self::Error {
             op
         }
-        fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-            Err(crate::UnsupportedOperation::RowLevelEncode)
-        }
-        fn begin_output(
-            &mut self,
-            _: u32,
-            _: u32,
-            _: PixelFormat,
-            access: OutputAccess,
-        ) -> Result<crate::encode::OutputTiming, Self::Error> {
-            if access != OutputAccess::SeekBack {
-                return Err(crate::UnsupportedOperation::RowLevelEncode);
-            }
-            self.0 = true;
-            Ok(crate::encode::OutputTiming::AT_FINISH.with_patches())
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
         }
         fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
-            assert!(self.0);
             Ok(OutputFinish::new(
                 EncodeOutput::new(alloc::vec![0], ImageFormat::Jpeg)
                     .with_extras(7u32)
@@ -1081,45 +1051,59 @@ mod negotiated_output_tests {
             ))
         }
     }
+
     #[test]
-    fn erased_encoder_forwards_negotiation_patches_and_output_metadata() {
-        let mut encoder: Box<dyn DynEncoder> = Box::new(EncoderShim(Patching(false)));
-        assert!(
-            encoder
-                .begin_output(1, 1, PixelFormat::RGB8_SRGB, OutputAccess::Forward)
-                .is_err()
-        );
-        assert!(
-            encoder
-                .begin_output(1, 1, PixelFormat::RGB8_SRGB, OutputAccess::SeekBack)
-                .unwrap()
-                .patches_at_finish()
-        );
+    fn erased_row_encoder_forwards_negotiation_patches_and_output_metadata() {
+        let forward_decl = EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB);
+        assert!(Patching::start(&forward_decl).is_err());
+
+        let seek_decl = forward_decl.with_access(OutputAccess::SeekBack);
+        let encoder: Box<dyn DynRowEncoder> =
+            Box::new(RowEncoderShim(Patching::start(&seek_decl).unwrap()));
+        assert!(encoder.output_timing().patches_at_finish());
         let finish = encoder.finish_output().unwrap();
         assert_eq!(finish.validate(0).unwrap(), 1);
         assert_eq!(finish.tail.extras::<u32>(), Some(&7));
         assert_eq!(finish.tail.extension(), "qualified");
         assert_eq!(finish.patches[0].bytes, [9]);
     }
+
+    #[test]
+    fn finish_refuses_when_patches_are_non_empty() {
+        let seek_decl = EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB)
+            .with_access(OutputAccess::SeekBack);
+        let encoder: Box<dyn DynRowEncoder> =
+            Box::new(RowEncoderShim(Patching::start(&seek_decl).unwrap()));
+        let err = encoder.finish().unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<crate::UnsupportedOperation>(),
+            Some(&crate::UnsupportedOperation::FinishPatches)
+        );
+    }
 }
 
 #[cfg(test)]
 mod pull_dispatch_tests {
     use super::*;
-    use crate::encode::{EncodeRows, PullProgress, RowDemand, RowFillError};
+    use crate::encode::{
+        EncodePlan, EncodeRows, OutputPhase, OutputTiming, PullProgress, RowDemand, RowFillError,
+        SourcePasses,
+    };
+    use crate::output_patch::OutputFinish;
     use crate::{At, UnsupportedOperation};
 
     struct Pulling {
+        plan: EncodePlan,
         pixels: [u8; 18],
         done: bool,
     }
-    impl Encoder for Pulling {
+    impl RowEncoder for Pulling {
         type Error = At<UnsupportedOperation>;
         fn reject(op: UnsupportedOperation) -> Self::Error {
             At::wrap(op)
         }
-        fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-            Err(Self::reject(UnsupportedOperation::PullEncode))
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
         }
         fn pull_rows(
             &mut self,
@@ -1145,6 +1129,9 @@ mod pull_dispatch_tests {
             );
             self.done = true;
             Ok(PullProgress::Filled)
+        }
+        fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+            Err(Self::reject(UnsupportedOperation::PullEncode))
         }
     }
     struct Fill {
@@ -1172,6 +1159,11 @@ mod pull_dispatch_tests {
     }
     fn encoder() -> Pulling {
         Pulling {
+            plan: EncodePlan::replay(
+                SourcePasses::new(1, Some(1)).unwrap(),
+                OutputTiming::AT_FINISH,
+                OutputPhase::FinalPass,
+            ),
             pixels: [165; 18],
             done: false,
         }
@@ -1197,7 +1189,7 @@ mod pull_dispatch_tests {
             PullProgress::Done
         );
         assert_eq!(source.calls, 1);
-        let mut erased: Box<dyn DynEncoder> = Box::new(EncoderShim(encoder()));
+        let mut erased: Box<dyn DynRowEncoder> = Box::new(RowEncoderShim(encoder()));
         assert_eq!(
             erased
                 .pull_rows(&mut source, Some(&crate::how_far::NoPulse))
@@ -1215,7 +1207,7 @@ mod pull_dispatch_tests {
 
     #[test]
     fn erased_pull_preserves_the_located_native_failure() {
-        let mut erased: Box<dyn DynEncoder> = Box::new(EncoderShim(encoder()));
+        let mut erased: Box<dyn DynRowEncoder> = Box::new(RowEncoderShim(encoder()));
         let mut source = Fill {
             calls: 0,
             fail: true,
@@ -1235,6 +1227,8 @@ mod pull_dispatch_tests {
 mod declared_encode_tests {
     use super::*;
     use crate::encode::{ColorCarriers, EncodeDeclaration, EncodePlan, OutputTiming};
+    use crate::output_patch::OutputFinish;
+    use crate::traits::Unsupported;
     use crate::{Cicp, UnsupportedOperation};
     use alloc::sync::Arc;
     use core::sync::atomic::{AtomicUsize, Ordering};
@@ -1244,6 +1238,7 @@ mod declared_encode_tests {
     impl EncodeJob for Job {
         type Error = UnsupportedOperation;
         type Enc = Declared;
+        type RowEnc = DeclaredRow;
         type AnimationFrameEnc = ();
         fn with_pulse(self, _: how_far::SharedPulse) -> Self {
             self
@@ -1262,6 +1257,11 @@ mod declared_encode_tests {
         fn encoder(self) -> Result<Declared, Self::Error> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(Declared)
+        }
+        fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<DeclaredRow, Self::Error> {
+            let plan = native_plan(declaration)?;
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(DeclaredRow { plan })
         }
         fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
             Err(UnsupportedOperation::AnimationEncode)
@@ -1290,20 +1290,21 @@ mod declared_encode_tests {
         fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
             Err(UnsupportedOperation::RowLevelEncode)
         }
-        fn begin_declared(
-            &mut self,
-            declaration: &EncodeDeclaration,
-        ) -> Result<EncodePlan, Self::Error> {
-            native_plan(declaration)
+    }
+
+    struct DeclaredRow {
+        plan: EncodePlan,
+    }
+    impl RowEncoder for DeclaredRow {
+        type Error = UnsupportedOperation;
+        fn reject(error: Self::Error) -> Self::Error {
+            error
         }
-        fn begin_output(
-            &mut self,
-            _: u32,
-            _: u32,
-            _: PixelFormat,
-            _: crate::output_patch::OutputAccess,
-        ) -> Result<OutputTiming, Self::Error> {
-            panic!("complete declaration must not be lowered to legacy startup")
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
+        }
+        fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+            Err(UnsupportedOperation::RowLevelEncode)
         }
     }
 
@@ -1322,36 +1323,18 @@ mod declared_encode_tests {
         let declaration = declaration.with_color(context).unwrap();
         let planned = job.plan_encode(&declaration).unwrap();
         assert_eq!(starts.load(Ordering::Relaxed), 0);
-        let mut encoder = job.into_encoder().unwrap();
+        let encoder = job.into_row_encoder(&declaration).unwrap();
         assert_eq!(starts.load(Ordering::Relaxed), 1);
-        let observed = encoder.begin_declared(&declaration).unwrap();
+        let observed = encoder.plan();
         planned.validate(&declaration).unwrap();
-        planned.validate_started(&observed).unwrap();
+        planned.validate_started(observed).unwrap();
     }
 
-    struct Legacy;
-    impl Encoder for Legacy {
-        type Error = UnsupportedOperation;
-        fn reject(error: Self::Error) -> Self::Error {
-            error
-        }
-        fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-            Err(UnsupportedOperation::RowLevelEncode)
-        }
-        fn begin_output(
-            &mut self,
-            _: u32,
-            _: u32,
-            _: PixelFormat,
-            _: crate::output_patch::OutputAccess,
-        ) -> Result<OutputTiming, Self::Error> {
-            panic!("unsupported planning must refuse without startup")
-        }
-    }
     struct LegacyJob;
     impl EncodeJob for LegacyJob {
         type Error = UnsupportedOperation;
         type Enc = (); // Default planning must also support animation-only jobs.
+        type RowEnc = Unsupported<UnsupportedOperation>;
         type AnimationFrameEnc = ();
         fn with_pulse(self, _: how_far::SharedPulse) -> Self {
             self
@@ -1365,29 +1348,29 @@ mod declared_encode_tests {
         fn encoder(self) -> Result<(), Self::Error> {
             panic!("must not construct")
         }
+        fn row_encoder(
+            self,
+            _: &EncodeDeclaration,
+        ) -> Result<Unsupported<UnsupportedOperation>, Self::Error> {
+            Err(UnsupportedOperation::RowLevelEncode)
+        }
         fn animation_frame_encoder(self) -> Result<(), Self::Error> {
             panic!("must not construct")
         }
     }
 
     #[test]
-    fn defaults_refuse_without_legacy_startup_even_without_color() {
+    fn defaults_refuse_planning_and_row_encoder_cleanly() {
         let declaration = EncodeDeclaration::new(1, 1, PixelFormat::RGB8_SRGB);
         let error = LegacyJob.plan_encode(&declaration).unwrap_err();
         assert_eq!(
             error.downcast_ref::<UnsupportedOperation>(),
             Some(&UnsupportedOperation::EncodePlanning)
         );
-        assert_eq!(
-            Legacy.begin_declared(&declaration),
-            Err(UnsupportedOperation::EncodePlanning)
-        );
-        let mut erased: Box<dyn DynEncoder> = Box::new(EncoderShim(Legacy));
-        let error = erased.begin_declared(&declaration).unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<UnsupportedOperation>(),
-            Some(&UnsupportedOperation::EncodePlanning)
-        );
+        assert!(matches!(
+            LegacyJob.row_encoder(&declaration),
+            Err(UnsupportedOperation::RowLevelEncode)
+        ));
     }
 }
 

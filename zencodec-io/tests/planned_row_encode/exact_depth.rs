@@ -19,7 +19,8 @@ struct ClaimJob {
 }
 impl EncodeJob for ClaimJob {
     type Error = io::Error;
-    type Enc = ClaimEncoder;
+    type Enc = OneShotEnc;
+    type RowEnc = ClaimEncoder;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -39,8 +40,16 @@ impl EncodeJob for ClaimJob {
         self.inner.plan_encode(declaration)
     }
     fn encoder(self) -> Result<Self::Enc, Self::Error> {
+        self.inner.encoder()
+    }
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
+        assert_eq!(declaration.exact_depth, self.expected);
+        if let Some((spec, metadata)) = &self.interpretation {
+            assert_eq!(&declaration.pixel_format, spec);
+            assert_eq!(declaration.pixel_metadata.as_ref(), Some(metadata));
+        }
         Ok(ClaimEncoder {
-            inner: self.inner.encoder()?,
+            inner: self.inner.row_encoder(declaration)?,
             expected: self.expected,
             interpretation: self.interpretation,
         })
@@ -70,37 +79,13 @@ struct ClaimEncoder {
     expected: Option<ExactDepth>,
     interpretation: Option<(PixelFormat, zencodec::decode::RowMetadata)>,
 }
-impl Encoder for ClaimEncoder {
+impl RowEncoder for ClaimEncoder {
     type Error = io::Error;
     fn reject(op: UnsupportedOperation) -> Self::Error {
         io::Error::other(op)
     }
-    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-        panic!("no fallback")
-    }
-    fn begin_declared(
-        &mut self,
-        declaration: &EncodeDeclaration,
-    ) -> Result<EncodePlan, Self::Error> {
-        assert_eq!(declaration.exact_depth, self.expected);
-        if let Some((spec, metadata)) = &self.interpretation {
-            assert_eq!(&declaration.pixel_format, spec);
-            assert_eq!(declaration.pixel_metadata.as_ref(), Some(metadata));
-        }
-        self.inner.begin_declared(declaration)
-    }
-    fn begin_output(
-        &mut self,
-        _: u32,
-        _: u32,
-        _: PixelFormat,
-        _: zencodec::output_patch::OutputAccess,
-    ) -> Result<OutputTiming, Self::Error> {
-        // The legacy seam has no declaration parameter. Preserve its startup
-        // protocol while recording that structural validation preceded it.
-        event(&self.inner.events, "start");
-        self.inner.pending.push(80);
-        Ok(self.inner.plan.timing)
+    fn plan(&self) -> &EncodePlan {
+        self.inner.plan()
     }
     fn pending_output(&self) -> &[u8] {
         self.inner.pending_output()
@@ -127,9 +112,6 @@ impl Encoder for ClaimEncoder {
             );
         }
         self.inner.push_rows(pixels)
-    }
-    fn finish(self) -> Result<EncodeOutput, Self::Error> {
-        self.inner.finish()
     }
     fn finish_output(
         self,
@@ -179,14 +161,7 @@ fn run_with_pulse<S: Source, W: io::Write, R: OperationPolicy>(
     pulse: &dyn zencodec::Pulse,
 ) -> Result<row_encode::Completed, At<row_encode::Failure>> {
     match route {
-        Route::Legacy => row_encode::encode(
-            job.encoder().unwrap(),
-            source,
-            writer,
-            policy,
-            options,
-            Some(pulse),
-        ),
+        Route::Legacy => row_encode::encode(job, source, writer, policy, options, Some(pulse)),
         Route::Typed => row_encode::encode_job(job, source, writer, policy, options, Some(pulse)),
         Route::Erased => row_encode::encode_dyn_job(
             ClaimConfig(job).dyn_job(),
@@ -736,6 +711,7 @@ struct Unplanned;
 impl EncodeJob for Unplanned {
     type Error = UnsupportedOperation;
     type Enc = OneShotOnly;
+    type RowEnc = zencodec::Unsupported<UnsupportedOperation>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -749,6 +725,12 @@ impl EncodeJob for Unplanned {
     fn encoder(self) -> Result<Self::Enc, Self::Error> {
         Ok(OneShotOnly)
     }
+    fn row_encoder(
+        self,
+        _: &EncodeDeclaration,
+    ) -> Result<zencodec::Unsupported<UnsupportedOperation>, Self::Error> {
+        Err(UnsupportedOperation::RowLevelEncode)
+    }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {
         panic!("no fallback")
     }
@@ -757,6 +739,7 @@ struct PlannedButNoDeclaredStart;
 impl EncodeJob for PlannedButNoDeclaredStart {
     type Error = UnsupportedOperation;
     type Enc = OneShotOnly;
+    type RowEnc = zencodec::Unsupported<UnsupportedOperation>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -772,6 +755,12 @@ impl EncodeJob for PlannedButNoDeclaredStart {
     }
     fn encoder(self) -> Result<Self::Enc, Self::Error> {
         Ok(OneShotOnly)
+    }
+    fn row_encoder(
+        self,
+        _: &EncodeDeclaration,
+    ) -> Result<zencodec::Unsupported<UnsupportedOperation>, Self::Error> {
+        Err(UnsupportedOperation::EncodePlanning)
     }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {
         panic!("no fallback")
@@ -789,7 +778,7 @@ fn supported_claims_preserve_inherited_startup_refusals_without_fallback() {
             let options = options(storage.clone());
             let error = match seam {
                 0 => row_encode::encode(
-                    OneShotOnly,
+                    Unplanned,
                     source,
                     writer,
                     PolicySet::new(),

@@ -12,6 +12,7 @@ use crate::{ImageInfo, OutputInfo};
 use zenpixels::PixelView;
 
 use super::decoder::{AnimationFrameDecoder, StreamingDecode};
+use super::encoder::{AnimationFrameEncoder, RowEncoder};
 
 /// Stub type for codecs that don't support an operation.
 ///
@@ -105,5 +106,42 @@ impl<E: core::error::Error + Send + Sync + 'static> super::incremental::Incremen
 
     fn info(&self) -> Option<&ImageInfo> {
         unreachable!("Unsupported: incremental decode stub should never be constructed")
+    }
+}
+
+impl<E: core::error::Error + Send + Sync + 'static> RowEncoder for Unsupported<E> {
+    type Error = E;
+
+    fn reject(_op: crate::UnsupportedOperation) -> E {
+        unreachable!("Unsupported: row encoder stub should never be constructed")
+    }
+
+    fn plan(&self) -> &crate::encode::EncodePlan {
+        unreachable!("Unsupported: row encoder stub should never be constructed")
+    }
+
+    fn finish_output(self) -> Result<crate::output_patch::OutputFinish<crate::EncodeOutput>, E> {
+        unreachable!("Unsupported: row encoder stub should never be constructed")
+    }
+}
+
+impl<E: core::error::Error + Send + Sync + 'static> AnimationFrameEncoder for Unsupported<E> {
+    type Error = E;
+
+    fn reject(_op: crate::UnsupportedOperation) -> E {
+        unreachable!("Unsupported: animation encoder stub should never be constructed")
+    }
+
+    fn push_frame(
+        &mut self,
+        _pixels: PixelView<'_>,
+        _duration: crate::animation::FrameDuration,
+        _pulse: Option<&dyn crate::Pulse>,
+    ) -> Result<crate::animation::FrameDuration, E> {
+        unreachable!("Unsupported: animation encoder stub should never be constructed")
+    }
+
+    fn finish(self, _pulse: Option<&dyn crate::Pulse>) -> Result<crate::EncodeOutput, E> {
+        unreachable!("Unsupported: animation encoder stub should never be constructed")
     }
 }

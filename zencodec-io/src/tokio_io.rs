@@ -52,7 +52,7 @@ use zencodec::decode::{
     BatchMeta, BoxedError, ByteRange, DecodeRowSink, Event, IncrementalDecode, InputRequest,
     OutputInfo, SinkError, StepError,
 };
-use zencodec::encode::Encoder;
+use zencodec::encode::{DynRowEncoder, RowEncodeStart, RowEncoder};
 use zencodec::how_far::NoPulse;
 use zencodec::source::{DynReadAt, SourceError};
 use zenpixels::{PixelBuf, PixelFormat, PixelViewMut};
@@ -798,7 +798,24 @@ impl AsyncCursor {
 /// prefix: abort it.
 pub async fn write_pending_async<E, W>(enc: &mut E, w: &mut W) -> std::io::Result<usize>
 where
-    E: Encoder,
+    E: RowEncoder,
+    W: tokio::io::AsyncWrite + Unpin + ?Sized,
+{
+    use tokio::io::AsyncWriteExt as _;
+    let n = enc.pending_output().len();
+    if n > 0 {
+        w.write_all(enc.pending_output()).await?;
+        enc.consume_output(n);
+    }
+    Ok(n)
+}
+
+/// [`write_pending_async`] for a type-erased [`DynRowEncoder`].
+pub async fn write_pending_async_dyn<W>(
+    enc: &mut (dyn DynRowEncoder + '_),
+    w: &mut W,
+) -> std::io::Result<usize>
+where
     W: tokio::io::AsyncWrite + Unpin + ?Sized,
 {
     use tokio::io::AsyncWriteExt as _;
@@ -892,12 +909,15 @@ where
 /// drains pending output before finalizing the encoder. Select an operation
 /// strategy based on the actual configuration's retention and release behavior.
 ///
-/// The encoder is told the image size through [`Encoder::begin`] when the
-/// decoder reaches its header; an encoder that answers with a streaming
+/// The row encoder is started through [`RowEncodeStart::start`] when the
+/// decoder reaches its header; an encoder whose committed
+/// [`EncodePlan`](zencodec::encode::EncodePlan) reports a streaming
 /// [`OutputTiming`](zencodec::encode::OutputTiming) then emits bytes as rows
-/// arrive, and one that answers
-/// [`AT_FINISH`](zencodec::encode::OutputTiming::AT_FINISH) writes
-/// everything at the end. Returns the number of bytes written.
+/// arrive, and one that reports
+/// [`AT_FINISH`](zencodec::encode::OutputTiming::AT_FINISH) (including
+/// [`BufferedEncode`](zencodec::encode::BufferedEncode) /
+/// [`CodecSet::row_start_or_buffered`](zencodec::CodecSet::row_start_or_buffered))
+/// writes everything at the end. Returns the number of bytes written.
 ///
 /// Cancellation is checked before publishing each successful batch, before
 /// finalization executes on the compute executor, after finalization, and after
@@ -908,9 +928,9 @@ where
 // for every type parameter: with `async fn`, rustc's higher-ranked
 // lifetime check rejects `tokio::spawn` of the caller's future.
 #[allow(clippy::manual_async_fn)]
-pub fn transcode_async<'a, D, E, Src, W, C>(
+pub fn transcode_async<'a, D, S, Src, W, C>(
     decoder: D,
-    encoder: E,
+    encoder: S,
     source: &'a mut Src,
     out: &'a mut W,
     compute: C,
@@ -919,8 +939,8 @@ pub fn transcode_async<'a, D, E, Src, W, C>(
 ) -> impl Future<Output = Result<u64, AsyncDriveError<D::Error>>> + Send + 'a
 where
     D: IncrementalDecode + Send + 'static,
-    E: Encoder + Send + 'static,
-    E::Error: Send + Sync,
+    S: RowEncodeStart + Send + 'static,
+    S::RowEnc: Send + 'static,
     Src: AsyncSource + ?Sized,
     W: tokio::io::AsyncWrite + Unpin + Send + ?Sized,
     C: Compute + 'a,

@@ -79,6 +79,7 @@ impl Drop for Job {
 impl EncodeJob for Job {
     type Error = RefError;
     type Enc = Enc;
+    type RowEnc = zencodec::Unsupported<RefError>;
     type AnimationFrameEnc = ();
     // Deliberately uncooperative: the outer operation must check cancellation.
     fn with_pulse(self, _: SharedPulse) -> Self {
@@ -102,6 +103,12 @@ impl EncodeJob for Job {
             inner: self.inner.take().unwrap().encoder()?,
             id: self.id,
         })
+    }
+    fn row_encoder(
+        self,
+        _: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<zencodec::Unsupported<RefError>, RefError> {
+        Err(RefError::Unsupported(UnsupportedOperation::RowLevelEncode))
     }
     fn animation_frame_encoder(self) -> Result<(), RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::AnimationEncode))
@@ -262,6 +269,7 @@ impl EncoderConfig for ThreadAffine {
 impl EncodeJob for ThreadAffineJob {
     type Error = RefError;
     type Enc = Enc;
+    type RowEnc = zencodec::Unsupported<RefError>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -275,6 +283,12 @@ impl EncodeJob for ThreadAffineJob {
     }
     fn encoder(self) -> Result<Enc, RefError> {
         self.inner.encoder()
+    }
+    fn row_encoder(
+        self,
+        _: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<zencodec::Unsupported<RefError>, RefError> {
+        Err(RefError::Unsupported(UnsupportedOperation::RowLevelEncode))
     }
     fn animation_frame_encoder(self) -> Result<(), RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::AnimationEncode))

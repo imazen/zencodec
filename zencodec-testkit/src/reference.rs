@@ -49,13 +49,15 @@ use zencodec::decode::{
     OutputInfo, Progress, SinkError, SourceColor, StepError, StreamingDecode, StripDimensions,
 };
 use zencodec::encode::{
-    AnimationFrameEncoder, AnimationOutputTiming, EncodeCapabilities, EncodeJob, EncodeOutput,
-    EncodePolicy, Encoder, EncoderConfig, OutputBuffer, OutputTiming,
+    AnimationFrameEncoder, AnimationOutputTiming, EncodeCapabilities, EncodeDeclaration, EncodeJob,
+    EncodeOutput, EncodePlan, EncodePolicy, Encoder, EncoderConfig, OutputBuffer, OutputTiming,
+    RowEncoder,
 };
 use zencodec::gainmap::{
     DecodedGainMap, GainMapInfo, GainMapPresence, GainMapRender, GainMapSource, Iso21496Format,
     parse_iso21496_fmt, serialize_iso21496_fmt,
 };
+use zencodec::output_patch::OutputFinish;
 use zencodec::source::{AccessPattern, DynReadAt};
 use zencodec::{
     AnimationFrame, CategorizedError, Cicp, CodecError, CodecIoKind, ContentLightLevel,
@@ -815,8 +817,7 @@ static ENCODE_CAPS: EncodeCapabilities = EncodeCapabilities::new()
     .with_gain_map(true) // with_gain_map_pixels / _encoded (check_gain_map_roundtrip)
     .with_animation(true)
     .with_push_rows(true)
-    .with_streaming_output(true) // begin writes the header; rows stream out
-    .with_encode_from(false) // reference declines the pull path (see encoder)
+    .with_streaming_output(true) // row_encoder writes the header; rows stream out
     .with_icc(true)
     .with_exif(true)
     .with_xmp(true)
@@ -925,6 +926,7 @@ fn apply_embed_policy(mut metadata: Metadata, policy: EncodePolicy) -> Metadata 
 impl EncodeJob for RefEncodeJob {
     type Error = RefError;
     type Enc = RefEnc;
+    type RowEnc = RefRowEnc;
     type AnimationFrameEnc = RefAnimEnc;
 
     fn with_pulse(self, _stop: SharedPulse) -> Self {
@@ -1011,12 +1013,33 @@ impl EncodeJob for RefEncodeJob {
         Ok(RefEnc {
             metadata,
             gain_map: self.gain_map,
-            accumulated: Vec::new(),
-            out: OutputBuffer::new(),
-            width: None,
+        })
+    }
+
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<RefRowEnc, RefError> {
+        if declaration.width == 0 || declaration.height == 0 {
+            return Err(RefError::Invalid("zero size".into()));
+        }
+        let metadata = apply_embed_policy(self.metadata, self.policy);
+        let mut out = OutputBuffer::new();
+        let file = out.vec_mut();
+        write_header(
+            file,
+            declaration.width,
+            declaration.height,
+            1,
+            declaration.pixel_format.layout().bytes_per_pixel() as u8,
+            &metadata,
+            self.gain_map.as_ref(),
+        )?;
+        push_u32(file, 0); // duration
+        Ok(RefRowEnc {
+            plan: EncodePlan::rows(OutputTiming::streaming(0)),
+            out,
+            width: declaration.width,
+            declared_height: declaration.height,
             rows: 0,
-            desc: None,
-            declared_height: None,
+            desc: declaration.pixel_format.clone(),
         })
     }
 
@@ -1032,25 +1055,10 @@ impl EncodeJob for RefEncodeJob {
     }
 }
 
-/// Reference single-image encoder. Supports one-shot `encode` and incremental
-/// `push_rows` + `finish`; declines the pull path (`encode_from`).
-///
-/// After [`begin`](Encoder::begin) the header is written at once and each
-/// pushed row is appended to the output, which
-/// [`pending_output`](Encoder::pending_output) exposes: the streaming
-/// encoder pattern. Without `begin`, rows accumulate and the file is built
-/// at `finish`.
+/// Reference one-shot single-image encoder.
 pub struct RefEnc {
     metadata: Metadata,
     gain_map: Option<GainMapWire>,
-    /// Without `begin`: raw rows.
-    accumulated: Vec<u8>,
-    /// With `begin`: the encoded file not yet handed out.
-    out: OutputBuffer,
-    width: Option<u32>,
-    rows: u32,
-    desc: Option<PixelFormat>,
-    declared_height: Option<u32>,
 }
 
 impl Encoder for RefEnc {
@@ -1060,76 +1068,55 @@ impl Encoder for RefEnc {
         RefError::Unsupported(op)
     }
 
-    fn preferred_strip_height(&self) -> u32 {
-        4
-    }
-
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, RefError> {
-        // The usage paths are exclusive: no one-shot encode after `begin` or
-        // `push_rows`.
-        if self.width.is_some() {
-            return Err(RefError::Invalid("encode after begin or push_rows".into()));
-        }
         Ok(EncodeOutput::new(
             encode_single(pixels, &self.metadata, self.gain_map.as_ref())?,
             ImageFormat::Pnm,
         ))
     }
+}
 
-    fn begin(
-        &mut self,
-        width: u32,
-        height: u32,
-        desc: PixelFormat,
-    ) -> Result<OutputTiming, RefError> {
-        if width == 0 || height == 0 {
-            return Err(RefError::Invalid("zero size".into()));
-        }
-        if self.declared_height.is_some() {
-            return Err(RefError::Invalid("begin called twice".into()));
-        }
-        if self.width.is_some() {
-            return Err(RefError::Invalid("begin after push_rows".into()));
-        }
-        self.width = Some(width);
-        self.desc = Some(desc.clone());
-        self.declared_height = Some(height);
-        let file = self.out.vec_mut();
-        write_header(
-            file,
-            width,
-            height,
-            1,
-            desc.layout().bytes_per_pixel() as u8,
-            &self.metadata,
-            self.gain_map.as_ref(),
-        )?;
-        push_u32(file, 0); // duration
-        // Each row is appended as it arrives.
-        Ok(OutputTiming::streaming(0))
+/// Reference streaming row encoder.
+///
+/// Created by [`RefEncodeJob::row_encoder`]: writes the header immediately and
+/// appends each pushed row to `pending_output` (`OutputTiming::streaming(0)`).
+pub struct RefRowEnc {
+    plan: EncodePlan,
+    out: OutputBuffer,
+    width: u32,
+    declared_height: u32,
+    rows: u32,
+    desc: PixelFormat,
+}
+
+impl RowEncoder for RefRowEnc {
+    type Error = RefError;
+
+    fn reject(op: UnsupportedOperation) -> RefError {
+        RefError::Unsupported(op)
+    }
+
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
+    }
+
+    fn preferred_strip_height(&self) -> u32 {
+        4
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), RefError> {
-        if self.width.is_none() {
-            self.width = Some(rows.width());
-            self.desc = Some(rows.format().clone());
-        }
-        if Some(rows.width()) != self.width || Some(rows.format().clone()) != self.desc {
+        if rows.width() != self.width || rows.format() != &self.desc {
             return Err(RefError::Invalid(
                 "push_rows: width or format changed".into(),
             ));
         }
-        if let Some(h) = self.declared_height
-            && self.rows.saturating_add(rows.height()) > h
-        {
+        if self.rows.saturating_add(rows.height()) > self.declared_height {
             return Err(RefError::Invalid(format!(
-                "push_rows: more than the {h} rows declared at begin"
+                "push_rows: more than the {} rows declared at row_encoder",
+                self.declared_height
             )));
         }
-        let dest = match self.declared_height {
-            Some(_) => self.out.vec_mut(),
-            None => &mut self.accumulated,
-        };
+        let dest = self.out.vec_mut();
         for y in 0..rows.height() {
             dest.extend_from_slice(rows.row(y));
             self.rows += 1;
@@ -1149,29 +1136,17 @@ impl Encoder for RefEnc {
         self.out.take_into(into);
     }
 
-    fn finish(self) -> Result<EncodeOutput, RefError> {
-        if let Some(h) = self.declared_height {
-            if self.rows != h {
-                return Err(RefError::Invalid(format!(
-                    "finish: {} rows pushed, {h} declared at begin",
-                    self.rows
-                )));
-            }
-            return Ok(EncodeOutput::new(
-                self.out.into_remaining(),
-                ImageFormat::Pnm,
-            ));
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, RefError> {
+        if self.rows != self.declared_height {
+            return Err(RefError::Invalid(format!(
+                "finish_output: {} rows pushed, {} declared at row_encoder",
+                self.rows, self.declared_height
+            )));
         }
-        let w = self
-            .width
-            .ok_or_else(|| RefError::Invalid("finish before push_rows".into()))?;
-        let desc = self.desc.unwrap();
-        let buf = PixelBuf::from_bytes(self.accumulated, w, self.rows, desc)
-            .map_err(|e| RefError::Invalid(format!("buffer: {e}")))?;
-        Ok(EncodeOutput::new(
-            encode_single(buf.as_view(), &self.metadata, self.gain_map.as_ref())?,
+        Ok(OutputFinish::forward(EncodeOutput::new(
+            self.out.into_remaining(),
             ImageFormat::Pnm,
-        ))
+        )))
     }
 }
 

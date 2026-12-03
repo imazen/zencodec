@@ -41,6 +41,7 @@ impl EncoderConfig for Recorder {
 impl EncodeJob for Job {
     type Error = RefError;
     type Enc = RefEnc;
+    type RowEnc = zencodec::Unsupported<RefError>;
     type AnimationFrameEnc = ();
     fn with_pulse(mut self, stop: SharedPulse) -> Self {
         self.inner = self.inner.with_pulse(stop);
@@ -60,6 +61,12 @@ impl EncodeJob for Job {
     }
     fn encoder(self) -> Result<RefEnc, RefError> {
         self.inner.encoder()
+    }
+    fn row_encoder(
+        self,
+        _: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<zencodec::Unsupported<RefError>, RefError> {
+        Err(RefError::Unsupported(UnsupportedOperation::RowLevelEncode))
     }
     fn animation_frame_encoder(self) -> Result<(), RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::AnimationEncode))

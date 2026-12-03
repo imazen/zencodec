@@ -1540,10 +1540,8 @@ mod tokio_drivers {
         send(async {
             let mut src = BytesSource(Vec::new().into());
             let mut out = Vec::new();
-            let enc = RawEncoder {
+            let enc = RawStart {
                 require_worker_finish: false,
-                out: Vec::new(),
-                drained: 0,
                 peak_pending: Arc::default(),
             };
             let _ = transcode_async(
@@ -1744,10 +1742,33 @@ mod tokio_drivers {
         );
     }
 
-    /// A streaming encoder stand-in: writes a 4-byte header at `begin`
+    struct RawStart {
+        require_worker_finish: bool,
+        peak_pending: Arc<AtomicUsize>,
+    }
+
+    impl zencodec::encode::RowEncodeStart for RawStart {
+        type RowEnc = RawEncoder;
+        type Error = EncErr;
+
+        fn start(self, decl: &zencodec::encode::EncodeDeclaration) -> Result<RawEncoder, EncErr> {
+            Ok(RawEncoder {
+                plan: zencodec::encode::EncodePlan::rows(
+                    zencodec::encode::OutputTiming::streaming(0),
+                ),
+                require_worker_finish: self.require_worker_finish,
+                out: vec![decl.width as u8, decl.height as u8, 0, 0],
+                drained: 0,
+                peak_pending: self.peak_pending,
+            })
+        }
+    }
+
+    /// A streaming row encoder stand-in: writes a 4-byte header at startup
     /// and each row's bytes as it is pushed, and makes them available as
     /// pending output.
     struct RawEncoder {
+        plan: zencodec::encode::EncodePlan,
         require_worker_finish: bool,
         out: Vec<u8>,
         drained: usize,
@@ -1763,22 +1784,13 @@ mod tokio_drivers {
     }
     impl std::error::Error for EncErr {}
 
-    impl zencodec::encode::Encoder for RawEncoder {
+    impl zencodec::encode::RowEncoder for RawEncoder {
         type Error = EncErr;
         fn reject(_op: zencodec::UnsupportedOperation) -> EncErr {
             EncErr
         }
-        fn encode(self, _pixels: PixelView<'_>) -> Result<zencodec::encode::EncodeOutput, EncErr> {
-            Err(EncErr)
-        }
-        fn begin(
-            &mut self,
-            w: u32,
-            h: u32,
-            _d: PixelFormat,
-        ) -> Result<zencodec::encode::OutputTiming, EncErr> {
-            self.out.extend_from_slice(&[w as u8, h as u8, 0, 0]);
-            Ok(zencodec::encode::OutputTiming::streaming(0))
+        fn plan(&self) -> &zencodec::encode::EncodePlan {
+            &self.plan
         }
         fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), EncErr> {
             for r in 0..rows.height() {
@@ -1794,13 +1806,18 @@ mod tokio_drivers {
         fn consume_output(&mut self, n: usize) {
             self.drained += n;
         }
-        fn finish(self) -> Result<zencodec::encode::EncodeOutput, EncErr> {
+        fn finish_output(
+            self,
+        ) -> Result<zencodec::output_patch::OutputFinish<zencodec::encode::EncodeOutput>, EncErr>
+        {
             if self.require_worker_finish {
                 assert_eq!(std::thread::current().name(), Some("zencodec-decode"));
             }
-            Ok(zencodec::encode::EncodeOutput::new(
-                self.out[self.drained..].to_vec(),
-                ImageFormat::Png,
+            Ok(zencodec::output_patch::OutputFinish::forward(
+                zencodec::encode::EncodeOutput::new(
+                    self.out[self.drained..].to_vec(),
+                    ImageFormat::Png,
+                ),
             ))
         }
     }
@@ -1809,10 +1826,8 @@ mod tokio_drivers {
     async fn transcode_finalizes_on_compute_and_preserves_bytes() {
         let file = sequential_file(6);
         let mut source = BytesSource(file.clone().into());
-        let encoder = RawEncoder {
+        let encoder = RawStart {
             require_worker_finish: true,
-            out: Vec::new(),
-            drained: 0,
             peak_pending: Arc::new(AtomicUsize::new(0)),
         };
         let mut out = Vec::new();
@@ -1838,10 +1853,8 @@ mod tokio_drivers {
         let file = sequential_file(rows);
         let mut source = BytesSource(file.into());
         let peak = Arc::new(AtomicUsize::new(0));
-        let encoder = RawEncoder {
+        let encoder = RawStart {
             require_worker_finish: false,
-            out: Vec::new(),
-            drained: 0,
             peak_pending: peak.clone(),
         };
         let mut out = Vec::new();

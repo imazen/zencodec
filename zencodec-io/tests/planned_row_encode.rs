@@ -11,7 +11,7 @@ use zencodec::{
     At, ImageFormat, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation,
     encode::{
         BoxedError, DynEncoderConfig, EncodeDeclaration, EncodeJob, EncodeOutput, EncodePlan,
-        EncodePlanError, Encoder, EncoderConfig, OutputTiming,
+        EncodePlanError, Encoder, EncoderConfig, OutputTiming, RowEncoder,
     },
     operation::{BoundPolicy, Decision, OperationPolicy, PolicyResolver, PolicySet, Question},
     storage::StorageBudget,
@@ -36,7 +36,8 @@ struct Job {
 }
 impl EncodeJob for Job {
     type Error = io::Error;
-    type Enc = Enc;
+    type Enc = OneShotEnc;
+    type RowEnc = Enc;
     type AnimationFrameEnc = ();
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
         self.pulse = pulse;
@@ -61,21 +62,56 @@ impl EncodeJob for Job {
         }
         Ok(self.plan.clone())
     }
-    fn encoder(self) -> Result<Enc, Self::Error> {
+    fn encoder(self) -> Result<OneShotEnc, Self::Error> {
+        Ok(OneShotEnc)
+    }
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<Enc, Self::Error> {
         event(&self.events, "construct");
+        self.pulse
+            .check()
+            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
+        event(&self.events, "start");
+        if declaration.pixel_format.layout().order().is_rgb_family() {
+            assert!(matches!(
+                declaration.pixel_format.color(),
+                ColorSpace::Rgb {
+                    primaries: zenpixels::Primaries::DisplayP3,
+                    ..
+                }
+            ));
+        }
+        if self.fail_start {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "native-start-control",
+            ));
+        }
+        let plan = if self.drift {
+            EncodePlan::rows(OutputTiming::AT_FINISH)
+        } else {
+            self.plan
+        };
         Ok(Enc {
             events: self.events,
             pulse: self.pulse,
-            plan: self.plan,
-            drift: self.drift,
-            fail_start: self.fail_start,
+            plan,
             patches: self.patches,
             row_pointers: self.row_pointers,
-            pending: vec![],
+            pending: vec![80],
         })
     }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {
         Err(io::Error::other("no animation"))
+    }
+}
+struct OneShotEnc;
+impl Encoder for OneShotEnc {
+    type Error = io::Error;
+    fn reject(op: UnsupportedOperation) -> Self::Error {
+        io::Error::other(op)
+    }
+    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        panic!("no fallback")
     }
 }
 #[derive(Clone)]
@@ -121,57 +157,17 @@ struct Enc {
     events: Events,
     pulse: SharedPulse,
     plan: EncodePlan,
-    drift: bool,
-    fail_start: bool,
     patches: bool,
     row_pointers: Option<Arc<Mutex<Vec<usize>>>>,
     pending: Vec<u8>,
 }
-impl Encoder for Enc {
+impl RowEncoder for Enc {
     type Error = io::Error;
     fn reject(op: UnsupportedOperation) -> Self::Error {
         io::Error::other(op)
     }
-    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-        panic!("no fallback")
-    }
-    fn begin_output(
-        &mut self,
-        _: u32,
-        _: u32,
-        _: PixelFormat,
-        _: zencodec::output_patch::OutputAccess,
-    ) -> Result<OutputTiming, Self::Error> {
-        panic!("must declare color before headers")
-    }
-    fn begin_declared(
-        &mut self,
-        declaration: &EncodeDeclaration,
-    ) -> Result<EncodePlan, Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
-        event(&self.events, "start");
-        if declaration.pixel_format.layout().order().is_rgb_family() {
-            assert!(matches!(
-                declaration.pixel_format.color(),
-                ColorSpace::Rgb {
-                    primaries: zenpixels::Primaries::DisplayP3,
-                    ..
-                }
-            ));
-        }
-        if self.fail_start {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "native-start-control",
-            ));
-        }
-        self.pending.push(80);
-        if self.drift {
-            return Ok(EncodePlan::rows(OutputTiming::AT_FINISH));
-        }
-        Ok(self.plan.clone())
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
     }
     fn pending_output(&self) -> &[u8] {
         &self.pending
@@ -205,8 +201,13 @@ impl Encoder for Enc {
         Ok(())
     }
     fn finish_output(
-        self,
+        mut self,
     ) -> Result<zencodec::output_patch::OutputFinish<EncodeOutput>, Self::Error> {
+        self.pulse
+            .check()
+            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
+        event(&self.events, "finish");
+        self.pending.push(90);
         let patches = if self.patches {
             vec![zencodec::output_patch::Patch {
                 offset: 0,
@@ -216,17 +217,9 @@ impl Encoder for Enc {
             vec![]
         };
         Ok(zencodec::output_patch::OutputFinish::new(
-            self.finish()?,
+            EncodeOutput::new(self.pending, ImageFormat::Unknown),
             patches,
         ))
-    }
-    fn finish(mut self) -> Result<EncodeOutput, Self::Error> {
-        self.pulse
-            .check()
-            .map_err(|reason| io::Error::other(zencodec::CodecError::new(None, reason.into())))?;
-        event(&self.events, "finish");
-        self.pending.push(90);
-        Ok(EncodeOutput::new(self.pending, ImageFormat::Unknown))
     }
 }
 struct Rows {

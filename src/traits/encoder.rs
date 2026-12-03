@@ -1,36 +1,18 @@
-//! Type-erased single-image and animation encoder traits.
+//! Type-erased single-image, streaming row, and animation encoder traits.
 
 use crate::EncodeOutput;
 use alloc::vec::Vec;
 
 use zenpixels::{PixelFormat, PixelView, PixelViewMut};
 
-/// Type-erased single-image encoder.
+/// Type-erased one-shot single-image encoder.
 ///
 /// Accepts any pixel format at runtime via [`PixelView`] (type-erased).
-/// The encoder dispatches internally based on the pixel descriptor.
+/// The encoder dispatches internally based on the pixel format.
 ///
-/// Mutually exclusive usage paths:
-/// - [`encode()`](Encoder::encode) — all at once, consumes self
-/// - [`push_rows()`](Encoder::push_rows) + [`finish()`](Encoder::finish), after an
-///   optional [`begin()`](Encoder::begin) — caller pushes rows, and with `begin`
-///   may send encoded bytes as they arrive ([`pending_output`](Encoder::pending_output))
-/// - [`encode_from()`](Encoder::encode_from) — legacy one-call callback
-/// - [`begin_declared()`](Encoder::begin_declared) + [`pull_rows()`](Encoder::pull_rows)
-///   + [`finish_output()`](Encoder::finish_output) — declared encoder-driven passes
-///
-/// Once `begin` or `push_rows` has been called, `encode` and `encode_from`
-/// are errors. After an error from `begin`, `push_rows` or `finish`, the
-/// encode cannot complete: bytes already handed out are a prefix of a file
-/// that will never be finished, so a driver that has sent any must abort its
-/// transport (close the connection, abort the upload) rather than end it
-/// normally. The one exception is a failed `begin`, which leaves the encoder
-/// exactly as it was.
-///
-/// Codecs that need full-frame data (e.g. AV1) may buffer internally
-/// when rows are pushed or pulled incrementally.
-///
-/// The encoder dispatches internally based on the pixel descriptor.
+/// For streaming strip-by-strip or encoder-driven replay encoding, see
+/// [`RowEncoder`] (created via [`EncodeJob::row_encoder`](crate::encode::EncodeJob::row_encoder))
+/// or wrap any one-shot `Encoder` with [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder).
 pub trait Encoder: Sized {
     /// The codec-specific error type.
     type Error: core::error::Error + Send + Sync + 'static;
@@ -39,25 +21,7 @@ pub trait Encoder: Sized {
     /// encoder's error type.
     ///
     /// Used by default method implementations to report unsupported paths.
-    /// A typical implementation:
-    ///
-    /// ```rust,ignore
-    /// fn reject(op: UnsupportedOperation) -> Self::Error {
-    ///     MyError::from(op).start_at() // or just MyError::from(op)
-    /// }
-    /// ```
     fn reject(op: crate::UnsupportedOperation) -> Self::Error;
-
-    /// Suggested strip height for optimal row-level encoding.
-    ///
-    /// For JPEG, typically the MCU height (8 or 16 rows).
-    /// For PNG, typically 1 (row-at-a-time filtering).
-    ///
-    /// Returns 0 if the codec has no preference or doesn't support
-    /// row-level encoding.
-    fn preferred_strip_height(&self) -> u32 {
-        0
-    }
 
     /// Encode a complete image at once (consumes self).
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error>;
@@ -72,109 +36,88 @@ pub trait Encoder: Sized {
     /// premultiplication, or filling opaque padding channels). Callers must
     /// not rely on the buffer contents after this call returns.
     ///
-    /// Unlike raw byte-pointer entry points, [`PixelViewMut`] validates
-    /// dimensions, byte stride, buffer length, and alpha semantics
-    /// (`RGBA8_SRGB` vs `RGBX8_SRGB`) fallibly at construction — eliminating
-    /// panics, bare `bool` flags, and pixel-vs-byte stride confusion.
-    ///
     /// The default delegates to [`encode()`](Encoder::encode) without mutating
     /// the buffer.
     fn encode_in_place(self, pixels: PixelViewMut<'_>) -> Result<EncodeOutput, Self::Error> {
         self.encode(pixels.as_view())
     }
+}
 
-    /// Declare the image before the first [`push_rows`](Self::push_rows):
-    /// its full dimensions and the descriptor rows will arrive in. Returns
-    /// when this encoder's bytes will become available.
+/// Started row-level / streaming single-image encoder.
+///
+/// Created by [`EncodeJob::row_encoder`](crate::encode::EncodeJob::row_encoder)
+/// with a complete [`EncodeDeclaration`](crate::encode::EncodeDeclaration)
+/// upfront (width, height, pixel format, color space, exact depth, and
+/// destination [`OutputAccess`](crate::output_patch::OutputAccess)).
+///
+/// Because declaration and validation happen at construction, every `RowEncoder`
+/// is already started and exposes its committed [`EncodePlan`](crate::encode::EncodePlan)
+/// through [`plan()`](Self::plan):
+///
+/// - When `plan().input` is [`InputRequirement::Rows`](crate::encode::InputRequirement::Rows),
+///   push scanline strips via [`push_rows`](Self::push_rows) and drain encoded
+///   bytes via [`pending_output`](Self::pending_output) /
+///   [`consume_output`](Self::consume_output) / [`take_output`](Self::take_output),
+///   then complete with [`finish_output`](Self::finish_output) (or [`finish`](Self::finish)).
+/// - When `plan().input` is [`InputRequirement::Replay`](crate::encode::InputRequirement::Replay),
+///   drive encoder-selected row passes via [`pull_rows`](Self::pull_rows) until
+///   [`PullProgress::Done`](crate::encode::PullProgress::Done), draining pending
+///   bytes between steps and completing with [`finish_output`](Self::finish_output).
+///
+/// After any error from `push_rows`, `pull_rows`, or `finish_output`, the encode
+/// cannot complete: bytes already drained are a prefix of an incomplete stream,
+/// so the caller must abort its transport.
+///
+/// Codecs that only support whole-frame encoding set `type RowEnc = Unsupported<Self::Error>`.
+/// Callers that still want to push rows to any one-shot codec can wrap it with
+/// [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder).
+pub trait RowEncoder: Sized {
+    /// The codec-specific error type.
+    type Error: core::error::Error + Send + Sync + 'static;
+
+    /// Convert an [`UnsupportedOperation`](crate::UnsupportedOperation) into this
+    /// encoder's error type.
+    fn reject(op: crate::UnsupportedOperation) -> Self::Error;
+
+    /// The effective [`EncodePlan`](crate::encode::EncodePlan) committed when
+    /// this row encoder was constructed.
     ///
-    /// `begin` is where an encoder commits to a row-level encode. It
-    /// validates the declaration against its configuration, limits and
-    /// metadata, and rejects it here, before any row moves, when this
-    /// configuration cannot encode from rows
-    /// ([`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode))
-    /// or the image is out of bounds. An encoder that returns
-    /// [`OutputTiming::streaming`](crate::encode::OutputTiming::streaming)
-    /// writes its header now and exposes encoded bytes through
-    /// [`pending_output`](Self::pending_output) as rows arrive; one that
-    /// returns [`OutputTiming::AT_FINISH`](crate::encode::OutputTiming::AT_FINISH)
-    /// keeps `pending_output` empty and returns everything from
-    /// [`finish`](Self::finish). Only encoders whose codec declares
-    /// [`streaming_output`](crate::encode::EncodeCapabilities::streaming_output)
-    /// may return a streaming timing.
+    /// Drivers compare this against any prior [`EncodeJob::plan_encode`](crate::encode::EncodeJob::plan_encode)
+    /// result via [`EncodePlan::validate_started`](crate::encode::EncodePlan::validate_started)
+    /// before reading source rows or publishing bytes.
+    fn plan(&self) -> &crate::encode::EncodePlan;
+
+    /// Output timing committed by [`plan()`](Self::plan).
+    fn output_timing(&self) -> crate::encode::OutputTiming {
+        self.plan().timing
+    }
+
+    /// Suggested strip height for optimal row-level encoding.
     ///
-    /// Rules every implementation follows:
+    /// For JPEG, typically the MCU height (8 or 16 rows).
+    /// For PNG, typically 1 (row-at-a-time filtering).
     ///
-    /// - **Declaration.** `begin` answers as [`encode`](Self::encode) of a
-    ///   `width` x `height` image would (a size `encode` refuses, `begin`
-    ///   refuses). A second `begin` is an error. A failed `begin` leaves the
-    ///   encoder unchanged.
-    /// - **Rows.** After `begin`, pushing more or fewer rows than declared,
-    ///   or rows of another width or descriptor, is an error at `push_rows`
-    ///   or `finish`. Colour comes from the job (metadata, policy); rows whose
-    ///   pixel colour context disagrees with it may be refused.
-    /// - **Lag.** A streaming lag is below `height` (an encoder that would
-    ///   hold every row reports `AT_FINISH`), counts pushed rows whatever
-    ///   the push size, and counts a row as done once its bytes are in
-    ///   `pending_output`. A coder without row-aligned output (deflate, rANS
-    ///   blocks) claims a lag by flushing on a row schedule fixed at `begin`.
-    /// - **Bytes.** Draining changes memory, never output: what was taken
-    ///   plus `finish`'s return equals the same encode left undrained. `begin`
-    ///   may choose a framing or flush schedule that makes the file differ
-    ///   from `encode()`'s (one IDAT chunk per strip instead of one), never
-    ///   different pixels, and never a different quality or format
-    ///   configuration.
-    /// - **Limits.** `max_output_bytes` bounds the whole file, bytes already
-    ///   handed out included. A streaming encode nobody drains holds its
-    ///   output like an `AT_FINISH` one, and the memory limit may refuse it.
+    /// Returns 0 if the codec has no preference.
+    fn preferred_strip_height(&self) -> u32 {
+        0
+    }
+
+    /// Push scanline rows incrementally (when `plan().input` is `InputRequirement::Rows`).
     ///
-    /// Calling `begin` is optional; without it, encoders behave as before
-    /// and may hold all output until `finish`.
-    ///
-    /// Default: rejects row-level encoding with
-    /// [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode),
-    /// so drivers can use [`encode`](Self::encode) for one-shot-only encoders.
-    fn begin(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: zenpixels::PixelFormat,
-    ) -> Result<crate::encode::OutputTiming, Self::Error> {
-        let _ = (width, height, descriptor);
+    /// Default returns [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode).
+    fn push_rows(&mut self, _rows: PixelView<'_>) -> Result<(), Self::Error> {
         Err(Self::reject(crate::UnsupportedOperation::RowLevelEncode))
     }
 
-    /// Start with the same complete declaration admitted during job planning.
+    /// Advance an admitted encoder-driven row plan by at most one source fill
+    /// (when `plan().input` is `InputRequirement::Replay`).
     ///
-    /// Validate current color before creating headers; job metadata must not
-    /// override the supplied interpretation. Return the actual plan so the
-    /// driver can reject drift before source reads or output publication.
-    /// A failed call leaves the encoder unchanged, as with `begin`.
-    ///
-    /// Default: explicit refusal, including descriptor-only declarations. A
-    /// legacy `begin_output` cannot establish this complete planning contract.
-    fn begin_declared(
-        &mut self,
-        _declaration: &crate::encode::EncodeDeclaration,
-    ) -> Result<crate::encode::EncodePlan, Self::Error> {
-        Err(Self::reject(crate::UnsupportedOperation::EncodePlanning))
-    }
-
-    /// Advance an admitted encoder-driven row plan by at most one source fill.
-    ///
-    /// Use after `begin_declared` commits to `InputRequirement::Replay`.
     /// `Filled` requires exactly one successful fill; `Done` requires none and
-    /// complete pass coverage. Do not mix this protocol with `push_rows` or
-    /// one-shot encoding. The existing `pending_output` / `consume_output` and
-    /// `finish_output` methods retain their output ownership contracts.
-    ///
+    /// complete pass coverage. Do not mix this protocol with `push_rows`.
     /// `None` adds no per-call control; the encoder must still honor retained
     /// job cancellation, including when `Some(NoPulse)` is supplied.
-    /// Check Pulse around native work; byte timing does not bound retained
-    /// memory. A fill failure is terminal. Drivers retain its original cause
-    /// and refuse further publication even if native code swallows the marker.
-    /// This synchronous loan does not implement pending asynchronous input.
     ///
-    /// Default: refuse without calling the source or changing encoder state.
+    /// Default refuses without calling the source or changing encoder state.
     fn pull_rows(
         &mut self,
         _rows: &mut dyn crate::encode::EncodeRows,
@@ -183,41 +126,13 @@ pub trait Encoder: Sized {
         Err(Self::reject(crate::UnsupportedOperation::PullEncode))
     }
 
-    /// Prepare row encoding for actual destination access. The default uses
-    /// the existing forward-only begin path without changing configuration.
-    /// A patching implementation must refuse Forward before exposing bytes,
-    /// report `OutputTiming::with_patches`, and complete with `finish_output`.
-    /// Legacy `begin`/`finish` must never silently discard required patches.
-    /// Access permits framing choices, never implicit quality/metadata changes.
-    fn begin_output(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelFormat,
-        access: crate::output_patch::OutputAccess,
-    ) -> Result<crate::encode::OutputTiming, Self::Error> {
-        let _ = access;
-        self.begin(width, height, descriptor)
-    }
-
-    /// Complete negotiated output, retaining ordered patches for the driver.
-    /// The default transfers the legacy finish allocation without copying.
-    /// The tail retains EncodeOutput format, MIME and extension/statistics data.
-    fn finish_output(self) -> Result<crate::output_patch::OutputFinish<EncodeOutput>, Self::Error> {
-        Ok(crate::output_patch::OutputFinish::new(
-            self.finish()?,
-            Vec::new(),
-        ))
-    }
-
     /// Encoded bytes ready to send, not yet consumed.
     ///
-    /// Encoders whose [`begin`](Self::begin) reported a streaming
-    /// [`OutputTiming`](crate::encode::OutputTiming) fill this as rows are
-    /// pushed; a driver writes it out and calls
-    /// [`consume_output`](Self::consume_output), keeping output memory
-    /// bounded. [`finish`](Self::finish) returns only the bytes not
-    /// consumed. Default: empty (all output arrives from `finish`).
+    /// Encoders whose [`plan`](Self::plan) reports a streaming
+    /// [`OutputTiming`](crate::encode::OutputTiming) fill this as rows arrive;
+    /// a driver writes it out and calls [`consume_output`](Self::consume_output),
+    /// keeping output memory bounded. [`finish_output`](Self::finish_output)
+    /// returns only the bytes not consumed. Default: empty.
     fn pending_output(&self) -> &[u8] {
         &[]
     }
@@ -245,38 +160,20 @@ pub trait Encoder: Sized {
         self.consume_output(n);
     }
 
-    /// Push scanline rows incrementally.
+    /// Complete encoding, returning remaining tail bytes and any ordered finish
+    /// patches for seek-back destinations.
     ///
-    /// # Errors
-    ///
-    /// Default returns [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode).
-    fn push_rows(&mut self, _rows: PixelView<'_>) -> Result<(), Self::Error> {
-        Err(Self::reject(crate::UnsupportedOperation::RowLevelEncode))
-    }
+    /// Forward-only encoders return `Ok(OutputFinish::forward(output))`.
+    fn finish_output(self) -> Result<crate::output_patch::OutputFinish<EncodeOutput>, Self::Error>;
 
-    /// Finalize after push_rows. Returns encoded output.
-    ///
-    /// # Errors
-    ///
-    /// Default returns [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode).
+    /// Complete a forward-only row encode, refusing if finish patches would be
+    /// discarded.
     fn finish(self) -> Result<EncodeOutput, Self::Error> {
-        Err(Self::reject(crate::UnsupportedOperation::RowLevelEncode))
-    }
-
-    /// Encode by pulling rows from a source callback.
-    ///
-    /// The encoder calls `source` repeatedly with the row index and a
-    /// mutable buffer slice. The callback fills the buffer and returns
-    /// the number of rows written. Returns `0` to signal end of image.
-    ///
-    /// # Errors
-    ///
-    /// Default returns [`UnsupportedOperation::PullEncode`](crate::UnsupportedOperation::PullEncode).
-    fn encode_from(
-        self,
-        _source: &mut dyn FnMut(u32, PixelViewMut<'_>) -> usize,
-    ) -> Result<EncodeOutput, Self::Error> {
-        Err(Self::reject(crate::UnsupportedOperation::PullEncode))
+        let finished = self.finish_output()?;
+        if !finished.patches.is_empty() {
+            return Err(Self::reject(crate::UnsupportedOperation::FinishPatches));
+        }
+        Ok(finished.tail)
     }
 }
 
@@ -314,7 +211,7 @@ pub trait AnimationFrameEncoder: Sized {
     /// when the caller knows. Returns when this encoder's bytes will become
     /// available.
     ///
-    /// The animation counterpart of [`Encoder::begin`], with the same rules
+    /// The animation counterpart of [`EncodeJob::row_encoder`](crate::encode::EncodeJob::row_encoder), with the same rules
     /// counted in frames:
     ///
     /// - **Declaration.** A canvas the encoder would refuse, `begin`
@@ -349,7 +246,7 @@ pub trait AnimationFrameEncoder: Sized {
     }
 
     /// Encoded bytes ready to send, not yet consumed; see
-    /// [`Encoder::pending_output`]. Default: empty.
+    /// [`RowEncoder::pending_output`]. Default: empty.
     fn pending_output(&self) -> &[u8] {
         &[]
     }
@@ -361,7 +258,7 @@ pub trait AnimationFrameEncoder: Sized {
     }
 
     /// Append every pending byte to `into` and consume it; see
-    /// [`Encoder::take_output`]. Default: copies.
+    /// [`RowEncoder::take_output`]. Default: copies.
     fn take_output(&mut self, into: &mut Vec<u8>) {
         let pending = self.pending_output();
         let n = pending.len();

@@ -4,7 +4,8 @@
 //! - One-shot decode (Decode)
 //! - Streaming decode (StreamingDecode)
 //! - Full-frame animation decode (AnimationFrameDecoder)
-//! - One-shot encode (Encoder) with push_rows + encode_from
+//! - One-shot encode (Encoder)
+//! - Streaming row encode (RowEncoder)
 //! - Full-frame animation encode (AnimationFrameEncoder)
 //!
 //! Used to exercise trait paths that the PNM codec doesn't cover.
@@ -16,8 +17,10 @@ use zencodec::decode::{
     StreamingDecode,
 };
 use zencodec::encode::{
-    AnimationFrameEncoder, EncodeCapabilities, EncodeJob, EncodeOutput, Encoder, EncoderConfig,
+    AnimationFrameEncoder, EncodeCapabilities, EncodeDeclaration, EncodeJob, EncodeOutput,
+    EncodePlan, Encoder, EncoderConfig, OutputTiming, RowEncoder,
 };
+use zencodec::output_patch::OutputFinish;
 use zencodec::{
     AnimationFrame, ImageFormat, ImageInfo, ImageSequence, Metadata, ResourceLimits,
     UnsupportedOperation,
@@ -25,7 +28,7 @@ use zencodec::{
 
 use enough::{Stop, StopReason};
 use zencodec::decode::{DecodeRowSink, SinkError};
-use zenpixels::{PixelBuf, PixelFormat, PixelView, PixelViewMut};
+use zenpixels::{PixelBuf, PixelFormat, PixelView};
 
 // =========================================================================
 // Error
@@ -599,7 +602,6 @@ static MOCK_ENCODE_CAPS: EncodeCapabilities = EncodeCapabilities::new()
     .with_native_alpha(true)
     .with_animation(true)
     .with_push_rows(true)
-    .with_encode_from(true)
     .with_stop(true)
     .with_icc(true)
     .with_exif(true)
@@ -676,6 +678,7 @@ pub struct MockEncodeJob {
 impl EncodeJob for MockEncodeJob {
     type Error = MockError;
     type Enc = MockEnc;
+    type RowEnc = MockRowEnc;
     type AnimationFrameEnc = MockAnimationFrameEnc;
 
     fn with_pulse(mut self, stop: zencodec::SharedPulse) -> Self {
@@ -729,11 +732,17 @@ impl EncodeJob for MockEncodeJob {
     }
 
     fn encoder(self) -> Result<MockEnc, MockError> {
-        Ok(MockEnc {
+        Ok(MockEnc)
+    }
+
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<MockRowEnc, MockError> {
+        Ok(MockRowEnc {
+            plan: EncodePlan::rows(OutputTiming::AT_FINISH),
             accumulated: Vec::new(),
-            width: None,
-            height: None,
-            desc: None,
+            width: declaration.width,
+            height: declaration.height,
+            rows_pushed: 0,
+            desc: declaration.pixel_format.clone(),
         })
     }
 
@@ -745,14 +754,9 @@ impl EncodeJob for MockEncodeJob {
     }
 }
 
-// --- Single-image encoder (supports all three paths) ---
+// --- One-shot single-image encoder ---
 
-pub struct MockEnc {
-    accumulated: Vec<u8>,
-    width: Option<u32>,
-    height: Option<u32>,
-    desc: Option<PixelFormat>,
-}
+pub struct MockEnc;
 
 impl Encoder for MockEnc {
     type Error = MockError;
@@ -761,86 +765,63 @@ impl Encoder for MockEnc {
         MockError::Unsupported(op)
     }
 
-    fn preferred_strip_height(&self) -> u32 {
-        4
-    }
-
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, MockError> {
         let frame = (pixels, 0u32);
         let data = encode_mock_data(&[frame]);
         Ok(EncodeOutput::new(data, ImageFormat::Pnm))
     }
+}
+
+// --- Row-level single-image encoder ---
+
+pub struct MockRowEnc {
+    plan: EncodePlan,
+    accumulated: Vec<u8>,
+    width: u32,
+    height: u32,
+    rows_pushed: u32,
+    desc: PixelFormat,
+}
+
+impl RowEncoder for MockRowEnc {
+    type Error = MockError;
+
+    fn reject(op: UnsupportedOperation) -> MockError {
+        MockError::Unsupported(op)
+    }
+
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
+    }
+
+    fn preferred_strip_height(&self) -> u32 {
+        4
+    }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), MockError> {
-        if self.width.is_none() {
-            self.width = Some(rows.width());
-            self.height = Some(0);
-            self.desc = Some(rows.format().clone());
+        if rows.width() != self.width {
+            return Err(MockError::InvalidData("width mismatch".into()));
         }
-        let h = self.height.as_mut().unwrap();
         for y in 0..rows.height() {
             self.accumulated.extend_from_slice(rows.row(y));
-            *h += 1;
+            self.rows_pushed += 1;
         }
         Ok(())
     }
 
-    fn finish(self) -> Result<EncodeOutput, MockError> {
-        let w = self
-            .width
-            .ok_or(MockError::InvalidData("no rows pushed".into()))?;
-        let h = self.height.unwrap();
-        let desc = self.desc.unwrap();
-        let buf = PixelBuf::from_bytes(self.accumulated, w, h, desc)
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, MockError> {
+        if self.rows_pushed != self.height {
+            return Err(MockError::InvalidData("row count mismatch".into()));
+        }
+        let buf = PixelBuf::from_bytes(self.accumulated, self.width, self.height, self.desc)
             .map_err(|e| MockError::InvalidData(format!("buffer: {e}")))?;
         let ps = buf.as_view();
         let frame = (ps, 0u32);
         let data = encode_mock_data(&[frame]);
-        Ok(EncodeOutput::new(data, ImageFormat::Pnm))
-    }
-
-    fn encode_from(
-        self,
-        source: &mut dyn FnMut(u32, PixelViewMut<'_>) -> usize,
-    ) -> Result<EncodeOutput, MockError> {
-        // Pull rows one at a time using a fixed 4-row strip
-        let strip_height = 4u32;
-        let mut all_data = Vec::new();
-        let mut y = 0u32;
-        let mut total_h = 0u32;
-        let w = 4u32; // fixed for simplicity
-        let desc = PixelFormat::RGB8_SRGB;
-        let bpp = desc.layout().bytes_per_pixel();
-        let row_bytes = w as usize * bpp;
-
-        loop {
-            let mut strip_buf = vec![0u8; strip_height as usize * row_bytes];
-            let rows_written = {
-                let ps = PixelViewMut::new_with_format_cow(
-                    &mut strip_buf,
-                    w,
-                    strip_height,
-                    row_bytes,
-                    zenpixels::FormatCow::from_owned(desc.clone()),
-                )
-                .map_err(|e| MockError::InvalidData(format!("pull buf: {e}")))?;
-                source(y, ps)
-            };
-            if rows_written == 0 {
-                break;
-            }
-            all_data.extend_from_slice(&strip_buf[..rows_written * row_bytes]);
-            total_h += rows_written as u32;
-            y += rows_written as u32;
-        }
-        if total_h == 0 {
-            return Err(MockError::InvalidData("no rows from source".into()));
-        }
-        let buf = PixelBuf::from_bytes(all_data, w, total_h, desc)
-            .map_err(|e| MockError::InvalidData(format!("buffer: {e}")))?;
-        let ps = buf.as_view();
-        let data = encode_mock_data(&[(ps, 0)]);
-        Ok(EncodeOutput::new(data, ImageFormat::Pnm))
+        Ok(OutputFinish::forward(EncodeOutput::new(
+            data,
+            ImageFormat::Pnm,
+        )))
     }
 }
 

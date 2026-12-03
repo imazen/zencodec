@@ -10,9 +10,10 @@ use zenpixels::{PixelFormat, PixelView};
 
 use super::BoxedError;
 use super::dyn_encoding::{
-    AnimationFrameEncoderShim, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder,
+    AnimationFrameEncoderShim, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynRowEncoder,
+    RowEncoderShim,
 };
-use super::encoder::{AnimationFrameEncoder, Encoder};
+use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 
 // ===========================================================================
 // Encoder configuration
@@ -251,8 +252,14 @@ pub trait EncodeJob: Sized {
     /// The codec-specific error type.
     type Error: core::error::Error + Send + Sync + 'static;
 
-    /// Single-image encoder type (implements [`Encoder`]).
+    /// Single-image one-shot encoder type (implements [`Encoder`]).
     type Enc: Sized + 'static;
+
+    /// Started row-level / streaming encoder type (implements [`RowEncoder`]).
+    ///
+    /// Codecs that do not support row-level encoding set
+    /// `type RowEnc = Unsupported<Self::Error>`.
+    type RowEnc: Sized + 'static;
 
     /// Full-frame animation encoder type (implements [`AnimationFrameEncoder`]).
     ///
@@ -540,8 +547,9 @@ pub trait EncodeJob: Sized {
     /// Bind the full image interpretation and actual destination access. Do not
     /// read pixels, publish bytes, allocate native image state or start workers.
     /// The caller must retain this same job and declaration through admission,
-    /// then compare the result of `Encoder::begin_declared` before any effects.
-    /// Unknown carrier evidence is not proof of absence or privacy compliance.
+    /// then compare [`RowEncoder::plan`] from [`Self::row_encoder`] before any
+    /// effects. Unknown carrier evidence is not proof of absence or privacy
+    /// compliance.
     ///
     /// The default explicitly refuses. Planning uses the existing boxed error
     /// envelope so even jobs with no single-image encoder need no new associated
@@ -559,14 +567,51 @@ pub trait EncodeJob: Sized {
     /// Create a one-shot encoder for a single image.
     fn encoder(self) -> Result<Self::Enc, Self::Error>;
 
+    /// Start a row-level / streaming encoder for `declaration`.
+    ///
+    /// Validates geometry, pixel format, color space, exact-depth claims, and
+    /// destination [`OutputAccess`](crate::output_patch::OutputAccess) upfront.
+    /// The returned [`RowEncoder`] is already started and exposes its committed
+    /// [`EncodePlan`](crate::encode::EncodePlan) through [`RowEncoder::plan`].
+    ///
+    /// Codecs that do not support native row-level encoding reject with
+    /// [`UnsupportedOperation::RowLevelEncode`]; callers that want row-pushing
+    /// over whole-frame codecs can use
+    /// [`buffered_row_encoder`](Self::buffered_row_encoder).
+    fn row_encoder(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Self::RowEnc, Self::Error>;
+
+    /// Wrap this job's one-shot [`Encoder`] in a [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder)
+    /// so rows can be pushed to any codec (including whole-frame formats).
+    ///
+    /// Buffers the full raster in memory (`OutputTiming::AT_FINISH`) and
+    /// passes it to [`Encoder::encode_in_place`] on completion.
+    fn buffered_row_encoder(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<
+        crate::encode::BufferedRowEncoder<Self::Enc>,
+        crate::encode::BufferedRowError<Self::Error>,
+    >
+    where
+        Self::Enc: Encoder<Error = Self::Error>,
+    {
+        let enc = self
+            .encoder()
+            .map_err(crate::encode::BufferedRowError::Encoder)?;
+        crate::encode::BufferedRowEncoder::new(enc, declaration)
+    }
+
     /// One-shot: encode `pixels` with this job's configuration.
     ///
-    /// The common tail after `with_metadata_policy` / `with_limits` /
-    /// `with_policy` — equivalent to `self.encoder()?.encode(pixels)`. This is
+    /// The common tail after `try_with_metadata_policy` / `with_limits` /
+    /// `try_with_policy` — equivalent to `self.encoder()?.encode(pixels)`. This is
     /// the job-level analog of [`EncoderConfig::encode`], which encodes with
     /// *default* job settings; use this when you have configured the job first.
     /// For streaming row-push or animation, take the encoder yourself with
-    /// [`encoder()`](Self::encoder) /
+    /// [`row_encoder()`](Self::row_encoder) /
     /// [`animation_frame_encoder()`](Self::animation_frame_encoder).
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error>
     where
@@ -592,7 +637,8 @@ pub trait EncodeJob: Sized {
     ///
     /// The returned job can move to another thread. The job must own its data
     /// and implement `Send`; borrowed or non-`Send` jobs can use typed drivers.
-    /// Codecs without animation use `AnimationFrameEnc = ()` as usual.
+    /// Codecs without animation use `AnimationFrameEnc = ()` (or `Unsupported<E>`)
+    /// and codecs without row encoding use `RowEnc = Unsupported<E>`.
     /// This allocates one adapter box and does not clone codec configuration.
     ///
     /// Unlike [`dyn_encoder`](Self::dyn_encoder), this leaves encoder creation
@@ -601,6 +647,7 @@ pub trait EncodeJob: Sized {
     where
         Self: Send + 'static,
         Self::Enc: Encoder + Send,
+        Self::RowEnc: RowEncoder + Send,
         Self::AnimationFrameEnc: AnimationFrameEncoder,
     {
         super::dyn_encoding::erase_send_job(self)
@@ -615,29 +662,31 @@ pub trait EncodeJob: Sized {
     /// applied *before* this call.
     ///
     /// Only available when `Enc` implements [`Encoder`].
-    ///
-    /// # Example
-    ///
-    /// ```rust,ignore
-    /// // Codec-specific options on the concrete type
-    /// let config = JpegConfig::new()
-    ///     .set_chroma_subsampling(ChromaSubsampling::Yuv444)
-    ///     .with_fidelity(Fidelity::codec_quality(92.0));
-    ///
-    /// // Erase the codec type
-    /// let encode = config.job()
-    ///     .try_with_metadata_policy(meta, MetadataPolicy::Web)?
-    ///     .dyn_encoder()?;
-    ///
-    /// // No generics from here on
-    /// let output = encode.encode(pixels)?;
-    /// ```
     fn dyn_encoder(self) -> Result<Box<dyn DynEncoder>, BoxedError>
     where
         Self::Enc: Encoder + Send,
     {
         let enc = self.encoder().map_err(|e| Box::new(e) as BoxedError)?;
         Ok(Box::new(super::dyn_encoding::EncoderShim(enc)))
+    }
+
+    /// Create a type-erased started row encoder for `declaration`.
+    ///
+    /// Validates `declaration`'s format and exact-depth claim before invoking
+    /// [`Self::row_encoder`].
+    fn dyn_row_encoder(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, BoxedError>
+    where
+        Self::RowEnc: RowEncoder + Send,
+    {
+        declaration.validate_format()?;
+        declaration.validate_exact_depth()?;
+        let enc = self
+            .row_encoder(declaration)
+            .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(Box::new(RowEncoderShim(enc)))
     }
 
     /// Create a type-erased full-frame animation encoder.

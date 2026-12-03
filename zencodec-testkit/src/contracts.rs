@@ -104,6 +104,7 @@ where
     E: EncoderConfig + 'static,
     D: DecoderConfig + 'static,
     <E::Job as EncodeJob>::Enc: Encoder + Send,
+    <E::Job as EncodeJob>::RowEnc: zencodec::encode::RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     const CHECK: &str = "animation timing";
@@ -232,6 +233,7 @@ where
     E: EncoderConfig + 'static,
     D: DecoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error> + Send,
+    <E::Job as EncodeJob>::RowEnc: zencodec::encode::RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     const CHECK: &str = "checked encode policy";
@@ -487,6 +489,7 @@ where
     E: EncoderConfig + 'static,
     D: DecoderConfig + 'static,
     <E::Job as EncodeJob>::Enc: Encoder + Send,
+    <E::Job as EncodeJob>::RowEnc: zencodec::encode::RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     const CHECK: &str = "unsupported animation timing";

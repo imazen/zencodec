@@ -1,5 +1,5 @@
 //! Transcode without an intermediate image: a sink that hands the decoder
-//! its own strip buffer and pushes each finished strip into an encoder.
+//! its own strip buffer and pushes each finished strip into a [`RowEncoder`].
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -8,7 +8,10 @@ use core::fmt;
 use zencodec::decode::{
     BatchMeta, DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions,
 };
-use zencodec::encode::{EncodeOutput, Encoder, OutputTiming};
+use zencodec::encode::{
+    BufferedEncode, EncodeDeclaration, EncodeOutput, Encoder, OutputTiming, RowEncodeStart,
+    RowEncoder, StartedRowEncoder,
+};
 use zenpixels::{
     ByteStorage, ByteStorageMut, PixelBuf, PixelFormat, PixelStorage, PixelView, PixelViewMut,
 };
@@ -41,12 +44,29 @@ impl<E: core::error::Error + 'static> core::error::Error for EncoderSinkError<E>
     }
 }
 
-/// [`DecodeRowSink`] that feeds an [`Encoder`].
+enum SinkEncoder<S: RowEncodeStart> {
+    Pending(S),
+    Running(S::RowEnc),
+    Done,
+}
+
+/// [`DecodeRowSink`] that feeds a [`RowEncoder`] started from any [`RowEncodeStart`].
 ///
-/// `begin` declares the image to the encoder ([`Encoder::begin`]); an
-/// encoder that answers with a streaming [`OutputTiming`] writes its header
-/// at once and makes bytes available as rows arrive.
-/// [`output_timing`](Self::output_timing) reports that answer.
+/// `begin` starts the row encoder with an [`EncodeDeclaration`] built from the
+/// decoded image geometry and pixel format (`start(&declaration)`); no encoder
+/// state is allocated until the decoder reaches its header. An encoder whose
+/// committed [`EncodePlan`](zencodec::encode::EncodePlan) reports a streaming
+/// [`OutputTiming`] writes its header at once and makes bytes available as rows
+/// arrive. [`output_timing`](Self::output_timing) reports that answer.
+///
+/// Works seamlessly with every caller approach:
+/// - Typed `EncodeJob` (native streaming `RowEncoder`)
+/// - `Box<dyn DynEncodeJob>` / `Box<dyn DynEncodeJob + Send>`
+/// - `CodecSet::row_start(fmt)` / `CodecSet::row_start_or_buffered(fmt)`
+/// - [`EncoderSink::buffered`] / [`BufferedEncode`] over any one-shot [`Encoder`]
+/// - [`EncoderSink::from_row_encoder`] / [`StartedRowEncoder`] over an already-started [`RowEncoder`]
+/// - [`RowEncodeFn`](zencodec::encode::RowEncodeFn) custom factory
+///
 /// `provide_next_buffer` returns the sink's own strip buffer, so the
 /// decoder writes straight into the bytes the encoder reads; the strip is
 /// pushed on the next `provide_next_buffer` or on `finish`. No pixel is
@@ -60,11 +80,11 @@ impl<E: core::error::Error + 'static> core::error::Error for EncoderSinkError<E>
 /// not establish when those allocations are released.
 /// Encoder errors reach the decoder's caller as the sink error, typed, so
 /// they can be told apart from malformed input.
-pub struct EncoderSink<E> {
-    encoder: Option<E>,
+pub struct EncoderSink<S: RowEncodeStart> {
+    state: SinkEncoder<S>,
     strip: Option<PixelStorage>,
     pending: Option<(u32, RowMetadata)>,
-    declaration: Option<(u32, u32, PixelFormat)>,
+    declaration: Option<EncodeDeclaration>,
     row_limit: core::num::NonZeroU32,
     finished: bool,
     failed: bool,
@@ -72,14 +92,29 @@ pub struct EncoderSink<E> {
     timing: Option<OutputTiming>,
 }
 
-impl<E: Encoder> EncoderSink<E>
-where
-    E::Error: Send + Sync,
-{
-    /// Wrap `encoder`; rows go to its `push_rows`.
-    pub fn new(encoder: E) -> Self {
+impl<E: Encoder> EncoderSink<BufferedEncode<E>> {
+    /// Wrap a one-shot [`Encoder`] in a [`BufferedRowEncoder`](zencodec::encode::BufferedRowEncoder)
+    /// so any whole-frame codec works in a row-push pipeline.
+    ///
+    /// Honestly reports [`OutputTiming::AT_FINISH`].
+    pub fn buffered(encoder: E) -> Self {
+        Self::new(BufferedEncode::new(encoder))
+    }
+}
+
+impl<R: RowEncoder> EncoderSink<StartedRowEncoder<R>> {
+    /// Wrap an already-started [`RowEncoder`].
+    pub fn from_row_encoder(encoder: R) -> Self {
+        Self::new(StartedRowEncoder::new(encoder))
+    }
+}
+
+impl<S: RowEncodeStart> EncoderSink<S> {
+    /// Wrap `start`; [`begin`](DecodeRowSink::begin) starts the [`RowEncoder`]
+    /// and subsequent rows go to [`RowEncoder::push_rows`].
+    pub fn new(start: S) -> Self {
         Self {
-            encoder: Some(encoder),
+            state: SinkEncoder::Pending(start),
             strip: None,
             pending: None,
             declaration: None,
@@ -97,9 +132,9 @@ where
         self
     }
 
-    /// What the encoder's [`begin`](Encoder::begin) reported: whether its
-    /// bytes stream and how many rows it holds back. `None` until the
-    /// decoder has declared the image.
+    /// What the started row encoder's [`plan`](RowEncoder::plan) reported:
+    /// whether its bytes stream and how many rows it holds back. `None` until
+    /// the decoder has declared the image.
     ///
     /// The sink pushes each strip when the decoder asks for the next one,
     /// so one strip more than the encoder's
@@ -113,27 +148,34 @@ where
         self.rows_pushed
     }
 
-    /// The encoder.
-    pub fn encoder(&self) -> &E {
-        self.encoder.as_ref().expect("present until finish")
+    /// The started row encoder, if [`begin`](DecodeRowSink::begin) has succeeded
+    /// and [`finish`](Self::finish) has not yet consumed it.
+    pub fn row_encoder(&self) -> Option<&S::RowEnc> {
+        match &self.state {
+            SinkEncoder::Running(enc) => Some(enc),
+            SinkEncoder::Pending(_) | SinkEncoder::Done => None,
+        }
     }
 
-    /// Encoded bytes ready to send; see [`Encoder::pending_output`].
+    /// Encoded bytes ready to send; see [`RowEncoder::pending_output`].
     pub fn pending_output(&self) -> &[u8] {
-        self.encoder().pending_output()
+        match &self.state {
+            SinkEncoder::Running(enc) => enc.pending_output(),
+            SinkEncoder::Pending(_) | SinkEncoder::Done => &[],
+        }
     }
 
     /// Mark the first `n` pending bytes as sent.
     pub fn consume_output(&mut self, n: usize) {
-        if let Some(enc) = self.encoder.as_mut() {
+        if let SinkEncoder::Running(enc) = &mut self.state {
             enc.consume_output(n);
         }
     }
 
     /// Append every pending byte to `into` and consume it; see
-    /// [`Encoder::take_output`].
+    /// [`RowEncoder::take_output`].
     pub fn take_output(&mut self, into: &mut Vec<u8>) {
-        if let Some(enc) = self.encoder.as_mut() {
+        if let SinkEncoder::Running(enc) = &mut self.state {
             enc.take_output(into);
         }
     }
@@ -153,25 +195,24 @@ where
         let Some((rows, metadata)) = self.pending.take() else {
             return Ok(());
         };
-        let (width, _, desc) = self
+        let decl = self
             .declaration
             .as_ref()
             .expect("pending strip was declared");
-        let stride = *width as usize * desc.layout().bytes_per_pixel();
+        let stride = decl.width as usize * decl.pixel_format.layout().bytes_per_pixel();
         let slice = PixelView::new(
             self.strip
                 .as_ref()
                 .expect("pending strip has storage")
                 .as_bytes(),
-            *width,
+            decl.width,
             rows,
             stride,
-            desc,
+            &decl.pixel_format,
         )?;
-        let enc = self
-            .encoder
-            .as_mut()
-            .ok_or_else(|| SinkError::from("EncoderSink: encoder already finished"))?;
+        let SinkEncoder::Running(enc) = &mut self.state else {
+            return Err(SinkError::from("EncoderSink: encoder not running"));
+        };
         if let Err(error) = enc.push_rows(metadata.attach(slice)) {
             self.failed = true;
             return Err(Box::new(error));
@@ -187,12 +228,10 @@ where
     ) -> Result<(), SinkError> {
         if self.finished
             && !self.failed
-            && self
-                .declaration
-                .as_ref()
-                .is_some_and(|(width, height, spec)| {
-                    (*width, *height, spec) == (info.width, info.height, &info.native_format)
-                })
+            && self.declaration.as_ref().is_some_and(|decl| {
+                (decl.width, decl.height, &decl.pixel_format)
+                    == (info.width, info.height, &info.native_format)
+            })
         {
             Ok(())
         } else {
@@ -202,16 +241,23 @@ where
 
     /// Push any pending strip and finish the encoder. Returns the bytes not
     /// already taken through [`consume_output`](Self::consume_output).
-    pub fn finish(mut self) -> Result<EncodeOutput, EncoderSinkError<E::Error>> {
+    pub fn finish(
+        mut self,
+    ) -> Result<EncodeOutput, EncoderSinkError<<S::RowEnc as RowEncoder>::Error>> {
         if !self.finished {
             DecodeRowSink::finish(&mut self).map_err(EncoderSinkError::Sink)?;
         }
-        let enc = self.encoder.take().expect("encoder present until finish");
+        let SinkEncoder::Running(enc) = core::mem::replace(&mut self.state, SinkEncoder::Done)
+        else {
+            return Err(EncoderSinkError::Sink(
+                "EncoderSink: encoder not running at finish".into(),
+            ));
+        };
         enc.finish().map_err(EncoderSinkError::Encoder)
     }
 }
 
-impl<E: Encoder> fmt::Debug for EncoderSink<E> {
+impl<S: RowEncodeStart> fmt::Debug for EncoderSink<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EncoderSink")
             .field("rows_pushed", &self.rows_pushed)
@@ -220,21 +266,29 @@ impl<E: Encoder> fmt::Debug for EncoderSink<E> {
     }
 }
 
-impl<E: Encoder> DecodeRowSink for EncoderSink<E>
-where
-    E::Error: Send + Sync,
-{
+impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
     fn begin(&mut self, width: u32, height: u32, descriptor: PixelFormat) -> Result<(), SinkError> {
         if self.declaration.is_some() || self.failed {
             return Err("EncoderSink: begin called twice or after failure".into());
         }
         descriptor.validate()?;
-        let enc = self.encoder.as_mut().expect("encoder present until finish");
-        let timing = enc
-            .begin(width, height, descriptor.clone())
-            .map_err(|e| Box::new(e) as SinkError)?;
-        self.declaration = Some((width, height, descriptor));
+        let declaration = EncodeDeclaration::new(width, height, descriptor);
+        let SinkEncoder::Pending(starter) = core::mem::replace(&mut self.state, SinkEncoder::Done)
+        else {
+            self.failed = true;
+            return Err("EncoderSink: begin called twice or after failure".into());
+        };
+        let enc = match starter.start(&declaration) {
+            Ok(enc) => enc,
+            Err(e) => {
+                self.failed = true;
+                return Err(Box::new(e));
+            }
+        };
+        let timing = enc.output_timing();
+        self.declaration = Some(declaration);
         self.timing = Some(timing);
+        self.state = SinkEncoder::Running(enc);
         Ok(())
     }
 
@@ -263,7 +317,7 @@ where
         metadata: &RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         let StripDimensions { width, height } = size;
-        let Some((expected_width, total_rows, spec)) = &self.declaration else {
+        let Some(decl) = &self.declaration else {
             return Err("EncoderSink: rows before begin".into());
         };
         if self.finished || self.failed {
@@ -272,11 +326,11 @@ where
         let next = self.rows_pushed + self.pending.as_ref().map_or(0, |(n, _)| u64::from(*n));
         if !meta.is_final
             || u64::from(meta.y) != next
-            || width != *expected_width
-            || descriptor != *spec
+            || width != decl.width
+            || descriptor != decl.pixel_format
             || height == 0
             || height > self.row_limit.get()
-            || next + u64::from(height) > u64::from(*total_rows)
+            || next + u64::from(height) > u64::from(decl.height)
         {
             return Err(
                 "EncoderSink: strip disagrees with the declared raster order or spec".into(),
@@ -300,10 +354,11 @@ where
             );
         }
         self.pending = Some((height, metadata.clone()));
-        let (_, _, declared_spec) = self
+        let declared_spec = &self
             .declaration
             .as_ref()
-            .expect("declaration verified above");
+            .expect("declaration verified above")
+            .pixel_format;
         let storage = self.strip.as_mut().expect("strip storage installed");
         let view = PixelViewMut::new(
             &mut storage.as_bytes_mut()[..len],
@@ -316,14 +371,14 @@ where
     }
 
     fn finish(&mut self) -> Result<(), SinkError> {
-        let Some((_, height, _)) = &self.declaration else {
+        let Some(decl) = &self.declaration else {
             return Err("EncoderSink: finish before begin".into());
         };
         if self.finished || self.failed {
             return Err("EncoderSink: finish after termination".into());
         }
         let supplied = self.rows_pushed + self.pending.as_ref().map_or(0, |(n, _)| u64::from(*n));
-        if supplied != u64::from(*height) {
+        if supplied != u64::from(decl.height) {
             return Err("EncoderSink: finish before complete row coverage".into());
         }
         self.push_pending()?;
@@ -335,27 +390,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zencodec::encode::{EncodePlan, RowEncodeFn};
+    use zencodec::output_patch::OutputFinish;
     use zencodec::{ImageFormat, UnsupportedOperation};
 
     struct Rows {
+        plan: EncodePlan,
         bytes: Vec<u8>,
     }
-    impl Encoder for Rows {
+    impl Rows {
+        fn start(_decl: &EncodeDeclaration) -> Result<Self, UnsupportedOperation> {
+            Ok(Self {
+                plan: EncodePlan::rows(OutputTiming::streaming(0)),
+                bytes: alloc::vec![0xCC],
+            })
+        }
+    }
+    impl RowEncoder for Rows {
         type Error = UnsupportedOperation;
         fn reject(error: UnsupportedOperation) -> Self::Error {
             error
         }
-        fn begin(
-            &mut self,
-            _width: u32,
-            _height: u32,
-            _spec: PixelFormat,
-        ) -> Result<OutputTiming, Self::Error> {
-            self.bytes.push(0xCC);
-            Ok(OutputTiming::streaming(0))
-        }
-        fn encode(self, _pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-            unreachable!()
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
         }
         fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
             if rows.row(0)[0] == 0xFF {
@@ -367,8 +424,11 @@ mod tests {
         fn pending_output(&self) -> &[u8] {
             &self.bytes
         }
-        fn finish(self) -> Result<EncodeOutput, Self::Error> {
-            Ok(EncodeOutput::new(self.bytes, ImageFormat::Png))
+        fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+            Ok(OutputFinish::forward(EncodeOutput::new(
+                self.bytes,
+                ImageFormat::Png,
+            )))
         }
     }
 
@@ -376,7 +436,7 @@ mod tests {
     fn checked_strip_order_mismatch_and_terminal_calls_preserve_accepted_bytes() {
         let spec = PixelFormat::RGB8_SRGB;
         let alternate = PixelFormat::RGB8_DISPLAY_P3;
-        let mut sink = EncoderSink::new(Rows { bytes: Vec::new() })
+        let mut sink = EncoderSink::new(RowEncodeFn::new(Rows::start))
             .with_max_buffer_rows(core::num::NonZeroU32::MIN);
         assert!(
             sink.provide_next_buffer(RowStrip::new(0, 1, 1), spec.clone())
@@ -423,7 +483,7 @@ mod tests {
     #[test]
     fn native_row_refusal_remains_primary_and_keeps_confirmed_prefix() {
         let spec = PixelFormat::RGB8_SRGB;
-        let mut sink = EncoderSink::new(Rows { bytes: Vec::new() });
+        let mut sink = EncoderSink::new(RowEncodeFn::new(Rows::start));
         sink.begin(1, 2, spec.clone()).unwrap();
         sink.provide_next_buffer(RowStrip::new(0, 1, 1), spec.clone())
             .unwrap()

@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! ENCODE:
-//!                                  ┌→ Enc (implements Encoder)
-//! EncoderConfig → EncodeJob ──────┤
+//!                                  ┌→ Enc (implements Encoder — one-shot)
+//! EncoderConfig → EncodeJob ──────┼→ RowEnc (implements RowEncoder — streaming/replay)
 //!                                  └→ AnimationFrameEnc (implements AnimationFrameEncoder)
 //!
 //! DECODE:
@@ -41,8 +41,11 @@ pub use decoding::{DecodeJob, DecoderConfig};
 pub use dyn_decoding::{
     DynAnimationFrameDecoder, DynDecodeJob, DynDecoder, DynDecoderConfig, DynStreamingDecoder,
 };
-pub use dyn_encoding::{DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynEncoderConfig};
-pub use encoder::{AnimationFrameEncoder, Encoder};
+pub(crate) use dyn_encoding::RowEncoderShim;
+pub use dyn_encoding::{
+    DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynEncoderConfig, DynRowEncoder,
+};
+pub use encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 pub use encoding::{EncodeJob, EncoderConfig};
 pub use incremental::{
     BatchMeta, ByteRange, DynIncrementalDecoder, ErasedError, ErasedIncrementalDecoder, Event,

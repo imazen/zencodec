@@ -27,10 +27,12 @@ use core::fmt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UnsupportedOperation {
-    /// `Encoder::push_rows()` + `finish()` (row-level encode).
+    /// `RowEncoder::push_rows()` + `finish_output()` (row-level encode).
     RowLevelEncode,
-    /// `Encoder::encode_from()` (pull-from-source encode).
+    /// `RowEncoder::pull_rows()` (encoder-driven row replay encode).
     PullEncode,
+    /// Ordered seek-back finish patches that cannot be dropped by a forward-only caller.
+    FinishPatches,
     /// All `AnimationFrameEncoder` methods (animation encoding).
     AnimationEncode,
     /// `Decoder::decode_into()` (decode into caller buffer).
@@ -74,6 +76,7 @@ impl UnsupportedOperation {
         match self {
             Self::RowLevelEncode => "row_level_encode",
             Self::PullEncode => "pull_encode",
+            Self::FinishPatches => "finish_patches",
             Self::AnimationEncode => "animation_encode",
             Self::AnimationTiming => "animation_timing",
             Self::DecodePolicy => "decode_policy",
@@ -144,7 +147,6 @@ pub struct EncodeCapabilities {
     animation_timing: bool,
     push_rows: bool,
     streaming_output: bool,
-    encode_from: bool,
     // Format capabilities
     lossy: bool,
     lossless: bool,
@@ -188,7 +190,6 @@ impl EncodeCapabilities {
             animation_timing: false,
             push_rows: false,
             streaming_output: false,
-            encode_from: false,
             lossy: false,
             lossless: false,
             hdr: false,
@@ -262,21 +263,17 @@ impl EncodeCapabilities {
         self.push_rows
     }
     /// Whether encoded bytes can become available through
-    /// [`Encoder::pending_output`](crate::encode::Encoder::pending_output)
+    /// [`RowEncoder::pending_output`](crate::encode::RowEncoder::pending_output)
     /// while rows are pushed, after
-    /// [`Encoder::begin`](crate::encode::Encoder::begin) declared the image.
+    /// [`EncodeJob::row_encoder`](crate::encode::EncodeJob::row_encoder) starts the image.
     ///
     /// This is the codec-wide answer: some configuration streams. Whether a
-    /// given encoder does is what `begin` returns, as an
-    /// [`OutputTiming`](crate::encode::OutputTiming). Codecs that must
+    /// given row encoder does is reported by
+    /// [`RowEncoder::output_timing`](crate::encode::RowEncoder::output_timing). Codecs that must
     /// seek back in every configuration (container sizes, trailing
-    /// indexes) leave it `false` and hold their output until `finish`.
+    /// indexes) leave it `false` and hold their output until `finish_output`.
     pub const fn streaming_output(&self) -> bool {
         self.streaming_output
-    }
-    /// Whether `encode_from()` works (pull-from-source encode).
-    pub const fn encode_from(&self) -> bool {
-        self.encode_from
     }
     /// Whether the codec supports lossy encoding.
     pub const fn lossy(&self) -> bool {
@@ -379,7 +376,7 @@ impl EncodeCapabilities {
     pub const fn supports(&self, op: UnsupportedOperation) -> bool {
         match op {
             UnsupportedOperation::RowLevelEncode => self.push_rows,
-            UnsupportedOperation::PullEncode => self.encode_from,
+            UnsupportedOperation::PullEncode | UnsupportedOperation::FinishPatches => false,
             UnsupportedOperation::AnimationEncode => self.animation,
             UnsupportedOperation::GainMapEncode => self.gain_map,
             UnsupportedOperation::Inventory => false,
@@ -464,11 +461,6 @@ impl EncodeCapabilities {
     /// Set whether encoded output streams while rows are pushed.
     pub const fn with_streaming_output(mut self, v: bool) -> Self {
         self.streaming_output = v;
-        self
-    }
-    /// Set whether pull-from-source (`encode_from`) encoding is supported.
-    pub const fn with_encode_from(mut self, v: bool) -> Self {
-        self.encode_from = v;
         self
     }
     /// Set whether lossy encoding is supported.
@@ -566,7 +558,6 @@ impl fmt::Debug for EncodeCapabilities {
             .field("native_f32", &self.native_f32)
             .field("native_alpha", &self.native_alpha)
             .field("push_rows", &self.push_rows)
-            .field("encode_from", &self.encode_from)
             .field("enforces_max_pixels", &self.enforces_max_pixels)
             .field("enforces_max_memory", &self.enforces_max_memory)
             .field("threads_supported_range", &self.threads_supported_range);
@@ -857,6 +848,7 @@ impl DecodeCapabilities {
             | UnsupportedOperation::MetadataRetention
             | UnsupportedOperation::RowLevelEncode
             | UnsupportedOperation::PullEncode
+            | UnsupportedOperation::FinishPatches
             | UnsupportedOperation::AnimationEncode
             | UnsupportedOperation::GainMapEncode
             | UnsupportedOperation::PixelFormat => false,
@@ -1040,7 +1032,6 @@ mod tests {
         assert!(!caps.stop());
         assert!(!caps.animation());
         assert!(!caps.push_rows());
-        assert!(!caps.encode_from());
         assert!(!caps.lossy());
         assert!(!caps.lossless());
         assert!(!caps.hdr());
@@ -1188,10 +1179,9 @@ mod tests {
     fn encode_supports() {
         let caps = EncodeCapabilities::new()
             .with_push_rows(true)
-            .with_encode_from(true)
             .with_animation(true);
         assert!(caps.supports(UnsupportedOperation::RowLevelEncode));
-        assert!(caps.supports(UnsupportedOperation::PullEncode));
+        assert!(!caps.supports(UnsupportedOperation::PullEncode));
         assert!(caps.supports(UnsupportedOperation::AnimationEncode));
         assert!(!caps.supports(UnsupportedOperation::GainMapEncode));
         assert!(

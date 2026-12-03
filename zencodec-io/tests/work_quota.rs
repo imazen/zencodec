@@ -14,7 +14,10 @@ use zencodec::decode::{
     BatchMeta, DecodeRowSink, Event, IncrementalDecode, Input, InputRequest, MetadataUpdate,
     OutputInfo, Progress, RowStrip, StepError,
 };
-use zencodec::encode::{EncodeOutput, Encoder, OutputTiming};
+use zencodec::encode::{
+    EncodeDeclaration, EncodeOutput, EncodePlan, OutputTiming, RowEncodeStart, RowEncoder,
+};
+use zencodec::output_patch::OutputFinish;
 use zencodec::{ImageFormat, ImageInfo};
 use zencodec_io::tokio_io::{BytesSource, Inline, Job, decode_async, transcode_async};
 use zencodec_io::{CollectSink, DriveOptions, WorkQuota};
@@ -155,21 +158,31 @@ async fn inline_compute_returns_pending_after_one_quota() {
     assert_eq!(sink.bytes(), expected());
 }
 
+struct RawStart;
+impl RowEncodeStart for RawStart {
+    type RowEnc = Raw;
+    type Error = Failed;
+    fn start(self, _: &EncodeDeclaration) -> Result<Raw, Failed> {
+        Ok(Raw {
+            plan: EncodePlan::rows(OutputTiming::streaming(0)),
+            bytes: b"RAW!".to_vec(),
+            consumed: 0,
+        })
+    }
+}
+
 struct Raw {
+    plan: EncodePlan,
     bytes: Vec<u8>,
     consumed: usize,
 }
-impl Encoder for Raw {
+impl RowEncoder for Raw {
     type Error = Failed;
     fn reject(_: zencodec::UnsupportedOperation) -> Failed {
         Failed
     }
-    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Failed> {
-        Err(Failed)
-    }
-    fn begin(&mut self, _: u32, _: u32, _: PixelFormat) -> Result<OutputTiming, Failed> {
-        self.bytes.extend_from_slice(b"RAW!");
-        Ok(OutputTiming::streaming(0))
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
     }
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Failed> {
         for y in 0..rows.height() {
@@ -183,11 +196,11 @@ impl Encoder for Raw {
     fn consume_output(&mut self, n: usize) {
         self.consumed += n;
     }
-    fn finish(self) -> Result<EncodeOutput, Failed> {
-        Ok(EncodeOutput::new(
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Failed> {
+        Ok(OutputFinish::forward(EncodeOutput::new(
             self.bytes[self.consumed..].to_vec(),
             ImageFormat::Custom(&RAW_FORMAT),
-        ))
+        )))
     }
 }
 // The authored wire format is intentionally only a byte oracle.
@@ -248,10 +261,7 @@ async fn quota_yields_do_not_add_output_backpressure_or_publish_failed_batches()
             };
             let result = transcode_async(
                 decoder,
-                Raw {
-                    bytes: Vec::new(),
-                    consumed: 0,
-                },
+                RawStart,
                 &mut BytesSource(Arc::from([])),
                 &mut writer,
                 Inline,

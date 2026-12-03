@@ -164,7 +164,7 @@ impl<S: Source> Filler<'_, S> {
     }
     // Rows input can retain the source's immutable view through the push. Replay
     // still fills the native-owned destination supplied by the codec.
-    fn push_borrowed<E: Encoder>(&mut self, encoder: &mut E, count: u32) -> Result<(), Cause> {
+    fn push_borrowed<E: RowEncoder>(&mut self, encoder: &mut E, count: u32) -> Result<(), Cause> {
         self.boundary = Stage::Read;
         check(self.control)?;
         if self.pass.is_none() {
@@ -386,7 +386,7 @@ struct Delivery<D> {
     boundary: Stage,
 }
 impl<D: Destination> Delivery<D> {
-    fn drain<E: Encoder>(
+    fn drain<E: RowEncoder>(
         &mut self,
         encoder: &mut E,
         pulse: &dyn zencodec::Pulse,
@@ -412,7 +412,7 @@ impl<D: Destination> Delivery<D> {
         encoder.consume_output(pending.len());
         Ok(())
     }
-    fn finish<E: Encoder>(
+    fn finish<E: RowEncoder>(
         &mut self,
         encoder: E,
         timing: zencodec::encode::OutputTiming,

@@ -28,6 +28,14 @@ impl<T: AsRef<[u8]>> OutputFinish<T> {
         Self { tail, patches }
     }
 
+    /// Forward-only completion with no finish patches.
+    pub fn forward(tail: T) -> Self {
+        Self {
+            tail,
+            patches: Vec::new(),
+        }
+    }
+
     /// Validate the complete finish before appending its tail or applying any
     /// patch. Offsets are relative to this output stream, not a surrounding file.
     /// Returns the final stream length, including the tail.

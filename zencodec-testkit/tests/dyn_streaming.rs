@@ -1,13 +1,13 @@
-//! Streaming encode output through dyn dispatch. `DynEncoder` and
-//! `DynAnimationFrameEncoder` forward `begin`, `pending_output`,
+//! Streaming encode output through dyn dispatch. `DynRowEncoder` and
+//! `DynAnimationFrameEncoder` forward `pending_output`,
 //! `consume_output` and `take_output`, so a codec-agnostic pipeline streams
 //! exactly what the typed encoder does. A shim that dropped one of them would
 //! still produce a correct file, from `finish`, and no conformance check would
 //! notice: these tests require bytes before `finish` as well.
 
 use zencodec::encode::{
-    AnimationFrameEncoder, AnimationOutputTiming, DynEncoderConfig, EncodeJob, Encoder,
-    EncoderConfig, OutputTiming,
+    AnimationFrameEncoder, AnimationOutputTiming, DynEncoderConfig, EncodeDeclaration, EncodeJob,
+    EncoderConfig, OutputTiming, RowEncoder,
 };
 use zencodec_testkit::reference::ReferenceEncoderConfig;
 use zenpixels::{PixelFormat, PixelView};
@@ -35,8 +35,12 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
         )
         .unwrap()
     };
-    let mut typed = ReferenceEncoderConfig::new().job().encoder().unwrap();
-    assert_eq!(typed.begin(w, h, DESC).unwrap(), OutputTiming::streaming(0));
+    let decl = EncodeDeclaration::new(w, h, DESC);
+    let mut typed = ReferenceEncoderConfig::new()
+        .job()
+        .row_encoder(&decl)
+        .unwrap();
+    assert_eq!(typed.output_timing(), OutputTiming::streaming(0));
     let mut want = Vec::new();
     for y in (0..h).step_by(strip as usize) {
         typed.take_output(&mut want);
@@ -48,14 +52,14 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
     for take in [false, true] {
         let cfg = ReferenceEncoderConfig::new();
         let dynamic: &dyn DynEncoderConfig = &cfg;
-        let mut enc = dynamic.dyn_job().into_encoder().unwrap();
-        assert_eq!(enc.begin(w, h, DESC).unwrap(), OutputTiming::streaming(0));
+        let mut enc = dynamic.dyn_job().into_row_encoder(&decl).unwrap();
+        assert_eq!(enc.output_timing(), OutputTiming::streaming(0));
         assert!(
             !enc.pending_output().is_empty(),
-            "the header is pending after begin"
+            "the header is pending after row_encoder"
         );
         let mut out = Vec::new();
-        let drain = |enc: &mut Box<dyn zencodec::encode::DynEncoder>, out: &mut Vec<u8>| {
+        let drain = |enc: &mut Box<dyn zencodec::encode::DynRowEncoder>, out: &mut Vec<u8>| {
             if take {
                 enc.take_output(out);
             } else {

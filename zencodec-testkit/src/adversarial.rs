@@ -110,6 +110,7 @@ where
     E: EncoderConfig + 'static,
     D: DecoderConfig + 'static,
     <E::Job as EncodeJob>::Enc: Encoder + Send,
+    <E::Job as EncodeJob>::RowEnc: zencodec::encode::RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     const CHECK: &str = "explicit animation cases";
@@ -567,6 +568,7 @@ pub fn check_animation_begin_refusal<E>(
 where
     E: EncoderConfig + 'static,
     <E::Job as EncodeJob>::Enc: Encoder + Send,
+    <E::Job as EncodeJob>::RowEnc: zencodec::encode::RowEncoder + Send,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     const CHECK: &str = "animation begin admission";

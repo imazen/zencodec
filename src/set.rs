@@ -72,8 +72,8 @@ use crate::fidelity::Fidelity;
 use crate::format::{ImageFormat, ImageFormatRegistry};
 use crate::traits::{
     AnimationFrameEncoder, BoxedError, DecoderConfig, DynAnimationFrameDecoder, DynDecodeJob,
-    DynDecoderConfig, DynEncodeJob, DynEncoderConfig, DynStreamingDecoder, EncodeJob, Encoder,
-    EncoderConfig,
+    DynDecoderConfig, DynEncodeJob, DynEncoderConfig, DynRowEncoder, DynStreamingDecoder,
+    EncodeJob, Encoder, EncoderConfig, RowEncoder,
 };
 use crate::{
     ColorEmitPolicy, DecodeOutput, DecodePolicy, DecodeRowSink, EncodeOutput, EncodePolicy,
@@ -104,6 +104,7 @@ impl<C> ImageEncodeFactory for LocalImageEncodeFactory<C>
 where
     C: EncoderConfig + 'static,
     <C::Job as EncodeJob>::Enc: Encoder + Send,
+    <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
     <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     fn config(&self) -> &dyn DynEncoderConfig {
@@ -120,6 +121,7 @@ where
     C: EncoderConfig + 'static,
     C::Job: Send,
     <C::Job as EncodeJob>::Enc: Encoder + Send,
+    <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
     <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     fn config(&self) -> &dyn DynEncoderConfig {
@@ -307,6 +309,7 @@ impl CodecSet {
     where
         C: EncoderConfig + 'static,
         <C::Job as EncodeJob>::Enc: Encoder + Send,
+        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
         <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
     {
         Arc::make_mut(&mut self.registrations)
@@ -325,6 +328,7 @@ impl CodecSet {
         C: EncoderConfig + 'static,
         C::Job: Send,
         <C::Job as EncodeJob>::Enc: Encoder + Send,
+        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
         <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
     {
         Arc::make_mut(&mut self.registrations)
@@ -480,6 +484,7 @@ impl CodecSet {
     where
         C: EncoderConfig + 'static,
         <C::Job as EncodeJob>::Enc: Encoder + Send,
+        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
         <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
     {
         let fmt = config.format();
@@ -505,6 +510,7 @@ impl CodecSet {
         C: EncoderConfig + 'static,
         C::Job: Send,
         <C::Job as EncodeJob>::Enc: Encoder + Send,
+        <C::Job as EncodeJob>::RowEnc: RowEncoder + Send,
         <C::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
     {
         let fmt = config.format();
@@ -976,8 +982,10 @@ impl CodecSet {
     ///
     /// The escape hatch behind the encode conveniences: set metadata, canvas
     /// size, or loop count on the job, then call
-    /// [`into_encoder`](DynEncodeJob::into_encoder) (one-shot or
-    /// `push_rows`/`finish` streaming) or
+    /// [`into_encoder`](DynEncodeJob::into_encoder) (one-shot),
+    /// [`into_row_encoder`](DynEncodeJob::into_row_encoder) /
+    /// [`into_buffered_row_encoder`](DynEncodeJob::into_buffered_row_encoder)
+    /// (streaming or buffered row-push), or
     /// [`into_animation_frame_encoder`](DynEncodeJob::into_animation_frame_encoder).
     pub fn encode_job(&self, format: ImageFormat) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
         self.checked_encode_job(format, None, None)
@@ -994,6 +1002,116 @@ impl CodecSet {
         fidelity: Fidelity,
     ) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
         self.checked_encode_job(format, Some(fidelity), None)
+    }
+
+    /// A `Send` encode job for `format` with this set's defaults stamped on
+    /// and checked, ready to move across threads or async tasks.
+    ///
+    /// Requires the encoder to have been registered with
+    /// [`with_send_encoder`](Self::with_send_encoder) or
+    /// [`with_named_send_encoder`](Self::with_named_send_encoder); otherwise
+    /// returns [`CodecSetError::EncoderJobNotSend`].
+    pub fn encode_job_send(
+        &self,
+        format: ImageFormat,
+    ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
+        self.checked_send_encode_job(format, None, None)
+    }
+
+    /// Like [`encode_job_send`](Self::encode_job_send), with a checked per-call
+    /// [`Fidelity`] applied to a clone of the template first.
+    pub fn encode_job_send_with(
+        &self,
+        format: ImageFormat,
+        fidelity: Fidelity,
+    ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
+        self.checked_send_encode_job(format, Some(fidelity), None)
+    }
+
+    /// Start a native row-level / streaming encoder for `format` and `declaration`.
+    ///
+    /// Refuses with [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode)
+    /// (inside [`CodecSetError::Codec`]) when the registered encoder only
+    /// supports whole-frame encoding. Use
+    /// [`row_encoder_or_buffered`](Self::row_encoder_or_buffered) to fall back
+    /// explicitly to full-raster buffering for whole-frame codecs.
+    pub fn row_encoder(
+        &self,
+        format: ImageFormat,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, CodecSetError> {
+        Ok(self.encode_job(format)?.into_row_encoder(declaration)?)
+    }
+
+    /// Start a row encoder for `format` and `declaration`, falling back to
+    /// [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder) when the
+    /// registered codec does not implement native row-level encoding.
+    ///
+    /// Only falls back on
+    /// [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode);
+    /// all other errors (invalid declaration, policy violation, unsupported
+    /// pixel format or color space, etc.) are propagated directly. When
+    /// buffered, the returned encoder's [`DynRowEncoder::plan`] honestly
+    /// reports [`OutputTiming::AT_FINISH`](crate::encode::OutputTiming::AT_FINISH).
+    pub fn row_encoder_or_buffered(
+        &self,
+        format: ImageFormat,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Box<dyn DynRowEncoder>, CodecSetError> {
+        self.row_encoder_inner(format, None, declaration, true)
+    }
+
+    /// Build a reusable, `Send + Sync + 'static` [`RowEncodeStart`](crate::encode::RowEncodeStart)
+    /// for `format` (native row encoding only).
+    ///
+    /// Pass directly to streaming sinks and async transcoders (e.g.
+    /// `zencodec_io::EncoderSink::new` or `zencodec_io::tokio_io::transcode_async`).
+    /// Because `CodecSet` is `Send + Sync + 'static` and job creation runs when
+    /// `start` executes on the worker thread, this moves freely across tasks.
+    pub fn row_start(&self, format: ImageFormat) -> CodecSetRowStart {
+        CodecSetRowStart {
+            set: self.clone(),
+            format,
+            fidelity: None,
+            allow_buffered: false,
+        }
+    }
+
+    /// Like [`row_start`](Self::row_start), transparently falling back to
+    /// [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder) when the
+    /// registered codec only implements whole-frame encoding.
+    pub fn row_start_or_buffered(&self, format: ImageFormat) -> CodecSetRowStart {
+        CodecSetRowStart {
+            set: self.clone(),
+            format,
+            fidelity: None,
+            allow_buffered: true,
+        }
+    }
+
+    pub(crate) fn row_encoder_inner(
+        &self,
+        format: ImageFormat,
+        fidelity: Option<Fidelity>,
+        declaration: &crate::encode::EncodeDeclaration,
+        allow_buffered: bool,
+    ) -> Result<Box<dyn DynRowEncoder>, CodecSetError> {
+        match self
+            .checked_encode_job(format, fidelity, None)?
+            .into_row_encoder(declaration)
+        {
+            Ok(enc) => Ok(enc),
+            Err(err)
+                if allow_buffered
+                    && crate::find_cause::<crate::UnsupportedOperation>(&*err)
+                        == Some(&crate::UnsupportedOperation::RowLevelEncode) =>
+            {
+                Ok(self
+                    .checked_encode_job(format, fidelity, None)?
+                    .into_buffered_row_encoder(declaration)?)
+            }
+            Err(err) => Err(CodecSetError::Codec(err)),
+        }
     }
 
     /// Decode `input` and re-encode it to `target` at `fidelity` — the one-call
@@ -1224,6 +1342,54 @@ impl fmt::Debug for CodecSet {
             .field("encodable", &encodable)
             .field("limits", &self.limits)
             .finish_non_exhaustive()
+    }
+}
+
+// ===========================================================================
+// CodecSetRowStart
+// ===========================================================================
+
+/// Reusable, `Send + Sync + 'static` [`RowEncodeStart`](crate::encode::RowEncodeStart)
+/// backed by a [`CodecSet`].
+///
+/// Created by [`CodecSet::row_start`] (native row encoding only) or
+/// [`CodecSet::row_start_or_buffered`] (native row encoding with transparent
+/// [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder) fallback for
+/// whole-frame codecs).
+#[derive(Clone, Debug)]
+pub struct CodecSetRowStart {
+    set: CodecSet,
+    format: ImageFormat,
+    fidelity: Option<Fidelity>,
+    allow_buffered: bool,
+}
+
+impl CodecSetRowStart {
+    /// Apply a checked per-call [`Fidelity`] when starting the encode job.
+    pub const fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
+        self
+    }
+
+    /// Allow (or forbid) transparent [`BufferedRowEncoder`](crate::encode::BufferedRowEncoder)
+    /// fallback when the registered codec only implements whole-frame encoding.
+    pub const fn with_buffered_fallback(mut self, allow: bool) -> Self {
+        self.allow_buffered = allow;
+        self
+    }
+}
+
+impl crate::row_start::RowEncodeStart for CodecSetRowStart {
+    type RowEnc = crate::row_start::DynRowAdapter;
+    type Error = CodecSetError;
+
+    fn start(
+        self,
+        declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Self::RowEnc, Self::Error> {
+        self.set
+            .row_encoder_inner(self.format, self.fidelity, declaration, self.allow_buffered)
+            .map(crate::row_start::DynRowAdapter)
     }
 }
 

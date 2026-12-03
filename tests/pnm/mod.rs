@@ -103,6 +103,7 @@ impl EncoderConfig for PnmEncoderConfig {
 impl EncodeJob for PnmEncodeJob {
     type Error = At<PnmError>;
     type Enc = PnmEnc;
+    type RowEnc = Unsupported<At<PnmError>>;
     type AnimationFrameEnc = (); // no animation
 
     fn with_pulse(mut self, stop: zencodec::SharedPulse) -> Self {
@@ -125,6 +126,13 @@ impl EncodeJob for PnmEncodeJob {
             .stop
             .map(|s| Box::new(move || s.check()) as Box<dyn Fn() -> Result<(), StopReason> + Send>);
         Ok(PnmEnc { stop })
+    }
+
+    fn row_encoder(
+        self,
+        _declaration: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<Unsupported<At<PnmError>>, At<PnmError>> {
+        Err(PnmError::from(UnsupportedOperation::RowLevelEncode).start_at())
     }
 
     fn animation_frame_encoder(self) -> Result<(), At<PnmError>> {

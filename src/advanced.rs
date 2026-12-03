@@ -145,6 +145,7 @@ pub struct StillEncodeJob<T> {
 impl<T: StillEncoder> EncodeJob for StillEncodeJob<T> {
     type Error = T::Error;
     type Enc = StillEncodeExec<T>;
+    type RowEnc = Unsupported<T::Error>;
     type AnimationFrameEnc = ();
 
     fn with_pulse(mut self, pulse: SharedPulse) -> Self {
@@ -169,6 +170,13 @@ impl<T: StillEncoder> EncodeJob for StillEncodeJob<T> {
             limits: self.limits,
             pulse: self.pulse,
         })
+    }
+
+    fn row_encoder(
+        self,
+        _declaration: &crate::encode::EncodeDeclaration,
+    ) -> Result<Self::RowEnc, Self::Error> {
+        Err(T::reject(UnsupportedOperation::RowLevelEncode))
     }
 
     fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {

@@ -22,6 +22,7 @@ struct Job {
 impl EncodeJob for Job {
     type Error = UnsupportedOperation;
     type Enc = Started;
+    type RowEnc = crate::traits::Unsupported<UnsupportedOperation>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
@@ -42,6 +43,12 @@ impl EncodeJob for Job {
     fn encoder(self) -> Result<Started, Self::Error> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         Ok(Started(self.owned))
+    }
+    fn row_encoder(
+        self,
+        _: &EncodeDeclaration,
+    ) -> Result<crate::traits::Unsupported<UnsupportedOperation>, Self::Error> {
+        Err(UnsupportedOperation::RowLevelEncode)
     }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {
         Err(UnsupportedOperation::AnimationEncode)
@@ -195,6 +202,7 @@ impl core::error::Error for MetadataRefusal {}
 impl EncodeJob for CheckedMetadataJob {
     type Error = UnsupportedOperation;
     type Enc = Started;
+    type RowEnc = crate::traits::Unsupported<UnsupportedOperation>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: how_far::SharedPulse) -> Self {
         self
@@ -224,6 +232,12 @@ impl EncodeJob for CheckedMetadataJob {
     }
     fn encoder(self) -> Result<Started, Self::Error> {
         self.inner.encoder()
+    }
+    fn row_encoder(
+        self,
+        _: &EncodeDeclaration,
+    ) -> Result<crate::traits::Unsupported<UnsupportedOperation>, Self::Error> {
+        Err(UnsupportedOperation::RowLevelEncode)
     }
     fn animation_frame_encoder(self) -> Result<(), Self::Error> {
         Err(UnsupportedOperation::AnimationEncode)

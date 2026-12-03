@@ -8,14 +8,14 @@
 //! confirmed destination appends. Partial output is never retried.
 //!
 //! ```
-//! use zencodec::{encode::Encoder, operation::PolicySet, storage::StorageBudget};
+//! use zencodec::{encode::RowEncodeStart, operation::PolicySet, storage::StorageBudget};
 //! use zencodec_io::row_encode::{self, Options, Raster};
 //! use zenpixels::PixelView;
-//! fn save<E: Encoder, W: std::io::Write>(
-//!     encoder: E, pixels: PixelView<'_>, writer: W,
+//! fn save<S: RowEncodeStart, W: std::io::Write>(
+//!     start: S, pixels: PixelView<'_>, writer: W,
 //! ) -> Result<row_encode::Completed, Box<dyn core::error::Error>> {
 //!     Ok(row_encode::encode(
-//!         encoder, Raster::new(pixels), writer, PolicySet::new(),
+//!         start, Raster::new(pixels), writer, PolicySet::new(),
 //!         Options::new(StorageBudget::new(64 * 1024 * 1024, 4096), 64 * 1024 * 1024),
 //!         None,
 //!     )?)
@@ -39,8 +39,8 @@ use zencodec::{
     At,
     decode::RowMetadata,
     encode::{
-        DynEncodeJob, DynEncoder, EncodeDeclaration, EncodeJob, EncodeOutput, EncodePlan,
-        EncodePlanError, Encoder, InputRequirement,
+        DynEncodeJob, DynRowAdapter, EncodeDeclaration, EncodeJob, EncodePlan, EncodePlanError,
+        InputRequirement, RowEncodeStart, RowEncoder,
     },
     operation::{
         OperationPolicy, OperationReport, OutputSchedule, OutputScheduleFacts, OutputScheduleOffer,
@@ -568,7 +568,7 @@ fn stage(
 /// cannot interrupt a blocking OS write. No retries or implicit finish on drop.
 /// `None` adds no per-call control. Controls retained by the encoder or source
 /// and all configured policy and resource requirements still apply.
-pub fn encode<E: Encoder, S: Source, W: Write, R: OperationPolicy>(
+pub fn encode<E: RowEncodeStart, S: Source, W: Write, R: OperationPolicy>(
     encoder: E,
     source: S,
     writer: W,
@@ -584,7 +584,7 @@ pub fn encode<E: Encoder, S: Source, W: Write, R: OperationPolicy>(
 /// before final tail writes. I/O failure can leave partial overwrites; their
 /// confirmed byte count is distinct from appended extent. No automatic spooling
 /// converts a forward destination into a seekable one.
-pub fn encode_to_destination<E: Encoder, S: Source, D: Destination, R: OperationPolicy>(
+pub fn encode_to_destination<E: RowEncodeStart, S: Source, D: Destination, R: OperationPolicy>(
     encoder: E,
     source: S,
     writer: D,
@@ -593,7 +593,10 @@ pub fn encode_to_destination<E: Encoder, S: Source, D: Destination, R: Operation
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>> {
     run_rows(
-        LegacyStartup(encoder),
+        DirectStartup {
+            starter: Some(encoder),
+            started: None,
+        },
         source,
         writer,
         resolver,
@@ -604,7 +607,7 @@ pub fn encode_to_destination<E: Encoder, S: Source, D: Destination, R: Operation
 
 /// Encode a configured job to a writer, admitting its plan before native startup.
 ///
-/// Unlike the raw-encoder adapter, this retains the lightweight job across policy
+/// Unlike the direct adapter, this retains the lightweight job across policy
 /// and supplies current color before header creation. `Rows` pushes strips;
 /// `Replay` fills native-owned strips. Unsupported preflight and whole-raster
 /// input refuse before encoder construction; there is no fallback.
@@ -620,7 +623,7 @@ pub fn encode_job<J: EncodeJob, S: Source, W: Write, R: OperationPolicy>(
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>>
 where
-    J::Enc: Encoder,
+    J::RowEnc: RowEncoder,
 {
     encode_job_to_destination(job, source, Forward(writer), resolver, options, pulse)
 }
@@ -629,8 +632,8 @@ where
 ///
 /// Sequence: admit preparation workspace, plan without native startup, admit
 /// the route policy, revalidate the retained
-/// source/destination, reserve driver rows, construct once, begin with current
-/// color, compare the complete plan, then read/publish. A refusal or startup
+/// source/destination, reserve driver rows, start once via [`EncodeJob::row_encoder`],
+/// compare [`RowEncoder::plan`], then read/publish. A refusal or startup
 /// failure never retries another route. Strict unknown workspace/wait evidence
 /// refuses; byte timing alone never establishes either bound.
 ///
@@ -645,7 +648,7 @@ pub fn encode_job_to_destination<J: EncodeJob, S: Source, D: Destination, R: Ope
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>>
 where
-    J::Enc: Encoder,
+    J::RowEnc: RowEncoder,
 {
     planned::run(
         PlannedStartup(job),
@@ -710,96 +713,61 @@ fn validate_row_plan(
 }
 
 trait RowStartup {
-    type Enc: Encoder;
-    // Preserve legacy allocation/start ordering on the existing raw adapter.
+    type Enc: RowEncoder;
+    // Preserve early buffer admission ordering on the direct row-start adapter.
     const EARLY_BUFFER: bool;
     fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause>;
     fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause>;
 }
-struct LegacyStartup<E>(E);
-impl<E: Encoder> RowStartup for LegacyStartup<E> {
-    type Enc = E;
+struct DirectStartup<S: RowEncodeStart> {
+    starter: Option<S>,
+    started: Option<S::RowEnc>,
+}
+impl<S: RowEncodeStart> RowStartup for DirectStartup<S> {
+    type Enc = S::RowEnc;
     const EARLY_BUFFER: bool = true;
     fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
-        let timing = self.0.begin_output(
-            declaration.width,
-            declaration.height,
-            declaration.pixel_format.clone(),
-            declaration.access,
-        )?;
-        Ok(EncodePlan::rows(timing))
+        let starter = self.starter.take().ok_or(Refusal::PullProtocol)?;
+        let enc = starter.start(declaration)?;
+        let plan = enc.plan().clone();
+        if plan.input != InputRequirement::Rows {
+            return Err(EncodePlanError::InputProtocol.into());
+        }
+        self.started = Some(enc);
+        Ok(plan)
     }
-    fn start(self, _: &EncodeDeclaration, _: &EncodePlan) -> Result<E, Cause> {
-        Ok(self.0)
+    fn start(self, _: &EncodeDeclaration, _: &EncodePlan) -> Result<Self::Enc, Cause> {
+        self.started.ok_or_else(|| Refusal::PullProtocol.into())
     }
 }
 struct PlannedStartup<J>(J);
 impl<J: EncodeJob> RowStartup for PlannedStartup<J>
 where
-    J::Enc: Encoder,
+    J::RowEnc: RowEncoder,
 {
-    type Enc = J::Enc;
+    type Enc = J::RowEnc;
     const EARLY_BUFFER: bool = false;
     fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
         validate_row_plan(self.0.plan_encode(declaration)?, declaration)
     }
     fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause> {
-        let mut encoder = self.0.encoder()?;
-        let observed = encoder.begin_declared(declaration)?;
-        plan.validate_started(&observed)?;
+        let encoder = self.0.row_encoder(declaration)?;
+        plan.validate_started(encoder.plan())?;
         Ok(encoder)
     }
 }
 
 struct DynPlannedStartup(Box<dyn DynEncodeJob>);
 impl RowStartup for DynPlannedStartup {
-    type Enc = DynRows;
+    type Enc = DynRowAdapter;
     const EARLY_BUFFER: bool = false;
     fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
         validate_row_plan(self.0.plan_encode(declaration)?, declaration)
     }
     fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause> {
-        let mut encoder = self.0.into_encoder()?;
-        let observed = encoder.begin_declared(declaration)?;
-        plan.validate_started(&observed)?;
-        Ok(DynRows(encoder))
-    }
-}
-
-// Private, already-started executor for the common loop. It does not pretend to
-// be a typed EncodeJob: that trait's checked setters have narrower error types.
-struct DynRows(Box<dyn DynEncoder>);
-impl Encoder for DynRows {
-    type Error = zencodec::decode::ErasedError;
-    fn reject(operation: zencodec::UnsupportedOperation) -> Self::Error {
-        Self::Error::new(Box::new(operation))
-    }
-    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-        self.0.encode(pixels).map_err(Self::Error::new)
-    }
-    fn pending_output(&self) -> &[u8] {
-        self.0.pending_output()
-    }
-    fn consume_output(&mut self, n: usize) {
-        self.0.consume_output(n);
-    }
-    fn push_rows(&mut self, pixels: PixelView<'_>) -> Result<(), Self::Error> {
-        self.0.push_rows(pixels).map_err(Self::Error::new)
-    }
-    fn pull_rows(
-        &mut self,
-        rows: &mut dyn zencodec::encode::EncodeRows,
-        pulse: Option<&dyn zencodec::Pulse>,
-    ) -> Result<zencodec::encode::PullProgress, Self::Error> {
-        self.0.pull_rows(rows, pulse).map_err(Self::Error::new)
-    }
-    fn finish(self) -> Result<EncodeOutput, Self::Error> {
-        self.0.finish().map_err(Self::Error::new)
-    }
-    fn finish_output(
-        self,
-    ) -> Result<zencodec::output_patch::OutputFinish<EncodeOutput>, Self::Error> {
-        self.0.finish_output().map_err(Self::Error::new)
+        let encoder = self.0.into_row_encoder(declaration)?;
+        plan.validate_started(encoder.plan())?;
+        Ok(DynRowAdapter(encoder))
     }
 }
 
@@ -1093,27 +1061,32 @@ mod patch_tests {
         encode::{EncodeOutput, OutputTiming},
         output_patch::{OutputFinish, Patch, PatchError},
     };
+    struct PatchingStart {
+        bad: bool,
+    }
+    impl RowEncodeStart for PatchingStart {
+        type RowEnc = Patching;
+        type Error = io::Error;
+        fn start(self, _: &EncodeDeclaration) -> Result<Patching, io::Error> {
+            Ok(Patching {
+                plan: EncodePlan::rows(OutputTiming::streaming(0).with_patches()),
+                pending: true,
+                bad: self.bad,
+            })
+        }
+    }
     struct Patching {
+        plan: EncodePlan,
         pending: bool,
         bad: bool,
     }
-    impl Encoder for Patching {
+    impl RowEncoder for Patching {
         type Error = io::Error;
         fn reject(op: zencodec::UnsupportedOperation) -> Self::Error {
             io::Error::other(op)
         }
-        fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-            Err(io::Error::other("negotiated path only"))
-        }
-        fn begin_output(
-            &mut self,
-            _: u32,
-            _: u32,
-            _: PixelFormat,
-            _: OutputAccess,
-        ) -> Result<OutputTiming, Self::Error> {
-            self.pending = true;
-            Ok(OutputTiming::streaming(0).with_patches())
+        fn plan(&self) -> &EncodePlan {
+            &self.plan
         }
         fn pending_output(&self) -> &[u8] {
             if self.pending { &[0, 0] } else { &[] }
@@ -1233,10 +1206,7 @@ mod patch_tests {
                     cancel_on_restore: mode == 1,
                 };
                 let result = encode_to_destination(
-                    Patching {
-                        pending: false,
-                        bad: false,
-                    },
+                    PatchingStart { bad: false },
                     source(),
                     SeekBack::new(&mut writer).unwrap(),
                     PolicySet::new().require_output_schedule(schedule),
@@ -1268,10 +1238,7 @@ mod patch_tests {
         let mut bytes = alloc::vec::Vec::new();
         let error =
             encode(
-                Patching {
-                    pending: false,
-                    bad: false,
-                },
+                PatchingStart { bad: false },
                 source(),
                 &mut bytes,
                 |_: zencodec::operation::Question<'_>| -> Result<
@@ -1300,10 +1267,7 @@ mod patch_tests {
                 };
                 writer.cursor.set_position(6);
                 let result = encode_to_destination(
-                    Patching {
-                        pending: false,
-                        bad,
-                    },
+                    PatchingStart { bad },
                     source(),
                     SeekBack::new(&mut writer).unwrap(),
                     PolicySet::new().require_output_schedule(schedule),

@@ -4,12 +4,14 @@
 //! caught).
 
 use zencodec::encode::{
-    AnimationFrameEncoder, AnimationOutputTiming, EncodeCapabilities, EncodeJob, EncodeOutput,
-    Encoder, EncoderConfig, OutputTiming,
+    AnimationFrameEncoder, AnimationOutputTiming, EncodeCapabilities, EncodeDeclaration, EncodeJob,
+    EncodeOutput, EncodePlan, EncoderConfig, OutputTiming, RowEncoder,
 };
+use zencodec::output_patch::OutputFinish;
 use zencodec::{ImageFormat, Metadata, ResourceLimits, SharedPulse, UnsupportedOperation};
 use zencodec_testkit::reference::{
-    RefAnimEnc, RefEnc, RefEncodeJob, RefError, ReferenceDecoderConfig, ReferenceEncoderConfig,
+    RefAnimEnc, RefEnc, RefEncodeJob, RefError, RefRowEnc, ReferenceDecoderConfig,
+    ReferenceEncoderConfig,
 };
 use zencodec_testkit::{
     TestImage, check_animation_streaming_output_honesty, check_streaming_output_honesty,
@@ -27,7 +29,6 @@ const STALL: u8 = 6; // reports lag 0, shows the first strip, then holds the res
 const BAD_CONSUME: u8 = 7; // a partial consume_output drops one byte too many
 const BAD_TAKE: u8 = 8; // take_output drops the last pending byte
 const ZERO_ACCEPT: u8 = 9; // row startup falsely accepts an unrepresentable image
-const STALE_BEGIN: u8 = 10; // a refused zero-size begin keeps its size; the real begin fails
 
 static STREAMING: EncodeCapabilities = EncodeCapabilities::new()
     .with_lossless(true)
@@ -46,8 +47,9 @@ struct Liar<const F: u8>(ReferenceEncoderConfig);
 
 struct LiarJob<const F: u8>(RefEncodeJob);
 
-struct LiarEnc<const F: u8> {
-    inner: RefEnc,
+struct LiarRowEnc<const F: u8> {
+    plan: EncodePlan,
+    inner: Option<RefRowEnc>,
     /// What the wrapper shows from `pending_output`.
     shown: Vec<u8>,
     drained: usize,
@@ -56,8 +58,6 @@ struct LiarEnc<const F: u8> {
     /// Rows still to hold back (HONEST_LAG).
     lag: u32,
     rows: u32,
-    /// STALE_BEGIN: the size a refused `begin` stored before refusing.
-    stale: Option<(u32, u32)>,
 }
 
 impl<const F: u8> EncoderConfig for Liar<F> {
@@ -83,7 +83,8 @@ impl<const F: u8> EncoderConfig for Liar<F> {
 
 impl<const F: u8> EncodeJob for LiarJob<F> {
     type Error = RefError;
-    type Enc = LiarEnc<F>;
+    type Enc = RefEnc;
+    type RowEnc = LiarRowEnc<F>;
     type AnimationFrameEnc = ();
     fn with_pulse(self, stop: SharedPulse) -> Self {
         Self(self.0.with_pulse(stop))
@@ -94,84 +95,86 @@ impl<const F: u8> EncodeJob for LiarJob<F> {
     fn with_unfiltered_metadata(self, meta: Metadata) -> Self {
         Self(self.0.with_unfiltered_metadata(meta))
     }
-    fn encoder(self) -> Result<LiarEnc<F>, RefError> {
-        Ok(LiarEnc {
-            inner: self.0.encoder()?,
+    fn encoder(self) -> Result<RefEnc, RefError> {
+        self.0.encoder()
+    }
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<LiarRowEnc<F>, RefError> {
+        if F == DECLINE {
+            return Err(RefError::Unsupported(UnsupportedOperation::RowLevelEncode));
+        }
+        if F == ZERO_ACCEPT && (declaration.width == 0 || declaration.height == 0) {
+            return Ok(LiarRowEnc {
+                plan: EncodePlan::rows(OutputTiming::streaming(0)),
+                inner: None,
+                shown: Vec::new(),
+                drained: 0,
+                held: Vec::new(),
+                lag: 8,
+                rows: 0,
+            });
+        }
+        let inner = self.0.row_encoder(declaration)?;
+        let real = inner.output_timing();
+        assert_eq!(real, OutputTiming::streaming(0));
+        let lag = 8;
+        let timing = match F {
+            LEAK => OutputTiming::AT_FINISH,
+            HONEST_LAG => OutputTiming::streaming(lag),
+            HUGE_LAG => OutputTiming::streaming(1_000_000),
+            _ => real,
+        };
+        let mut enc = LiarRowEnc {
+            plan: EncodePlan::rows(timing),
+            inner: Some(inner),
             shown: Vec::new(),
             drained: 0,
             held: Vec::new(),
-            lag: 8,
+            lag,
             rows: 0,
-            stale: None,
-        })
+        };
+        enc.take(true); // the header
+        Ok(enc)
     }
     fn animation_frame_encoder(self) -> Result<(), RefError> {
         Err(RefError::Unsupported(UnsupportedOperation::AnimationEncode))
     }
 }
 
-impl<const F: u8> LiarEnc<F> {
+impl<const F: u8> LiarRowEnc<F> {
     /// Move the inner encoder's pending bytes to `shown` or `held`.
     fn take(&mut self, show: bool) {
-        let bytes = self.inner.pending_output();
+        let Some(inner) = self.inner.as_mut() else {
+            return;
+        };
+        let bytes = inner.pending_output();
         let n = bytes.len();
         if show {
             self.shown.extend_from_slice(bytes);
         } else {
             self.held.extend_from_slice(bytes);
         }
-        self.inner.consume_output(n);
+        inner.consume_output(n);
     }
 }
 
-impl<const F: u8> Encoder for LiarEnc<F> {
+impl<const F: u8> RowEncoder for LiarRowEnc<F> {
     type Error = RefError;
     fn reject(op: UnsupportedOperation) -> RefError {
         RefError::Unsupported(op)
     }
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
+    }
     fn preferred_strip_height(&self) -> u32 {
-        self.inner.preferred_strip_height()
-    }
-    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, RefError> {
-        self.inner.encode(pixels)
-    }
-    fn begin(
-        &mut self,
-        width: u32,
-        height: u32,
-        desc: PixelFormat,
-    ) -> Result<OutputTiming, RefError> {
-        if F == DECLINE {
-            return Err(RefError::Unsupported(UnsupportedOperation::RowLevelEncode));
-        }
-        if F == ZERO_ACCEPT && (width == 0 || height == 0) {
-            return Ok(OutputTiming::streaming(0));
-        }
-        if F == STALE_BEGIN {
-            if self.stale.is_some_and(|s| s != (width, height)) {
-                return Err(RefError::Invalid(
-                    "size differs from an earlier begin".into(),
-                ));
-            }
-            if width == 0 || height == 0 {
-                // The bug: the declaration is stored before it is refused.
-                self.stale = Some((width, height));
-                return Err(RefError::Invalid("zero size".into()));
-            }
-        }
-        let real = self.inner.begin(width, height, desc)?;
-        assert_eq!(real, OutputTiming::streaming(0));
-        self.take(true); // the header
-        Ok(match F {
-            LEAK => OutputTiming::AT_FINISH,
-            HONEST_LAG => OutputTiming::streaming(self.lag),
-            HUGE_LAG => OutputTiming::streaming(1_000_000),
-            _ => real,
-        })
+        self.inner
+            .as_ref()
+            .map_or(0, |inner| inner.preferred_strip_height())
     }
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), RefError> {
         let n = rows.height();
-        self.inner.push_rows(rows)?;
+        if let Some(inner) = self.inner.as_mut() {
+            inner.push_rows(rows)?;
+        }
         self.rows += n;
         // HONEST_LAG holds back everything until `lag` rows have arrived,
         // then shows it all: never more than `lag` rows unwritten.
@@ -211,11 +214,16 @@ impl<const F: u8> Encoder for LiarEnc<F> {
         into.extend_from_slice(&pending[..keep]);
         self.drained = self.shown.len();
     }
-    fn finish(mut self) -> Result<EncodeOutput, RefError> {
+    fn finish_output(mut self) -> Result<OutputFinish<EncodeOutput>, RefError> {
         let mut rest = self.shown.split_off(self.drained);
         rest.extend_from_slice(&self.held);
-        rest.extend_from_slice(self.inner.finish()?.data());
-        Ok(EncodeOutput::new(rest, ReferenceEncoderConfig::format()))
+        if let Some(inner) = self.inner {
+            rest.extend_from_slice(inner.finish()?.data());
+        }
+        Ok(OutputFinish::forward(EncodeOutput::new(
+            rest,
+            ReferenceEncoderConfig::format(),
+        )))
     }
 }
 
@@ -225,11 +233,15 @@ fn img() -> TestImage {
 
 #[test]
 fn the_reference_encoder_streams_and_says_so() {
-    let mut enc = ReferenceEncoderConfig::new().job().encoder().unwrap();
-    let timing = enc.begin(4, 4, PixelFormat::RGBA8_SRGB).unwrap();
+    let decl = EncodeDeclaration::new(4, 4, PixelFormat::RGBA8_SRGB);
+    let enc = ReferenceEncoderConfig::new()
+        .job()
+        .row_encoder(&decl)
+        .unwrap();
+    let timing = enc.output_timing();
     assert_eq!(timing, OutputTiming::streaming(0));
     assert!(timing.streams());
-    assert!(!enc.pending_output().is_empty(), "header at begin");
+    assert!(!enc.pending_output().is_empty(), "header at row_encoder");
     check_streaming_output_honesty(
         ReferenceEncoderConfig::new(),
         ReferenceDecoderConfig,
@@ -347,7 +359,7 @@ fn a_take_output_that_drops_a_byte_is_caught() {
 }
 
 #[test]
-fn a_begin_that_accepts_zero_sizes_is_caught() {
+fn a_row_encoder_that_accepts_zero_sizes_is_caught() {
     let e = check_streaming_output_honesty(
         Liar::<ZERO_ACCEPT>::default(),
         ReferenceDecoderConfig,
@@ -356,21 +368,7 @@ fn a_begin_that_accepts_zero_sizes_is_caught() {
     .unwrap_err();
     assert!(
         e.to_string()
-            .contains("begin(0, 32) accepted an empty image"),
-        "{e}"
-    );
-}
-
-#[test]
-fn a_refused_begin_that_keeps_its_declaration_is_caught() {
-    let e = check_streaming_output_honesty(
-        Liar::<STALE_BEGIN>::default(),
-        ReferenceDecoderConfig,
-        &img(),
-    )
-    .unwrap_err();
-    assert!(
-        e.to_string().contains("after a refused begin(0, 32)"),
+            .contains("row_encoder(0, 32) accepted an empty image"),
         "{e}"
     );
 }
@@ -422,6 +420,7 @@ impl<const F: u8> EncoderConfig for AnimLiar<F> {
 impl<const F: u8> EncodeJob for AnimLiarJob<F> {
     type Error = RefError;
     type Enc = RefEnc;
+    type RowEnc = RefRowEnc;
     type AnimationFrameEnc = AnimLiarEnc<F>;
     fn with_pulse(self, stop: SharedPulse) -> Self {
         Self(self.0.with_pulse(stop))
@@ -437,6 +436,9 @@ impl<const F: u8> EncodeJob for AnimLiarJob<F> {
     }
     fn encoder(self) -> Result<RefEnc, RefError> {
         self.0.encoder()
+    }
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<RefRowEnc, RefError> {
+        self.0.row_encoder(declaration)
     }
     fn animation_frame_encoder(self) -> Result<AnimLiarEnc<F>, RefError> {
         Ok(AnimLiarEnc {

@@ -8,7 +8,7 @@
 //! - [`check_metadata_no_leak`] — a [`MetadataPolicy`] must never leak what it
 //!   discards. The privacy guarantee.
 //! - [`check_cross_path_pixel_equivalence`] — every still encode/decode path
-//!   (one-shot, `push_rows` + pull `encode_from` encode; one-shot, push-sink,
+//!   (one-shot and `RowEncoder` `push_rows` encode; one-shot, push-sink,
 //!   streaming decode) must produce identical pixels.
 //! - [`check_animation_cross_path_equivalence`] — every animation decode path
 //!   (borrowed, owned, push-sink) must yield identical frames, matching the input.
@@ -92,7 +92,10 @@ use zencodec::decode::{
     AnimationFrameDecoder, Decode, DecodeJob, DecodeOutput, DecodeRowSink, DecoderConfig,
     DynDecoderConfig, RowStrip, SinkError, StreamingDecode, StripDimensions,
 };
-use zencodec::encode::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig, Fidelity};
+use zencodec::encode::{
+    AnimationFrameEncoder, EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, Fidelity,
+    RowEncoder,
+};
 use zencodec::exif::Exif;
 use zencodec::gainmap::{
     DecodedGainMap, GainMapChannel, GainMapInfo, GainMapParams, GainMapPresence, GainMapRender,
@@ -522,13 +525,15 @@ where
 fn enc_push_rows<E>(cfg: &E, img: &TestImage) -> Result<Vec<u8>, String>
 where
     E: EncoderConfig,
-    <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
+    let desc = img.strip(0, 1).format().clone();
+    let decl = EncodeDeclaration::new(img.width, img.height, desc);
     let mut enc = cfg
         .clone()
         .job()
         .with_unfiltered_metadata(Metadata::none())
-        .encoder()
+        .row_encoder(&decl)
         .map_err(|e| e.to_string())?;
     let strip = enc.preferred_strip_height().max(1);
     let mut y = 0;
@@ -627,8 +632,8 @@ where
     Ok(())
 }
 
-/// Verify the [`OutputTiming`](zencodec::encode::OutputTiming) an encoder's
-/// [`begin`](Encoder::begin) reports, and
+/// Verify the [`OutputTiming`](zencodec::encode::OutputTiming) a row encoder's
+/// [`plan`](RowEncoder::plan) reports, and
 /// [`EncodeCapabilities::streaming_output`](zencodec::encode::EncodeCapabilities::streaming_output)
 /// behind it.
 ///
@@ -636,44 +641,38 @@ where
 /// configuration that reports [`OutputTiming::AT_FINISH`](zencodec::encode::OutputTiming::AT_FINISH)
 /// passes without exercising the streaming path. To verify a lag of `L`
 /// rows the image must be taller than `L + 2 x strip`, where `strip` is the
-/// encoder's [`preferred_strip_height`](Encoder::preferred_strip_height)
+/// encoder's [`preferred_strip_height`](RowEncoder::preferred_strip_height)
 /// (at most a quarter of the image); a shorter image fails the check rather
 /// than passing it unverified. [`check_all`] picks a tall enough image.
 ///
 /// - Without `push_rows` the codec must not declare `streaming_output`.
-/// - `begin` may reject the declaration as
+/// - `row_encoder` may reject the declaration as
 ///   [`UnsupportedOperation::RowLevelEncode`] (this configuration cannot
 ///   encode from rows); any other error fails the check.
 /// - A streaming timing needs `streaming_output` declared and a lag below
 ///   the image height.
 /// - `AT_FINISH`: `pending_output` stays empty until `finish`.
 /// - Streaming with lag `L`: between any two points of the encode `L` or
-///   more rows apart (after `begin` and after each strip but the last),
+///   more rows apart (after `row_encoder` and after each strip but the last),
 ///   bytes become pending. That catches an understated lag and an encoder
 ///   that stalls after its first strip.
 /// - Draining all pending bytes after every strip, and separately draining
 ///   uneven prefixes (one byte, a few, all but one, and once more than is
 ///   pending, which clamps), each yield, with `finish`'s remainder, exactly
 ///   the bytes of the same encode left undrained. Those bytes decode to the
-///   pixels of the one-shot [`encode`](Encoder::encode). (Not to a plain
-///   `push_rows` encode: an encoder may need the image size before its first
-///   row, through `begin` or `with_canvas_size`.)
-/// - Draining with [`take_output`](Encoder::take_output), into an empty
+///   pixels of the one-shot [`encode`](Encoder::encode).
+/// - Draining with [`take_output`](RowEncoder::take_output), into an empty
 ///   vector and into a non-empty one, yields the same bytes and leaves
 ///   nothing pending.
-/// - After a streaming `begin`, a second `begin` and a one-shot `encode` are
-///   errors.
-/// - `begin` refuses zero dimensions, just as the one-shot pixel constructor
-///   rejects empty views. A codec can decline as `RowLevelEncode`.
-/// - A refused `begin` leaves the encoder unchanged: after the first such
-///   zero-size refusal, `begin` with the real size on the same encoder
-///   reports the same timing and streams the same file.
+/// - `row_encoder` refuses zero dimensions, just as the one-shot pixel constructor
+///   rejects empty views.
 /// - Every run reports the same timing.
 pub fn check_streaming_output_honesty<E, D>(enc: E, dec: D, img: &TestImage) -> Conformance
 where
     E: EncoderConfig,
     D: DecoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
     use zencodec::encode::OutputTiming;
     const CHECK: &str = "streaming_output_honesty";
@@ -703,33 +702,31 @@ where
         timing: OutputTiming,
         file: Vec<u8>,
         /// Rows pushed and bytes available (drained plus pending) after
-        /// `begin` and after each strip.
+        /// `row_encoder` and after each strip.
         points: Vec<(u32, usize)>,
     }
-    let encoder = || {
+    let start_row = |w: u32, h: u32| {
+        let decl = EncodeDeclaration::new(w, h, desc.clone());
         enc.clone()
             .job()
             .with_unfiltered_metadata(Metadata::none())
-            .encoder()
-            .map_err(|e| e.to_string())
+            .row_encoder(&decl)
     };
-    // Declare the image on `e`, push every strip draining as `drain` says,
-    // and finish. `Ok(None)`: begin declined row-level encode for this
-    // configuration.
-    let run_on = |mut e: <E::Job as EncodeJob>::Enc, drain: Drain| -> Result<Option<Run>, String> {
-        let timing = match e.begin(img.width, img.height, desc.clone()) {
-            Ok(t) => t,
+    let run = |drain: Drain| -> Result<Option<Run>, String> {
+        let mut e = match start_row(img.width, img.height) {
+            Ok(e) => e,
             Err(err)
                 if err.unsupported_operation() == Some(&UnsupportedOperation::RowLevelEncode) =>
             {
                 return Ok(None);
             }
-            Err(err) => return Err(format!("begin: {err}")),
+            Err(err) => return Err(format!("row_encoder: {err}")),
         };
+        let timing = e.output_timing();
         let mut out = Vec::new();
         let mut cycle = 0usize;
         let mut take =
-            |e: &mut <E::Job as EncodeJob>::Enc, out: &mut Vec<u8>| -> Result<(), String> {
+            |e: &mut <E::Job as EncodeJob>::RowEnc, out: &mut Vec<u8>| -> Result<(), String> {
                 if drain == Drain::Take {
                     cycle += 1;
                     let mut chunk = if cycle.is_multiple_of(2) {
@@ -807,7 +804,6 @@ where
             points,
         }))
     };
-    let run = |drain: Drain| -> Result<Option<Run>, String> { run_on(encoder()?, drain) };
     let Some(drained) = run(Drain::All).map_err(|e| fail(CHECK, format!("drained encode: {e}")))?
     else {
         return Ok(());
@@ -816,14 +812,14 @@ where
     if timing.streams() && !caps.streaming_output() {
         return Err(fail(
             CHECK,
-            "begin reported streaming output but streaming_output is not declared",
+            "row_encoder reported streaming output but streaming_output is not declared",
         ));
     }
     let Some(lag) = timing.lag_rows() else {
         if drained.points.iter().any(|&(_, n)| n > 0) {
             return Err(fail(
                 CHECK,
-                "pending_output returned bytes but begin reported AT_FINISH",
+                "pending_output returned bytes but row_encoder reported AT_FINISH",
             ));
         }
         return Ok(());
@@ -832,7 +828,7 @@ where
         return Err(fail(
             CHECK,
             format!(
-                "begin reported streaming with a lag of {lag} rows on a {}-row image: \
+                "row_encoder reported streaming with a lag of {lag} rows on a {}-row image: \
                  an encoder that holds every row reports AT_FINISH",
                 img.height
             ),
@@ -861,7 +857,7 @@ where
             return Err(fail(
                 CHECK,
                 format!(
-                    "begin reported a lag of {lag} rows, but from {rows} to {later} rows \
+                    "row_encoder reported a lag of {lag} rows, but from {rows} to {later} rows \
                      pushed no bytes became pending ({bytes} available at both)"
                 ),
             ));
@@ -869,17 +865,32 @@ where
     }
     let whole = run(Drain::Never)
         .map_err(|e| fail(CHECK, format!("undrained encode: {e}")))?
-        .ok_or_else(|| fail(CHECK, "begin declined row-level encode on the second run"))?;
+        .ok_or_else(|| {
+            fail(
+                CHECK,
+                "row_encoder declined row-level encode on the second run",
+            )
+        })?;
     let partial = run(Drain::Partial)
         .map_err(|e| fail(CHECK, format!("partially drained encode: {e}")))?
-        .ok_or_else(|| fail(CHECK, "begin declined row-level encode on the third run"))?;
+        .ok_or_else(|| {
+            fail(
+                CHECK,
+                "row_encoder declined row-level encode on the third run",
+            )
+        })?;
     let taken = run(Drain::Take)
         .map_err(|e| fail(CHECK, format!("encode drained with take_output: {e}")))?
-        .ok_or_else(|| fail(CHECK, "begin declined row-level encode on the fourth run"))?;
+        .ok_or_else(|| {
+            fail(
+                CHECK,
+                "row_encoder declined row-level encode on the fourth run",
+            )
+        })?;
     if whole.timing != timing || partial.timing != timing || taken.timing != timing {
         return Err(fail(
             CHECK,
-            "begin reported a different timing on another run",
+            "row_encoder reported a different timing on another run",
         ));
     }
     if drained.file != whole.file {
@@ -900,68 +911,18 @@ where
             "draining with take_output changed the encoded bytes",
         ));
     }
-    // Protocol: one declaration per encode, and no one-shot encode after it.
-    let mut e = encoder().map_err(|e| fail(CHECK, e))?;
-    e.begin(img.width, img.height, desc.clone())
-        .map_err(|e| fail(CHECK, format!("begin: {e}")))?;
-    if e.begin(img.width, img.height, desc.clone()).is_ok() {
-        return Err(fail(CHECK, "a second begin was accepted"));
-    }
-    let mut e = encoder().map_err(|e| fail(CHECK, e))?;
-    e.begin(img.width, img.height, desc.clone())
-        .map_err(|e| fail(CHECK, format!("begin: {e}")))?;
-    if e.encode(img.strip(0, img.height)).is_ok() {
-        return Err(fail(CHECK, "encode after a streaming begin was accepted"));
-    }
     // zenpixels refuses empty views before the encoder can receive them.
-    // Row startup must reject those same dimensions without poisoning the job.
-    let mut refusal_checked = false;
+    // Row startup must reject those same dimensions.
     for (w, h) in [(0, img.height), (img.width, 0)] {
         let stride = w as usize * desc.layout().bytes_per_pixel();
         if PixelView::new(&[], w, h, stride, &desc).is_ok() {
             return Err(fail(CHECK, format!("{w}x{h} empty view was accepted")));
         }
-        let mut e = encoder().map_err(|e| fail(CHECK, e))?;
-        let begun = e.begin(w, h, desc.clone());
-        if let Err(err) = &begun
-            && err.unsupported_operation() == Some(&UnsupportedOperation::RowLevelEncode)
-        {
-            continue;
-        }
-        if begun.is_ok() {
+        if start_row(w, h).is_ok() {
             return Err(fail(
                 CHECK,
-                format!("begin({w}, {h}) accepted an empty image"),
+                format!("row_encoder({w}, {h}) accepted an empty image"),
             ));
-        }
-        if begun.is_err() && !refusal_checked {
-            refusal_checked = true;
-            let after = run_on(e, Drain::All)
-                .map_err(|m| {
-                    fail(
-                        CHECK,
-                        format!(
-                            "after a refused begin({w}, {h}), the encode of the real \
-                             {}x{} image on the same encoder failed: {m}",
-                            img.width, img.height
-                        ),
-                    )
-                })?
-                .ok_or_else(|| {
-                    fail(
-                        CHECK,
-                        format!("after a refused begin({w}, {h}), begin declined row-level encode"),
-                    )
-                })?;
-            if after.timing != timing || after.file != whole.file {
-                return Err(fail(
-                    CHECK,
-                    format!(
-                        "a refused begin({w}, {h}) changed the encode that followed on \
-                         the same encoder"
-                    ),
-                ));
-            }
         }
     }
     let one = enc_oneshot(&enc, img, Metadata::none(), MetadataPolicy::PreserveExact)
@@ -979,22 +940,20 @@ where
 }
 
 /// The image [`check_all`] gives [`check_streaming_output_honesty`]: 40 wide,
-/// and tall enough to verify the lag the default configuration's `begin`
+/// and tall enough to verify the lag the default configuration's `row_encoder`
 /// reports (the lag may grow with the height, so ask again).
 fn streaming_check_image<E>(enc: &E) -> TestImage
 where
     E: EncoderConfig,
-    <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
     let mut height = 24u32;
     for _ in 0..4 {
-        let Ok(mut e) = enc.clone().job().encoder() else {
+        let decl = EncodeDeclaration::new(40, height, PixelFormat::RGBA8_SRGB);
+        let Ok(e) = enc.clone().job().row_encoder(&decl) else {
             break;
         };
-        let Ok(timing) = e.begin(40, height, PixelFormat::RGBA8_SRGB) else {
-            break;
-        };
-        let Some(lag) = timing.lag_rows() else {
+        let Some(lag) = e.output_timing().lag_rows() else {
             break;
         };
         let strip = e
@@ -1021,6 +980,7 @@ where
     E: EncoderConfig,
     D: DecoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
     const CHECK: &str = "cross_path_pixel_equivalence";
     let want = img.pixels();
@@ -1065,20 +1025,6 @@ where
             return Err(fail(
                 CHECK,
                 "push_rows encode produced different pixels than one-shot encode".to_string(),
-            ));
-        }
-    }
-
-    if E::capabilities().encode_from() {
-        let ef = run_encode_from(&enc, img)
-            .map_err(|e| fail(CHECK, format!("encode_from encode: {e}")))?;
-        let (got, _) = dec_oneshot(&dec, &ef)
-            .map_err(|e| fail(CHECK, format!("decode encode_from output: {e}")))?;
-        if got != want {
-            return Err(fail(
-                CHECK,
-                "encode_from (pull-source) produced different pixels than one-shot encode"
-                    .to_string(),
             ));
         }
     }
@@ -2262,14 +2208,17 @@ fn enc_push_rows_with_gain_map<E>(
 where
     E: EncoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
+    let desc = img.strip(0, 1).format().clone();
+    let decl = EncodeDeclaration::new(img.width, img.height, desc);
     let mut enc = cfg
         .clone()
         .job()
         .with_unfiltered_metadata(Metadata::none())
         .with_gain_map_pixels(gm)
         .map_err(|e| format!("with_gain_map_pixels: {e}"))?
-        .encoder()
+        .row_encoder(&decl)
         .map_err(|e| e.to_string())?;
     let strip = enc.preferred_strip_height().max(1);
     let mut y = 0;
@@ -2463,6 +2412,7 @@ where
     E: EncoderConfig,
     D: DecoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
     const CHECK: &str = "gain_map_roundtrip";
     let (ec, dc) = (E::capabilities(), D::capabilities());
@@ -3324,13 +3274,15 @@ where
 fn run_push_rows<E>(cfg: &E, img: &TestImage) -> Result<Vec<u8>, E::Error>
 where
     E: EncoderConfig,
-    <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
 {
+    let desc = img.strip(0, 1).format().clone();
+    let decl = EncodeDeclaration::new(img.width, img.height, desc);
     let mut e = cfg
         .clone()
         .job()
         .with_unfiltered_metadata(Metadata::none())
-        .encoder()?;
+        .row_encoder(&decl)?;
     let strip = e.preferred_strip_height().max(1);
     let mut y = 0;
     while y < img.height {
@@ -3339,35 +3291,6 @@ where
         y += h;
     }
     Ok(e.finish()?.into_vec())
-}
-
-fn run_encode_from<E>(cfg: &E, img: &TestImage) -> Result<Vec<u8>, E::Error>
-where
-    E: EncoderConfig,
-    <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
-{
-    let e = cfg
-        .clone()
-        .job()
-        .with_unfiltered_metadata(Metadata::none())
-        .encoder()?;
-    let rb = img.row_bytes();
-    let mut next = 0u32;
-    let mut src = |_y: u32, mut buf: PixelViewMut<'_>| -> usize {
-        if next >= img.height {
-            return 0;
-        }
-        let want = buf.height().min(img.height - next);
-        for r in 0..want {
-            let s = (next + r) as usize * rb;
-            let dst = buf.row_mut(r);
-            let n = dst.len().min(rb);
-            dst[..n].copy_from_slice(&img.data.as_bytes()[s..s + n]);
-        }
-        next += want;
-        want as usize
-    };
-    Ok(e.encode_from(&mut src)?.into_vec())
 }
 
 /// Capability-honesty for the animation encode path, handled separately from
@@ -3438,7 +3361,7 @@ fn run_animation_decode<D: DecoderConfig>(cfg: &D, bytes: &[u8]) -> Result<(), D
 
 /// Declared capabilities match real behavior.
 ///
-/// For the encode paths (`push_rows`, `encode_from`, animation), the decode paths
+/// For the encode paths (`push_rows`, animation), the decode paths
 /// (streaming, animation), the `lossless` knob, and `cheap_probe`, **both
 /// directions** are checked: every declared capability is exercised, and every
 /// *undeclared* optional path must decline with
@@ -3472,6 +3395,7 @@ where
     E: EncoderConfig,
     D: DecoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     const CHECK: &str = "capability_honesty";
@@ -3484,12 +3408,6 @@ where
         "encode push_rows",
         ec.push_rows(),
         run_push_rows(&enc, img),
-        &mut v,
-    );
-    classify(
-        "encode encode_from",
-        ec.encode_from(),
-        run_encode_from(&enc, img),
         &mut v,
     );
     check_animation_encode_honesty(&enc, img, ec.animation(), &mut v);
@@ -4199,6 +4117,7 @@ where
     E: EncoderConfig,
     D: DecoderConfig,
     <E::Job as EncodeJob>::Enc: Encoder<Error = E::Error>,
+    <E::Job as EncodeJob>::RowEnc: RowEncoder<Error = E::Error>,
     <E::Job as EncodeJob>::AnimationFrameEnc: AnimationFrameEncoder,
 {
     let img = TestImage::rgba8_gradient(40, 24);

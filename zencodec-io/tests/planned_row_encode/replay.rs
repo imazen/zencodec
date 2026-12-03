@@ -47,7 +47,8 @@ impl PullJob {
 }
 impl EncodeJob for PullJob {
     type Error = io::Error;
-    type Enc = PullEncoder;
+    type Enc = OneShotEnc;
+    type RowEnc = PullEncoder;
     type AnimationFrameEnc = ();
     fn with_pulse(self, _: SharedPulse) -> Self {
         self
@@ -63,10 +64,26 @@ impl EncodeJob for PullJob {
         Ok(self.plan.clone())
     }
     fn encoder(self) -> Result<Self::Enc, Self::Error> {
+        Ok(OneShotEnc)
+    }
+    fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
         event(&self.events, "construct");
+        event(&self.events, "start");
+        let mut description = Description::new(
+            declaration.width,
+            declaration.height,
+            declaration.pixel_format.clone(),
+        );
+        description.exact_depth = declaration.exact_depth;
+        let plan = if self.behavior == Behavior::StartDrift {
+            EncodePlan::rows(OutputTiming::AT_FINISH)
+        } else {
+            self.plan.clone()
+        };
         Ok(PullEncoder {
             job: self,
-            description: None,
+            plan,
+            description,
             pass: 0,
             first: 0,
             pending: vec![],
@@ -94,35 +111,19 @@ impl EncoderConfig for PullConfig {
 }
 struct PullEncoder {
     job: PullJob,
-    description: Option<Description>,
+    plan: EncodePlan,
+    description: Description,
     pass: u32,
     first: u32,
     pending: Vec<u8>,
 }
-impl Encoder for PullEncoder {
+impl RowEncoder for PullEncoder {
     type Error = io::Error;
     fn reject(op: UnsupportedOperation) -> Self::Error {
         io::Error::other(op)
     }
-    fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
-        panic!("no fallback")
-    }
-    fn begin_declared(
-        &mut self,
-        declaration: &EncodeDeclaration,
-    ) -> Result<EncodePlan, Self::Error> {
-        event(&self.job.events, "start");
-        let mut description = Description::new(
-            declaration.width,
-            declaration.height,
-            declaration.pixel_format.clone(),
-        );
-        description.exact_depth = declaration.exact_depth;
-        self.description = Some(description);
-        if self.job.behavior == Behavior::StartDrift {
-            return Ok(EncodePlan::rows(OutputTiming::AT_FINISH));
-        }
-        Ok(self.job.plan.clone())
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
     }
     fn pull_rows(
         &mut self,
@@ -142,7 +143,7 @@ impl Encoder for PullEncoder {
         if self.job.behavior == Behavior::EarlyDone || self.pass == self.job.passes {
             return Ok(PullProgress::Done);
         }
-        let desc = self.description.as_ref().unwrap();
+        let desc = &self.description;
         let count = 2.min(desc.height - self.first);
         let row_bytes = desc.width as usize * desc.descriptor.layout().bytes_per_pixel();
         let padding = 3 * desc.descriptor.layout().bytes_per_pixel();

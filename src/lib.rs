@@ -48,6 +48,7 @@ whereat::define_at_crate_info!();
 
 pub mod advanced;
 pub mod animation;
+mod buffered_row_encoder;
 mod capabilities;
 pub mod collection;
 /// Cross-codec color-signaling emission policy (ICC vs CICP). See
@@ -87,6 +88,7 @@ pub mod output_patch;
 pub mod plane;
 mod policy;
 pub mod resources;
+mod row_start;
 pub mod sample;
 mod set;
 mod sink;
@@ -190,26 +192,35 @@ pub(crate) use sink::DecodeRowSink;
 ///
 /// ```text
 ///                                  ┌→ Enc (implements Encoder)
-/// EncoderConfig → EncodeJob ──────┤
+/// EncoderConfig → EncodeJob ──────┼→ RowEnc (implements RowEncoder)
 ///                                  └→ AnimationFrameEnc (implements AnimationFrameEncoder)
 /// ```
 ///
 /// # Object-safe dyn dispatch
 ///
 /// ```text
-/// DynEncoderConfig → DynEncodeJob → DynEncoder / DynAnimationFrameEncoder
+/// DynEncoderConfig → DynEncodeJob → DynEncoder / DynRowEncoder / DynAnimationFrameEncoder
 /// ```
 ///
 /// Codec implementors implement the generic traits. Dispatch callers
 /// use the `Dyn*` variants for codec-agnostic operation.
 pub mod encode {
     // Traits — config, job, execution
-    pub use crate::traits::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig};
+    pub use crate::traits::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 
     // Object-safe dyn dispatch
     pub use crate::traits::{
         BoxedError, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder, DynEncoderConfig,
+        DynRowEncoder,
     };
+
+    // Row startup & buffering adapters
+    pub use crate::buffered_row_encoder::{BufferedRowEncoder, BufferedRowError};
+    pub use crate::row_start::{
+        BufferedEncode, BufferedEncodeJob, DynRowAdapter, RowEncodeFn, RowEncodeStart,
+        StartedRowEncoder, StartedRowError,
+    };
+    pub use crate::set::CodecSetRowStart;
 
     // Types
     pub use crate::capabilities::EncodeCapabilities;
@@ -301,7 +312,8 @@ pub mod prelude {
     };
     pub use crate::encode::{
         AnimationFrameEncoder, DynAnimationFrameEncoder, DynEncodeJob, DynEncoder,
-        DynEncoderConfig, EncodeJob, Encoder, EncoderConfig,
+        DynEncoderConfig, DynRowEncoder, EncodeJob, Encoder, EncoderConfig, RowEncodeStart,
+        RowEncoder,
     };
     pub use how_far::{Pulse, SharedPulse};
 }

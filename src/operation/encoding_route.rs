@@ -231,7 +231,7 @@ impl EncodeRouteOffer {
 /// The caller retains the same configured job, declaration, plan, input owners,
 /// destination and admitted storage. Check workspace before covered preparation;
 /// this later decision cannot retroactively admit that work. Revalidate source
-/// and destination after the callback, then compare `begin_declared`'s complete
+/// and destination after the callback, then compare `RowEncoder::plan`'s complete
 /// plan with this plan before any source read/publication. Never reconstruct the
 /// job or retry another route after a failure. Preserve the record on failure.
 ///

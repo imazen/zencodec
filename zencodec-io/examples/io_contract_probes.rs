@@ -13,7 +13,11 @@ use zencodec::decode::{
     BatchMeta, DecodeRowSink, Event, IncrementalDecode, Input, InputRequest, OutputInfo, Progress,
     RowStrip, StepError,
 };
-use zencodec::encode::{EncodeOutput, Encoder, OutputBuffer, OutputTiming};
+use zencodec::encode::{
+    EncodeDeclaration, EncodeOutput, EncodePlan, Encoder, OutputBuffer, OutputTiming,
+    RowEncodeStart, RowEncoder,
+};
+use zencodec::output_patch::OutputFinish;
 use zencodec::source::{AccessPattern, ReadAt};
 use zencodec::{ImageFormat, ImageInfo, UnsupportedOperation};
 use zencodec_io::tokio_io::{BytesSource, Inline, transcode_async};
@@ -62,20 +66,33 @@ struct Counts {
     jobs: AtomicUsize,
 }
 
+struct RawStart {
+    counts: Arc<Counts>,
+}
+impl RowEncodeStart for RawStart {
+    type RowEnc = Raw;
+    type Error = Error;
+    fn start(self, _: &EncodeDeclaration) -> Result<Raw, Error> {
+        Ok(Raw {
+            plan: EncodePlan::rows(OutputTiming::streaming(0)),
+            out: OutputBuffer::new(),
+            counts: self.counts,
+        })
+    }
+}
+
 struct Raw {
+    plan: EncodePlan,
     out: OutputBuffer,
     counts: Arc<Counts>,
 }
-impl Encoder for Raw {
+impl RowEncoder for Raw {
     type Error = Error;
     fn reject(op: UnsupportedOperation) -> Error {
         Error(op)
     }
-    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Error> {
-        OneShot.encode(pixels)
-    }
-    fn begin(&mut self, _: u32, _: u32, _: PixelFormat) -> Result<OutputTiming, Error> {
-        Ok(OutputTiming::streaming(0))
+    fn plan(&self) -> &EncodePlan {
+        &self.plan
     }
     fn push_rows(&mut self, pixels: PixelView<'_>) -> Result<(), Error> {
         for y in 0..pixels.height() {
@@ -92,11 +109,11 @@ impl Encoder for Raw {
     fn consume_output(&mut self, n: usize) {
         self.out.consume(n);
     }
-    fn finish(self) -> Result<EncodeOutput, Error> {
-        Ok(EncodeOutput::new(
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Error> {
+        Ok(OutputFinish::forward(EncodeOutput::new(
             self.out.into_remaining(),
             ImageFormat::Pnm,
-        ))
+        )))
     }
 }
 
@@ -211,8 +228,7 @@ async fn burst(band: u32, read_size: usize, pooled: bool) {
         counts: counts.clone(),
         request: [InputRequest::at_least(0, 1)],
     };
-    let encoder = Raw {
-        out: OutputBuffer::new(),
+    let encoder = RawStart {
         counts: counts.clone(),
     };
     let mut source = BytesSource(vec![1u8].into());
@@ -345,10 +361,7 @@ pub(crate) fn bench_transcode(suite: &mut zenbench::Suite) {
                                 counts: counts.clone(),
                                 request: [InputRequest::at_least(0, 1)],
                             };
-                            let encoder = Raw {
-                                out: OutputBuffer::new(),
-                                counts,
-                            };
+                            let encoder = RawStart { counts };
                             let mut source = BytesSource(vec![1u8].into());
                             let mut out = Vec::new();
                             if pooled {

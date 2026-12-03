@@ -2,8 +2,8 @@
 //! Comprehensive test suite exercising every aspect of zencodec.
 //!
 //! Uses a mock animation codec (mock_anim) that supports all encoder/decoder
-//! modes including streaming decode, animation encode/decode, push_rows,
-//! and encode_from. This exercises trait paths that the PNM codec can't reach.
+//! modes including streaming decode, animation encode/decode, and RowEncoder
+//! push_rows. This exercises trait paths that the PNM codec can't reach.
 
 mod mock_anim;
 
@@ -17,8 +17,8 @@ use zencodec::decode::{
     DecoderConfig, DynDecoderConfig, OutputInfo, StreamingDecode,
 };
 use zencodec::encode::{
-    AnimationFrameEncoder, DynEncoderConfig, EncodeCapabilities, EncodeJob, EncodeOutput,
-    EncodePolicy, Encoder, EncoderConfig,
+    AnimationFrameEncoder, DynEncoderConfig, EncodeCapabilities, EncodeDeclaration, EncodeJob,
+    EncodeOutput, EncodePolicy, Encoder, EncoderConfig, RowEncoder,
 };
 use zencodec::{
     AnimationFrame, CodecErrorExt, ImageFormat, ImageInfo, ImageSequence, LimitExceeded, Metadata,
@@ -158,14 +158,16 @@ fn decoder_config_is_send_sync() {
 }
 
 // =========================================================================
-// 2. Encoder default methods (push_rows, finish, encode_from)
+// 2. RowEncoder (push_rows, finish) & BufferedRowEncoder
 // =========================================================================
 
 #[test]
-fn encoder_push_rows_and_finish() {
+fn row_encoder_push_rows_and_finish() {
     let config = MockEncoderConfig::new();
     let job = config.job();
-    let mut enc = job.encoder().unwrap();
+    let decl = EncodeDeclaration::new(4, 8, PixelFormat::RGB8_SRGB);
+    let mut enc = job.row_encoder(&decl).unwrap();
+    assert_eq!(enc.preferred_strip_height(), 4);
 
     let buf = make_rgb8_buffer(4, 8);
     let ps = buf.as_view();
@@ -196,35 +198,32 @@ fn encoder_push_rows_and_finish() {
 }
 
 #[test]
-fn encoder_encode_from_pull_model() {
+fn buffered_row_encoder_adapts_one_shot_encoder() {
     let config = MockEncoderConfig::new();
-    let job = config.job();
-    let enc = job.encoder().unwrap();
-
-    assert_eq!(enc.preferred_strip_height(), 4);
+    let decl = EncodeDeclaration::new(4, 8, PixelFormat::RGB8_SRGB);
+    let mut enc = config.job().buffered_row_encoder(&decl).unwrap();
+    assert_eq!(
+        enc.output_timing(),
+        zencodec::encode::OutputTiming::AT_FINISH
+    );
 
     let buf = make_rgb8_buffer(4, 8);
-    let row_bytes = 4 * 3;
-    let mut rows_pulled = 0u32;
-
     let ps = buf.as_view();
-    let output = enc
-        .encode_from(&mut |y, mut dst| {
-            if y >= 8 {
-                return 0;
-            }
-            let rows_to_write = std::cmp::min(4, 8 - y) as usize;
-            for r in 0..rows_to_write {
-                let src_row = ps.row(y + r as u32);
-                dst.row_mut(r as u32)[..row_bytes].copy_from_slice(src_row);
-            }
-            rows_pulled += rows_to_write as u32;
-            rows_to_write
-        })
-        .unwrap();
+    for y in 0..8u32 {
+        let row = PixelView::new(ps.row(y), 4, 1, 4 * 3, &zenpixels::formats::RGB8_SRGB).unwrap();
+        enc.push_rows(row).unwrap();
+    }
+    assert_eq!(enc.rows_pushed(), 8);
 
-    assert_eq!(rows_pulled, 8);
-    assert!(!output.is_empty());
+    let output = enc.finish().unwrap();
+    let result = MockDecoderConfig
+        .job()
+        .decoder(Cow::Borrowed(output.data()), &[])
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(result.width(), 4);
+    assert_eq!(result.height(), 8);
 }
 
 // =========================================================================
@@ -609,7 +608,6 @@ fn dyn_encode_job_set_methods() {
     assert_eq!(dyn_config.format(), ImageFormat::Pnm);
     assert!(dyn_config.capabilities().animation());
     assert!(dyn_config.capabilities().push_rows());
-    assert!(dyn_config.capabilities().encode_from());
 
     let meta = Metadata::none();
 
@@ -660,8 +658,9 @@ fn dyn_encode_push_rows_and_finish() {
     let config = MockEncoderConfig::new();
     let dyn_config: &dyn DynEncoderConfig = &config;
 
+    let decl = EncodeDeclaration::new(4, 4, PixelFormat::RGB8_SRGB);
     let job = dyn_config.dyn_job();
-    let mut enc = job.into_encoder().unwrap();
+    let mut enc = job.into_row_encoder(&decl).unwrap();
     assert_eq!(enc.preferred_strip_height(), 4);
 
     let buf = make_rgb8_buffer(4, 4);
@@ -676,27 +675,22 @@ fn dyn_encode_push_rows_and_finish() {
 }
 
 #[test]
-fn dyn_encode_encode_from() {
+fn dyn_encode_buffered_row_encoder() {
     let config = MockEncoderConfig::new();
     let dyn_config: &dyn DynEncoderConfig = &config;
 
+    let decl = EncodeDeclaration::new(4, 4, PixelFormat::RGB8_SRGB);
     let job = dyn_config.dyn_job();
-    let enc = job.into_encoder().unwrap();
+    let mut enc = job.into_buffered_row_encoder(&decl).unwrap();
 
-    let mut rows_pulled = 0u32;
-    let output = enc
-        .encode_from(&mut |y, mut dst| {
-            if y >= 4 {
-                return 0;
-            }
-            // Write 1 row
-            dst.row_mut(0).fill(y as u8);
-            rows_pulled += 1;
-            1
-        })
-        .unwrap();
-
-    assert_eq!(rows_pulled, 4);
+    let buf = make_rgb8_buffer(4, 4);
+    let ps = buf.as_view();
+    for y in 0..4u32 {
+        let row_data = ps.row(y);
+        let row_ps = PixelView::new(row_data, 4, 1, 4 * 3, &zenpixels::formats::RGB8_SRGB).unwrap();
+        enc.push_rows(row_ps).unwrap();
+    }
+    let output = enc.finish().unwrap();
     assert!(!output.is_empty());
 }
 
@@ -1499,12 +1493,11 @@ fn best_encode_format_no_match_returns_none() {
 fn encode_caps_does_not_support_decode_ops() {
     let caps = EncodeCapabilities::new()
         .with_push_rows(true)
-        .with_encode_from(true)
         .with_animation(true);
 
     // Encode ops: supported
     assert!(caps.supports(UnsupportedOperation::RowLevelEncode));
-    assert!(caps.supports(UnsupportedOperation::PullEncode));
+    assert!(!caps.supports(UnsupportedOperation::PullEncode));
     assert!(caps.supports(UnsupportedOperation::AnimationEncode));
 
     // Decode ops: never supported by encode caps
