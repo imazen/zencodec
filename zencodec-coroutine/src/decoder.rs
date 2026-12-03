@@ -625,7 +625,7 @@ fn copy_rows(
     let mut destination = sink.provide_buffer_with_metadata(
         meta,
         StripDimensions::new(rows.width, count),
-        rows.descriptor.clone(),
+        &rows.descriptor,
         &rows.metadata,
     )?;
     if destination.width() != rows.width

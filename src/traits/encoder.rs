@@ -41,6 +41,24 @@ pub trait Encoder: Sized {
     fn encode_in_place(self, pixels: PixelViewMut<'_>) -> Result<EncodeOutput, Self::Error> {
         self.encode(pixels.as_view())
     }
+
+    /// Encode a complete image, appending the encoded bytes into `out` and
+    /// returning the number of bytes appended (consumes self).
+    ///
+    /// Existing bytes in `out` are preserved; clear `out` beforehand to reuse
+    /// a pooled buffer across requests. Unlike [`encode`](Self::encode), `out`
+    /// remains owned by the caller even on error (truncate `out` back to its
+    /// prior length before reusing after a failure).
+    ///
+    /// Codecs that write straight into a caller-supplied `Vec<u8>` override
+    /// this to avoid allocating a fresh output buffer per request. The default
+    /// delegates to [`encode`](Self::encode) and copies into `out`.
+    fn encode_into(self, pixels: PixelView<'_>, out: &mut Vec<u8>) -> Result<usize, Self::Error> {
+        let output = self.encode(pixels)?;
+        let bytes = output.data();
+        out.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
 }
 
 /// Started row-level / streaming single-image encoder.
@@ -102,6 +120,21 @@ pub trait RowEncoder: Sized {
     /// Default returns [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode).
     fn push_rows(&mut self, _rows: PixelView<'_>) -> Result<(), Self::Error> {
         Err(Self::reject(crate::UnsupportedOperation::RowLevelEncode))
+    }
+
+    /// Push scanline rows incrementally, permitting destructive in-place
+    /// modification of the caller's strip buffer.
+    ///
+    /// Hot-path entry point for callers and sinks that own a mutable strip
+    /// buffer and will overwrite or discard it after this call returns (for
+    /// example in-place channel swizzle, alpha premultiplication, or opaque
+    /// padding fill). Callers must not rely on the buffer contents after this
+    /// call returns.
+    ///
+    /// Default delegates to [`push_rows`](Self::push_rows) without mutating
+    /// the buffer.
+    fn push_rows_in_place(&mut self, rows: PixelViewMut<'_>) -> Result<(), Self::Error> {
+        self.push_rows(rows.as_view())
     }
 
     /// Advance an admitted encoder-driven row plan by at most one source fill

@@ -273,7 +273,7 @@ impl DecodeRowSink for Sink {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        d: PixelFormat,
+        d: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.rows += 1;
         self.pixels.provide_next_buffer(strip, d)
@@ -303,7 +303,7 @@ fn controlled_erasure_preserves_the_sinks_admitted_row_capacity() {
         fn provide_next_buffer(
             &mut self,
             strip: RowStrip,
-            d: PixelFormat,
+            d: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             assert_eq!(strip.height, 1);
             self.0.provide_next_buffer(strip, d)

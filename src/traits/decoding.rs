@@ -17,6 +17,162 @@ use super::dyn_decoding::{
 };
 
 // ===========================================================================
+// Per-request decode parameters
+// ===========================================================================
+
+/// Codec-agnostic per-request decode hints and configuration overrides.
+///
+/// Lets type-erased callers ([`DynDecoderConfig::dyn_job_with`](crate::decode::DynDecoderConfig::dyn_job_with),
+/// [`CodecSet::decode_job_with`](crate::CodecSet::decode_job_with),
+/// [`CodecSet::incremental_decoder_with`](crate::CodecSet::incremental_decoder_with))
+/// supply quality-preserving streaming preferences and decode hints (`crop_hint`,
+/// `orientation`, `gain_map_render`, `start_frame_index`) without losing format
+/// auto-detection or `Send + 'static` erasure.
+///
+/// Any field left `None` leaves the registered template / job default intact.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct DecodeParams {
+    prefer_streaming: Option<bool>,
+    orientation: Option<OrientationHint>,
+    crop_hint: Option<zenpixels::PixelRect>,
+    gain_map_render: Option<crate::GainMapRender>,
+    start_frame_index: Option<u32>,
+}
+
+impl DecodeParams {
+    /// Empty parameter overrides (inherits every setting from the template).
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            prefer_streaming: None,
+            orientation: None,
+            crop_hint: None,
+            gain_map_render: None,
+            start_frame_index: None,
+        }
+    }
+
+    /// Set the quality-preserving streaming decode preference for this request.
+    /// See [`DecoderConfig::with_prefer_streaming`].
+    #[inline]
+    pub const fn with_prefer_streaming(mut self, prefer: bool) -> Self {
+        self.prefer_streaming = Some(prefer);
+        self
+    }
+
+    /// Set the orientation handling strategy for this request.
+    #[inline]
+    pub const fn with_orientation(mut self, hint: OrientationHint) -> Self {
+        self.orientation = Some(hint);
+        self
+    }
+
+    /// Set a source-coordinate crop hint for this request.
+    #[inline]
+    pub const fn with_crop_hint(mut self, crop: zenpixels::PixelRect) -> Self {
+        self.crop_hint = Some(crop);
+        self
+    }
+
+    /// Set the gain-map rendering intent for this request.
+    #[inline]
+    pub const fn with_gain_map_render(mut self, render: crate::GainMapRender) -> Self {
+        self.gain_map_render = Some(render);
+        self
+    }
+
+    /// Set the starting animation frame index (0-based) for this request.
+    #[inline]
+    pub const fn with_start_frame_index(mut self, index: u32) -> Self {
+        self.start_frame_index = Some(index);
+        self
+    }
+
+    /// Configured streaming preference override, if any.
+    #[inline]
+    pub const fn prefer_streaming(&self) -> Option<bool> {
+        self.prefer_streaming
+    }
+
+    /// Configured orientation hint, if any.
+    #[inline]
+    pub const fn orientation(&self) -> Option<OrientationHint> {
+        self.orientation
+    }
+
+    /// Configured crop hint, if any.
+    #[inline]
+    pub const fn crop_hint(&self) -> Option<zenpixels::PixelRect> {
+        self.crop_hint
+    }
+
+    /// Configured gain-map render intent, if any.
+    #[inline]
+    pub const fn gain_map_render(&self) -> Option<crate::GainMapRender> {
+        self.gain_map_render
+    }
+
+    /// Configured animation start frame index, if any.
+    #[inline]
+    pub const fn start_frame_index(&self) -> Option<u32> {
+        self.start_frame_index
+    }
+
+    /// Whether no overrides or hints are set.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.prefer_streaming.is_none()
+            && self.orientation.is_none()
+            && self.crop_hint.is_none()
+            && self.gain_map_render.is_none()
+            && self.start_frame_index.is_none()
+    }
+
+    /// Apply config-level overrides (currently `prefer_streaming`) to `config`.
+    pub fn apply_config<C: DecoderConfig>(&self, mut config: C) -> C {
+        if let Some(prefer) = self.prefer_streaming {
+            config = config.with_prefer_streaming(prefer);
+        }
+        config
+    }
+
+    /// Apply job-level hints (`orientation`, `crop_hint`, `gain_map_render`,
+    /// `start_frame_index`) to `job`.
+    pub fn apply_job<'a, J: DecodeJob<'a>>(&self, mut job: J) -> J {
+        if let Some(hint) = self.orientation {
+            job = job.with_orientation(hint);
+        }
+        if let Some(crop) = self.crop_hint {
+            job = job.with_crop_hint(crop);
+        }
+        if let Some(render) = self.gain_map_render {
+            job = job.with_gain_map_render(render);
+        }
+        if let Some(index) = self.start_frame_index {
+            job = job.with_start_frame_index(index);
+        }
+        job
+    }
+
+    /// Apply job-level hints to a type-erased [`DynDecodeJob`](crate::decode::DynDecodeJob).
+    pub fn apply_dyn_job(&self, job: &mut dyn crate::traits::DynDecodeJob<'_>) {
+        if let Some(hint) = self.orientation {
+            job.set_orientation(hint);
+        }
+        if let Some(crop) = self.crop_hint {
+            job.set_crop_hint(crop);
+        }
+        if let Some(render) = self.gain_map_render {
+            job.set_gain_map_render(render);
+        }
+        if let Some(index) = self.start_frame_index {
+            job.set_start_frame_index(index);
+        }
+    }
+}
+
+// ===========================================================================
 // Decoder configuration
 // ===========================================================================
 
@@ -58,6 +214,43 @@ pub trait DecoderConfig: Clone + Send + Sync {
     /// Returns a static reference describing what this decoder supports.
     fn capabilities() -> &'static DecodeCapabilities {
         &DecodeCapabilities::EMPTY
+    }
+
+    /// Prefer (or not) a streaming execution strategy that emits decoded rows
+    /// incrementally before EOF whenever the input bitstream allows it.
+    ///
+    /// This hint governs **quality-preserving** execution tradeoffs only — for
+    /// example, using a small sliding row window for full-quality chroma
+    /// upsampling (such as triangle/fancy 4:2:0 upsampling across adjacent MCU
+    /// rows), skipping optional whole-frame post-passes when the format does
+    /// not require them, or trading modest CPU/buffer overhead for early row
+    /// delivery and bounded working memory.
+    ///
+    /// Implementations must **never** sacrifice visual quality (such as
+    /// switching to lower-quality chroma resampling or approximate IDCTs) in
+    /// response to this hint. Inputs whose bitstream inherently requires the
+    /// complete file before final rows exist (such as progressive JPEG or
+    /// interlaced PNG) continue to decode accurately at full quality.
+    ///
+    /// Inspect [`IncrementalDecode::streams_before_eof`](crate::decode::IncrementalDecode::streams_before_eof)
+    /// after the header is parsed to observe whether a specific input actually
+    /// streams rows before EOF.
+    ///
+    /// # Note
+    ///
+    /// The default implementation is a no-op: codecs that always stream or
+    /// never stream have no choice to make. Use
+    /// [`prefers_streaming()`](DecoderConfig::prefers_streaming) to see whether
+    /// the codec accepted the preference.
+    fn with_prefer_streaming(self, _prefer: bool) -> Self {
+        self
+    }
+
+    /// The streaming preference set with
+    /// [`with_prefer_streaming`](DecoderConfig::with_prefer_streaming), or
+    /// `None` if the codec has no such choice.
+    fn prefers_streaming(&self) -> Option<bool> {
+        None
     }
 
     /// Predict peak memory, wall time, and CPU-core scaling for decoding an

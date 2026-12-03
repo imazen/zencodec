@@ -463,6 +463,23 @@ pub trait IncrementalDecode {
     fn access_pattern(&self) -> crate::source::AccessPattern {
         crate::source::AccessPattern::Sequential
     }
+
+    /// Whether this decoder will emit final rows before EOF for the current input.
+    ///
+    /// - `None` — not yet known (for example before the header is parsed) or
+    ///   unreported by this codec.
+    /// - `Some(true)` — header parsing confirmed true incremental row emission
+    ///   before EOF (for example sequential baseline JPEG with quality-preserving
+    ///   sliding-window chroma upsampling, or non-interlaced PNG).
+    /// - `Some(false)` — header parsing confirmed the input requires buffering
+    ///   until EOF before final rows can be produced (for example progressive
+    ///   JPEG, Adam7 interlaced PNG, or whole-file formats).
+    ///
+    /// Drivers and servers can inspect this after [`MetadataUpdate::HeaderReady`]
+    /// to choose streaming responses, memory budgets, or buffering strategies.
+    fn streams_before_eof(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// A codec error with its type erased: the error type of
@@ -554,6 +571,10 @@ impl<D: IncrementalDecode + ?Sized> IncrementalDecode for Box<D> {
     fn access_pattern(&self) -> crate::source::AccessPattern {
         (**self).access_pattern()
     }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        (**self).streams_before_eof()
+    }
 }
 
 impl<D: IncrementalDecode + ?Sized> IncrementalDecode for &mut D {
@@ -586,6 +607,10 @@ impl<D: IncrementalDecode + ?Sized> IncrementalDecode for &mut D {
 
     fn access_pattern(&self) -> crate::source::AccessPattern {
         (**self).access_pattern()
+    }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        (**self).streams_before_eof()
     }
 }
 
@@ -715,6 +740,10 @@ impl<D: IncrementalDecode> IncrementalDecode for FusedIncrementalDecoder<D> {
 
     fn access_pattern(&self) -> crate::source::AccessPattern {
         self.inner.access_pattern()
+    }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.inner.streams_before_eof()
     }
 }
 
@@ -854,6 +883,10 @@ impl<D: IncrementalDecode> IncrementalDecode for ErasedIncrementalDecoder<D> {
     fn access_pattern(&self) -> crate::source::AccessPattern {
         self.0.access_pattern()
     }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.0.streams_before_eof()
+    }
 }
 
 /// Erase `decoder` for [`DecodeJob::dyn_incremental_decoder`](crate::decode::DecodeJob::dyn_incremental_decoder),
@@ -877,7 +910,7 @@ mod tests {
         fn provide_next_buffer(
             &mut self,
             _strip: crate::sink::RowStrip,
-            _format: PixelFormat,
+            _format: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             Err("null sink".into())
         }

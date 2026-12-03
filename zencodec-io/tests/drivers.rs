@@ -214,7 +214,7 @@ fn stream_pump_emits_rows_before_the_stream_ends() {
         fn provide_next_buffer(
             &mut self,
             strip: RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             if self.first_row_seen.is_none() {
                 self.first_row_seen = Some(self.bytes_read.get());
@@ -491,7 +491,7 @@ impl IncrementalDecode for Trickle {
                 sink.begin(1, 1, RGBA).map_err(StepError::Sink)?;
                 self.begun = true;
                 let mut dst = sink
-                    .provide_next_buffer(RowStrip::new(0, 1, 1), RGBA)
+                    .provide_next_buffer(RowStrip::new(0, 1, 1), &RGBA)
                     .map_err(StepError::Sink)?;
                 dst.row_mut(0).copy_from_slice(&[1, 2, 3, 4]);
                 return Ok(Progress::new(
@@ -1306,7 +1306,7 @@ mod tokio_drivers {
         fn provide_next_buffer(
             &mut self,
             strip: RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.names
                 .push(std::thread::current().name().map(String::from));
@@ -1393,7 +1393,7 @@ mod tokio_drivers {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                descriptor: PixelFormat,
+                descriptor: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 if self.inner.rows_written() + strip.height as u64 >= self.at
                     && let Some(tx) = self.tx.take()
@@ -1611,7 +1611,7 @@ mod tokio_drivers {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                descriptor: PixelFormat,
+                descriptor: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 self.1.provide_next_buffer(strip, descriptor)
             }
@@ -1664,7 +1664,7 @@ mod tokio_drivers {
             fn provide_next_buffer(
                 &mut self,
                 strip: RowStrip,
-                descriptor: PixelFormat,
+                descriptor: &PixelFormat,
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 if strip.y == 1 {
                     self.pulse.cancel();
@@ -1898,7 +1898,7 @@ mod tokio_drivers {
         src.read_many_at(&mut [(f(0) as u64, &mut t0[..]), (f(2) as u64, &mut t1[..])])?;
         sink.begin(W, H, RGBA)?;
         for (y, tile) in [(0u32, &t0), (2, &t1)] {
-            let mut dst = sink.provide_next_buffer(RowStrip::new(y, W, 2), RGBA)?;
+            let mut dst = sink.provide_next_buffer(RowStrip::new(y, W, 2), &RGBA)?;
             for r in 0..2 {
                 dst.row_mut(r)
                     .copy_from_slice(&tile[r as usize * 16..r as usize * 16 + 16]);

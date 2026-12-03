@@ -419,12 +419,12 @@ impl DecodeRowSink for GuardedSink<'_> {
     fn provide_next_buffer(
         &mut self,
         strip: crate::sink::RowStrip,
-        format: PixelFormat,
+        format: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, crate::sink::SinkError> {
         self.check(
             Some(strip.width),
             Some((strip.y, strip.height)),
-            Some(&format),
+            Some(format),
         )?;
         retain_sink_failure(
             &mut self.sink_error,
@@ -435,9 +435,9 @@ impl DecodeRowSink for GuardedSink<'_> {
         &mut self,
         meta: super::BatchMeta,
         size: crate::sink::StripDimensions,
-        format: PixelFormat,
+        format: &PixelFormat,
     ) -> Result<zenpixels::PixelViewMut<'_>, crate::sink::SinkError> {
-        self.check(Some(size.width), Some((meta.y, size.height)), Some(&format))?;
+        self.check(Some(size.width), Some((meta.y, size.height)), Some(format))?;
         retain_sink_failure(
             &mut self.sink_error,
             self.inner.provide_pass_buffer(meta, size, format),
@@ -447,15 +447,27 @@ impl DecodeRowSink for GuardedSink<'_> {
         &mut self,
         meta: super::BatchMeta,
         size: crate::sink::StripDimensions,
-        format: PixelFormat,
+        format: &PixelFormat,
         metadata: &crate::sink::RowMetadata,
     ) -> Result<zenpixels::PixelViewMut<'_>, crate::sink::SinkError> {
-        self.check(Some(size.width), Some((meta.y, size.height)), Some(&format))?;
+        self.check(Some(size.width), Some((meta.y, size.height)), Some(format))?;
         retain_sink_failure(
             &mut self.sink_error,
             self.inner
                 .provide_buffer_with_metadata(meta, size, format, metadata),
         )
+    }
+    fn push_rows(
+        &mut self,
+        meta: super::BatchMeta,
+        rows: zenpixels::PixelView<'_>,
+    ) -> Result<(), crate::sink::SinkError> {
+        self.check(
+            Some(rows.width()),
+            Some((meta.y, rows.height())),
+            Some(rows.format()),
+        )?;
+        retain_sink_failure(&mut self.sink_error, self.inner.push_rows(meta, rows))
     }
 
     fn accepts_provisional(&self) -> bool {
@@ -527,18 +539,24 @@ mod tests {
                 2 => {
                     let _ = sink.provide_next_buffer(
                         crate::sink::RowStrip::new(0, 1, 1),
-                        PixelFormat::RGBA8_SRGB,
+                        &PixelFormat::RGBA8_SRGB,
                     );
                 }
                 3 => {
                     let _ = sink.provide_pass_buffer(
                         super::super::BatchMeta::new(0, false),
                         crate::sink::StripDimensions::new(1, 1),
-                        PixelFormat::RGBA8_SRGB,
+                        &PixelFormat::RGBA8_SRGB,
                     );
                 }
                 4 => {
                     let _ = sink.finish();
+                }
+                5 => {
+                    let px = [0u8; 4];
+                    let fmt = PixelFormat::RGBA8_SRGB;
+                    let view = zenpixels::PixelView::new(&px, 1, 1, 4, &fmt).unwrap();
+                    let _ = sink.push_rows(super::super::BatchMeta::final_rows(0), view);
                 }
                 _ => {}
             }
@@ -574,7 +592,7 @@ mod tests {
             &mut self,
             _: super::super::BatchMeta,
             _: crate::sink::StripDimensions,
-            _: PixelFormat,
+            _: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             panic!("unexpected provisional rows")
         }
@@ -584,9 +602,16 @@ mod tests {
         fn provide_next_buffer(
             &mut self,
             _: crate::sink::RowStrip,
-            _: PixelFormat,
+            _: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             panic!("unexpected rows")
+        }
+        fn push_rows(
+            &mut self,
+            _: super::super::BatchMeta,
+            _: zenpixels::PixelView<'_>,
+        ) -> Result<(), SinkError> {
+            panic!("unexpected pushed rows")
         }
     }
     fn fixture() -> (
@@ -662,7 +687,7 @@ mod tests {
     }
     #[test]
     fn controlled_wrapper_blocks_early_effects_even_when_native_swallows_the_error() {
-        for effect in 1..=4 {
+        for effect in 1..=5 {
             let (calls, dec, _) = fixture();
             let mut inner = dec.into_inner();
             inner.early_output = effect;
@@ -702,7 +727,7 @@ mod tests {
         fn provide_next_buffer(
             &mut self,
             _: crate::sink::RowStrip,
-            _: PixelFormat,
+            _: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.fail(2)
         }
@@ -710,17 +735,24 @@ mod tests {
             &mut self,
             _: super::super::BatchMeta,
             _: crate::sink::StripDimensions,
-            _: PixelFormat,
+            _: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.fail(3)
         }
         fn finish(&mut self) -> Result<(), SinkError> {
             self.fail(4)
         }
+        fn push_rows(
+            &mut self,
+            _: super::super::BatchMeta,
+            _: zenpixels::PixelView<'_>,
+        ) -> Result<(), SinkError> {
+            self.fail(5)
+        }
     }
     #[test]
     fn adopted_decoder_cannot_swallow_destination_failures() {
-        for effect in 1..=4 {
+        for effect in 1..=5 {
             let (calls, dec, boundary) = fixture();
             let mut inner = dec.into_inner();
             inner.late_output = effect;

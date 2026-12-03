@@ -391,7 +391,7 @@ fn animation_render_to_sink() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
             let bpp = descriptor.layout().bytes_per_pixel();
@@ -402,7 +402,7 @@ fn animation_render_to_sink() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .unwrap())
         }
@@ -514,7 +514,7 @@ fn dyn_decode_push_decode() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
             let bpp = descriptor.layout().bytes_per_pixel();
@@ -525,7 +525,7 @@ fn dyn_decode_push_decode() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .unwrap())
         }
@@ -1731,7 +1731,7 @@ fn dyn_animation_frame_decoder_render_to_sink() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
             let bpp = descriptor.layout().bytes_per_pixel();
@@ -1742,7 +1742,7 @@ fn dyn_animation_frame_decoder_render_to_sink() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .unwrap())
         }
@@ -1828,7 +1828,7 @@ fn push_decoder_sink_error_propagates() {
         fn provide_next_buffer(
             &mut self,
             _strip: zencodec::decode::RowStrip,
-            _d: PixelFormat,
+            _d: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             unreachable!()
         }
@@ -1854,7 +1854,7 @@ fn push_decoder_sink_finish_error_propagates() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             let (height, width) = (strip.height, strip.width);
             let bpp = descriptor.layout().bytes_per_pixel();
@@ -1865,7 +1865,7 @@ fn push_decoder_sink_finish_error_propagates() {
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor),
+                zenpixels::FormatCow::from_owned(descriptor.clone()),
             )
             .unwrap())
         }
@@ -2380,7 +2380,7 @@ fn still_push_reports_the_actual_crop_and_transform() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            spec: PixelFormat,
+            spec: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, zencodec::decode::SinkError> {
             assert_eq!(strip.y, 0);
             assert_eq!(
@@ -2392,7 +2392,7 @@ fn still_push_reports_the_actual_crop_and_transform() {
                 strip.width,
                 strip.height,
                 8,
-                zenpixels::FormatCow::from_owned(spec),
+                zenpixels::FormatCow::from_owned(spec.clone()),
             )?)
         }
         fn finish(&mut self) -> Result<(), zencodec::decode::SinkError> {
@@ -2470,7 +2470,7 @@ fn rational_animation_completion_and_erased_borrow_preserve_source_frame() {
         fn provide_next_buffer(
             &mut self,
             strip: zencodec::decode::RowStrip,
-            spec: PixelFormat,
+            spec: &PixelFormat,
         ) -> Result<zenpixels::PixelViewMut<'_>, SinkError> {
             assert_eq!((strip.y, strip.height, strip.width), (0, 1, 2));
             self.calls.push("rows");
@@ -2479,7 +2479,7 @@ fn rational_animation_completion_and_erased_borrow_preserve_source_frame() {
                 strip.width,
                 strip.height,
                 8,
-                zenpixels::FormatCow::from_owned(spec),
+                zenpixels::FormatCow::from_owned(spec.clone()),
             )?)
         }
         fn finish(&mut self) -> Result<(), SinkError> {

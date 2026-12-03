@@ -156,7 +156,7 @@ impl IncrementalDecode for Burst {
         }
         let n = self.band.min(HEIGHT - self.y);
         let mut dst = sink
-            .provide_next_buffer(RowStrip::new(self.y, WIDTH, n), DESC)
+            .provide_next_buffer(RowStrip::new(self.y, WIDTH, n), &DESC)
             .map_err(StepError::Sink)?;
         for r in 0..n {
             dst.row_mut(r).fill((self.y + r) as u8);

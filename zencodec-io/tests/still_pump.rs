@@ -111,7 +111,7 @@ impl IncrementalDecode for SeqDecoder {
             return Ok(Progress::need(0));
         }
         let mut dst = sink
-            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), DESC)
+            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), &DESC)
             .map_err(StepError::Sink)?;
         dst.row_mut(0).copy_from_slice(&input.bytes[..row_bytes]);
         let meta = BatchMeta::final_rows(self.y);
@@ -133,6 +133,10 @@ impl IncrementalDecode for SeqDecoder {
 
     fn access_pattern(&self) -> AccessPattern {
         AccessPattern::Sequential
+    }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.info.as_ref().map(|_| true)
     }
 }
 
@@ -188,7 +192,7 @@ impl IncrementalDecode for BurstDecoder {
             ));
         }
         let mut dst = sink
-            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), DESC)
+            .provide_next_buffer(RowStrip::new(self.y, self.w, 1), &DESC)
             .map_err(StepError::Sink)?;
         dst.row_mut(0).fill(self.y as u8);
         let meta = BatchMeta::final_rows(self.y);
@@ -210,6 +214,10 @@ impl IncrementalDecode for BurstDecoder {
 
     fn access_pattern(&self) -> AccessPattern {
         AccessPattern::Sequential
+    }
+
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.started.then_some(true)
     }
 }
 
@@ -552,7 +560,7 @@ mod async_tests {
         fn provide_next_buffer(
             &mut self,
             strip: RowStrip,
-            descriptor: PixelFormat,
+            descriptor: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.pull_inner();
             self.inner.provide_next_buffer(strip, descriptor)
@@ -690,4 +698,223 @@ mod async_tests {
             peak.load(SeqCst)
         );
     }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn full_frame_retention_finalizes_and_drops_encoder_before_first_write() {
+        use std::pin::Pin;
+        use std::sync::atomic::AtomicBool;
+        use std::task::{Context, Poll};
+        use zencodec::encode::{BufferedEncode, Encoder, InputRetention, RowEncodeFn};
+
+        struct RetainingFullFrameEnc {
+            plan: EncodePlan,
+            raw_dropped: Arc<AtomicBool>,
+            pending: Vec<u8>,
+            rows: Vec<u8>,
+        }
+        impl Drop for RetainingFullFrameEnc {
+            fn drop(&mut self) {
+                self.raw_dropped.store(true, SeqCst);
+            }
+        }
+        impl RowEncoder for RetainingFullFrameEnc {
+            type Error = UnsupportedOperation;
+            fn reject(op: UnsupportedOperation) -> Self::Error {
+                op
+            }
+            fn plan(&self) -> &EncodePlan {
+                &self.plan
+            }
+            fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
+                for y in 0..rows.height() {
+                    self.rows.extend_from_slice(rows.row(y));
+                }
+                Ok(())
+            }
+            fn pending_output(&self) -> &[u8] {
+                &self.pending
+            }
+            fn consume_output(&mut self, n: usize) {
+                self.pending.drain(..n.min(self.pending.len()));
+            }
+            fn finish_output(mut self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+                let mut tail = Vec::new();
+                core::mem::swap(&mut tail, &mut self.rows);
+                Ok(OutputFinish::forward(EncodeOutput::new(
+                    tail,
+                    ImageFormat::Pnm,
+                )))
+            }
+        }
+
+        struct AssertDroppedBeforeWrite {
+            raw_dropped: Arc<AtomicBool>,
+            saw_dropped_at_first_write: bool,
+            writes: usize,
+            bytes: Vec<u8>,
+        }
+        impl tokio::io::AsyncWrite for AssertDroppedBeforeWrite {
+            fn poll_write(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                buf: &[u8],
+            ) -> Poll<std::io::Result<usize>> {
+                if self.writes == 0 {
+                    self.saw_dropped_at_first_write = self.raw_dropped.load(SeqCst);
+                }
+                self.writes += 1;
+                self.bytes.extend_from_slice(buf);
+                Poll::Ready(Ok(buf.len()))
+            }
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        // Case 1: FullFrame row encoder with pending prefix at Done.
+        let file = make_seq_file(4, 4);
+        let raw_dropped = Arc::new(AtomicBool::new(false));
+        let flag = raw_dropped.clone();
+        let sink = EncoderSink::new(RowEncodeFn::new(move |_decl: &EncodeDeclaration| {
+            Ok::<_, UnsupportedOperation>(RetainingFullFrameEnc {
+                plan: EncodePlan::rows(OutputTiming::AT_FINISH)
+                    .with_retention(InputRetention::FullFrame),
+                raw_dropped: flag,
+                pending: b"PFX!".to_vec(),
+                rows: Vec::new(),
+            })
+        }));
+        let mut src = BytesSource(Arc::from(file.as_slice()));
+        let mut writer = AssertDroppedBeforeWrite {
+            raw_dropped: raw_dropped.clone(),
+            saw_dropped_at_first_write: false,
+            writes: 0,
+            bytes: Vec::new(),
+        };
+        let written = transcode_async_with_sink(
+            SeqDecoder::new(),
+            sink,
+            &mut src,
+            &mut writer,
+            Inline,
+            DriveOptions::new(0, 64 * 1024),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            writer.saw_dropped_at_first_write,
+            "FullFrame encoder must finalize & drop before awaiting first write"
+        );
+        assert_eq!(written as usize, writer.bytes.len());
+        assert_eq!(&writer.bytes[..4], b"PFX!");
+        assert_eq!(&writer.bytes[4..], &file[8..]);
+
+        // Case 2: BufferedEncode automatically reports InputRetention::FullFrame.
+        struct OneShotTracked {
+            raw_dropped: Arc<AtomicBool>,
+        }
+        impl Drop for OneShotTracked {
+            fn drop(&mut self) {
+                self.raw_dropped.store(true, SeqCst);
+            }
+        }
+        impl Encoder for OneShotTracked {
+            type Error = UnsupportedOperation;
+            fn reject(op: UnsupportedOperation) -> Self::Error {
+                op
+            }
+            fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+                let mut out = Vec::new();
+                for y in 0..pixels.height() {
+                    out.extend_from_slice(pixels.row(y));
+                }
+                Ok(EncodeOutput::new(out, ImageFormat::Pnm))
+            }
+        }
+        let raw_dropped2 = Arc::new(AtomicBool::new(false));
+        let sink2 = EncoderSink::new(BufferedEncode::new(OneShotTracked {
+            raw_dropped: raw_dropped2.clone(),
+        }));
+        let mut src2 = BytesSource(Arc::from(file.as_slice()));
+        let mut writer2 = AssertDroppedBeforeWrite {
+            raw_dropped: raw_dropped2,
+            saw_dropped_at_first_write: false,
+            writes: 0,
+            bytes: Vec::new(),
+        };
+        let written2 = transcode_async_with_sink(
+            SeqDecoder::new(),
+            sink2,
+            &mut src2,
+            &mut writer2,
+            Inline,
+            DriveOptions::new(0, 64 * 1024),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(writer2.saw_dropped_at_first_write);
+        assert_eq!(written2 as usize, writer2.bytes.len());
+        assert_eq!(writer2.bytes, &file[8..]);
+    }
+}
+
+#[test]
+fn still_stream_pump_flushes_each_strip_immediately_with_zero_strip_lag() {
+    use zencodec::encode::InputRetention;
+    use zencodec_io::WorkQuota;
+
+    let file = make_seq_file(4, 4); // 8-byte header + 4 rows of 16 bytes each
+    let sink = EncoderSink::new(StreamingRawStart {
+        peak_pending: Arc::new(AtomicUsize::new(0)),
+    });
+    // Step 1 event at a time so we can inspect pending_output right after row 0.
+    let opts = DriveOptions::new(0, 256).with_work_quota(WorkQuota::new(1).unwrap());
+    let mut pump = StillStreamPump::new(SeqDecoder::new(), sink, opts);
+    assert_eq!(pump.streams_before_eof(), None);
+    assert_eq!(pump.input_retention(), None);
+
+    // Feed header + row 0 only (not row 1!).
+    pump.supply_input(0, &file[..8 + 16], false).unwrap();
+
+    // Step 1: HeaderReady (writes 8-byte encoder header).
+    assert_eq!(pump.step(None).unwrap(), StillPumpEvent::Yield);
+    assert_eq!(pump.streams_before_eof(), Some(true));
+    assert_eq!(pump.input_retention(), Some(InputRetention::Unknown));
+    assert_eq!(pump.pending_output().len(), 8);
+
+    // Step 2: Row 0 emitted -> flush_pending_rows pushes row 0 IMMEDIATELY
+    // without waiting for row 1!
+    assert_eq!(pump.step(None).unwrap(), StillPumpEvent::Yield);
+    assert_eq!(pump.stats().rows, 1);
+    assert_eq!(
+        pump.pending_output().len(),
+        8 + 16,
+        "row 0 must be encoded immediately without 1-strip lag"
+    );
+
+    // Same zero-lag guarantee for `step_slice`.
+    let sink2 = EncoderSink::new(StreamingRawStart {
+        peak_pending: Arc::new(AtomicUsize::new(0)),
+    });
+    let mut pump2 = StillStreamPump::new(SeqDecoder::new(), sink2, opts);
+    // Need -> fills slice window -> HeaderReady -> Row 0.
+    loop {
+        match pump2.step_slice(&file, None).unwrap() {
+            StillPumpEvent::Yield if pump2.stats().rows == 1 => break,
+            StillPumpEvent::Yield => continue,
+            other => panic!("unexpected event before row 0: {other:?}"),
+        }
+    }
+    assert_eq!(pump2.pending_output().len(), 8 + 16);
 }

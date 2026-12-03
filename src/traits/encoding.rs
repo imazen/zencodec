@@ -16,6 +16,131 @@ use super::dyn_encoding::{
 use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 
 // ===========================================================================
+// Per-request encode parameters
+// ===========================================================================
+
+/// Codec-agnostic per-request encoding parameters applied to a cloned
+/// [`EncoderConfig`] before creating a job.
+///
+/// Lets type-erased callers ([`DynEncoderConfig::dyn_job_with`](crate::encode::DynEncoderConfig::dyn_job_with),
+/// [`CodecSet::encode_job_with_params`](crate::CodecSet::encode_job_with_params),
+/// [`CodecSetRowStart::with_params`](crate::encode::CodecSetRowStart::with_params))
+/// override universal knobs (`fidelity`, `generic_effort`, `alpha_quality`,
+/// `prefer_streaming`) per request without downcasting or cloning a whole
+/// [`CodecSet`](crate::CodecSet).
+///
+/// Any field left `None` inherits the registered template's setting. When
+/// [`fidelity`](Self::fidelity) is `Some`, it is applied through
+/// [`EncoderConfig::try_with_fidelity`] so unsupported or silently-substituted
+/// targets return a [`FidelityTargetError`](crate::encode::FidelityTargetError).
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct EncodeParams {
+    fidelity: Option<Fidelity>,
+    effort: Option<i32>,
+    alpha_quality: Option<f32>,
+    prefer_streaming: Option<bool>,
+}
+
+impl EncodeParams {
+    /// Empty parameter overrides (inherits every setting from the template).
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            fidelity: None,
+            effort: None,
+            alpha_quality: None,
+            prefer_streaming: None,
+        }
+    }
+
+    /// Set the checked [`Fidelity`] target for this request.
+    #[inline]
+    pub const fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
+        self
+    }
+
+    /// Set the generic encoding effort for this request.
+    #[inline]
+    pub const fn with_generic_effort(mut self, effort: i32) -> Self {
+        self.effort = Some(effort);
+        self
+    }
+
+    /// Set independent alpha quality (`0.0..=100.0`) for this request.
+    #[inline]
+    pub const fn with_alpha_quality(mut self, quality: f32) -> Self {
+        self.alpha_quality = Some(quality);
+        self
+    }
+
+    /// Set the streaming output preference for this request.
+    #[inline]
+    pub const fn with_prefer_streaming(mut self, prefer: bool) -> Self {
+        self.prefer_streaming = Some(prefer);
+        self
+    }
+
+    /// Configured fidelity override, if any.
+    #[inline]
+    pub const fn fidelity(&self) -> Option<Fidelity> {
+        self.fidelity
+    }
+
+    /// Configured generic effort override, if any.
+    #[inline]
+    pub const fn generic_effort(&self) -> Option<i32> {
+        self.effort
+    }
+
+    /// Configured independent alpha quality override, if any.
+    #[inline]
+    pub const fn alpha_quality(&self) -> Option<f32> {
+        self.alpha_quality
+    }
+
+    /// Configured streaming preference override, if any.
+    #[inline]
+    pub const fn prefer_streaming(&self) -> Option<bool> {
+        self.prefer_streaming
+    }
+
+    /// Whether no overrides are set.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.fidelity.is_none()
+            && self.effort.is_none()
+            && self.alpha_quality.is_none()
+            && self.prefer_streaming.is_none()
+    }
+
+    /// Apply every configured override to `config`.
+    ///
+    /// Applies checked [`fidelity`](Self::fidelity) first (so an explicit
+    /// `alpha_quality` overrides any fidelity-derived default), followed by
+    /// `generic_effort`, `alpha_quality`, and `prefer_streaming`.
+    pub fn apply<C: EncoderConfig>(
+        &self,
+        mut config: C,
+    ) -> Result<C, crate::encode::FidelityTargetError> {
+        if let Some(fidelity) = self.fidelity {
+            config = config.try_with_fidelity(fidelity)?;
+        }
+        if let Some(effort) = self.effort {
+            config = config.with_generic_effort(effort);
+        }
+        if let Some(alpha_quality) = self.alpha_quality {
+            config = config.with_alpha_quality(alpha_quality);
+        }
+        if let Some(prefer) = self.prefer_streaming {
+            config = config.with_prefer_streaming(prefer);
+        }
+        Ok(config)
+    }
+}
+
+// ===========================================================================
 // Encoder configuration
 // ===========================================================================
 
@@ -624,6 +749,19 @@ pub trait EncodeJob: Sized {
     /// [`animation_frame_encoder()`](Self::animation_frame_encoder).
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
         self.encoder()?.encode(pixels)
+    }
+
+    /// One-shot: encode `pixels` with this job's configuration, appending the
+    /// encoded bytes into `out` and returning the number of bytes appended.
+    ///
+    /// Equivalent to `self.encoder()?.encode_into(pixels, out)`. See
+    /// [`Encoder::encode_into`](crate::encode::Encoder::encode_into).
+    fn encode_into(
+        self,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, Self::Error> {
+        self.encoder()?.encode_into(pixels, out)
     }
 
     /// Create a full-frame animation encoder.

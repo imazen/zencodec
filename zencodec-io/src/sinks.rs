@@ -200,7 +200,7 @@ impl CollectSink {
         &mut self,
         meta: BatchMeta,
         size: StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
         metadata: Option<&RowMetadata>,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         let StripDimensions { width, height } = size;
@@ -214,7 +214,7 @@ impl CollectSink {
         let Some(parts) = self.data.as_ref() else {
             return Err("CollectSink: rows before begin".into());
         };
-        if width != self.width || descriptor != parts.format {
+        if width != self.width || descriptor != &parts.format {
             return Err(format!(
                 "CollectSink: strip {width}x{height} {:?} does not match image {}x{} {:?}",
                 descriptor.layout(),
@@ -380,7 +380,7 @@ impl DecodeRowSink for CollectSink {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.provide_buffer_inner(
             BatchMeta::final_rows(strip.y),
@@ -394,7 +394,7 @@ impl DecodeRowSink for CollectSink {
         &mut self,
         meta: BatchMeta,
         size: StripDimensions,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
         metadata: &RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.provide_buffer_inner(meta, size, descriptor, Some(metadata))
@@ -431,11 +431,11 @@ mod tests {
     fn completed_pixels_cannot_be_reopened_for_writing() {
         let mut sink = CollectSink::new();
         sink.begin(1, 1, PixelFormat::GRAY8_SRGB).unwrap();
-        sink.provide_next_buffer(RowStrip::new(0, 1, 1), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(0, 1, 1), &PixelFormat::GRAY8_SRGB)
             .unwrap();
         sink.finish().unwrap();
         assert!(
-            sink.provide_next_buffer(RowStrip::new(0, 1, 1), PixelFormat::GRAY8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(0, 1, 1), &PixelFormat::GRAY8_SRGB)
                 .is_err()
         );
     }
@@ -445,20 +445,20 @@ mod tests {
         let mut sink = CollectSink::new();
         sink.begin(1, 65, PixelFormat::GRAY8_SRGB).unwrap();
         for _ in 0..65 {
-            sink.provide_next_buffer(RowStrip::new(0, 1, 1), PixelFormat::GRAY8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(0, 1, 1), &PixelFormat::GRAY8_SRGB)
                 .unwrap();
         }
         assert_eq!(sink.rows_written(), 65);
         assert!(sink.finish().is_err());
         assert!(!sink.finished());
         // Out-of-order and overlapping delivery remain valid.
-        sink.provide_next_buffer(RowStrip::new(32, 1, 33), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(32, 1, 33), &PixelFormat::GRAY8_SRGB)
             .unwrap();
-        sink.provide_next_buffer(RowStrip::new(1, 1, 32), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(1, 1, 32), &PixelFormat::GRAY8_SRGB)
             .unwrap();
         sink.finish().unwrap();
         assert!(
-            sink.provide_next_buffer(RowStrip::new(0, 1, 1), PixelFormat::GRAY8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(0, 1, 1), &PixelFormat::GRAY8_SRGB)
                 .is_err()
         );
         assert!(sink.into_buffer().is_some());
@@ -476,7 +476,7 @@ mod tests {
             let original = sink.bytes().as_ptr();
             for y in 0..2 {
                 let mut rows = sink
-                    .provide_next_buffer(RowStrip::new(y, 3, 1), descriptor.clone())
+                    .provide_next_buffer(RowStrip::new(y, 3, 1), &descriptor)
                     .unwrap();
                 rows.row_mut(0).fill(37 + y as u8);
             }
@@ -495,7 +495,7 @@ mod tests {
         assert!(CollectSink::new().into_buffer().is_none());
         let mut sink = CollectSink::new();
         sink.begin(2, 1, PixelFormat::GRAY8_SRGB).unwrap();
-        sink.provide_next_buffer(RowStrip::new(0, 2, 1), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(0, 2, 1), &PixelFormat::GRAY8_SRGB)
             .unwrap()
             .row_mut(0)
             .copy_from_slice(&[17, 23]);
@@ -517,7 +517,7 @@ mod tests {
         assert!(!sink.finished());
         sink.begin(3, 2, PixelFormat::GRAY8_SRGB).unwrap();
         for y in 0..2 {
-            sink.provide_next_buffer(RowStrip::new(y, 3, 1), PixelFormat::GRAY8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(y, 3, 1), &PixelFormat::GRAY8_SRGB)
                 .unwrap()
                 .row_mut(0)
                 .copy_from_slice(&[1 + y as u8, 3, 5]);
@@ -597,21 +597,21 @@ mod metadata_tests {
         sink.begin(2, 130, PixelFormat::GRAY8_SRGB).unwrap();
         // Deliver 70 sequential rows (spanning >1 u64 word): bitmap stays unallocated.
         for y in 0..70 {
-            sink.provide_next_buffer(RowStrip::new(y, 2, 1), PixelFormat::GRAY8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(y, 2, 1), &PixelFormat::GRAY8_SRGB)
                 .unwrap();
         }
         assert!(sink.covered_rows.is_empty());
         assert_eq!(sink.unique_rows, 70);
         // Overlapping row 10 triggers lazy bitmap backfill of rows 0..70.
-        sink.provide_next_buffer(RowStrip::new(10, 2, 5), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(10, 2, 5), &PixelFormat::GRAY8_SRGB)
             .unwrap();
         assert!(!sink.covered_rows.is_empty());
         assert_eq!(sink.unique_rows, 70);
         assert!(sink.finish().is_err());
         // Deliver remaining rows 70..130 out of order.
-        sink.provide_next_buffer(RowStrip::new(100, 2, 30), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(100, 2, 30), &PixelFormat::GRAY8_SRGB)
             .unwrap();
-        sink.provide_next_buffer(RowStrip::new(70, 2, 30), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(70, 2, 30), &PixelFormat::GRAY8_SRGB)
             .unwrap();
         sink.finish().unwrap();
         assert_eq!(sink.unique_rows, 130);
@@ -624,13 +624,13 @@ mod metadata_tests {
         // Default first, custom second -> error.
         let mut sink = CollectSink::new();
         sink.begin(2, 2, PixelFormat::GRAY8_SRGB).unwrap();
-        sink.provide_next_buffer(RowStrip::new(0, 2, 1), PixelFormat::GRAY8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(0, 2, 1), &PixelFormat::GRAY8_SRGB)
             .unwrap();
         assert!(
             sink.provide_buffer_with_metadata(
                 BatchMeta::final_rows(1),
                 StripDimensions::new(2, 1),
-                PixelFormat::GRAY8_SRGB,
+                &PixelFormat::GRAY8_SRGB,
                 &custom,
             )
             .is_err()
@@ -641,12 +641,12 @@ mod metadata_tests {
         sink.provide_buffer_with_metadata(
             BatchMeta::final_rows(0),
             StripDimensions::new(2, 1),
-            PixelFormat::GRAY8_SRGB,
+            &PixelFormat::GRAY8_SRGB,
             &custom,
         )
         .unwrap();
         assert!(
-            sink.provide_next_buffer(RowStrip::new(1, 2, 1), PixelFormat::GRAY8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(1, 2, 1), &PixelFormat::GRAY8_SRGB)
                 .is_err()
         );
     }
@@ -657,7 +657,7 @@ mod metadata_tests {
         sink.begin(8, 8, PixelFormat::RGB8_SRGB).unwrap();
         let ptr1 = sink.bytes().as_ptr();
         for y in 0..8 {
-            sink.provide_next_buffer(RowStrip::new(y, 8, 1), PixelFormat::RGB8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(y, 8, 1), &PixelFormat::RGB8_SRGB)
                 .unwrap()
                 .row_mut(0)
                 .fill(0xAA);
@@ -671,14 +671,14 @@ mod metadata_tests {
         assert_eq!(sink.bytes().as_ptr(), ptr1);
         assert_eq!(sink.bytes().len(), 4 * 3 * 3);
         for y in 0..2 {
-            sink.provide_next_buffer(RowStrip::new(y, 4, 1), PixelFormat::RGB8_SRGB)
+            sink.provide_next_buffer(RowStrip::new(y, 4, 1), &PixelFormat::RGB8_SRGB)
                 .unwrap()
                 .row_mut(0)
                 .fill(0x55);
         }
         // Partial frame must still refuse finish even on reused storage.
         assert!(sink.finish().is_err());
-        sink.provide_next_buffer(RowStrip::new(2, 4, 1), PixelFormat::RGB8_SRGB)
+        sink.provide_next_buffer(RowStrip::new(2, 4, 1), &PixelFormat::RGB8_SRGB)
             .unwrap()
             .row_mut(0)
             .fill(0x55);
@@ -693,7 +693,7 @@ mod metadata_tests {
         assert_eq!(sink2.bytes().len(), 6 * 6 * 3);
         for y in 0..6 {
             sink2
-                .provide_next_buffer(RowStrip::new(y, 6, 1), PixelFormat::RGB8_SRGB)
+                .provide_next_buffer(RowStrip::new(y, 6, 1), &PixelFormat::RGB8_SRGB)
                 .unwrap()
                 .row_mut(0)
                 .fill(0x33);

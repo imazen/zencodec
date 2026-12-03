@@ -28,7 +28,7 @@ impl IncrementalDecode for BatchCancellationProbe {
                 Event::Metadata(MetadataUpdate::HeaderReady)
             }
             1 => {
-                sink.provide_next_buffer(RowStrip::new(0, 1, 1), RGBA)
+                sink.provide_next_buffer(RowStrip::new(0, 1, 1), &RGBA)
                     .map_err(StepError::Sink)?
                     .row_mut(0)
                     .copy_from_slice(&[1, 2, 3, 255]);

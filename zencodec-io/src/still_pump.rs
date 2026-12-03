@@ -24,7 +24,7 @@ use how_far::Pulse;
 use zencodec::decode::{
     Event, IncrementalDecode, Input, InputRequest, OutputInfo, SinkError, StepError,
 };
-use zencodec::encode::{EncodeOutput, OutputTiming};
+use zencodec::encode::{EncodeOutput, InputRetention, OutputTiming};
 
 use crate::admission::InputError;
 use crate::drive::{DriveOptions, DriveStats, Progressor};
@@ -329,6 +329,9 @@ where
                 }
                 Event::Rows { rows, .. } => {
                     self.stats.rows += rows as u64;
+                    self.sink
+                        .flush_pending_rows()
+                        .map_err(|e| StillPumpError::Step(StepError::Sink(e)))?;
                 }
                 _ => {}
             }
@@ -421,6 +424,9 @@ where
                 }
                 Event::Rows { rows, .. } => {
                     self.stats.rows += rows as u64;
+                    self.sink
+                        .flush_pending_rows()
+                        .map_err(|e| StillPumpError::Step(StepError::Sink(e)))?;
                 }
                 _ => {}
             }
@@ -436,6 +442,17 @@ where
     /// Output timing reported by the sink once the image header has been decoded.
     pub fn output_timing(&self) -> Option<OutputTiming> {
         self.sink.output_timing()
+    }
+
+    /// Input-retention policy reported by the sink once the image header has been decoded.
+    pub fn input_retention(&self) -> Option<InputRetention> {
+        self.sink.input_retention()
+    }
+
+    /// Whether the underlying decoder confirmed incremental row emission before EOF.
+    /// See [`IncrementalDecode::streams_before_eof`].
+    pub fn streams_before_eof(&self) -> Option<bool> {
+        self.decoder.streams_before_eof()
     }
 
     /// Encoded bytes ready to send or flush downstream.

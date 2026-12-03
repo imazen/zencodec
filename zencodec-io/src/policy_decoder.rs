@@ -210,4 +210,7 @@ impl<D: ControlledIncrementalDecode, R: OperationPolicy> IncrementalDecode for P
             .as_ref()
             .map_or(AccessPattern::default(), |d| d.access_pattern())
     }
+    fn streams_before_eof(&self) -> Option<bool> {
+        self.decoder.as_ref().and_then(|d| d.streams_before_eof())
+    }
 }

@@ -49,7 +49,7 @@ pub fn direct_decode(file: &[u8], strip_rows: u32, sink: &mut dyn DecodeRowSink)
         let rows = (h - y).min(strip_rows);
         let start = HEADER + y as usize * row;
         let mut dst = sink
-            .provide_next_buffer(RowStrip::new(y, w, rows), DESC)
+            .provide_next_buffer(RowStrip::new(y, w, rows), &DESC)
             .unwrap();
         for r in 0..rows {
             let s = start + r as usize * row;
@@ -139,7 +139,7 @@ impl HandWritten {
         let at = HEADER as u64 + self.next_row as u64 * row as u64;
         if input.offset == at && input.bytes.len() >= len {
             let mut dst = sink
-                .provide_next_buffer(RowStrip::new(self.next_row, w, rows), DESC)
+                .provide_next_buffer(RowStrip::new(self.next_row, w, rows), &DESC)
                 .map_err(StepError::Sink)?;
             for r in 0..rows as usize {
                 dst.row_mut(r as u32)

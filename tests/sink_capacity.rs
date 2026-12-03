@@ -25,7 +25,7 @@ impl DecodeRowSink for Bounded {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        d: PixelFormat,
+        d: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.provide_pass_buffer(BatchMeta::final_rows(strip.y), strip.dimensions(), d)
     }
@@ -36,7 +36,7 @@ impl DecodeRowSink for Bounded {
         &mut self,
         meta: BatchMeta,
         size: StripDimensions,
-        d: PixelFormat,
+        d: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         assert!(
             size.height <= self.cap.get(),
@@ -51,7 +51,7 @@ impl DecodeRowSink for Bounded {
             size.width,
             size.height,
             12,
-            zenpixels::FormatCow::from_owned(d),
+            zenpixels::FormatCow::from_owned(d.clone()),
         )
         .map_err(Into::into)
     }

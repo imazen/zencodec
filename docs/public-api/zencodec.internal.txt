@@ -9,12 +9,12 @@
 
 ## summary
 #
-#   inherent methods                           92
-#   trait roster entries (type × trait)       136
+#   inherent methods                           93
+#   trait roster entries (type × trait)       137
 #
 # per-module pub lines:
 #   (root)                            7
-#   advanced                         20
+#   advanced                         21
 #   animation                         1
 #   collection                        5
 #   color                             3
@@ -33,7 +33,7 @@
 #   source                            5
 #   time                              2
 
-## items (92 lines)
+## items (93 lines)
 
 pub fn ErrorCategory::assert_fields_are_eq(&self)
 pub fn ImageFormat::assert_fields_are_eq(&self)
@@ -49,6 +49,7 @@ pub fn advanced::EncodePlan::assert_fields_are_eq(&self)
 pub fn advanced::Input<'a>::assert_fields_are_eq(&self)
 pub fn advanced::InputRequest::assert_fields_are_eq(&self)
 pub fn advanced::InputRequirement::assert_fields_are_eq(&self)
+pub fn advanced::InputRetention::assert_fields_are_eq(&self)
 pub fn advanced::InterpretationFacts::assert_fields_are_eq(&self)
 pub fn advanced::MetadataFields::assert_fields_are_eq(&self)
 pub fn advanced::OrientationPlan::assert_fields_are_eq(&self)
@@ -128,7 +129,7 @@ pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (136 types)
+## trait impls (137 types)
 
 ErrorCategory: TrivialClone
 IccRetention: TrivialClone
@@ -148,6 +149,7 @@ advanced::EncodePlanError: TrivialClone
 advanced::Input<'a>: TrivialClone
 advanced::InputRequest: TrivialClone
 advanced::InputRequirement: TrivialClone
+advanced::InputRetention: TrivialClone
 advanced::InterpretationState: TrivialClone
 advanced::InterpretationUnavailable: TrivialClone
 advanced::MetadataFields: TrivialClone

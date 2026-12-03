@@ -17,7 +17,7 @@ use zenpixels::{BufferError, ColorError, PixelBuf, PixelFormat, PixelView};
 
 use crate::UnsupportedOperation;
 use crate::encode::{
-    EncodeDeclaration, EncodeOutput, EncodePlan, Encoder, OutputTiming, RowEncoder,
+    EncodeDeclaration, EncodeOutput, EncodePlan, Encoder, InputRetention, OutputTiming, RowEncoder,
 };
 use crate::output_patch::OutputFinish;
 use crate::sample::{ExactDepth, ExactDepthError};
@@ -196,7 +196,8 @@ impl<E: Encoder> BufferedRowEncoder<E> {
         Ok(Self {
             encoder,
             declaration: declaration.clone(),
-            plan: EncodePlan::rows(OutputTiming::AT_FINISH),
+            plan: EncodePlan::rows(OutputTiming::AT_FINISH)
+                .with_retention(InputRetention::FullFrame),
             buf,
             rows_pushed: 0,
         })
@@ -353,6 +354,16 @@ impl Encoder for DynOneShotAdapter {
             .encode_in_place(pixels)
             .map_err(crate::traits::ErasedError::new)
     }
+
+    fn encode_into(
+        self,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, Self::Error> {
+        self.0
+            .encode_into(pixels, out)
+            .map_err(crate::traits::ErasedError::new)
+    }
 }
 
 #[cfg(test)]
@@ -417,6 +428,7 @@ mod tests {
             &decl,
         )
         .unwrap();
+        assert_eq!(enc.plan().retention, InputRetention::FullFrame);
 
         // Valid 8-in-16 replicated values (v * 257: 0, 257, 0x8080, 0xffff)
         let row_bytes: Vec<u8> = [0u16, 257, 0x8080, 0xffff, 0x0101, 0x0202, 0x0303, 0xffff]

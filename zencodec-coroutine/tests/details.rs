@@ -31,14 +31,14 @@ impl DecodeRowSink for Sink {
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
-        descriptor: PixelFormat,
+        descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         Ok(PixelViewMut::new_with_format_cow(
             &mut self.bytes,
             strip.width,
             strip.height,
             1,
-            zenpixels::FormatCow::from_owned(descriptor),
+            zenpixels::FormatCow::from_owned(descriptor.clone()),
         )?)
     }
     fn finish(&mut self) -> Result<(), SinkError> {
@@ -305,7 +305,7 @@ fn sink_stop_prevents_completion_and_releases_details() {
         fn provide_next_buffer(
             &mut self,
             _: RowStrip,
-            _: PixelFormat,
+            _: &PixelFormat,
         ) -> Result<PixelViewMut<'_>, SinkError> {
             panic!("completion-only producer has no row callback");
         }

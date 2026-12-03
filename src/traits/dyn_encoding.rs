@@ -59,6 +59,20 @@ pub trait DynEncoder: Send {
     ) -> Result<EncodeOutput, BoxedError> {
         self.encode(pixels.as_view())
     }
+
+    /// Encode a complete image, appending encoded bytes into `out` and
+    /// returning the number of bytes appended (consumes self). See
+    /// [`Encoder::encode_into`].
+    fn encode_into(
+        self: Box<Self>,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, BoxedError> {
+        let output = self.encode(pixels)?;
+        let bytes = output.data();
+        out.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
 }
 
 impl core::fmt::Debug for dyn DynEncoder + '_ {
@@ -80,6 +94,16 @@ impl<E: Encoder + Send> DynEncoder for EncoderShim<E> {
     ) -> Result<EncodeOutput, BoxedError> {
         self.0
             .encode_in_place(pixels)
+            .map_err(|e| Box::new(e) as BoxedError)
+    }
+
+    fn encode_into(
+        self: Box<Self>,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, BoxedError> {
+        self.0
+            .encode_into(pixels, out)
             .map_err(|e| Box::new(e) as BoxedError)
     }
 }
@@ -106,6 +130,12 @@ pub trait DynRowEncoder: Send {
     /// Push scanline rows incrementally; see [`RowEncoder::push_rows`].
     fn push_rows(&mut self, _rows: PixelView<'_>) -> Result<(), BoxedError> {
         Err(Box::new(crate::UnsupportedOperation::RowLevelEncode))
+    }
+
+    /// Push scanline rows permitting destructive in-place buffer modification;
+    /// see [`RowEncoder::push_rows_in_place`].
+    fn push_rows_in_place(&mut self, rows: PixelViewMut<'_>) -> Result<(), BoxedError> {
+        self.push_rows(rows.as_view())
     }
 
     /// Encoder-driven row acquisition; see [`RowEncoder::pull_rows`].
@@ -172,6 +202,12 @@ impl<R: RowEncoder + Send> DynRowEncoder for RowEncoderShim<R> {
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), BoxedError> {
         self.0
             .push_rows(rows)
+            .map_err(|e| Box::new(e) as BoxedError)
+    }
+
+    fn push_rows_in_place(&mut self, rows: PixelViewMut<'_>) -> Result<(), BoxedError> {
+        self.0
+            .push_rows_in_place(rows)
             .map_err(|e| Box::new(e) as BoxedError)
     }
 
@@ -499,6 +535,16 @@ pub trait DynEncodeJob {
     /// [`into_animation_frame_encoder`](Self::into_animation_frame_encoder).
     fn encode(self: Box<Self>, pixels: PixelView<'_>) -> Result<EncodeOutput, BoxedError> {
         self.into_encoder()?.encode(pixels)
+    }
+
+    /// One-shot: encode `pixels` into `out`, returning the number of bytes
+    /// appended. Equivalent to `self.into_encoder()?.encode_into(pixels, out)`.
+    fn encode_into(
+        self: Box<Self>,
+        pixels: PixelView<'_>,
+        out: &mut alloc::vec::Vec<u8>,
+    ) -> Result<usize, BoxedError> {
+        self.into_encoder()?.encode_into(pixels, out)
     }
 
     /// Create the one-shot single-image encoder (consumes this job).
@@ -854,6 +900,48 @@ pub trait DynEncoderConfig: Send + Sync {
     /// the job can outlive the config reference — the only remaining
     /// lifetime dependency is the pulse control (set via `set_pulse`).
     fn dyn_job(&self) -> Box<dyn DynEncodeJob + 'static>;
+
+    /// Create a dyn-dispatched encode job with per-request
+    /// [`EncodeParams`](crate::encode::EncodeParams) applied to a clone of this
+    /// config.
+    ///
+    /// Default applies checked [`EncodeParams::fidelity`](crate::encode::EncodeParams::fidelity)
+    /// via [`try_fidelity_job`](Self::try_fidelity_job) (or
+    /// [`dyn_job`](Self::dyn_job) when unset); blanket implementations over
+    /// [`EncoderConfig`] apply every field in `params`.
+    fn dyn_job_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<Box<dyn DynEncodeJob + 'static>, BoxedError> {
+        match params.fidelity() {
+            Some(target) => self
+                .try_fidelity_job(target)
+                .map_err(|e| Box::new(e) as BoxedError),
+            None => Ok(self.dyn_job()),
+        }
+    }
+
+    /// Predict peak memory / time / core-scaling for encoding `image` on
+    /// `compute` with per-request [`EncodeParams`](crate::encode::EncodeParams)
+    /// applied to a clone of this config.
+    ///
+    /// Default checks any requested fidelity via
+    /// [`check_fidelity_target`](Self::check_fidelity_target) and delegates to
+    /// [`estimate_encode_resources`](Self::estimate_encode_resources); blanket
+    /// implementations over [`EncoderConfig`] estimate against the configured
+    /// clone so effort, fidelity, and streaming settings affect the estimate.
+    fn estimate_encode_resources_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+        image: &ImageCharacteristics,
+        compute: &ComputeEnvironment,
+    ) -> Result<ResourceEstimate, BoxedError> {
+        if let Some(target) = params.fidelity() {
+            self.check_fidelity_target(target)
+                .map_err(|e| Box::new(e) as BoxedError)?;
+        }
+        Ok(self.estimate_encode_resources(image, compute))
+    }
 }
 
 impl<C> DynEncoderConfig for C
@@ -904,6 +992,30 @@ where
 
     fn dyn_job(&self) -> Box<dyn DynEncodeJob + 'static> {
         Box::new(EncodeJobShim::new(self.clone().job()))
+    }
+
+    fn dyn_job_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<Box<dyn DynEncodeJob + 'static>, BoxedError> {
+        let config = params
+            .apply(self.clone())
+            .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(Box::new(EncodeJobShim::new(config.job())))
+    }
+
+    fn estimate_encode_resources_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+        image: &ImageCharacteristics,
+        compute: &ComputeEnvironment,
+    ) -> Result<ResourceEstimate, BoxedError> {
+        let config = params
+            .apply(self.clone())
+            .map_err(|e| Box::new(e) as BoxedError)?;
+        Ok(EncoderConfig::estimate_encode_resources(
+            &config, image, compute,
+        ))
     }
 }
 

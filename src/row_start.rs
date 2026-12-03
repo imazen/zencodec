@@ -25,7 +25,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 
-use zenpixels::{ColorError, PixelView};
+use zenpixels::{ColorError, PixelView, PixelViewMut};
 
 use crate::buffered_row_encoder::{BufferedRowEncoder, BufferedRowError};
 use crate::encode::{
@@ -114,6 +114,10 @@ impl RowEncoder for DynRowAdapter {
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         self.0.push_rows(rows).map_err(ErasedError::new)
+    }
+
+    fn push_rows_in_place(&mut self, rows: PixelViewMut<'_>) -> Result<(), Self::Error> {
+        self.0.push_rows_in_place(rows).map_err(ErasedError::new)
     }
 
     fn pull_rows(

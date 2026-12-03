@@ -17,7 +17,7 @@ fn collect(w: u32, h: u32, d: PixelFormat, fill: u8) -> PixelBuf {
     while y < h {
         let n = STRIP.min(h - y);
         let mut strip = sink
-            .provide_next_buffer(RowStrip::new(y, w, n), d.clone())
+            .provide_next_buffer(RowStrip::new(y, w, n), &d)
             .unwrap();
         for row in 0..n {
             strip.row_mut(row).fill(fill);

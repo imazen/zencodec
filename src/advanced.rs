@@ -31,8 +31,8 @@ pub use crate::decode::{
 };
 pub use crate::encode::{
     ColorCarriers, EncodeDeclaration, EncodePlan, EncodePlanError, EncodeRows, InputRequirement,
-    OrientationPlan, OutputPhase, OutputTiming, PullProgress, RowDemand, RowFillError,
-    SourcePasses,
+    InputRetention, OrientationPlan, OutputPhase, OutputTiming, PullProgress, RowDemand,
+    RowFillError, SourcePasses,
 };
 pub use crate::extensions::Extensions;
 pub use crate::format::ImageFormatDefinition;
