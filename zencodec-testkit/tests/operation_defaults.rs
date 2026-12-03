@@ -1,4 +1,5 @@
 //! Adapter defaults must not erase explicit requirements during preparation.
+use std::sync::PoisonError;
 use std::sync::{Arc, Mutex};
 use zencodec::{
     CodecSet, ColorEmitPolicy, ImageFormat, Metadata, ResourceLimits, SharedPulse,
@@ -55,7 +56,10 @@ impl EncodeJob for Job {
         self
     }
     fn try_set_policy(&mut self, policy: EncodePolicy) -> Result<(), UnsupportedOperation> {
-        self.seen.lock().unwrap().push(policy);
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(policy);
         Ok(())
     }
     fn encoder(self) -> Result<RefEnc, RefError> {
@@ -83,7 +87,10 @@ fn required_fields_win_for_local_and_transferable_jobs() {
         .with_embed_icc(false)
         .with_color(ColorEmitPolicy::Verbatim)
         .with_strict(true);
-    assert_eq!(*seen.lock().unwrap(), vec![expected, expected]);
+    assert_eq!(
+        *seen.lock().unwrap_or_else(PoisonError::into_inner),
+        vec![expected, expected]
+    );
 
     // The explicit request replaces the inherited policy, then fills holes.
     let explicit = EncodePolicy::none()
@@ -96,7 +103,10 @@ fn required_fields_win_for_local_and_transferable_jobs() {
         .with_color(ColorEmitPolicy::Compact)
         .with_embed_exif(false)
         .with_strict(false);
-    assert_eq!(&seen.lock().unwrap()[2..], &[expected, expected]);
+    assert_eq!(
+        &seen.lock().unwrap_or_else(PoisonError::into_inner)[2..],
+        &[expected, expected]
+    );
 }
 
 #[test]
@@ -106,7 +116,11 @@ fn absent_defaults_do_not_touch_a_backend_template() {
     let request = EncodeRequest::new(ImageFormat::Pnm).with_policy_defaults(EncodePolicy::none());
     request.prepare(&set).unwrap();
     request.prepare_send(&set).unwrap();
-    assert!(seen.lock().unwrap().is_empty());
+    assert!(
+        seen.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    );
 }
 
 #[test]

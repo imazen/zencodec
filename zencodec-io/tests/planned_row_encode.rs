@@ -4,7 +4,7 @@
 //! native codec qualification lives in the pinned integration harnesses.
 use std::{
     io,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
 };
 use zencodec::enough::Stop as _;
 use zencodec::{
@@ -21,7 +21,10 @@ use zenpixels::{ColorContext, PixelDescriptor, PixelSlice, PixelSliceMut};
 
 type Events = Arc<Mutex<Vec<&'static str>>>;
 fn event(events: &Events, name: &'static str) {
-    events.lock().unwrap().push(name);
+    events
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(name);
 }
 
 #[derive(Clone)]
@@ -181,7 +184,7 @@ impl Encoder for Enc {
             if let Some(pointers) = &self.row_pointers {
                 pointers
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(PoisonError::into_inner)
                     .push(pixels.row(row).as_ptr() as usize);
             }
             self.pending.extend_from_slice(pixels.row(row));
@@ -221,7 +224,10 @@ struct Rows {
 impl Source for Rows {
     type Error = io::Error;
     fn description(&self) -> Description {
-        self.description.lock().unwrap().clone()
+        self.description
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
     fn read_rows(
         &mut self,
@@ -246,7 +252,10 @@ struct Writer {
 impl io::Write for Writer {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         event(&self.events, "write");
-        self.bytes.lock().unwrap().extend_from_slice(bytes);
+        self.bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(bytes);
         Ok(bytes.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -353,12 +362,20 @@ fn no_per_call_pulse_keeps_retained_job_cancellation_on_typed_and_erased_routes(
                         .category(),
                     zencodec::ErrorCategory::Stopped(zencodec::enough::StopReason::Cancelled)
                 );
-                assert_eq!(*s.events.lock().unwrap(), ["plan", "construct"]);
-                assert!(s.bytes.lock().unwrap().is_empty());
+                assert_eq!(
+                    *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+                    ["plan", "construct"]
+                );
+                assert!(
+                    s.bytes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_empty()
+                );
             } else {
                 assert_eq!(result.unwrap().emitted, 14);
                 assert_eq!(
-                    *s.bytes.lock().unwrap(),
+                    *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
                     [80, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 90]
                 );
             }
@@ -389,8 +406,18 @@ fn no_per_call_pulse_keeps_strict_workspace_admission_before_planning() {
         let error = result.unwrap_err();
         assert_eq!(error.error().stage, Stage::Policy);
         assert_eq!(error.error().emitted, 0);
-        assert!(s.events.lock().unwrap().is_empty());
-        assert!(s.bytes.lock().unwrap().is_empty());
+        assert!(
+            s.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
+        assert!(
+            s.bytes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        );
         assert_eq!(
             zencodec::find_cause::<UnmetRequirements>(&error)
                 .unwrap()
@@ -415,7 +442,10 @@ fn policy_precedes_construction_and_finish_precedes_destination_waits() {
                 PolicySet::new(),
                 Resolver(|| {
                     assert_eq!(storage.reserved_bytes(), 0);
-                    assert_eq!(*s.events.lock().unwrap(), ["plan"]);
+                    assert_eq!(
+                        *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+                        ["plan"]
+                    );
                     event(&s.events, "policy");
                 }),
             ),
@@ -424,16 +454,16 @@ fn policy_precedes_construction_and_finish_precedes_destination_waits() {
         )
         .unwrap();
         assert_eq!(
-            &s.events.lock().unwrap()[..6],
+            &s.events.lock().unwrap_or_else(PoisonError::into_inner)[..6],
             ["plan", "policy", "construct", "start", "read", "push"]
         );
-        let events = s.events.lock().unwrap();
+        let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(
             events.iter().position(|e| *e == "finish").unwrap()
                 < events.iter().position(|e| *e == "write").unwrap()
         );
         assert_eq!(
-            *s.bytes.lock().unwrap(),
+            *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
             [80, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 90]
         );
         assert_eq!(completed.emitted, 14);
@@ -476,11 +506,19 @@ fn strict_unknown_workspace_refuses_before_planning_or_any_effect() {
             .unwrap_err();
             assert_eq!(error.error().stage, Stage::Policy);
             assert!(
-                s.events.lock().unwrap().is_empty(),
+                s.events
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty(),
                 "no planning/construction/read/publication before admission"
             );
             assert_eq!(storage.reserved_bytes(), 0);
-            assert!(s.bytes.lock().unwrap().is_empty());
+            assert!(
+                s.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
             let cause =
                 zencodec::find_cause::<UnmetRequirements>(&error).expect("typed admission cause");
             assert_eq!(
@@ -503,7 +541,10 @@ fn source_changed_by_policy_refuses_before_native_startup() {
             BoundPolicy::new(
                 PolicySet::new(),
                 Resolver(|| {
-                    s.description.lock().unwrap().width = 3;
+                    s.description
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .width = 3;
                 }),
             ),
             s.options(),
@@ -515,7 +556,10 @@ fn source_changed_by_policy_refuses_before_native_startup() {
             zencodec::find_cause::<row_encode::Refusal>(&error),
             Some(&row_encode::Refusal::SourceChanged)
         );
-        assert_eq!(*s.events.lock().unwrap(), ["plan"]);
+        assert_eq!(
+            *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+            ["plan"]
+        );
     }
 }
 
@@ -539,7 +583,10 @@ fn unsupported_input_and_storage_refuse_before_construction() {
             )
             .unwrap_err();
             assert_eq!(error.error().stage, Stage::Prepare);
-            assert_eq!(*s.events.lock().unwrap(), ["plan"]);
+            assert_eq!(
+                *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+                ["plan"]
+            );
             if raster {
                 assert_eq!(
                     zencodec::find_cause::<EncodePlanError>(&error),
@@ -570,8 +617,16 @@ fn startup_drift_or_native_failure_preserves_cause_and_publishes_nothing() {
             .unwrap_err();
             assert_eq!(error.error().stage, Stage::Start);
             assert_eq!(error.error().emitted, 0);
-            assert_eq!(*s.events.lock().unwrap(), ["plan", "construct", "start"]);
-            assert!(s.bytes.lock().unwrap().is_empty());
+            assert_eq!(
+                *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+                ["plan", "construct", "start"]
+            );
+            assert!(
+                s.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
             if drift {
                 assert_eq!(
                     zencodec::find_cause::<EncodePlanError>(&error),
@@ -607,9 +662,20 @@ fn erased_destination_preserves_negotiated_patches_and_forward_refusal() {
         zencodec::find_cause::<EncodePlanError>(&error),
         Some(&EncodePlanError::DestinationAccess)
     );
-    assert_eq!(*s.events.lock().unwrap(), ["plan"]);
-    assert!(s.bytes.lock().unwrap().is_empty());
-    s.events.lock().unwrap().clear();
+    assert_eq!(
+        *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+        ["plan"]
+    );
+    assert!(
+        s.bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    );
+    s.events
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     let mut writer = io::Cursor::new(Vec::new());
     let completed = row_encode::encode_dyn_job_to_destination(
         Config(job).dyn_job(),
@@ -668,7 +734,7 @@ fn registry_job_uses_the_shared_planned_driver_without_a_caller_bridge() {
     assert_eq!(done.emitted, 14);
     assert_eq!(output, [80, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 90]);
     assert_eq!(
-        *s.events.lock().unwrap(),
+        *s.events.lock().unwrap_or_else(PoisonError::into_inner),
         ["plan", "construct", "start", "push", "finish"]
     );
 }
@@ -720,9 +786,12 @@ fn retained_raster_rows_reach_native_push_without_copying_or_padding_changes() {
                 )
                 .unwrap();
             }
-            assert_eq!(*pointers.lock().unwrap(), expected);
             assert_eq!(
-                *setup.bytes.lock().unwrap(),
+                *pointers.lock().unwrap_or_else(PoisonError::into_inner),
+                expected
+            );
+            assert_eq!(
+                *setup.bytes.lock().unwrap_or_else(PoisonError::into_inner),
                 [80, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 90]
             );
         }
