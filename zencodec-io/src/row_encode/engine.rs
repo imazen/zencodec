@@ -1,9 +1,10 @@
-//! Retained-job executor. Raw-encoder entry points keep their legacy ordering.
+//! Unified row-encode execution engine for direct and retained-job entry points.
 use super::*;
 use zencodec::{
     encode::{EncodeRows, OutputPhase, PullProgress, RowDemand, RowFillError, SourcePasses},
     operation::{
-        EncodeEvidence, EncodeRouteOffer, InputAcquisition, ReplayEvidence, resolve_encode_route,
+        EncodeEvidence, EncodeRouteOffer, InputAcquisition, OutputScheduleFacts, ReplayEvidence,
+        resolve_encode_route, resolve_output_schedule,
     },
 };
 
@@ -117,6 +118,7 @@ struct Filler<'a, S: Source> {
     fills: u8,
     failure: Option<(Stage, Cause)>,
     boundary: Stage,
+    report_progress: bool,
     pulse: Option<&'a dyn zencodec::Pulse>,
     control: &'a dyn zencodec::Pulse,
 }
@@ -153,7 +155,7 @@ impl<S: Source> Filler<'_, S> {
         self.final_started = final_pass;
         self.next_row = 0;
         self.validate()?;
-        if final_pass {
+        if final_pass && self.report_progress {
             let _ = self.control.set_total(zencodec::how_far::Total::Exact(
                 u64::from(count) * u64::from(self.desc.height),
             ));
@@ -203,9 +205,11 @@ impl<S: Source> Filler<'_, S> {
         self.boundary = Stage::Read;
         check(self.control)?;
         self.validate()?;
-        self.control.advance(u64::from(count));
-        check(self.control)?;
-        self.validate()?;
+        if self.report_progress {
+            self.control.advance(u64::from(count));
+            check(self.control)?;
+            self.validate()?;
+        }
         self.next_row = first + count;
         self.boundary = Stage::Encode;
         encoder.push_rows(self.desc.attach_to_verified_rows(rows))?;
@@ -264,15 +268,17 @@ impl<S: Source> Filler<'_, S> {
             check(self.control)?;
             let at = (first + y) as usize;
             let row = rows.row_mut(y);
-            let offset = at.checked_mul(self.row_bytes).ok_or(Refusal::Overflow)?;
             match &mut self.store {
                 RawStore::Memory(store) if external => {
+                    let offset = at.checked_mul(self.row_bytes).ok_or(Refusal::Overflow)?;
                     store.as_mut_slice()[offset..][..self.row_bytes].copy_from_slice(row)
                 }
                 RawStore::Memory(store) => {
+                    let offset = at.checked_mul(self.row_bytes).ok_or(Refusal::Overflow)?;
                     row.copy_from_slice(&store.as_slice()[offset..][..self.row_bytes])
                 }
                 RawStore::Disk(store) => {
+                    let offset = at.checked_mul(self.row_bytes).ok_or(Refusal::Overflow)?;
                     let offset = store
                         .origin
                         .checked_add(offset as u64)
@@ -334,9 +340,11 @@ impl<S: Source> Filler<'_, S> {
         self.boundary = Stage::Read;
         check(self.control)?;
         self.validate()?;
-        self.control.advance(u64::from(count));
-        check(self.control)?;
-        self.validate()?;
+        if self.report_progress {
+            self.control.advance(u64::from(count));
+            check(self.control)?;
+            self.validate()?;
+        }
         self.next_row = first + count;
         Ok(())
     }
@@ -517,9 +525,15 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         let row_bytes = (desc.width as usize)
             .checked_mul(desc.pixel_format.layout().bytes_per_pixel())
             .ok_or(Refusal::Overflow)?;
-        let raw_bytes = row_bytes
-            .checked_mul(desc.height as usize)
-            .ok_or(Refusal::Overflow)?;
+        let batch_rows = out.options.batch_rows.get().min(desc.height);
+        let early_buffer = if P::SUPPLIED_ENCODER {
+            let len = row_bytes
+                .checked_mul(batch_rows as usize)
+                .ok_or(Refusal::Overflow)?;
+            Some(out.options.storage.bytes(len)?)
+        } else {
+            None
+        };
         let access = if out.writer.can_patch() {
             OutputAccess::SeekBack
         } else {
@@ -528,15 +542,26 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         let declaration = desc.encode_declaration(access);
         declaration.validate_exact_depth()?;
         let plan = startup.plan(&declaration)?;
-        let declared = match plan.input {
+        let timing = plan.timing();
+        if timing.patches_at_finish() && !out.writer.can_patch() {
+            return Err(Refusal::Patches.into());
+        }
+        let declared = match plan.input() {
             InputRequirement::Rows => SourcePasses::ONCE,
             InputRequirement::Replay(passes) => passes,
             _ => return Err(EncodePlanError::InputProtocol.into()),
         };
         let single = declared.max() == Some(1);
+        let raw_bytes = if single {
+            0
+        } else {
+            row_bytes
+                .checked_mul(desc.height as usize)
+                .ok_or(Refusal::Overflow)?
+        };
         // The temporary probe only chooses a borrow-checker branch. The second
         // returned view is the actual storage retained and used for all reads.
-        let input = if source.borrowed_pixels().is_some() {
+        let input = if !P::SUPPLIED_ENCODER && source.borrowed_pixels().is_some() {
             let pixels = source.borrowed_pixels().ok_or(Refusal::SourceChanged)?;
             Input::Raster {
                 pixels,
@@ -554,7 +579,6 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         };
         check(control)?;
         input.validate(&desc, mechanism, positional)?;
-        let batch_rows = out.options.batch_rows.get().min(desc.height);
         let mut reservation_error: Option<Cause> = None;
         // Probe mutually exclusive reservations independently. A callback may
         // change the budget; re-admit and allocate only the selected route
@@ -611,7 +635,7 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         let mut offer_slots = [EncodeRouteOffer::new(InputAcquisition::Unknown, finish); 6];
         let mut offer_count = 0;
         let mut add = |acquisition, replay| {
-            for output in &schedules[..if plan.timing.streams() { 2 } else { 1 }] {
+            for output in &schedules[..if timing.streams() { 2 } else { 1 }] {
                 let mut offer = EncodeRouteOffer::new(acquisition, *output);
                 offer.replay = replay;
                 offer_slots[offer_count] = offer;
@@ -643,26 +667,47 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
             );
         }
         let offers = &offer_slots[..offer_count];
-        if offers.is_empty() {
-            return Err(reservation_error.unwrap_or_else(|| Refusal::NoInputRoute.into()));
-        }
         out.boundary = Stage::Policy;
-        let (selected, record) = match resolve_encode_route(
-            &declaration,
-            &plan,
-            unknown_job_evidence(),
-            offers,
-            &mut resolver,
-            pulse,
-        ) {
-            Ok(selected) => selected,
-            Err(error) => {
-                report.record(error.error().record());
-                return Err(error.into());
+        let selected = match &plan {
+            StartupPlan::ObservedRows(timing) => {
+                let schedules = &schedules[..if timing.streams() { 2 } else { 1 }];
+                let (index, record) = match resolve_output_schedule(
+                    OutputScheduleFacts::new(*timing, mechanism),
+                    schedules,
+                    &mut resolver,
+                    pulse,
+                ) {
+                    Ok(selected) => selected,
+                    Err(error) => {
+                        report.record(error.error().record());
+                        return Err(error.into());
+                    }
+                };
+                report.record(record);
+                EncodeRouteOffer::new(InputAcquisition::DirectRows, schedules[index])
+            }
+            StartupPlan::Declared(plan) => {
+                if offers.is_empty() {
+                    return Err(reservation_error.unwrap_or_else(|| Refusal::NoInputRoute.into()));
+                }
+                let (selected, record) = match resolve_encode_route(
+                    &declaration,
+                    plan,
+                    unknown_job_evidence(),
+                    offers,
+                    &mut resolver,
+                    pulse,
+                ) {
+                    Ok(selected) => selected,
+                    Err(error) => {
+                        report.record(error.error().record());
+                        return Err(error.into());
+                    }
+                };
+                report.record(record);
+                offers[selected]
             }
         };
-        report.record(record);
-        let selected = offers[selected];
         check(control)?;
         out.boundary = Stage::Read;
         input.validate(&desc, mechanism, positional)?;
@@ -698,7 +743,9 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         } else {
             None
         };
-        let mut row_buffer = if plan.input == InputRequirement::Rows && !borrowed {
+        let mut row_buffer = if let Some(buffer) = early_buffer {
+            Some(buffer)
+        } else if plan.input() == InputRequirement::Rows && !borrowed {
             Some(
                 out.options.storage.bytes(
                     row_bytes
@@ -730,25 +777,27 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
             fills: 0,
             failure: None,
             boundary: Stage::Read,
+            report_progress: !P::SUPPLIED_ENCODER,
             pulse,
             control,
         };
         filler.validate()?;
-        let total = match declared.max() {
-            Some(max) if max == declared.min() => {
-                zencodec::how_far::Total::Exact(u64::from(max) * u64::from(desc.height))
-            }
-            _ => zencodec::how_far::Total::Unknown,
-        };
-        let _ = control.set_total(total);
+        if !P::SUPPLIED_ENCODER {
+            let total = match declared.max() {
+                Some(max) if max == declared.min() => {
+                    zencodec::how_far::Total::Exact(u64::from(max) * u64::from(desc.height))
+                }
+                _ => zencodec::how_far::Total::Unknown,
+            };
+            let _ = control.set_total(total);
+        }
         check(control)?;
         filler.validate()?;
         out.boundary = Stage::Start;
         let mut encoder = startup.start(&declaration, &plan)?;
         out.schedule = selected.output.schedule;
-        let timing = plan.timing;
-        let input_contract = plan.input;
-        let phase = plan.output_phase;
+        let input_contract = plan.input();
+        let phase = plan.output_phase();
         drop(plan);
         loop {
             check(control)?;
@@ -758,7 +807,7 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
                 break;
             }
             if matches!(input_contract, InputRequirement::Replay(_))
-                && phase == OutputPhase::FinalPass
+                && phase == Some(OutputPhase::FinalPass)
                 && !filler.final_started
                 && !encoder.pending_output().is_empty()
             {
