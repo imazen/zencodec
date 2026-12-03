@@ -20,8 +20,8 @@ use zencodec::encode::{
 use zencodec::output_patch::OutputFinish;
 use zencodec::source::{AccessPattern, ReadAt};
 use zencodec::{ImageFormat, ImageInfo, UnsupportedOperation};
-use zencodec_io::tokio_io::{BytesSource, Inline, transcode_async};
-use zencodec_io::{BufferPolicy, BufferedReadAt, DriveOptions, FileReadAt};
+use zencodec_io::tokio_io::{BytesSource, Inline, transcode_async_with_sink};
+use zencodec_io::{BufferPolicy, BufferedReadAt, DriveOptions, EncoderSink, FileReadAt};
 use zenpixels::{PixelFormat, PixelView};
 
 const DESC: PixelFormat = PixelFormat::RGBA8_SRGB;
@@ -237,12 +237,13 @@ async fn burst(band: u32, read_size: usize, pooled: bool) {
         data: Vec::new(),
         stalled_at: None,
     };
-    let opts = DriveOptions::new(0, read_size);
+    let opts = DriveOptions::new(0, read_size).with_output_flush_bytes(64 * 1024);
+    let sink = EncoderSink::new(encoder).with_unbounded_buffer_rows();
     let written = if pooled {
         let c = counts.clone();
-        transcode_async(
+        transcode_async_with_sink(
             decoder,
-            encoder,
+            sink,
             &mut source,
             &mut writer,
             move |job| {
@@ -255,17 +256,9 @@ async fn burst(band: u32, read_size: usize, pooled: bool) {
         .await
         .unwrap()
     } else {
-        transcode_async(
-            decoder,
-            encoder,
-            &mut source,
-            &mut writer,
-            Inline,
-            opts,
-            None,
-        )
-        .await
-        .unwrap()
+        transcode_async_with_sink(decoder, sink, &mut source, &mut writer, Inline, opts, None)
+            .await
+            .unwrap()
     };
     assert_eq!(written as usize, WIDTH as usize * HEIGHT as usize * 4);
     for y in 0..HEIGHT as usize {
@@ -362,12 +355,13 @@ pub(crate) fn bench_transcode(suite: &mut zenbench::Suite) {
                                 request: [InputRequest::at_least(0, 1)],
                             };
                             let encoder = RawStart { counts };
+                            let sink = EncoderSink::new(encoder).with_unbounded_buffer_rows();
                             let mut source = BytesSource(vec![1u8].into());
                             let mut out = Vec::new();
                             if pooled {
-                                transcode_async(
+                                transcode_async_with_sink(
                                     decoder,
-                                    encoder,
+                                    sink,
                                     &mut source,
                                     &mut out,
                                     |job| {
@@ -379,9 +373,9 @@ pub(crate) fn bench_transcode(suite: &mut zenbench::Suite) {
                                 .await
                                 .unwrap();
                             } else {
-                                transcode_async(
+                                transcode_async_with_sink(
                                     decoder,
-                                    encoder,
+                                    sink,
                                     &mut source,
                                     &mut out,
                                     Inline,

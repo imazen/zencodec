@@ -9,7 +9,7 @@ use zencodec::decode::{
 use zencodec::source::ReadAt;
 
 use crate::stepper::{DriveFailure, ReadAtCursor};
-use crate::window::{check_consumed, check_need};
+use crate::window::{IoScratch, check_consumed, check_need};
 
 /// Tuning for the drivers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,7 @@ pub struct DriveOptions {
     pub limits: crate::IoLimits,
     /// Scheduling quota for async cursors and compute batches, independent of output draining.
     pub work_quota: crate::WorkQuota,
+    output_flush_bytes: Option<usize>,
 }
 
 impl Default for DriveOptions {
@@ -34,6 +35,7 @@ impl Default for DriveOptions {
             read_size: 64 * 1024,
             limits: crate::IoLimits::unlimited(),
             work_quota: crate::WorkQuota::unlimited(),
+            output_flush_bytes: None,
         }
     }
 }
@@ -46,6 +48,7 @@ impl DriveOptions {
             read_size,
             limits: crate::IoLimits::unlimited(),
             work_quota: crate::WorkQuota::unlimited(),
+            output_flush_bytes: None,
         }
     }
 
@@ -59,6 +62,28 @@ impl DriveOptions {
     pub const fn with_work_quota(mut self, quota: crate::WorkQuota) -> Self {
         self.work_quota = quota;
         self
+    }
+
+    /// Pause a transcode batch and flush pending encoded output once the sink
+    /// holds at least `bytes` encoded bytes (`0` is clamped to `1`).
+    ///
+    /// This is strictly opt-in and independent of [`work_quota`](Self::work_quota):
+    /// work-quota yields remain pure CPU-scheduling checkpoints that do not force
+    /// output backpressure. Enable this for genuinely sequential streaming
+    /// configurations with bounded raw/intermediate state (such as sequential
+    /// unoptimized-Huffman JPEG or streaming PNG), where a small input chunk can
+    /// expand into many encoded rows and output backpressure keeps peak memory
+    /// bounded. Leave unset (`None`) for buffered encoders that retain a full
+    /// frame until finalization so a slow writer does not prolong raw retention.
+    pub const fn with_output_flush_bytes(mut self, bytes: usize) -> Self {
+        let clamped = if bytes == 0 { 1 } else { bytes };
+        self.output_flush_bytes = Some(clamped);
+        self
+    }
+
+    /// Configured pending-output flush threshold in bytes, if any.
+    pub const fn output_flush_bytes(&self) -> Option<usize> {
+        self.output_flush_bytes
     }
 }
 
@@ -214,14 +239,35 @@ where
     D: IncrementalDecode + ?Sized,
     S: ReadAt + ?Sized,
 {
+    let (info, stats, _) =
+        drive_from_read_at_with_scratch(decoder, source, sink, pulse, opts, IoScratch::new())?;
+    Ok((info, stats))
+}
+
+/// Like [`drive_from_read_at`], reusing `scratch` for the driver-owned input
+/// window and returning it when the drive finishes.
+#[allow(clippy::type_complexity)]
+pub fn drive_from_read_at_with_scratch<D, S>(
+    decoder: &mut D,
+    source: &mut S,
+    sink: &mut dyn DecodeRowSink,
+    pulse: Option<&dyn Pulse>,
+    opts: DriveOptions,
+    scratch: IoScratch,
+) -> Result<(OutputInfo, DriveStats, IoScratch), DriveError<D::Error, S::Error>>
+where
+    D: IncrementalDecode + ?Sized,
+    S: ReadAt + ?Sized,
+{
     // A source already in memory is driven without copying, by the slice
     // driver.
     if let Some(bytes) = source.as_slice() {
-        return drive_from_slice(decoder, bytes, sink, pulse, opts.read_size)
-            .map_err(DriveFailure::widen);
+        let (info, stats) = drive_from_slice(decoder, bytes, sink, pulse, opts.read_size)
+            .map_err(DriveFailure::widen)?;
+        return Ok((info, stats, scratch));
     }
     let mut progress = Progressor::new(pulse);
-    let mut cursor = ReadAtCursor::new(opts);
+    let mut cursor = ReadAtCursor::with_scratch(opts, scratch);
     let mut rows = 0u64;
     loop {
         let input = cursor.offer(source);
@@ -238,7 +284,7 @@ where
             Event::Done(info) => {
                 let mut stats = cursor.stats();
                 stats.rows = rows;
-                return Ok((info, stats));
+                return Ok((info, stats, cursor.into_scratch()));
             }
             Event::Need => cursor.serve(decoder.requested(), source)?,
             Event::Rows { rows: n, .. } => rows += n as u64,

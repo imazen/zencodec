@@ -8,6 +8,8 @@ fn main() {
         .map_or(20000, |s| s.parse().unwrap());
     let file = synthetic_file(256, 256);
     #[cfg(feature = "tokio")]
+    let file_arc: std::sync::Arc<[u8]> = file.clone().into();
+    #[cfg(feature = "tokio")]
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -47,7 +49,7 @@ fn main() {
             }
             #[cfg(feature = "tokio")]
             "tokio" => {
-                let f: std::sync::Arc<[u8]> = file.clone().into();
+                let f = std::sync::Arc::clone(&file_arc);
                 sink = rt
                     .block_on(async move {
                         let mut src = zencodec_io::tokio_io::BytesSource(f);

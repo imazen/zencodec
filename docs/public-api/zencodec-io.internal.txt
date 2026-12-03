@@ -9,20 +9,21 @@
 
 ## summary
 #
-#   inherent methods                            8
+#   inherent methods                            9
 #   trait roster entries (type × trait)         9
 #
 # per-module pub lines:
-#   (root)                            6
+#   (root)                            7
 #   row_encode                        2
 
-## items (8 lines)
+## items (9 lines)
 
 pub fn BufferPolicy::assert_fields_are_eq(&self)
 pub fn DriveOptions::assert_fields_are_eq(&self)
 pub fn DriveStats::assert_fields_are_eq(&self)
 pub fn IoLimits::assert_fields_are_eq(&self)
 pub fn ProtocolViolation::assert_fields_are_eq(&self)
+pub fn StillPumpEvent::assert_fields_are_eq(&self)
 pub fn WorkQuota::assert_fields_are_eq(&self)
 pub fn row_encode::ExactDepthContradiction::assert_fields_are_eq(&self)
 pub fn row_encode::Refusal::assert_fields_are_eq(&self)

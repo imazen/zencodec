@@ -43,6 +43,7 @@ mod drive;
 mod encoder_sink;
 mod sinks;
 mod stepper;
+mod still_pump;
 mod window;
 
 #[cfg(feature = "std")]
@@ -73,14 +74,15 @@ pub use controlled_stepper::{ControlledEvent, ControlledStepper};
 
 pub use drive::{
     DriveError, DriveOptions, DriveStats, coalesce_byte_ranges, coalesce_into, drive_from_read_at,
-    drive_from_slice,
+    drive_from_read_at_with_scratch, drive_from_slice,
 };
-pub use encoder_sink::{EncoderSink, EncoderSinkError};
+pub use encoder_sink::{EncoderSink, EncoderSinkError, OutputSink};
 pub use sinks::CollectSink;
 pub use stepper::{ByteStepper, DriveFailure, ReadAtCursor, SliceCursor, Step, Stepped, Yield};
 #[cfg(feature = "std")]
 pub use stepper::{PumpFailure, ReadCursor};
-pub use window::ProtocolViolation;
+pub use still_pump::{StillPumpError, StillPumpEvent, StillPumpFinishError, StillStreamPump};
+pub use window::{IoScratch, ProtocolViolation};
 
 #[cfg(feature = "std")]
 pub use buffered::{BufferPolicy, BufferedReadAt};
