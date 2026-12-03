@@ -42,9 +42,9 @@
 //!   4 (the testkit cross-path check) of that scope.
 //! - [`check_fidelity_honesty`] — `resolved_target_fidelity()` tells the truth:
 //!   a declared `lossless` honours a `Lossless` request byte-exactly, a codec
-//!   without `lossy` never reports `Lossy` (it promotes and says so), a codec
-//!   with `lossy` never answers a lossy request with `Lossless`, and the legacy
-//!   `is_lossless()` agrees. The cross-codec `Fidelity` contract.
+//!   without `lossy` never reports `Lossy` (it promotes and says so), and a
+//!   codec with `lossy` never answers a lossy request with `Lossless`. The
+//!   cross-codec `Fidelity` contract.
 //! - [`check_inventory`] — a declared structural inventory covers every byte,
 //!   reports appended junk as unconsumed, and survives every truncation.
 //! - [`check_capability_honesty`] — every declared capability works and every
@@ -1099,8 +1099,12 @@ where
         .animation_frame_encoder()
         .map_err(|e| e.to_string())?;
     for (i, f) in frames.iter().enumerate() {
-        a.push_frame(f.as_slice(), 40 + i as u32 * 10, None)
-            .map_err(|e| e.to_string())?;
+        a.push_frame(
+            f.as_slice(),
+            zencodec::animation::FrameDuration::from_millis(40 + i as u32 * 10),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(a.finish(None).map_err(|e| e.to_string())?.into_vec())
 }
@@ -1359,8 +1363,12 @@ where
         let mut points = vec![(0, a.pending_output().len())];
         take(&mut a, &mut out);
         for (i, f) in frames.iter().enumerate() {
-            a.push_frame(f.as_slice(), 40 + i as u32 * 10, None)
-                .map_err(|e| format!("push_frame {i}: {e}"))?;
+            a.push_frame(
+                f.as_slice(),
+                zencodec::animation::FrameDuration::from_millis(40 + i as u32 * 10),
+                None,
+            )
+            .map_err(|e| format!("push_frame {i}: {e}"))?;
             points.push((i as u32 + 1, out.len() + a.pending_output().len()));
             take(&mut a, &mut out);
         }
@@ -1538,8 +1546,12 @@ where
             a.begin(width, height, desc.clone(), declare)
                 .map_err(|e| fail(CHECK, format!("begin: {e}")))?;
             for (i, f) in frames[..frames.len() - 1].iter().enumerate() {
-                a.push_frame(f.as_slice(), 40 + i as u32 * 10, None)
-                    .map_err(|e| fail(CHECK, format!("push_frame {i}: {e}")))?;
+                a.push_frame(
+                    f.as_slice(),
+                    zencodec::animation::FrameDuration::from_millis(40 + i as u32 * 10),
+                    None,
+                )
+                .map_err(|e| fail(CHECK, format!("push_frame {i}: {e}")))?;
             }
             if a.finish(None).is_ok() {
                 return Err(fail(
@@ -2499,7 +2511,9 @@ where
 
     // --- declared encoder ---
     let base = TestImage::rgb8_gradient(20, 14);
-    let lossless = enc.is_lossless() == Some(true);
+    let lossless = enc
+        .resolved_target_fidelity()
+        .is_some_and(Fidelity::is_lossless);
 
     // Foreign-format encoded map: the documented mismatch rejection.
     let foreign = GainMapSource::new(
@@ -3376,9 +3390,10 @@ where
         Ok(mut a) => {
             // The encoder was created, so the codec supports animation.
             let frames: Result<(), String> = (|| {
-                a.push_frame(img.as_slice(), 100, None)
+                let d100 = zencodec::animation::FrameDuration::from_millis(100);
+                a.push_frame(img.as_slice(), d100, None)
                     .map_err(|e| e.to_string())?;
-                a.push_frame(img.as_slice(), 100, None)
+                a.push_frame(img.as_slice(), d100, None)
                     .map_err(|e| e.to_string())?;
                 a.finish(None).map_err(|e| e.to_string())?;
                 Ok(())
@@ -3479,18 +3494,21 @@ where
     );
     check_animation_encode_honesty(&enc, img, ec.animation(), &mut v);
 
-    // --- lossless config-knob honesty ---
-    // Declared => with_lossless(true) must surface via is_lossless(); undeclared
-    // => the no-op default leaves is_lossless() == None.
-    let toggled = enc.clone().with_lossless(true).is_lossless();
+    // --- lossless fidelity honesty ---
+    // Declared => with_fidelity(Fidelity::Lossless) resolves to Some(Lossless);
+    // undeclared => must not resolve to Some(Lossless).
+    let toggled = enc
+        .clone()
+        .with_fidelity(Fidelity::Lossless)
+        .resolved_target_fidelity();
     match (ec.lossless(), toggled) {
-        (true, Some(true)) => {}
+        (true, Some(Fidelity::Lossless)) => {}
         (true, other) => v.push(format!(
-            "encode lossless: declared, but with_lossless(true) gives is_lossless() = {other:?} (expected Some(true))"
+            "encode lossless: declared, but with_fidelity(Lossless) gives resolved_target_fidelity() = {other:?} (expected Some(Lossless))"
         )),
-        (false, None) => {}
+        (false, other) if other != Some(Fidelity::Lossless) => {}
         (false, other) => v.push(format!(
-            "encode lossless: not declared, but with_lossless(true) gives is_lossless() = {other:?} (expected None)"
+            "encode lossless: not declared, but with_fidelity(Lossless) gives resolved_target_fidelity() = {other:?}"
         )),
     }
 
@@ -3647,8 +3665,6 @@ fn check_metadata_channel_honesty(
 ///   [`reference`](mod@reference) codec does) or `None`.
 /// - Every request still encodes and decodes, and whenever the codec *reports*
 ///   `Lossless` the pixels are exact — whatever was asked for.
-/// - The legacy getter agrees: when both `is_lossless()` and the resolved
-///   fidelity are `Some`, `is_lossless()` equals `resolved.is_lossless()`.
 ///
 /// All violations are collected and reported together. Not covered: whether a
 /// metric target was *hit* (needs the metric), and the deferred
@@ -3670,16 +3686,6 @@ where
         let (px, _) = dec_oneshot(&dec, &bytes)?;
         Ok(px == img.pixels())
     };
-    let legacy_agrees = |name: &str, cfg: &E, resolved: Option<Fidelity>, v: &mut Vec<String>| {
-        if let (Some(legacy), Some(f)) = (cfg.is_lossless(), resolved)
-            && legacy != f.is_lossless()
-        {
-            v.push(format!(
-                "{name}: is_lossless() = Some({legacy}) disagrees with resolved_target_fidelity() = {f:?}"
-            ));
-        }
-    };
-
     // --- Lossless ---
     let ll = enc.clone().with_fidelity(Fidelity::Lossless);
     let r = ll.resolved_target_fidelity();
@@ -3695,7 +3701,6 @@ where
                 .into(),
         );
     }
-    legacy_agrees("Lossless", &ll, r, &mut v);
     match exact(&ll) {
         Err(e) => v.push(format!("Lossless: round trip failed: {e}")),
         Ok(false) if r == Some(Fidelity::Lossless) => v.push(
@@ -3710,6 +3715,7 @@ where
         ("Lossy(CodecSpecificQuality)", Fidelity::codec_quality(q)),
         ("Lossy(ApproxSsim2)", Fidelity::ssim2(80.0)),
         ("Lossy(ApproxButteraugli)", Fidelity::butteraugli(1.5)),
+        ("Lossy(ApproxZensimA)", Fidelity::zensim_a(80.0)),
         ("Lossy(ApproxZensimB)", Fidelity::zensim_b(80.0)),
     ];
     for (name, req) in requests {
@@ -3734,7 +3740,6 @@ where
                 "{name}: `lossy` is NOT declared, yet the request resolved to Lossy({t:?}) — promote to Lossless (and report it) or report None"
             ));
         }
-        legacy_agrees(name, &cfg, r, &mut v);
         match exact(&cfg) {
             Err(e) => v.push(format!("{name}: round trip failed: {e}")),
             Ok(false) if r == Some(Fidelity::Lossless) => v.push(format!(
@@ -4522,7 +4527,7 @@ mod tests {
         let err = a
             .push_frame(
                 img.as_slice(),
-                40,
+                zencodec::animation::FrameDuration::from_millis(40),
                 Some(&zencodec::how_far::StopOnly::borrowed(&Cancelled)),
             )
             .expect_err("a fired stop token must cancel the push");
@@ -4631,7 +4636,6 @@ mod tests {
         check_fidelity_honesty(e, d, &TestImage::rgba8_gradient(12, 9)).unwrap();
         let cfg = ReferenceEncoderConfig::new().with_fidelity(Fidelity::ssim2(70.0));
         assert_eq!(cfg.resolved_target_fidelity(), Some(Fidelity::Lossless));
-        assert_eq!(cfg.is_lossless(), Some(true));
     }
 
     /// No `lossless`, no `lossy`, no quality dial: every request resolves to

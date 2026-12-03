@@ -14,7 +14,7 @@
 //! let codecs = CodecSet::new()
 //!     .with_decoder(zenjpeg::JpegDecoderConfig::new())
 //!     .with_decoder(zenpng::PngDecoderConfig::new())
-//!     .with_encoder(zenjpeg::JpegEncoderConfig::new().with_generic_quality(85.0));
+//!     .with_encoder(zenjpeg::JpegEncoderConfig::new().with_fidelity(Fidelity::codec_quality(85.0)));
 //!
 //! let image = codecs.decode(&bytes)?;                          // detect → decode
 //! let jpeg = codecs.encode(ImageFormat::Jpeg, image.pixels())?; // format-keyed

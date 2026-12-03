@@ -578,18 +578,16 @@ pub struct MockDecodeExtensions {
 
 #[derive(Clone, Debug)]
 pub struct MockEncoderConfig {
-    quality: Option<f32>,
+    fidelity: Option<zencodec::encode::Fidelity>,
     effort: Option<i32>,
-    lossless: Option<bool>,
     alpha_quality: Option<f32>,
 }
 
 impl MockEncoderConfig {
     pub fn new() -> Self {
         Self {
-            quality: None,
+            fidelity: None,
             effort: None,
-            lossless: None,
             alpha_quality: None,
         }
     }
@@ -625,18 +623,17 @@ impl EncoderConfig for MockEncoderConfig {
         &MOCK_ENCODE_CAPS
     }
 
-    fn with_generic_quality(mut self, quality: f32) -> Self {
-        self.quality = Some(quality);
+    fn with_fidelity(mut self, fidelity: zencodec::encode::Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
         self
+    }
+
+    fn resolved_target_fidelity(&self) -> Option<zencodec::encode::Fidelity> {
+        self.fidelity
     }
 
     fn with_generic_effort(mut self, effort: i32) -> Self {
         self.effort = Some(effort);
-        self
-    }
-
-    fn with_lossless(mut self, lossless: bool) -> Self {
-        self.lossless = Some(lossless);
         self
     }
 
@@ -645,16 +642,8 @@ impl EncoderConfig for MockEncoderConfig {
         self
     }
 
-    fn generic_quality(&self) -> Option<f32> {
-        self.quality
-    }
-
     fn generic_effort(&self) -> Option<i32> {
         self.effort
-    }
-
-    fn is_lossless(&self) -> Option<bool> {
-        self.lossless
     }
 
     fn alpha_quality(&self) -> Option<f32> {
@@ -873,12 +862,18 @@ impl AnimationFrameEncoder for MockAnimationFrameEnc {
     fn push_frame(
         &mut self,
         pixels: PixelView<'_>,
-        duration_ms: u32,
+        duration: zencodec::animation::FrameDuration,
         stop: Option<&dyn zencodec::Pulse>,
-    ) -> Result<(), MockError> {
+    ) -> Result<zencodec::animation::FrameDuration, MockError> {
         if let Some(s) = stop {
             s.check()?;
         }
+        let duration_ms = u32::try_from(
+            duration
+                .ticks_at(1000)
+                .map_err(|e| MockError::InvalidData(e.to_string()))?,
+        )
+        .map_err(|_| MockError::InvalidData("duration overflow".into()))?;
         let w = pixels.width();
         let h = pixels.height();
         let desc = pixels.format().clone();
@@ -888,7 +883,7 @@ impl AnimationFrameEncoder for MockAnimationFrameEnc {
             data.extend_from_slice(pixels.row(y));
         }
         self.frames.push((data, w, h, duration_ms, desc));
-        Ok(())
+        Ok(zencodec::animation::FrameDuration::from_millis(duration_ms))
     }
 
     fn finish(self, stop: Option<&dyn zencodec::Pulse>) -> Result<EncodeOutput, MockError> {

@@ -660,10 +660,11 @@ where
     fn push_frame(
         &mut self,
         pixels: PixelView<'_>,
-        duration_ms: u32,
+        duration: FrameDuration,
         pulse: Option<&dyn zencodec::Pulse>,
-    ) -> Result<(), Self::Error> {
-        self.push_frame_exact(pixels, FrameDuration::from_millis(duration_ms), pulse)
+    ) -> Result<FrameDuration, Self::Error> {
+        self.push_frame_exact(pixels, duration, pulse)?;
+        Ok(duration)
     }
 
     fn push_frame_exact(

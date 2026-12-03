@@ -3,7 +3,7 @@
 use alloc::boxed::Box;
 
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
-use crate::fidelity::{Fidelity, LossyTarget};
+use crate::fidelity::Fidelity;
 use crate::format::ImageFormat;
 use crate::{EncodeCapabilities, EncodeOutput, Metadata, ResourceLimits, UnsupportedOperation};
 use zenpixels::{PixelFormat, PixelView};
@@ -23,9 +23,11 @@ use super::encoder::{AnimationFrameEncoder, Encoder};
 /// Implemented by each codec's config type. Config types are `Clone + Send +
 /// Sync` with no lifetimes — store them in structs, share across threads.
 ///
-/// Universal encoding parameters (quality, effort, lossless) have default
-/// no-op implementations. Use the corresponding getter to check if the
-/// codec accepted a value.
+/// Universal encoding parameters (`fidelity`, `effort`, `alpha_quality`,
+/// `prefer_streaming`) have default no-op implementations. Use the
+/// corresponding getter (`resolved_target_fidelity`, `generic_effort`,
+/// `alpha_quality`, `prefers_streaming`) or checked `try_with_fidelity` to
+/// verify what the codec accepted.
 ///
 /// The `job()` method consumes the config and creates a per-operation
 /// [`EncodeJob`] that owns it. Clone the config first if you need to
@@ -53,21 +55,6 @@ pub trait EncoderConfig: Clone + Send + Sync {
         &EncodeCapabilities::EMPTY
     }
 
-    /// Set encoding quality on a calibrated 0.0--100.0 scale.
-    ///
-    /// "Generic" because this is the codec-agnostic quality knob. Individual
-    /// codecs may also have format-specific quality methods on their config types.
-    ///
-    /// # Note
-    ///
-    /// The default implementation is a no-op. Not all codecs support quality
-    /// tuning. Use [`generic_quality()`](EncoderConfig::generic_quality) after
-    /// calling this to verify the codec accepted the value -- it returns `None`
-    /// if the codec does not support quality settings.
-    fn with_generic_quality(self, _quality: f32) -> Self {
-        self
-    }
-
     /// Set encoding effort (higher = slower, better compression).
     ///
     /// "Generic" because this is the codec-agnostic effort knob. Individual
@@ -85,20 +72,6 @@ pub trait EncoderConfig: Clone + Send + Sync {
         self
     }
 
-    /// Enable or disable lossless encoding.
-    ///
-    /// When lossless is enabled, quality is ignored.
-    ///
-    /// # Note
-    ///
-    /// The default implementation is a no-op. Not all codecs support lossless
-    /// mode. Use [`is_lossless()`](EncoderConfig::is_lossless) after calling
-    /// this to verify the codec accepted the value -- it returns `None` if the
-    /// codec does not support lossless encoding.
-    fn with_lossless(self, _lossless: bool) -> Self {
-        self
-    }
-
     /// Set independent alpha channel quality on a calibrated 0.0--100.0 scale.
     ///
     /// # Note
@@ -112,7 +85,7 @@ pub trait EncoderConfig: Clone + Send + Sync {
     }
 
     /// Prefer (or not) a configuration whose output streams: one for which
-    /// [`Encoder::begin`](crate::encode::Encoder::begin) reports
+    /// [`RowEncoder::plan`](crate::encode::RowEncoder::plan) reports
     /// [`OutputTiming::streaming`](crate::encode::OutputTiming::streaming),
     /// trading size or speed where the format needs it (fixed entropy tables
     /// and a sequential scan for JPEG; no whole-image reductions for PNG).
@@ -120,7 +93,7 @@ pub trait EncoderConfig: Clone + Send + Sync {
     /// A codec-agnostic caller (a server choosing chunked transfer, a pipeline
     /// with a memory budget) asks with this; the codec decides what it means.
     /// Settings made explicitly through the codec's own API still win, and
-    /// `begin` reports what the encoder will actually do, so a caller never
+    /// startup reports what the encoder will actually do, so a caller never
     /// needs to know which knob produced it.
     ///
     /// # Note
@@ -140,65 +113,31 @@ pub trait EncoderConfig: Clone + Send + Sync {
         None
     }
 
-    /// Current generic quality value, or `None` if the codec has no quality tuning.
-    fn generic_quality(&self) -> Option<f32> {
-        None
-    }
-
     /// Current generic effort value, or `None` if the codec has no effort tuning.
     fn generic_effort(&self) -> Option<i32> {
         None
     }
 
-    /// Current lossless setting, or `None` if the codec doesn't support it.
-    fn is_lossless(&self) -> Option<bool> {
-        None
-    }
-
-    /// Set the encode [`Fidelity`] — a lossy [`LossyTarget`] or lossless.
+    /// Set the encode [`Fidelity`] — a lossy [`LossyTarget`](crate::encode::LossyTarget) or lossless.
     ///
-    /// Infallible and **best-effort**: the codec does what it can and silently
-    /// substitutes the rest. Read what it resolved to with
-    /// [`resolved_target_fidelity`](Self::resolved_target_fidelity).
+    /// Infallible and **best-effort**: the codec honors targets it supports and
+    /// substitutes or ignores unsupported ones. Read what it actually resolved
+    /// to with [`resolved_target_fidelity`](Self::resolved_target_fidelity), or
+    /// use [`try_with_fidelity`](Self::try_with_fidelity) to reject silent
+    /// substitution.
     ///
-    /// The default bridges to the legacy [`with_generic_quality`](Self::with_generic_quality)
-    /// / [`with_lossless`](Self::with_lossless) setters, so a codec that has not
-    /// implemented native fidelity still behaves sensibly. Codecs override to
-    /// honor targets natively.
-    fn with_fidelity(self, fidelity: Fidelity) -> Self {
-        match fidelity {
-            // Default fallback. Only the 0–100-scaled targets map to the generic
-            // quality dial — a butteraugli *distance* has no honest
-            // codec-agnostic → 0–100 conversion, so the default just selects
-            // lossy and leaves quality at the codec default (visible through
-            // `resolved_target_fidelity`). Codecs override to honor butteraugli
-            // / SSIM2 / zensim / their native scale precisely.
-            Fidelity::Lossy(
-                LossyTarget::ApproxSsim2(q)
-                | LossyTarget::ApproxZensimA(q)
-                | LossyTarget::ApproxZensimB(q)
-                | LossyTarget::CodecSpecificQuality(q),
-            ) => self.with_lossless(false).with_generic_quality(q),
-            Fidelity::Lossy(LossyTarget::ApproxButteraugli(_)) => self.with_lossless(false),
-            Fidelity::Lossless => self.with_lossless(true),
-        }
+    /// The default implementation is a no-op (for codecs without a fidelity
+    /// control, e.g. fixed-lossless formats that report `None` from
+    /// `resolved_target_fidelity` or override both methods to accept only
+    /// `Fidelity::Lossless`).
+    fn with_fidelity(self, _fidelity: Fidelity) -> Self {
+        self
     }
 
     /// The fidelity the codec actually resolved to, or `None` if it has no
     /// fidelity control.
-    ///
-    /// The default derives from [`is_lossless`](Self::is_lossless) and
-    /// [`generic_quality`](Self::generic_quality), so codecs that only implement
-    /// the legacy getters still report a `Fidelity`. Codecs that honor a target
-    /// natively override this to report precisely.
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
-        if self.is_lossless() == Some(true) {
-            return Some(Fidelity::Lossless);
-        }
-        // The default codec stored a generic quality; report it on the
-        // codec-specific scale. Codecs that honor a metric/budget natively
-        // override this to report precisely.
-        self.generic_quality().map(Fidelity::codec_quality)
+        None
     }
 
     /// Select a target only if the configuration reports that exact target.
@@ -286,7 +225,7 @@ pub trait EncoderConfig: Clone + Send + Sync {
     ///
     /// ```rust,ignore
     /// let out = zenjpeg::JpegEncoderConfig::new()
-    ///     .with_generic_quality(85.0)
+    ///     .with_fidelity(Fidelity::codec_quality(85.0))
     ///     .encode(pixels)?;
     /// ```
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error>
@@ -671,7 +610,7 @@ pub trait EncodeJob: Sized {
     ///
     /// Returns a boxed [`DynEncoder`] that accepts any [`PixelView`](zenpixels::PixelView)
     /// (type-erased) and produces encoded output. All configuration —
-    /// both universal ([`EncoderConfig::with_generic_quality`]) and
+    /// both universal ([`EncoderConfig::with_fidelity`]) and
     /// codec-specific (methods on the concrete config type) — is
     /// applied *before* this call.
     ///
@@ -683,7 +622,7 @@ pub trait EncodeJob: Sized {
     /// // Codec-specific options on the concrete type
     /// let config = JpegConfig::new()
     ///     .set_chroma_subsampling(ChromaSubsampling::Yuv444)
-    ///     .with_generic_quality(92.0);
+    ///     .with_fidelity(Fidelity::codec_quality(92.0));
     ///
     /// // Erase the codec type
     /// let encode = config.job()
@@ -712,8 +651,8 @@ pub trait EncodeJob: Sized {
     ///     .with_loop_count(Some(0))
     ///     .dyn_animation_frame_encoder()?;
     ///
-    /// enc.push_frame(frame1_pixels, 100, None)?;
-    /// enc.push_frame(frame2_pixels, 100, None)?;
+    /// enc.push_frame(frame1_pixels, FrameDuration::from_millis(100), None)?;
+    /// enc.push_frame(frame2_pixels, FrameDuration::from_millis(100), None)?;
     /// let output = enc.finish(None)?;
     /// ```
     fn dyn_animation_frame_encoder(self) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError>

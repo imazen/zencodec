@@ -77,7 +77,12 @@ fn encode_animation_from_slices(frames: &[(&PixelBuf, u32)]) -> Vec<u8> {
     let job = config.job();
     let mut enc = job.animation_frame_encoder().unwrap();
     for (buf, dur) in frames {
-        enc.push_frame(buf.as_view(), *dur, None).unwrap();
+        enc.push_frame(
+            buf.as_view(),
+            zencodec::animation::FrameDuration::from_millis(*dur),
+            None,
+        )
+        .unwrap();
     }
     enc.finish(None).unwrap().into_vec()
 }
@@ -88,7 +93,12 @@ fn encode_animation(frames: &[(PixelBuf, u32)]) -> Vec<u8> {
     let job = config.job();
     let mut enc = job.animation_frame_encoder().unwrap();
     for (buf, dur) in frames {
-        enc.push_frame(buf.as_view(), *dur, None).unwrap();
+        enc.push_frame(
+            buf.as_view(),
+            zencodec::animation::FrameDuration::from_millis(*dur),
+            None,
+        )
+        .unwrap();
     }
     enc.finish(None).unwrap().into_vec()
 }
@@ -99,29 +109,40 @@ fn encode_animation(frames: &[(PixelBuf, u32)]) -> Vec<u8> {
 
 #[test]
 fn encoder_config_quality_effort_lossless_alpha() {
+    use zencodec::encode::Fidelity;
     let config = MockEncoderConfig::new();
-    assert_eq!(config.generic_quality(), None);
+    assert_eq!(config.resolved_target_fidelity(), None);
     assert_eq!(config.generic_effort(), None);
-    assert_eq!(config.is_lossless(), None);
     assert_eq!(config.alpha_quality(), None);
 
     let config = config
-        .with_generic_quality(85.0)
+        .with_fidelity(Fidelity::codec_quality(85.0))
         .with_generic_effort(7)
-        .with_lossless(true)
         .with_alpha_quality(90.0);
 
-    assert_eq!(config.generic_quality(), Some(85.0));
+    assert_eq!(
+        config.resolved_target_fidelity(),
+        Some(Fidelity::codec_quality(85.0))
+    );
     assert_eq!(config.generic_effort(), Some(7));
-    assert_eq!(config.is_lossless(), Some(true));
     assert_eq!(config.alpha_quality(), Some(90.0));
+
+    let lossless = config.with_fidelity(Fidelity::Lossless);
+    assert_eq!(
+        lossless.resolved_target_fidelity(),
+        Some(Fidelity::Lossless)
+    );
 }
 
 #[test]
 fn encoder_config_clone_preserves_tuning() {
-    let config = MockEncoderConfig::new().with_generic_quality(50.0);
+    use zencodec::encode::Fidelity;
+    let config = MockEncoderConfig::new().with_fidelity(Fidelity::codec_quality(50.0));
     let cloned = config.clone();
-    assert_eq!(cloned.generic_quality(), Some(50.0));
+    assert_eq!(
+        cloned.resolved_target_fidelity(),
+        Some(Fidelity::codec_quality(50.0))
+    );
 }
 
 #[test]
@@ -254,7 +275,13 @@ fn encoder_encode_in_place_with_alpha() {
 fn unit_animation_frame_encoder_rejects() {
     let mut enc = ();
     let buf = make_rgb8_buffer(2, 2);
-    let err = enc.push_frame(buf.as_view(), 100, None).unwrap_err();
+    let err = enc
+        .push_frame(
+            buf.as_view(),
+            zencodec::animation::FrameDuration::from_millis(100),
+            None,
+        )
+        .unwrap_err();
     assert_eq!(err, UnsupportedOperation::AnimationEncode);
 
     let err = ().finish(None).unwrap_err();
@@ -575,7 +602,8 @@ fn dyn_decode_animation_frame() {
 
 #[test]
 fn dyn_encode_job_set_methods() {
-    let config = MockEncoderConfig::new().with_generic_quality(80.0);
+    let config =
+        MockEncoderConfig::new().with_fidelity(zencodec::encode::Fidelity::codec_quality(80.0));
     let dyn_config: &dyn DynEncoderConfig = &config;
 
     assert_eq!(dyn_config.format(), ImageFormat::Pnm);
@@ -610,8 +638,18 @@ fn dyn_encode_animation_frame_encoder() {
 
     let mut enc = job.into_animation_frame_encoder().unwrap();
     let buf = make_rgb8_buffer(2, 2);
-    enc.push_frame(buf.as_view(), 100, None).unwrap();
-    enc.push_frame(buf.as_view(), 200, None).unwrap();
+    enc.push_frame(
+        buf.as_view(),
+        zencodec::animation::FrameDuration::from_millis(100),
+        None,
+    )
+    .unwrap();
+    enc.push_frame(
+        buf.as_view(),
+        zencodec::animation::FrameDuration::from_millis(200),
+        None,
+    )
+    .unwrap();
 
     let output = enc.finish(None).unwrap();
     assert!(!output.is_empty());
@@ -748,7 +786,12 @@ fn concrete_job_dyn_animation_frame_encoder() {
     let job = config.job();
     let mut enc = job.dyn_animation_frame_encoder().unwrap();
     let buf = make_rgb8_buffer(2, 2);
-    enc.push_frame(buf.as_view(), 100, None).unwrap();
+    enc.push_frame(
+        buf.as_view(),
+        zencodec::animation::FrameDuration::from_millis(100),
+        None,
+    )
+    .unwrap();
     let output = enc.finish(None).unwrap();
     assert!(!output.is_empty());
 }
@@ -1235,7 +1278,12 @@ fn animation_encode_respects_cancellation() {
     let mut enc = job.animation_frame_encoder().unwrap();
 
     let buf = make_rgb8_buffer(2, 2);
-    enc.push_frame(buf.as_view(), 100, None).unwrap();
+    enc.push_frame(
+        buf.as_view(),
+        zencodec::animation::FrameDuration::from_millis(100),
+        None,
+    )
+    .unwrap();
 
     let stopper = Stopper::cancelled();
     let err = enc
@@ -1884,7 +1932,8 @@ fn decode_with_cow_owned() {
 
 #[test]
 fn config_reusable_multiple_jobs() {
-    let enc_config = MockEncoderConfig::new().with_generic_quality(90.0);
+    let enc_config =
+        MockEncoderConfig::new().with_fidelity(zencodec::encode::Fidelity::codec_quality(90.0));
     let dec_config = MockDecoderConfig;
 
     // Encode two different images with the same config
@@ -1947,7 +1996,8 @@ fn boxed_error_codec_error_ext() {
 
 #[test]
 fn downcast_dyn_encoder_config_to_concrete() {
-    let config = MockEncoderConfig::new().with_generic_quality(85.0);
+    let config =
+        MockEncoderConfig::new().with_fidelity(zencodec::encode::Fidelity::codec_quality(85.0));
     let dyn_config: &dyn DynEncoderConfig = &config;
 
     // Downcast back to the concrete config type
@@ -1955,7 +2005,10 @@ fn downcast_dyn_encoder_config_to_concrete() {
         .as_any()
         .downcast_ref::<MockEncoderConfig>()
         .expect("should downcast to MockEncoderConfig");
-    assert_eq!(concrete.generic_quality(), Some(85.0));
+    assert_eq!(
+        concrete.resolved_target_fidelity(),
+        Some(zencodec::encode::Fidelity::codec_quality(85.0))
+    );
 }
 
 #[test]
@@ -2023,7 +2076,13 @@ fn downcast_dyn_animation_frame_encoder_into_any() {
 
     // Use the concrete encoder: push a frame and finish
     let buf = make_rgb8_buffer(2, 2);
-    concrete.push_frame(buf.as_view(), 100, None).unwrap();
+    concrete
+        .push_frame(
+            buf.as_view(),
+            zencodec::animation::FrameDuration::from_millis(100),
+            None,
+        )
+        .unwrap();
     let output = concrete.finish(None).unwrap();
     assert!(!output.data().is_empty());
 }

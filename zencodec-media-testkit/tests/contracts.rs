@@ -826,7 +826,9 @@ fn animation_round_trips_through_the_video_model_with_exact_timing() {
     // A fractional duration on this clock is refused as AnimationTiming.
     let enc = ToyEncoder::new(W, H, tb(), 1, 3);
     let mut a = AnimationVideoEncoder::new(enc, ToyMuxer::new(false), Gray8::default(), 1).unwrap();
-    let err = a.push_frame(frames[0].as_view(), 40, None).unwrap_err();
+    let err = a
+        .push_frame(frames[0].as_view(), FrameDuration::from_millis(40), None)
+        .unwrap_err();
     assert!(matches!(
         err,
         AdaptError::Unsupported(zencodec::UnsupportedOperation::AnimationTiming)

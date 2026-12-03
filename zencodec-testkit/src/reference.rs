@@ -881,18 +881,15 @@ impl EncoderConfig for ReferenceEncoderConfig {
         &ENCODE_CAPS
     }
     // The reference stores raw pixels, so it is lossless whatever was asked
-    // for: `is_lossless()` is `Some(true)` unconditionally, and a `Lossy`
-    // fidelity request resolves — honestly — to `Fidelity::Lossless` through
-    // the trait's default `resolved_target_fidelity`. This is the exemplar of
-    // the "promote and report" rule for a codec with no lossy mode
-    // (`check_fidelity_honesty`); a no-op `with_lossless` that left
-    // `is_lossless()` at `None` would deny the declared `lossless` capability,
-    // and recording `Some(false)` would claim a lossy mode it does not have.
-    fn with_lossless(self, _lossless: bool) -> Self {
+    // for: `resolved_target_fidelity()` is `Some(Fidelity::Lossless)`
+    // unconditionally, and a `Lossy` fidelity request resolves — honestly — to
+    // `Fidelity::Lossless`. This is the exemplar of the "promote and report"
+    // rule for a codec with no lossy mode (`check_fidelity_honesty`).
+    fn with_fidelity(self, _fidelity: zencodec::encode::Fidelity) -> Self {
         self
     }
-    fn is_lossless(&self) -> Option<bool> {
-        Some(true)
+    fn resolved_target_fidelity(&self) -> Option<zencodec::encode::Fidelity> {
+        Some(zencodec::encode::Fidelity::Lossless)
     }
     fn job(self) -> RefEncodeJob {
         RefEncodeJob {
@@ -1202,14 +1199,8 @@ struct RefAnimStream {
     out: OutputBuffer,
 }
 
-impl AnimationFrameEncoder for RefAnimEnc {
-    type Error = RefError;
-
-    fn reject(op: UnsupportedOperation) -> RefError {
-        RefError::Unsupported(op)
-    }
-
-    fn push_frame(
+impl RefAnimEnc {
+    fn push_frame_ms(
         &mut self,
         pixels: PixelView<'_>,
         duration_ms: u32,
@@ -1244,6 +1235,29 @@ impl AnimationFrameEncoder for RefAnimEnc {
         }
         self.frames.push((bytes, w, h, duration_ms, desc));
         Ok(())
+    }
+}
+
+impl AnimationFrameEncoder for RefAnimEnc {
+    type Error = RefError;
+
+    fn reject(op: UnsupportedOperation) -> RefError {
+        RefError::Unsupported(op)
+    }
+
+    fn push_frame(
+        &mut self,
+        pixels: PixelView<'_>,
+        duration: zencodec::animation::FrameDuration,
+        stop: Option<&dyn zencodec::Pulse>,
+    ) -> Result<zencodec::animation::FrameDuration, RefError> {
+        let mut timing = self.timing.clone();
+        let encoded = timing
+            .quantize(duration)
+            .map_err(|e| RefError::Invalid(e.to_string()))?;
+        self.push_frame_exact(pixels, encoded, stop)?;
+        self.timing = timing;
+        Ok(encoded)
     }
 
     fn begin(
@@ -1318,22 +1332,7 @@ impl AnimationFrameEncoder for RefAnimEnc {
             .map_err(|e| RefError::Invalid(e.to_string()))?;
         let ticks =
             u32::try_from(ticks).map_err(|_| RefError::Invalid("duration overflow".into()))?;
-        self.push_frame(pixels, ticks, stop)
-    }
-
-    fn push_frame_timed(
-        &mut self,
-        pixels: PixelView<'_>,
-        duration: zencodec::animation::FrameDuration,
-        stop: Option<&dyn zencodec::Pulse>,
-    ) -> Result<zencodec::animation::FrameDuration, RefError> {
-        let mut timing = self.timing.clone();
-        let encoded = timing
-            .quantize(duration)
-            .map_err(|e| RefError::Invalid(e.to_string()))?;
-        self.push_frame_exact(pixels, encoded, stop)?;
-        self.timing = timing;
-        Ok(encoded)
+        self.push_frame_ms(pixels, ticks, stop)
     }
 
     fn finish(self, stop: Option<&dyn zencodec::Pulse>) -> Result<EncodeOutput, RefError> {

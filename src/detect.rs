@@ -14,7 +14,7 @@
 //! let output: DecodeOutput = /* decode an image */;
 //!
 //! if let Some(details) = output.source_encoding_details() {
-//!     // Generic quality (0-100, same scale as EncoderConfig::with_generic_quality)
+//!     // Generic quality (0-100, same scale as Fidelity::codec_quality)
 //!     if let Some(q) = details.source_generic_quality() {
 //!         println!("Source quality: {:.0}", q);
 //!     }
@@ -33,7 +33,7 @@ use core::any::Any;
 /// Implemented by each codec's probe/detect type to provide both a
 /// generic quality number and codec-specific details. The generic
 /// quality uses the same 0.0–100.0 scale as
-/// [`EncoderConfig::with_generic_quality()`](crate::encode::EncoderConfig::with_generic_quality).
+/// [`Fidelity::codec_quality`](crate::encode::Fidelity::codec_quality).
 ///
 /// # Downcasting
 ///

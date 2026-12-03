@@ -505,13 +505,13 @@ impl<const F: u8> AnimationFrameEncoder for AnimLiarEnc<F> {
     fn push_frame(
         &mut self,
         pixels: PixelView<'_>,
-        duration_ms: u32,
+        duration: zencodec::animation::FrameDuration,
         stop: Option<&dyn zencodec::Pulse>,
-    ) -> Result<(), RefError> {
-        self.inner.push_frame(pixels, duration_ms, stop)?;
+    ) -> Result<zencodec::animation::FrameDuration, RefError> {
+        let actual = self.inner.push_frame(pixels, duration, stop)?;
         self.pushed += 1;
         self.take();
-        Ok(())
+        Ok(actual)
     }
     fn pending_output(&self) -> &[u8] {
         &self.shown

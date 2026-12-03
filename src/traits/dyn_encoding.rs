@@ -314,25 +314,15 @@ pub trait DynAnimationFrameEncoder: Send {
         self.consume_output(n);
     }
 
-    /// Push a complete full-canvas frame.
+    /// Push a complete full-canvas frame using destination-aware timing
+    /// resolution and return the actual encoded duration.
+    /// See [`AnimationFrameEncoder::push_frame`].
     fn push_frame(
-        &mut self,
-        pixels: PixelView<'_>,
-        duration_ms: u32,
-        pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<(), BoxedError>;
-
-    /// Push with destination-aware rounding and return the actual duration.
-    /// See [`AnimationFrameEncoder::push_frame_timed`].
-    fn push_frame_timed(
         &mut self,
         pixels: PixelView<'_>,
         duration: crate::animation::FrameDuration,
         pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<crate::animation::FrameDuration, BoxedError> {
-        self.push_frame_exact(pixels, duration, pulse)?;
-        Ok(duration)
-    }
+    ) -> Result<crate::animation::FrameDuration, BoxedError>;
 
     /// Push an exact source duration, or reject without silently quantizing it.
     /// See [`AnimationFrameEncoder::push_frame_exact`].
@@ -403,22 +393,11 @@ impl<F: AnimationFrameEncoder + Send + 'static> DynAnimationFrameEncoder
     fn push_frame(
         &mut self,
         pixels: PixelView<'_>,
-        duration_ms: u32,
-        pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<(), BoxedError> {
-        self.0
-            .push_frame(pixels, duration_ms, pulse)
-            .map_err(|e| Box::new(e) as BoxedError)
-    }
-
-    fn push_frame_timed(
-        &mut self,
-        pixels: PixelView<'_>,
         duration: crate::animation::FrameDuration,
         pulse: Option<&dyn crate::Pulse>,
     ) -> Result<crate::animation::FrameDuration, BoxedError> {
         self.0
-            .push_frame_timed(pixels, duration, pulse)
+            .push_frame(pixels, duration, pulse)
             .map_err(|e| Box::new(e) as BoxedError)
     }
 
@@ -710,7 +689,7 @@ where
 ///         .map(|o| o.into_vec())
 /// }
 ///
-/// let jpeg = JpegEncoderConfig::new().with_generic_quality(85.0);
+/// let jpeg = JpegEncoderConfig::new().with_fidelity(Fidelity::codec_quality(85.0));
 /// let webp = WebpEncoderConfig::lossy();
 /// save(&jpeg, &pixels, 100, 100)?;
 /// save(&webp, &pixels, 100, 100)?;
@@ -992,11 +971,17 @@ mod timing_dispatch_tests {
         }
         fn push_frame(
             &mut self,
-            _: PixelView<'_>,
-            _: u32,
-            _: Option<&dyn crate::Pulse>,
-        ) -> Result<(), Self::Error> {
-            panic!("rational dispatch must not call the legacy path")
+            pixels: PixelView<'_>,
+            duration: FrameDuration,
+            pulse: Option<&dyn crate::Pulse>,
+        ) -> Result<FrameDuration, Self::Error> {
+            let mut next = self.quantizer.clone();
+            let encoded = next
+                .quantize(duration)
+                .map_err(|_| UnsupportedOperation::AnimationTiming)?;
+            self.push_frame_exact(pixels, encoded, pulse)?;
+            self.quantizer = next;
+            Ok(encoded)
         }
         fn push_frame_exact(
             &mut self,
@@ -1011,20 +996,6 @@ mod timing_dispatch_tests {
                 .ok_or(UnsupportedOperation::AnimationTiming)?;
             self.accepted.push(ticks);
             Ok(())
-        }
-        fn push_frame_timed(
-            &mut self,
-            pixels: PixelView<'_>,
-            duration: FrameDuration,
-            pulse: Option<&dyn crate::Pulse>,
-        ) -> Result<FrameDuration, Self::Error> {
-            let mut next = self.quantizer.clone();
-            let encoded = next
-                .quantize(duration)
-                .map_err(|_| UnsupportedOperation::AnimationTiming)?;
-            self.push_frame_exact(pixels, encoded, pulse)?;
-            self.quantizer = next;
-            Ok(encoded)
         }
         fn finish(self, _: Option<&dyn crate::Pulse>) -> Result<EncodeOutput, Self::Error> {
             Ok(EncodeOutput::new(self.accepted, ImageFormat::Gif))
@@ -1052,11 +1023,9 @@ mod timing_dispatch_tests {
             );
             assert_eq!(
                 generic
-                    .push_frame_timed(buffer.as_view(), duration, None)
+                    .push_frame(buffer.as_view(), duration, None)
                     .unwrap(),
-                erased
-                    .push_frame_timed(buffer.as_view(), duration, None)
-                    .unwrap()
+                erased.push_frame(buffer.as_view(), duration, None).unwrap()
             );
         }
         let exact = FrameDuration::new(1, 100).unwrap();

@@ -430,10 +430,18 @@ fn animation_roundtrip_through_set() {
     let mut enc = job
         .into_animation_frame_encoder()
         .expect("animation encoder");
-    enc.push_frame(rgb_pixels(&frame_a, W, H), 100, None)
-        .expect("frame a");
-    enc.push_frame(rgb_pixels(&frame_b, W, H), 200, None)
-        .expect("frame b");
+    enc.push_frame(
+        rgb_pixels(&frame_a, W, H),
+        zencodec::animation::FrameDuration::from_millis(100),
+        None,
+    )
+    .expect("frame a");
+    enc.push_frame(
+        rgb_pixels(&frame_b, W, H),
+        zencodec::animation::FrameDuration::from_millis(200),
+        None,
+    )
+    .expect("frame b");
     let out = enc.finish(None).expect("finish");
 
     assert!(matches!(

@@ -110,7 +110,13 @@ fn dyn_animation_encoder_streams_what_the_typed_encoder_does() {
     let mut want = Vec::new();
     for i in 0..frames.len() {
         typed.take_output(&mut want);
-        typed.push_frame(frame(i), 40, None).unwrap();
+        typed
+            .push_frame(
+                frame(i),
+                zencodec::animation::FrameDuration::from_millis(40),
+                None,
+            )
+            .unwrap();
     }
     typed.take_output(&mut want);
     want.extend_from_slice(typed.finish(None).unwrap().data());
@@ -132,7 +138,12 @@ fn dyn_animation_encoder_streams_what_the_typed_encoder_does() {
             header = out.len();
         }
         assert!(a.pending_output().is_empty());
-        a.push_frame(frame(i), 40, None).unwrap();
+        a.push_frame(
+            frame(i),
+            zencodec::animation::FrameDuration::from_millis(40),
+            None,
+        )
+        .unwrap();
     }
     let n = a.pending_output().len();
     out.extend_from_slice(a.pending_output());

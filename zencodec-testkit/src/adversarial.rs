@@ -141,7 +141,7 @@ where
                 .push_frame_exact(pixels, case.requested, None)
                 .map(|()| case.requested)
         } else {
-            encoder.push_frame_timed(pixels, case.requested, None)
+            encoder.push_frame(pixels, case.requested, None)
         };
         match (&case.expected, result) {
             (Ok((duration, _)), Ok(actual)) if *duration == actual => (),
@@ -615,11 +615,12 @@ where
         .map_err(|error| fail(CHECK, error.to_string()))?;
     let typed_len = typed.pending_output().len();
     let erased_len = erased.pending_output().len();
+    let d50 = zencodec::animation::FrameDuration::from_millis(50);
     if !typed
-        .push_frame(rejected.clone(), 50, None)
+        .push_frame(rejected.clone(), d50, None)
         .is_err_and(|error| expected.matches(&error))
         || !erased
-            .push_frame(rejected, 50, None)
+            .push_frame(rejected, d50, None)
             .is_err_and(|error| expected.matches(error.as_ref()))
         || typed.pending_output().len() != typed_len
         || erased.pending_output().len() != erased_len
@@ -630,11 +631,11 @@ where
         ));
     }
     let typed = typed
-        .push_frame(accepted.clone(), 50, None)
-        .and_then(|()| typed.finish(None))
+        .push_frame(accepted.clone(), d50, None)
+        .and_then(|_| typed.finish(None))
         .map_err(|error| fail(CHECK, error.to_string()))?;
     erased
-        .push_frame(accepted, 50, None)
+        .push_frame(accepted, d50, None)
         .map_err(|error| fail(CHECK, error.to_string()))?;
     let erased = erased
         .finish(None)

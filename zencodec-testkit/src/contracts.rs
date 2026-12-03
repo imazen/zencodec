@@ -130,14 +130,14 @@ where
                 .push_frame_exact(pixels.clone(), *requested, None)
                 .map(|()| *requested)
         } else {
-            generic.push_frame_timed(pixels.clone(), *requested, None)
+            generic.push_frame(pixels.clone(), *requested, None)
         };
         let b = if exact {
             erased
                 .push_frame_exact(pixels.clone(), *requested, None)
                 .map(|()| *requested)
         } else {
-            erased.push_frame_timed(pixels.clone(), *requested, None)
+            erased.push_frame(pixels.clone(), *requested, None)
         };
         for (path, result) in [
             ("generic", a.map_err(|e| e.to_string())),
@@ -517,14 +517,14 @@ where
                     generic.push_frame_exact(pixels.clone(), duration, None)
                 } else {
                     generic
-                        .push_frame_timed(pixels.clone(), duration, None)
+                        .push_frame(pixels.clone(), duration, None)
                         .map(|_| ())
                 };
                 let b = if exact {
                     dynamic.push_frame_exact(pixels.clone(), duration, None)
                 } else {
                     dynamic
-                        .push_frame_timed(pixels.clone(), duration, None)
+                        .push_frame(pixels.clone(), duration, None)
                         .map(|_| ())
                 };
                 let a = a
@@ -540,11 +540,12 @@ where
                 }
             }
         }
+        let dur = zencodec::animation::FrameDuration::from_millis(delay);
         generic
-            .push_frame(pixels.clone(), delay, None)
+            .push_frame(pixels.clone(), dur, None)
             .map_err(|e| fail(CHECK, e.to_string()))?;
         dynamic
-            .push_frame(pixels.clone(), delay, None)
+            .push_frame(pixels.clone(), dur, None)
             .map_err(|e| fail(CHECK, e.to_string()))?;
     }
     let a = generic

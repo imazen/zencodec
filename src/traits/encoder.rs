@@ -369,34 +369,23 @@ pub trait AnimationFrameEncoder: Sized {
         self.consume_output(n);
     }
 
-    /// Push a complete full-canvas frame.
+    /// Push a complete full-canvas frame using the destination's timing resolution.
     ///
-    /// Pass `None` if cancellation is not needed.
+    /// Returns the actual encoded [`FrameDuration`](crate::animation::FrameDuration)
+    /// so rounding is observable. Codecs retain cumulative rounding error rather
+    /// than rounding each frame in isolation. Zero is not clamped to a player
+    /// minimum. Field overflow and unsupported zero-duration frames remain
+    /// errors. A failure must not advance timing state.
+    ///
+    /// Use [`FrameDuration::from_millis`](crate::animation::FrameDuration::from_millis)
+    /// for whole-millisecond durations, or [`Self::push_frame_exact`] to forbid
+    /// rounding. Pass `None` if cancellation is not needed.
     fn push_frame(
-        &mut self,
-        pixels: PixelView<'_>,
-        duration_ms: u32,
-        pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<(), Self::Error>;
-
-    /// Push a frame using the destination's timing resolution.
-    ///
-    /// Returns the actual encoded duration so rounding is observable. Codecs
-    /// retain cumulative rounding error rather than rounding each frame in
-    /// isolation. Zero is not clamped to a player minimum. Field overflow and
-    /// unsupported zero-duration frames remain errors. A failure must not
-    /// advance timing state. Use [`Self::push_frame_exact`] to forbid rounding.
-    /// The compatibility default uses the exact path; adapters with a finite
-    /// clock override this with destination-aware quantization.
-    fn push_frame_timed(
         &mut self,
         pixels: PixelView<'_>,
         duration: crate::animation::FrameDuration,
         pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<crate::animation::FrameDuration, Self::Error> {
-        self.push_frame_exact(pixels, duration, pulse)?;
-        Ok(duration)
-    }
+    ) -> Result<crate::animation::FrameDuration, Self::Error>;
 
     /// Push a frame with its exact encoded source duration.
     ///
@@ -404,8 +393,7 @@ pub trait AnimationFrameEncoder: Sized {
     /// accepting the frame. They must not round, clamp a minimum, saturate, or
     /// wrap the format's timing field. Zero remains zero when supported by the
     /// format; JXL display helpers and codecs requiring positive durations can
-    /// reject it. The default rejects even whole milliseconds because legacy
-    /// `push_frame` implementations may silently quantize those values.
+    /// reject it. The default rejects rather than silently quantizing.
     fn push_frame_exact(
         &mut self,
         _pixels: PixelView<'_>,
@@ -434,9 +422,9 @@ impl AnimationFrameEncoder for () {
     fn push_frame(
         &mut self,
         _: PixelView<'_>,
-        _: u32,
+        _: crate::animation::FrameDuration,
         _: Option<&dyn crate::Pulse>,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<crate::animation::FrameDuration, Self::Error> {
         Err(crate::UnsupportedOperation::AnimationEncode)
     }
 
