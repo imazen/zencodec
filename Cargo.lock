@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec"
-version = "0.3.0"
+version = "0.2.0"
 dependencies = [
  "almost-enough",
  "bytemuck",
@@ -1540,7 +1540,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-coroutine"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "almost-enough",
  "enough",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-io"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "almost-enough",
  "enough",
@@ -1566,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-media"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "enough",
  "spin",
@@ -1577,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-media-testkit"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "enough",
  "zencodec",
@@ -1588,7 +1588,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-testkit"
-version = "0.3.0"
+version = "0.2.0"
 dependencies = [
  "enough",
  "how-far-along",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "zenmeta"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "kamadak-exif",
  "proptest",
