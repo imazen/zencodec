@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/zencodec/latest?style=flat-square)](https://github.com/imazen/zencodec/releases)
+
 ## Native image selection (unreleased experiment)
 
 ### QUEUED BREAKING CHANGES
