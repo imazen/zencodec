@@ -9,7 +9,7 @@
 
 ## summary
 #
-#   inherent methods                           91
+#   inherent methods                           92
 #   trait roster entries (type × trait)       136
 #
 # per-module pub lines:
@@ -26,14 +26,14 @@
 #   frame                             5
 #   gainmap                           2
 #   image                             5
-#   inventory                         6
+#   inventory                         7
 #   metadata_rewrite                  2
 #   operation                         7
 #   output_patch                      1
 #   source                            5
 #   time                              2
 
-## items (91 lines)
+## items (92 lines)
 
 pub fn ErrorCategory::assert_fields_are_eq(&self)
 pub fn ImageFormat::assert_fields_are_eq(&self)
@@ -109,6 +109,7 @@ pub fn inventory::InventoryError::assert_fields_are_eq(&self)
 pub fn inventory::Part::assert_fields_are_eq(&self)
 pub fn inventory::PartId::assert_fields_are_eq(&self)
 pub fn inventory::PartTag::assert_fields_are_eq(&self)
+pub fn inventory::UnconsumedPart<'a>::assert_fields_are_eq(&self)
 pub fn metadata_rewrite::Entry::assert_fields_are_eq(&self)
 pub fn metadata_rewrite::Error::assert_fields_are_eq(&self)
 pub fn operation::ChoiceId::assert_fields_are_eq(&self)

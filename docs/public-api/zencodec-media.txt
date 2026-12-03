@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-media.txt 730 lines (supported surface) | zencodec-media.features.txt 100 added (features: std) | zencodec-media.internal.txt 56 lines (56 hidden + 0 excluded-feature)
+# files: zencodec-media.txt 733 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 56 lines (56 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,9 +14,9 @@
 #   pub types (struct/enum/trait/alias)       103
 #   pub consts/statics                         54
 #   free functions                             11
-#   inherent methods                          179
+#   inherent methods                          181
 #   struct fields                             112
-#   enum variants                             124
+#   enum variants                             125
 #   re-exports                                 28
 #   trait roster entries (type × trait)       291
 #   conditional trait impls (verbatim)          3
@@ -26,18 +26,18 @@
 # per-module pub lines:
 #   (root)                           62
 #   adapt                            27
-#   container                       103
+#   container                       105
 #   frame                            17
 #   limits                           16
 #   packet                           55
 #   policy                            9
 #   registry                        104
 #   resources                        18
-#   session                          92
+#   session                          93
 #   timeline                         58
 #   track                            62
 
-## items (623 lines)
+## items (626 lines)
 
 pub mod zencodec_media
 pub mod adapt
@@ -166,6 +166,7 @@ pub fn container::DynMuxer::begin_exact_timing(&mut self, &[track::TrackInfo], c
 pub fn container::DynMuxer::consume_output(&mut self, usize)
 pub fn container::DynMuxer::finish(alloc::boxed::Box<Self>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::output_patch::OutputFinish, session::SessionError<zencodec::traits::incremental::ErasedError>>
 pub fn container::DynMuxer::pending_output(&self) -> &[u8]
+pub fn container::DynMuxer::release_ready_fragment(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<zencodec::traits::incremental::ErasedError>>
 pub fn container::DynMuxer::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn container::DynMuxer::write_packet(&mut self, packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<zencodec::traits::incremental::ErasedError>>
 pub trait container::Muxer
@@ -176,6 +177,7 @@ pub fn container::Muxer::begin_exact_timing(&mut self, &[track::TrackInfo], cont
 pub fn container::Muxer::consume_output(&mut self, usize)
 pub fn container::Muxer::finish(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::output_patch::OutputFinish, session::SessionError<Self::Error>> where Self: core::marker::Sized
 pub fn container::Muxer::pending_output(&self) -> &[u8]
+pub fn container::Muxer::release_ready_fragment(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
 pub fn container::Muxer::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn container::Muxer::write_packet(&mut self, packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
 pub trait container::SeekableDemuxer: container::Demuxer
@@ -476,6 +478,7 @@ pub session::UnsupportedMedia::ExactTiming
 pub session::UnsupportedMedia::ForwardOnlyLayout
 pub session::UnsupportedMedia::PixelFormat
 pub session::UnsupportedMedia::PresentationTimeline
+pub session::UnsupportedMedia::ReadyFragmentRelease
 pub session::UnsupportedMedia::Seek
 #[non_exhaustive] pub struct session::CodecConfig
 pub session::CodecConfig::codec: track::CodecId
