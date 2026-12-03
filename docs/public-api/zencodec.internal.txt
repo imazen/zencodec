@@ -13,12 +13,14 @@
 #   trait roster entries (type × trait)       152
 #
 # per-module pub lines:
-#   (root)                           19
-#   advanced                         16
+#   (root)                            7
+#   advanced                         20
 #   animation                         1
 #   collection                        5
+#   color                             3
 #   decode                            8
 #   encode                            3
+#   errors                            5
 #   estimate                          2
 #   exif                              3
 #   frame                             5
@@ -34,25 +36,13 @@
 
 ## items (97 lines)
 
-pub fn CodecIoKind::assert_fields_are_eq(&self)
-pub fn ColorEmitFields::assert_fields_are_eq(&self)
-pub fn ColorEmitPolicy::assert_fields_are_eq(&self)
 pub fn ErrorCategory::assert_fields_are_eq(&self)
-pub fn IccDisposition::assert_fields_are_eq(&self)
-pub fn ImageError::assert_fields_are_eq(&self)
 pub fn ImageFormat::assert_fields_are_eq(&self)
 pub fn ImageSequence::assert_fields_are_eq(&self)
 pub fn LimitExceeded::assert_fields_are_eq(&self)
-pub fn MetadataFields::assert_fields_are_eq(&self)
 pub fn MetadataPolicy::assert_fields_are_eq(&self)
 pub fn OrientationHint::assert_fields_are_eq(&self)
-pub fn RegistrationError::assert_fields_are_eq(&self)
-pub fn RegistrationId::assert_fields_are_eq(&self)
-pub fn RequestError::assert_fields_are_eq(&self)
-pub fn ResourceError::assert_fields_are_eq(&self)
 pub fn ResourceLimits::assert_fields_are_eq(&self)
-pub fn StreamOffset::assert_fields_are_eq(&self)
-pub fn Supplements::assert_fields_are_eq(&self)
 pub fn advanced::BoundaryId::assert_fields_are_eq(&self)
 pub fn advanced::ColorCarriers::assert_fields_are_eq(&self)
 pub fn advanced::DecodeBoundary::assert_fields_are_eq(&self)
@@ -61,20 +51,27 @@ pub fn advanced::Input<'a>::assert_fields_are_eq(&self)
 pub fn advanced::InputRequest::assert_fields_are_eq(&self)
 pub fn advanced::InputRequirement::assert_fields_are_eq(&self)
 pub fn advanced::InterpretationFacts::assert_fields_are_eq(&self)
+pub fn advanced::MetadataFields::assert_fields_are_eq(&self)
 pub fn advanced::OrientationPlan::assert_fields_are_eq(&self)
 pub fn advanced::OutputTiming::assert_fields_are_eq(&self)
 pub fn advanced::Progress::assert_fields_are_eq(&self)
+pub fn advanced::RegistrationError::assert_fields_are_eq(&self)
+pub fn advanced::RegistrationId::assert_fields_are_eq(&self)
 pub fn advanced::RowStrip::assert_fields_are_eq(&self)
 pub fn advanced::SourcePasses::assert_fields_are_eq(&self)
 pub fn advanced::StillDecoderConfig<T>::assert_fields_are_eq(&self)
 pub fn advanced::StillEncoderConfig<T>::assert_fields_are_eq(&self)
 pub fn advanced::StripDimensions::assert_fields_are_eq(&self)
+pub fn advanced::Supplements::assert_fields_are_eq(&self)
 pub fn animation::FrameDuration::assert_fields_are_eq(&self)
 pub fn collection::CollectionOpenError::assert_fields_are_eq(&self)
 pub fn collection::DiscoveryUsage::assert_fields_are_eq(&self)
 pub fn collection::ImageDescription::assert_fields_are_eq(&self)
 pub fn collection::RegionRequest::assert_fields_are_eq(&self)
 pub fn collection::SelectionError::assert_fields_are_eq(&self)
+pub fn color::ColorEmitFields::assert_fields_are_eq(&self)
+pub fn color::ColorEmitPolicy::assert_fields_are_eq(&self)
+pub fn color::IccDisposition::assert_fields_are_eq(&self)
 pub fn decode::BatchMeta::assert_fields_are_eq(&self)
 pub fn decode::ByteRange::assert_fields_are_eq(&self)
 pub fn decode::DecodeCapabilities::assert_fields_are_eq(&self)
@@ -86,6 +83,11 @@ pub fn decode::OutputInfo::assert_fields_are_eq(&self)
 pub fn encode::AnimationOutputTiming::assert_fields_are_eq(&self)
 pub fn encode::EncodePolicy::assert_fields_are_eq(&self)
 pub fn encode::OutputBuffer::assert_fields_are_eq(&self)
+pub fn errors::CodecIoKind::assert_fields_are_eq(&self)
+pub fn errors::ImageError::assert_fields_are_eq(&self)
+pub fn errors::RequestError::assert_fields_are_eq(&self)
+pub fn errors::ResourceError::assert_fields_are_eq(&self)
+pub fn errors::StreamOffset::assert_fields_are_eq(&self)
 pub fn estimate::ComputeEnvironment::assert_fields_are_eq(&self)
 pub fn estimate::ImageCharacteristics::assert_fields_are_eq(&self)
 pub fn exif::EntryRef<'e>::assert_fields_are_eq(&self)
@@ -134,34 +136,16 @@ pub fn time::Timestamp::assert_fields_are_eq(&self)
 
 ## trait impls (152 types)
 
-AllocPreference: TrivialClone
-CicpEmission: TrivialClone
-CodecIoKind: TrivialClone
-ColorAuthority: TrivialClone
-ColorEmitError: TrivialClone
-ColorEmitFields: TrivialClone
-ColorEmitPolicy: TrivialClone
 ErrorCategory: TrivialClone
 IccRetention: TrivialClone
-ImageError: TrivialClone
 ImageFormat: TrivialClone
-InternalKind: TrivialClone
-InvalidKind: TrivialClone
-LimitKind: TrivialClone
-MetadataFields: TrivialClone
 MetadataPolicy: TrivialClone
 OrientationHint: TrivialClone
-PolicyKind: TrivialClone
-RequestError: TrivialClone
 Resolution: TrivialClone
-ResolutionError: TrivialClone
 ResolutionUnit: TrivialClone
-ResourceError: TrivialClone
 ResourceLimits: TrivialClone
-StreamOffset: TrivialClone
 ThreadingPolicy: TrivialClone
 TranscodeBarrier: TrivialClone
-UnsupportedImageKind: TrivialClone
 UnsupportedOperation: TrivialClone
 advanced::BoundaryAction: TrivialClone
 advanced::BoundaryId: TrivialClone
@@ -172,6 +156,7 @@ advanced::InputRequest: TrivialClone
 advanced::InputRequirement: TrivialClone
 advanced::InterpretationState: TrivialClone
 advanced::InterpretationUnavailable: TrivialClone
+advanced::MetadataFields: TrivialClone
 advanced::OrientationPlan: TrivialClone
 advanced::OutputPhase: TrivialClone
 advanced::OutputTiming: TrivialClone
@@ -190,6 +175,11 @@ collection::ImageDescription: TrivialClone
 collection::ImageRequest: TrivialClone
 collection::RegionRequest: TrivialClone
 collection::SelectionError: TrivialClone
+color::CicpEmission: TrivialClone
+color::ColorAuthority: TrivialClone
+color::ColorEmitError: TrivialClone
+color::ColorEmitFields: TrivialClone
+color::ColorEmitPolicy: TrivialClone
 decode::BatchMeta: TrivialClone
 decode::ByteRange: TrivialClone
 decode::DecodePolicy: TrivialClone
@@ -204,6 +194,16 @@ encode::Fidelity: TrivialClone
 encode::FidelityRejection: TrivialClone
 encode::FidelityTargetError: TrivialClone
 encode::LossyTarget: TrivialClone
+errors::CodecIoKind: TrivialClone
+errors::ImageError: TrivialClone
+errors::InternalKind: TrivialClone
+errors::InvalidKind: TrivialClone
+errors::PolicyKind: TrivialClone
+errors::RequestError: TrivialClone
+errors::ResolutionError: TrivialClone
+errors::ResourceError: TrivialClone
+errors::StreamOffset: TrivialClone
+errors::UnsupportedImageKind: TrivialClone
 estimate::ComputeEnvironment: TrivialClone
 estimate::ResourceEstimate: TrivialClone
 estimate::SimdTier: TrivialClone
@@ -279,6 +279,8 @@ plane::PlaneEncoding: TrivialClone
 plane::PlaneError: TrivialClone
 plane::PlaneRole: TrivialClone
 plane::PlaneSpec: TrivialClone
+resources::AllocPreference: TrivialClone
+resources::LimitKind: TrivialClone
 source::AccessPattern: TrivialClone
 source::Acquisition: TrivialClone
 source::ByteOffer: TrivialClone

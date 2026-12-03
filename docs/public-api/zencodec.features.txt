@@ -19,9 +19,9 @@
 
 ## items (2 lines)
 
+pub const fn errors::CodecIoKind::kind(&self) -> core::option::Option<core::io::error::ErrorKind>
 pub fn estimate::ComputeEnvironment::host() -> Self
-pub const fn CodecIoKind::kind(&self) -> core::option::Option<core::io::error::ErrorKind>
 
 ## trait impls (1 types)
 
-CodecIoKind: From<&core::io::error::Error>, From<core::io::error::ErrorKind>
+errors::CodecIoKind: From<&core::io::error::Error>, From<core::io::error::ErrorKind>

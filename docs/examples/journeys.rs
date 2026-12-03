@@ -215,7 +215,7 @@ mod finalize_example {
     use std::sync::Arc;
     use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
     use zencodec::decode::DecoderConfig;
-    use zencodec::encode::{EncodeJob, EncodeOutput, EncoderConfig};
+    use zencodec::encode::{EncodeOutput, EncoderConfig};
     use zencodec_io::tokio_io::{BytesSource, Inline, decode_async};
     use zencodec_io::{DriveOptions, EncoderSink};
     type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -224,11 +224,11 @@ mod finalize_example {
         let decoder = QoiDecoderConfig::new()
             .job()
             .into_incremental_decoder(&[])?;
-        let encoder = QoiEncoderConfig::new().job().encoder()?;
+        let job = QoiEncoderConfig::new().job();
         let mut source = BytesSource(bytes);
         let compute = Inline;
         // ANCHOR: finalize
-        let sink = EncoderSink::new(encoder);
+        let sink = EncoderSink::new(job);
         let (_, sink) = decode_async(
             decoder,
             sink,

@@ -19,7 +19,7 @@ expensive to ship wrong:
   GPS/camera/timestamp tags the policy dropped are *actually gone* — not merely
   absent from a struct field.
 - **Cross-path pixel equivalence.** A codec usually offers several feeding modes
-  (one-shot `encode`, incremental `push_rows`, pull `encode_from`; one-shot
+  (one-shot `encode`, incremental `RowEncoder::push_rows`; one-shot
   `decode`, `streaming_decoder`, `push_decoder`). They must all produce identical
   pixels. `check_cross_path_pixel_equivalence` runs every advertised path and
   diffs the results byte-for-byte. `check_animation_cross_path_equivalence` does
@@ -28,7 +28,7 @@ expensive to ship wrong:
 - **Capability honesty.** `EncodeCapabilities` / `DecodeCapabilities` are
   load-bearing — callers branch on them. `check_capability_honesty` exercises
   them comprehensively, in both directions: every declared capability
-  (`push_rows`, `encode_from`, animation, streaming, `lossless`, `cheap_probe`,
+  (`push_rows`, animation, streaming, `lossless`, `cheap_probe`,
   the `icc`/`exif`/`xmp`/`cicp` metadata channels, `native_alpha`) must actually
   work, and every undeclared optional path must decline with `UnsupportedOperation`
   rather than panicking or silently succeeding. All violations are reported
@@ -74,9 +74,9 @@ expensive to ship wrong:
   `check_read_at_contract` checks a `ReadAt` source.
 - **Streaming encode output.** `check_streaming_output_honesty`: an encoder
   that declares `streaming_output` has bytes pending before `finish` once
-  `begin` has run, draining them leaves the file byte-identical, and the result
-  decodes to the `push_rows` pixels; an undeclared one keeps `pending_output`
-  empty.
+  `EncodeJob::row_encoder` has started it, draining them leaves the file
+  byte-identical, and the result decodes to the `push_rows` pixels; an undeclared
+  one keeps `pending_output` empty.
 - **Error classification.** `check_decode_truncation_series` feeds a
   deterministic series of truncated prefixes of a known-good image and requires
   every failure to classify as *incomplete input* (never `Internal`, OOM, or an

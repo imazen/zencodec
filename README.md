@@ -46,13 +46,14 @@ changes only the config type:
 ```rust,ignore
 use std::borrow::Cow;
 use zenjpeg::{JpegEncoderConfig, JpegDecoderConfig};
-use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
+use zencodec::encode::{EncoderConfig, EncodeJob, Encoder, Fidelity};
 use zencodec::decode::{DecoderConfig, DecodeJob, Decode};
 
-// Encode. `with_generic_quality` is the codec-agnostic knob on a calibrated
-// 0.0..=100.0 scale (NOT 0.0..=1.0); higher is better. Read it back with
-// `generic_quality()` — `None` means the codec has no quality dial.
-let config = JpegEncoderConfig::new().with_generic_quality(85.0);
+// Encode. `with_fidelity` is the codec-agnostic quality dial: `Fidelity::Lossless`,
+// perceptual targets (`Fidelity::ssim2`, `butteraugli`, `zensim_a`/`zensim_b`), or
+// `Fidelity::codec_quality(q)`. Read back what the codec resolved via
+// `resolved_target_fidelity()`.
+let config = JpegEncoderConfig::new().with_fidelity(Fidelity::codec_quality(85.0));
 // `pixels` is a zenpixels::PixelBuf from your pipeline.
 let output = config.job().encoder()?.encode(pixels.as_view())?;
 let jpeg_bytes = output.into_vec();
@@ -72,7 +73,9 @@ When default job settings are fine, each config trait ships one-shot
 conveniences — `EncoderConfig::encode`, `DecoderConfig::decode` / `probe`:
 
 ```rust,ignore
-let jpeg = JpegEncoderConfig::new().with_generic_quality(85.0).encode(pixels)?;
+let jpeg = JpegEncoderConfig::new()
+    .with_fidelity(Fidelity::codec_quality(85.0))
+    .encode(pixels)?;
 let info = JpegDecoderConfig::new().probe(jpeg.data())?;   // header only
 let image = JpegDecoderConfig::new().decode(jpeg.data())?; // full decode
 ```
@@ -91,6 +94,7 @@ HEIC, DNG before TIFF), and encoding is keyed by `ImageFormat`. The set is
 
 ```rust,ignore
 use std::sync::LazyLock;
+use zencodec::encode::{EncoderConfig, Fidelity};
 use zencodec::{CodecSet, ImageFormat, ResourceLimits};
 
 static CODECS: LazyLock<CodecSet> = LazyLock::new(|| {
@@ -98,7 +102,10 @@ static CODECS: LazyLock<CodecSet> = LazyLock::new(|| {
         .with_limits(ResourceLimits::for_untrusted_input())
         .with_decoder(zenjpeg::JpegDecoderConfig::new())
         .with_decoder(zenpng::PngDecoderConfig::new())
-        .with_encoder(zenjpeg::JpegEncoderConfig::new().with_generic_quality(85.0))
+        .with_encoder(
+            zenjpeg::JpegEncoderConfig::new()
+                .with_fidelity(Fidelity::codec_quality(85.0)),
+        )
 });
 
 let image = CODECS.decode(&bytes)?;                            // detect → decode
@@ -139,7 +146,7 @@ Executor   →  borrows pixel data or file bytes, consumes self to produce outpu
 ```
 
 ```text
-ENCODE:  EncoderConfig → EncodeJob → Encoder / AnimationFrameEncoder
+ENCODE:  EncoderConfig → EncodeJob → Encoder (one-shot) / RowEncoder (streaming) / AnimationFrameEncoder
 DECODE:  DecoderConfig → DecodeJob<'a> → Decode / StreamingDecode / AnimationFrameDecoder
 ```
 
@@ -148,7 +155,7 @@ Config lives in a struct and gets shared across threads. A web server keeps one 
 Each layer also has object-safe `Dyn*` variants for codec-agnostic dispatch:
 
 ```text
-DynEncoderConfig → DynEncodeJob → DynEncoder / DynAnimationFrameEncoder
+DynEncoderConfig → DynEncodeJob → DynEncoder / DynRowEncoder / DynAnimationFrameEncoder
 DynDecoderConfig → DynDecodeJob → DynDecoder / DynStreamingDecoder / DynAnimationFrameDecoder
 ```
 
@@ -290,10 +297,10 @@ A codec surfaces errors one of two ways; both let you route on a coarse
 
 ```rust,ignore
 use zencodec::enough::StopReason;
-use zencodec::{
-    CategorizedError, CodecErrorExt, ErrorCategory, ImageError, InvalidKind, RequestError,
-    ResourceError,
+use zencodec::errors::{
+    CategorizedError, ImageError, InvalidKind, RequestError, ResourceError,
 };
+use zencodec::{CodecErrorExt, ErrorCategory};
 
 // Typed path shown here via `category()`; on a `Box<dyn Error>` from dyn dispatch
 // use `e.error_category()` and match `Some(..)` / `None` instead. The origin-first
@@ -408,13 +415,17 @@ probes and writes its rows once the input is complete, with pixels identical
 to its push path. zenbitmaps decodes rows as bytes arrive; codecs built on
 `WholeFileIncremental` emit rows only at the end.
 
-`Encoder::begin` declares the image size up front and returns an
-`OutputTiming`: whether this encoder, with its configuration, hands out
-encoded bytes through `pending_output` as rows arrive, and how many rows it
-holds back. A streaming decode-to-encode transcode holds one strip and a
-bounded window rather than two whole images. JPEG with fixed Huffman tables,
-PNM, QOI and IMIJ row groups stream; optimized-table JPEG and bottom-up BMP
-answer `AT_FINISH`.
+`EncodeJob::row_encoder(&EncodeDeclaration)` declares the image geometry, pixel
+format, color space, and destination access up front and returns a started
+[`RowEncoder`] whose committed `plan()` reports its `OutputTiming` (whether this
+configuration hands out encoded bytes through `pending_output` as rows arrive,
+and how many rows it holds back). A streaming decode-to-encode transcode holds
+one strip and a bounded window rather than two whole images. JPEG with fixed
+Huffman tables, PNM, QOI and IMIJ row groups stream; optimized-table JPEG and
+bottom-up BMP answer `AT_FINISH`. Codecs that only implement one-shot `Encoder`
+still plug into any row-push pipeline via `BufferedRowEncoder` /
+`EncodeJob::buffered_row_encoder` / `CodecSet::row_start_or_buffered` (which
+honestly report `OutputTiming::AT_FINISH`).
 
 The loops live outside this crate, in the workspace's
 [`zencodec-io`](https://github.com/imazen/zencodec/tree/main/zencodec-io):
@@ -455,9 +466,7 @@ let cfg = my_encoder_config
 - **`CodecSpecificQuality(q)`** — the codec's own native quality scale (meaning differs per codec).
 
 These are **blind, single-pass**: the target maps to a native dial in one encode,
-no re-encode loop. A codec that hasn't implemented native fidelity still behaves
-sensibly — the default bridges to the legacy `with_lossless` / `with_generic_quality`
-setters. Read back what the codec resolved to with
+no re-encode loop. Read back what the codec resolved to with
 `resolved_target_fidelity() -> Option<Fidelity>`.
 
 > A `LosslessMode` container variant (lossless coding within a loss budget — the
@@ -482,7 +491,9 @@ setters. Read back what the codec resolved to with
 Re-encode and recompress pipelines need to decide what metadata survives. `Metadata::filtered` applies a `MetadataPolicy`, so callers never hand-parse EXIF:
 
 ```rust,ignore
-use zencodec::{MetadataPolicy, MetadataFields, IccRetention, exif::{ExifPolicy, Retention}};
+use zencodec::advanced::MetadataFields;
+use zencodec::exif::{ExifPolicy, Retention};
+use zencodec::{IccRetention, MetadataPolicy};
 
 // Decode → filter → re-encode. `Web` (recommended for publishing) keeps the ICC profile
 // (unless a redundant sRGB), EXIF orientation + rights, and CICP/HDR color
@@ -538,7 +549,8 @@ Pass the source provenance, current pixel interpretation and target capabilities
 to the color resolver before creating an output header.
 
 ```rust,ignore
-use zencodec::{ColorEmitPolicy, resolve_color_emit};
+use zencodec::color::resolve_color_emit;
+use zencodec::ColorEmitPolicy;
 
 let plan = resolve_color_emit(&source_color, &pixels.format().color, &target_caps,
                               ColorEmitPolicy::Balanced)?;
@@ -556,16 +568,20 @@ See [the color emission contract](docs/color-emit-model.md).
 
 | Module | Contents |
 |--------|----------|
-| `zencodec::encode` | `EncoderConfig`, `EncodeJob`, `Encoder`, `AnimationFrameEncoder`, `EncodeOutput`, `EncodeCapabilities`, `EncodePolicy`, `best_encode_format`, dyn dispatch traits (`DynEncoderConfig`, `DynEncodeJob`, `DynEncoder`, `DynAnimationFrameEncoder`) |
+| `zencodec::encode` | `EncoderConfig`, `EncodeJob`, `Encoder` (one-shot), `RowEncoder` (streaming/replay), `BufferedRowEncoder`, `RowEncodeStart` (+ `BufferedEncode`, `BufferedEncodeJob`, `StartedRowEncoder`, `RowEncodeFn`, `CodecSetRowStart`, `DynRowAdapter`), `AnimationFrameEncoder`, `EncodeDeclaration`, `EncodePlan`, `EncodeOutput`, `EncodeCapabilities`, `EncodePolicy`, `Fidelity`, `LossyTarget`, `best_encode_format`, dyn dispatch traits (`DynEncoderConfig`, `DynEncodeJob`, `DynEncoder`, `DynRowEncoder`, `DynAnimationFrameEncoder`) |
 | `zencodec::decode` | `DecoderConfig`, `DecodeJob`, `Decode`, `StreamingDecode`, `AnimationFrameDecoder`, sans-I/O `IncrementalDecode` (`Input`, `InputRequest`, `Event`, `Progress`, `StepError`, `FusedIncrementalDecoder`, `erase_incremental`, `DynIncrementalDecoder`), `DecodeOutput`, `DecodeCapabilities`, `DecodePolicy`, `DecodeRowSink`, `RowStrip`, `StripDimensions`, `SinkError`, `OutputInfo`, `SourceEncodingDetails`, `negotiate_pixel_format`, `is_format_available`, dyn dispatch traits (`DynDecoderConfig`, `DynDecodeJob`, `DynDecoder`, `DynStreamingDecoder`, `DynAnimationFrameDecoder`) |
-| `zencodec::advanced` | Codec-authoring helpers: `StillEncoder`/`StillEncoderConfig`/`StillEncodeJob`/`StillEncodeExec`, `StillDecoder`/`StillDecoderConfig`/`StillDecodeJob`/`StillDecodeExec`, and re-exports of `helpers`, `plane`, `sample`, `frame`, `collection`, `storage` |
+| `zencodec::color` | `resolve_color_emit`, `ColorEmitPolicy`, `ColorEmitPlan`, `ColorEmitFields`, `ColorAuthority`, `IccDisposition`, `CicpEmission`, `SynthesizedIcc`, `TargetColorCapabilities`, `ColorEmitError` |
+| `zencodec::errors` | `CodecError`, `CodecErrorExt`, `CategorizedError`, `ErrorCategory`, `ImageError`, `RequestError`, `ResourceError`, `InvalidKind`, `PolicyScope`, `IoErrorKind`, `InternalKind`, `UnsupportedOperation`, `LimitExceeded`, `LimitKind`, `find_cause` |
+| `zencodec::animation` | `AnimationFrame`, `OwnedAnimationFrame`, `FrameDuration`, `TimingQuantizer`, `TrackTiming`, `PresentationMap` |
+| `zencodec::resources` | `ResourceLimits`, `AllocPreference`, `LimitExceeded`, `LimitKind`, `ThreadingPolicy` |
+| `zencodec::advanced` | Codec-authoring helpers: `StillEncoder`/`StillEncoderConfig`/`StillEncodeJob`/`StillEncodeExec`, `StillDecoder`/`StillDecoderConfig`/`StillDecodeJob`/`StillDecodeExec`, `Unsupported`, `Extensions`, `ImageFormatDefinition`, `MetadataFields`, `Supplements`, and re-exports of `helpers`, `plane`, `sample`, `frame`, `collection`, `storage` |
 | `zencodec::source` | `ReadAt` (random-access source: `read_at`, batched `read_many_at`, `as_slice`), object-safe `DynReadAt`, `SliceReadAt`, `ReadAtShim`, `SourceError`, `AccessPattern` |
 | `zencodec::estimate` | `ResourceEstimate` (predicted peak memory / wall + CPU time / core-scaling, all `Option`), `ComputeEnvironment` (cores, RAM, `SimdTier`), `ImageCharacteristics`, `SimdTier`, `ThreadingInformation` — codec-agnostic resource estimation, surfaced via `EncoderConfig::estimate_encode_resources` / `DecoderConfig::estimate_decode_resources` |
 | `zencodec::gainmap` | `GainMapInfo`, `GainMapParams`, `GainMapChannel`, `GainMapDirection`, `GainMapPresence`, `Iso21496Format` (`AvifTmap`, `JxlJhgm`, `JpegApp2BodyWithUrn`), `ISO_21496_1_URN`, `ISO_21496_1_PRIMARY_APP2_BODY`, `serialize_iso21496_fmt` / `serialize_iso21496_fmt_into` / `parse_iso21496_fmt`, `GainMapParseError` — cross-codec gain map types and wire-format helpers (ISO 21496-1) |
-| `zencodec::exif` | Structured EXIF/TIFF: `Exif` (borrowing parse → prune → serialize), `ExifPolicy` (7 keep/discard categories), `Retention`, `ByteOrder`, `retain` |
+| `zencodec::exif` | Structured EXIF/TIFF: `Exif` (borrowing parse → prune → serialize), `ExifPolicy` (12 keep/discard categories), `Retention`, `ByteOrder`, `retain` |
 | `zencodec::helpers` | Codec implementation helpers (not consumer API) — shared boilerplate for trait implementors, plus the lightweight `parse_exif_orientation` accessor |
 | `zencodec::prelude` | One-import bundle of every encode/decode trait (generic + dyn) |
-| root | `CodecSet` / `CodecSetError` (multi-codec registry: registration-derived detection, format-keyed encode, shareable app-wide), `ImageFormat`, `ImageFormatDefinition`, `ImageFormatRegistry` (format detection via `ImageFormatRegistry::detect()`), `ImageInfo`, `Metadata`, `MetadataPolicy`, `MetadataFields`, `IccRetention`, `Exif`, `ExifPolicy`, `Retention`, `ByteOrder`, `Orientation`, `OrientationHint`, `ResourceLimits`, `AllocPreference`, `LimitExceeded`, `ThreadingPolicy`, `UnsupportedOperation`, `CodecErrorExt`, `find_cause`, `Unsupported`, `Extensions`, `AnimationFrame`, `OwnedAnimationFrame`, `resolve_color_emit`, `ColorEmitPolicy`, `ColorEmitPlan`, `ColorEmitFields`, `IccDisposition`, `CicpEmission`, `ColorAuthority`, `Cicp`, `ContentLightLevel`, `MasteringDisplay`, `Pulse`, `SharedPulse`, `NoPulse` (legacy `StopToken` / `Unstoppable`) |
+| root | Everyday caller allowlist: `CodecSet`, `CodecSetError`, `CodecSetIncrementalDecoder`, `TranscodeBarrier`, `ImageFormat`, `ImageFormatRegistry`, `ColorEmitPolicy`, `Rect`, `Cicp`, `ContentLightLevel`, `MasteringDisplay`, `ImageInfo`, `ImageSequence`, `Resolution`, `ResolutionUnit`, `SourceColor`, `IccRetention`, `Metadata`, `MetadataPolicy`, `Orientation`, `OrientationHint`, `LimitExceeded`, `ResourceLimits`, `ThreadingPolicy`, `UnsupportedOperation`, `CodecError`, `CodecErrorExt`, `ErrorCategory`, `find_cause`, `Pulse`, `SharedPulse`, `NoPulse`, `how_far`, `StopToken`, `Unstoppable`, `enough`, `whereat`, `At`, `ErrorAtExt`, `ResultAtExt` |
 
 The full API is always available. The only feature, `std`, lets
 `ErrorCategory::Io` carry a `std::io::ErrorKind`.

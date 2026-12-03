@@ -88,15 +88,11 @@ honors it. Read before changing metadata/color/orientation flow.
 
 Tiny, stable crate defining the common interface that all zen* codecs implement:
 
-- **Encode**: `EncoderConfig` → `EncodeJob` → `Encoder` (type-erased, accepts any `PixelSlice`)
-- **Encode animation**: `EncodeJob` → `AnimationFrameEncoder` (push frames one at a time)
+- **Encode**: `EncoderConfig` → `EncodeJob` → `Encoder` (one-shot, type-erased `PixelView`) / `RowEncoder` (streaming/replay via `row_encoder(&EncodeDeclaration)`) / `BufferedRowEncoder` (adapter over one-shot `Encoder`) / `RowEncodeStart` (unified row-start abstraction for `EncoderSink` & `transcode_async`)
+- **Encode animation**: `EncodeJob` → `AnimationFrameEncoder` (push frames via `FrameDuration`)
 - **Decode**: `DecoderConfig` → `DecodeJob` → `Decode` (one-shot), `StreamingDecode` (scanline batches), or `AnimationFrameDecoder` (animation)
-- **Dyn dispatch**: `DynEncoderConfig` / `DynDecoderConfig` for codec-agnostic pipelines
-- **Metadata**: `ImageInfo`, `Metadata`, `OutputInfo`, `Orientation`
-- **Format detection**: `ImageFormat::from_magic()`, `ImageFormatRegistry`
-- **Capabilities**: `EncodeCapabilities` / `DecodeCapabilities` (const-constructible flag structs)
-- **Errors**: `UnsupportedOperation`, `CodecErrorExt` (error chain inspection)
-- **Re-exports**: `enough` (cooperative cancellation), `Cicp`/`ContentLightLevel`/`MasteringDisplay` (from zenpixels)
+- **Dyn dispatch**: `DynEncoderConfig` / `DynDecoderConfig` / `DynEncodeJob` / `DynEncoder` / `DynRowEncoder` for codec-agnostic pipelines
+- **Narrowed root + domain modules**: `zencodec` root exports everyday caller types (`CodecSet`, `ImageFormat`, `ImageInfo`, `Metadata`, `MetadataPolicy`, `Orientation`, `ResourceLimits`, `ThreadingPolicy`, `CodecError`, `ErrorCategory`, `Pulse`, `SharedPulse`, `Cicp`, etc.); detailed types live in `zencodec::{encode, decode, color, errors, animation, resources, exif, gainmap, estimate, source, advanced}`.
 
 ## Design Rules
 
@@ -120,13 +116,14 @@ Tiny, stable crate defining the common interface that all zen* codecs implement:
 
 ## Key Design Decisions
 
-- **Type-erased encode**: `Encoder` accepts `PixelSlice<'_>` (type-erased, any format). Codecs do runtime dispatch internally. No per-format encode traits.
-- **`StreamingDecode`**: Pull-based scanline iterator. `impl StreamingDecode for ()` is the rejection stub for codecs that don't support streaming.
-- **Decode format negotiation**: Caller provides ranked `&[PixelDescriptor]` preference list. Decoder picks best match without lossy conversion.
-- **Sans-I/O**: `IncrementalDecode::step(input, sink, stop)` with driver-owned input
+- **Type-erased encode**: `Encoder` accepts `PixelView<'_>` (one-shot, any format), while streaming/replay row encoding lives on the separate `RowEncoder` trait started via `EncodeJob::row_encoder(&EncodeDeclaration)` with committed `RowEncoder::plan() -> &EncodePlan`. One-shot-only codecs adapt via `BufferedRowEncoder` / `RowEncodeStart`. Codecs do runtime dispatch internally; no per-format encode traits.
+- **`StreamingDecode`**: Pull-based scanline iterator. `impl StreamingDecode for Unsupported<E>` is the rejection stub for codecs that don't support streaming.
+- **Decode format negotiation**: Caller provides ranked `&[PixelFormat]` preference list. Decoder picks best match without lossy conversion.
+- **Sans-I/O**: `IncrementalDecode::step(input, sink, pulse)` with driver-owned input
   (the decoder takes a prefix and names its next `Request`); drivers live in
   `zencodec-io`, never here. Final rows always go through `provide_next_buffer`.
-  Encoders stream through `begin`/`pending_output`. Contract and decisions:
+  Row encoders stream through `EncodeJob::row_encoder(&EncodeDeclaration)` and
+  `RowEncoder::{push_rows, pending_output, consume_output, finish_output}`. Contract and decisions:
   `docs/range-decoding-contract.md`.
 
 ## Consumer version requirements: always current-plus-next minor (STANDING RULE)

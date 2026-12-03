@@ -19,7 +19,7 @@ Layer 3: Executor   (borrows pixel data or file bytes, consumes self)
 **Executor** borrows the actual pixels or file bytes. It consumes itself to produce output — single-shot by design. This prevents use-after-encode/decode bugs at the type level.
 
 ```text
-ENCODE:  EncoderConfig → EncodeJob → Encoder (or AnimationFrameEncoder)
+ENCODE:  EncoderConfig → EncodeJob → Encoder (one-shot) / RowEncoder (streaming) / AnimationFrameEncoder
 DECODE:  DecoderConfig → DecodeJob<'a> → Decode  (or StreamingDecode, AnimationFrameDecoder)
 ```
 
@@ -54,13 +54,13 @@ If your codec supports cancellation via `enough::Stop`, add a `From<StopReason>`
 ### Step 1: EncoderConfig
 
 ```rust
-use zencodec::encode::{EncodeCapabilities, EncodeJob, EncoderConfig};
+use zencodec::encode::{EncodeCapabilities, EncodeJob, EncoderConfig, Fidelity};
 use zencodec::ImageFormat;
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 #[derive(Clone, Debug)]
 pub struct MyEncoderConfig {
-    quality: Option<f32>,
+    fidelity: Option<Fidelity>,
 }
 
 // Declare capabilities as a static. These are compile-time constants.
@@ -80,12 +80,12 @@ impl EncoderConfig for MyEncoderConfig {
         ImageFormat::Jpeg // or whichever format
     }
 
-    fn supported_descriptors() -> &'static [PixelDescriptor] {
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
         // List every pixel format your encoder can accept without
         // lossy conversion. Order doesn't matter.
         &[
-            PixelDescriptor::RGB8_SRGB,
-            PixelDescriptor::GRAY8_SRGB,
+            PixelFormat::RGB8_SRGB,
+            PixelFormat::GRAY8_SRGB,
         ]
     }
 
@@ -93,14 +93,14 @@ impl EncoderConfig for MyEncoderConfig {
         &MY_ENCODE_CAPS
     }
 
-    // Override quality handling (default methods are no-ops):
-    fn with_generic_quality(mut self, quality: f32) -> Self {
-        self.quality = Some(quality);
+    // Override fidelity handling (default methods are no-ops):
+    fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
         self
     }
 
-    fn generic_quality(&self) -> Option<f32> {
-        self.quality
+    fn resolved_target_fidelity(&self) -> Option<Fidelity> {
+        self.fidelity
     }
 
     fn job(self) -> MyEncodeJob {
@@ -118,15 +118,12 @@ The `with_*` / getter pairs follow a pattern: if your codec doesn't support a kn
 
 #### Fidelity: honour what you can, report what you did
 
-`with_fidelity(Fidelity)` is the cross-codec entry point for "how lossy"
+`with_fidelity(Fidelity)` is the single cross-codec entry point for "how lossy"
 (`Lossless`, or `Lossy(LossyTarget)` — a codec-scale quality, or an
 SSIMULACRA2 / butteraugli / zensim target). It is infallible and best-effort;
 the contract lives entirely in `resolved_target_fidelity()`, which must tell
-the truth. The defaults bridge to `with_lossless` / `with_generic_quality`
-and derive the report from `is_lossless()` / `generic_quality()`, so a codec
-that only implements the legacy knobs already behaves. Override both when you
-honour a target natively (JPEG's `ApproxSsim2` picker, JXL distance) or when
-the bridge would misreport. The rules `check_fidelity_honesty` enforces:
+the truth (and `try_with_fidelity` provides checked selection). The rules
+`check_fidelity_honesty` enforces:
 
 | you declare | `Lossless` request | any `Lossy(_)` request |
 |---|---|---|
@@ -135,12 +132,10 @@ the bridge would misreport. The rules `check_fidelity_honesty` enforces:
 | `lossy` | — | never resolves `Lossless`; with a `quality_range`, resolves `Some(Lossy(_))` (the target you mapped it to), not `None` |
 | no `lossy` | — | **promote and say so**: resolve `Some(Lossless)` (or `None` if you have no fidelity control at all) — never `Some(Lossy(_))` |
 
-Whatever you report as `Lossless` must decode exactly, and when both are
-`Some`, `is_lossless()` must agree with `resolved_target_fidelity()`. A
-lossless-only codec (the testkit `reference`) returns `Some(true)` from
-`is_lossless()` unconditionally, so a `Lossy` request promotes through the
-default bridge. A butteraugli *distance* has no honest codec-agnostic 0–100
-mapping — if you cannot honour it, report the target you actually used.
+Whatever you report as `Lossless` must decode exactly. A lossless-only codec
+(such as the testkit `reference`) resolves `Some(Fidelity::Lossless)` even when
+asked for a `Lossy` target. A butteraugli *distance* has no honest codec-agnostic
+0–100 mapping — if you cannot honour it, report the target you actually used.
 
 ### Step 2: EncodeJob
 
@@ -158,7 +153,8 @@ pub struct MyEncodeJob {
 impl EncodeJob for MyEncodeJob {
     type Error = MyError;
     type Enc = MyEncoder;
-    type AnimationFrameEnc = (); // Set to () if no animation support
+    type RowEnc = zencodec::encode::Unsupported<MyError>; // or your RowEncoder type
+    type AnimationFrameEnc = zencodec::encode::Unsupported<MyError>; // or your AnimationFrameEncoder type
 
     fn with_stop(mut self, stop: StopToken) -> Self {
         self.stop = Some(stop);
@@ -184,22 +180,21 @@ impl EncodeJob for MyEncodeJob {
         Ok(MyEncoder { job: self })
     }
 
-    fn animation_frame_encoder(self) -> Result<(), MyError> {
-        // Return UnsupportedOperation for features you don't support.
-        Err(UnsupportedOperation::AnimationEncode.into())
-    }
+    // Override `row_encoder(self, declaration: &EncodeDeclaration)` if your codec
+    // supports native streaming/replay row encoding (otherwise default refuses).
+    // Override `animation_frame_encoder(self)` if your codec supports animation.
 }
 ```
 
-**Important:** `type AnimationFrameEnc = ()` is the standard rejection stub. `AnimationFrameEncoder` is implemented for `()` — all methods return `UnsupportedOperation`. This means the dyn dispatch blanket impls work correctly even for codecs without animation.
+**Important:** `zencodec::encode::Unsupported<MyError>` is the standard rejection stub for optional associated types (`RowEnc`, `AnimationFrameEnc`). It implements `RowEncoder` and `AnimationFrameEncoder` (returning `UnsupportedOperation`), so the dyn dispatch blanket impls work automatically. For simple still-only codecs, you can also skip the three-layer boilerplate altogether by implementing `zencodec::advanced::StillEncoder` and wrapping it in `StillEncoderConfig`.
 
-### Step 3: Encoder
+### Step 3: Encoder (one-shot) and optional RowEncoder (streaming)
 
-The `Encoder` trait has three mutually exclusive encode paths. Implement the ones your codec supports; the rest have default implementations that return `UnsupportedOperation`.
+One-shot encoding lives on `Encoder`; optional streaming row/replay encoding lives on the separate `RowEncoder` trait (started via `EncodeJob::row_encoder(&EncodeDeclaration)` with upfront geometry, format, color, and destination access).
 
 ```rust
 use zencodec::encode::{EncodeOutput, Encoder};
-use zenpixels::PixelSlice;
+use zenpixels::PixelView;
 
 pub struct MyEncoder {
     job: MyEncodeJob,
@@ -208,9 +203,12 @@ pub struct MyEncoder {
 impl Encoder for MyEncoder {
     type Error = MyError;
 
-    // Most codecs only need this one:
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, MyError> {
-        let desc = pixels.descriptor();
+    fn reject(op: zencodec::UnsupportedOperation) -> MyError {
+        MyError::from(op)
+    }
+
+    // One-shot full-frame encode:
+    fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, MyError> {
         let w = pixels.width();
         let h = pixels.rows();
 
@@ -223,28 +221,20 @@ impl Encoder for MyEncoder {
         }
 
         // Do the actual encoding...
-        let bytes: Vec<u8> = do_encode(pixels, self.job.config.quality);
+        let bytes: Vec<u8> = do_encode(pixels, self.job.config.fidelity);
 
         Ok(EncodeOutput::new(bytes, ImageFormat::Jpeg))
     }
 
-    // Optional: row-level push encoding
-    // fn push_rows(&mut self, rows: PixelSlice<'_>) -> Result<(), MyError> { ... }
-    // fn finish(self) -> Result<EncodeOutput, MyError> { ... }
-
-    // Optional: pull-based encoding
-    // fn encode_from(self, source: &mut dyn FnMut(u32, PixelSliceMut) -> usize)
-    //     -> Result<EncodeOutput, MyError> { ... }
+    // Optional: destructive in-place fast path when caller owns a mutable buffer
+    // fn encode_in_place(self, pixels: PixelViewMut<'_>) -> Result<EncodeOutput, MyError> { ... }
 }
 ```
 
-The three paths:
+The encode paths:
 
-1. **`encode()`** — all pixels at once. The common case.
-2. **`push_rows()` + `finish()`** — caller pushes strips of rows. For codecs that can flush compressed data incrementally.
-3. **`encode_from()`** — encoder pulls rows from a callback. For codecs that need specific strip heights or ordering.
-
-Set the corresponding capability flags (`with_push_rows(true)`, `with_encode_from(true)`) if you implement paths 2 or 3.
+1. **`Encoder::encode()` / `encode_in_place()`** — all pixels at once. Every still codec implements this.
+2. **`RowEncoder` (`EncodeJob::row_encoder(&EncodeDeclaration)`)** — started with full declaration and committed `plan() -> &EncodePlan`; supports `push_rows()` + `pending_output()`/`consume_output()` + `finish_output()`/`finish()` (or `pull_rows()` for replay encoders). Set `with_push_rows(true)` (and `with_streaming_output(true)` if bytes emit before finish). One-shot-only codecs don't need to implement `RowEncoder` — callers can wrap them in `BufferedRowEncoder` or use `CodecSet::row_start_or_buffered`.
 
 ## Implement Decoding
 
@@ -400,7 +390,7 @@ on the concrete type.
 ### Define your probe struct
 
 ```rust
-use zencodec::SourceEncodingDetails;
+use zencodec::decode::SourceEncodingDetails;
 
 /// PNG-specific source encoding properties.
 #[derive(Debug, Clone)]
@@ -661,13 +651,13 @@ convention.
 
 You don't implement `DynEncoderConfig`, `DynEncodeJob`, etc. Blanket implementations generate the object-safe wrappers automatically from your generic trait impls. Once you implement `EncoderConfig`, your codec works with `&dyn DynEncoderConfig` — no extra code.
 
-The only requirement: your `EncodeJob::Enc` type must implement `Encoder` and your `EncodeJob::AnimationFrameEnc` must implement `AnimationFrameEncoder` (which `()` satisfies). Same pattern on the decode side.
+The only requirement: your `EncodeJob::Enc` type must implement `Encoder`, `EncodeJob::RowEnc` must implement `RowEncoder`, and `EncodeJob::AnimationFrameEnc` must implement `AnimationFrameEncoder` (which `Unsupported<MyError>` satisfies for omitted capabilities). Same pattern on the decode side.
 
 ## Animation Support
 
-If your codec supports animation, implement `AnimationFrameEncoder` (encode) and `AnimationFrameDecoder` (decode) on real types instead of `()`.
+If your codec supports animation, implement `AnimationFrameEncoder` (encode) and `AnimationFrameDecoder` (decode) on real types instead of `Unsupported<MyError>`.
 
-**Encode side:** Set `type AnimationFrameEnc = MyFrameEncoder` on your `EncodeJob`. The caller uses `EncodeJob::animation_frame_encoder()` to get it. Your `AnimationFrameEncoder` accepts frames via `push_frame(pixels, duration_ms, stop)`, then `finish(stop)` produces the final `EncodeOutput`.
+**Encode side:** Set `type AnimationFrameEnc = MyFrameEncoder` on your `EncodeJob`. The caller uses `EncodeJob::animation_frame_encoder()` to get it. Your `AnimationFrameEncoder` accepts frames via `push_frame(pixels, duration: FrameDuration, pulse)` (returning the quantized `FrameDuration` actually encoded), then `finish(pulse)` produces the final `EncodeOutput`.
 
 **Decode side:** Set `type AnimationFrameDec = MyFrameDecoder` on your `DecodeJob`. It composites internally and yields full-canvas frames — the caller calls `render_next_frame(stop)` repeatedly until it returns `Ok(None)`. Each `AnimationFrame` carries composited pixel data, duration, and frame index.
 

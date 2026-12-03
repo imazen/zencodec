@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-io.txt 159 lines (supported surface) | zencodec-io.features.txt 224 added (features: std,tokio) | zencodec-io.internal.txt 17 lines (17 hidden + 0 excluded-feature)
+# files: zencodec-io.txt 168 lines (supported surface) | zencodec-io.features.txt 226 added (features: std,tokio) | zencodec-io.internal.txt 17 lines (17 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,22 +14,29 @@
 #   pub types (struct/enum/trait/alias)        23
 #   pub consts/statics                         12
 #   free functions                              4
-#   inherent methods                           40
+#   inherent methods                           42
 #   struct fields                              18
 #   enum variants                              25
-#   re-exports                                  4
-#   trait roster entries (type × trait)        54
-#   conditional trait impls (verbatim)          1
+#   re-exports                                 12
+#   trait roster entries (type × trait)        55
 #   auto-trait-complete types                   9
 #   auto-trait exceptions                      10
 #
 # per-module pub lines:
-#   (root)                          124
+#   (root)                          134
 #   storage                           4
 
-## items (128 lines)
+## items (138 lines)
 
 pub mod zencodec_io
+pub use BufferedEncode
+pub use BufferedEncodeJob
+pub use CodecSetRowStart
+pub use DynRowAdapter
+pub use RowEncodeFn
+pub use RowEncodeStart
+pub use StartedRowEncoder
+pub use StartedRowError
 pub mod storage
 pub use storage::OwnedStorage
 pub use storage::SharedStorage
@@ -110,16 +117,18 @@ pub DriveStats::bytes_read: u64
 pub DriveStats::reads: u64
 pub DriveStats::rows: u64
 pub DriveStats::steps: u64
-pub struct EncoderSink<E>
-pub fn EncoderSink<E>::consume_output(&mut self, usize)
-pub fn EncoderSink<E>::encoder(&self) -> &E
-pub fn EncoderSink<E>::finish(self) -> core::result::Result<zencodec::output::EncodeOutput, EncoderSinkError<<E as zencodec::traits::encoder::Encoder>::Error>>
-pub fn EncoderSink<E>::new(E) -> Self
-pub fn EncoderSink<E>::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
-pub fn EncoderSink<E>::pending_output(&self) -> &[u8]
-pub fn EncoderSink<E>::rows_pushed(&self) -> u64
-pub fn EncoderSink<E>::take_output(&mut self, &mut alloc::vec::Vec<u8>)
-pub fn EncoderSink<E>::with_max_buffer_rows(self, core::num::nonzero::NonZeroU32) -> Self
+pub struct EncoderSink<S: zencodec::row_start::RowEncodeStart>
+pub fn EncoderSink<zencodec::row_start::BufferedEncode<E>>::buffered(E) -> Self
+pub fn EncoderSink<zencodec::row_start::StartedRowEncoder<R>>::from_row_encoder(R) -> Self
+pub fn EncoderSink<S>::consume_output(&mut self, usize)
+pub fn EncoderSink<S>::finish(self) -> core::result::Result<zencodec::output::EncodeOutput, EncoderSinkError<<<S as zencodec::row_start::RowEncodeStart>::RowEnc as zencodec::traits::encoder::RowEncoder>::Error>>
+pub fn EncoderSink<S>::new(S) -> Self
+pub fn EncoderSink<S>::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
+pub fn EncoderSink<S>::pending_output(&self) -> &[u8]
+pub fn EncoderSink<S>::row_encoder(&self) -> core::option::Option<&<S as zencodec::row_start::RowEncodeStart>::RowEnc>
+pub fn EncoderSink<S>::rows_pushed(&self) -> u64
+pub fn EncoderSink<S>::take_output(&mut self, &mut alloc::vec::Vec<u8>)
+pub fn EncoderSink<S>::with_max_buffer_rows(self, core::num::nonzero::NonZeroU32) -> Self
 pub struct IoLimits
 pub const fn IoLimits::max_in_flight(self) -> usize
 pub const fn IoLimits::max_input_bytes(self) -> usize
@@ -166,7 +175,7 @@ ControlledStepper<'_, D, S>: ByteStepper
 DriveFailure<E, SE>: Debug, Display, Error
 DriveOptions: Clone, Copy, Debug, Default, Eq, PartialEq
 DriveStats: Clone, Copy, Debug, Default, Eq, PartialEq
-EncoderSink<E>: Debug
+EncoderSink<S>: Debug, zencodec::sink::DecodeRowSink
 EncoderSinkError<E>: Debug, Display, Error
 InputError: Debug, Display, Error
 IoLimits: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -179,7 +188,6 @@ Step<O>: Debug
 Stepped<O>: Debug
 WorkQuota: Clone, Copy, Debug, Default, Eq, PartialEq
 Yield<O>: Debug
-impl<E: zencodec::traits::encoder::Encoder> zencodec::sink::DecodeRowSink for EncoderSink<E> where <E as zencodec::traits::encoder::Encoder>::Error: core::marker::Send + core::marker::Sync
 
 ## auto traits
 
@@ -187,7 +195,7 @@ impl<E: zencodec::traits::encoder::Encoder> zencodec::sink::DecodeRowSink for En
 CollectSink: !RefUnwindSafe !UnwindSafe
 ControlledStepper<'a, D, S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 DriveFailure<E, SE>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-EncoderSink<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+EncoderSink<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 EncoderSinkError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 PolicyDecodeError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 PolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

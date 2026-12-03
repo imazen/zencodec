@@ -34,7 +34,7 @@ mod framebuffer {
     use zencodec::{
         ResourceLimits,
         decode::BoxedError,
-        encode::{EncodeJob, EncoderConfig},
+        encode::{EncodeJob, EncoderConfig, Fidelity},
     };
     use zenjpeg::JpegEncoderConfig;
     use zenpixels::{AlphaPolicy, ConvertOptions, PixelBuffer, PixelDescriptor, PixelSlice};
@@ -81,7 +81,7 @@ mod framebuffer {
         let rgb = rgb_for_jpeg(pixels)?;
         // Conversion preserves these RGB samples. JPEG encoding is intentionally lossy.
         let output = JpegEncoderConfig::new()
-            .with_generic_quality(85.0)
+            .with_fidelity(Fidelity::codec_quality(85.0))
             .job()
             .with_limits(ResourceLimits::for_untrusted_input())
             .encode(rgb.as_slice())?;

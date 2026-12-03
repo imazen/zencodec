@@ -12,21 +12,21 @@
 #   pub modules                                 3
 #   pub types (struct/enum/trait/alias)        32
 #   pub consts/statics                          6
-#   free functions                             12
+#   free functions                             13
 #   inherent methods                           47
 #   struct fields                              33
-#   enum variants                              53
+#   enum variants                              54
 #   trait roster entries (type × trait)        71
 #   auto-trait-complete types                  13
 #   auto-trait exceptions                      12
 #
 # per-module pub lines:
-#   (root)                           57
+#   (root)                           59
 #   destination                       6
 #   row_encode                       74
 #   tokio_io                         49
 
-## items (186 lines)
+## items (188 lines)
 
 pub mod destination
 pub struct destination::Forward<W>(pub W)
@@ -106,12 +106,12 @@ pub fn row_encode::Source::mechanism(&self) -> zencodec::operation::scheduling::
 pub fn row_encode::Source::read_rows(&mut self, u32, zenpixels::buffer::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn row_encode::Source::replay_identity(&self) -> core::result::Result<core::option::Option<[u64; 4]>, Self::Error>
 pub fn row_encode::Source::supports_positional_replay(&self) -> bool
-pub fn row_encode::encode<E: zencodec::traits::encoder::Encoder, S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(E, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
+pub fn row_encode::encode<E: zencodec::row_start::RowEncodeStart, S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(E, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
 pub fn row_encode::encode_dyn_job<S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(alloc::boxed::Box<dyn zencodec::traits::dyn_encoding::DynEncodeJob>, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
 pub fn row_encode::encode_dyn_job_to_destination<S: row_encode::Source, D: destination::Destination, R: zencodec::operation::binding::OperationPolicy>(alloc::boxed::Box<dyn zencodec::traits::dyn_encoding::DynEncodeJob>, S, D, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
-pub fn row_encode::encode_job<J: zencodec::traits::encoding::EncodeJob, S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(J, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>> where <J as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder
-pub fn row_encode::encode_job_to_destination<J: zencodec::traits::encoding::EncodeJob, S: row_encode::Source, D: destination::Destination, R: zencodec::operation::binding::OperationPolicy>(J, S, D, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>> where <J as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder
-pub fn row_encode::encode_to_destination<E: zencodec::traits::encoder::Encoder, S: row_encode::Source, D: destination::Destination, R: zencodec::operation::binding::OperationPolicy>(E, S, D, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
+pub fn row_encode::encode_job<J: zencodec::traits::encoding::EncodeJob, S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(J, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>> where <J as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder
+pub fn row_encode::encode_job_to_destination<J: zencodec::traits::encoding::EncodeJob, S: row_encode::Source, D: destination::Destination, R: zencodec::operation::binding::OperationPolicy>(J, S, D, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>> where <J as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder
+pub fn row_encode::encode_to_destination<E: zencodec::row_start::RowEncodeStart, S: row_encode::Source, D: destination::Destination, R: zencodec::operation::binding::OperationPolicy>(E, S, D, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
 pub mod tokio_io
 #[non_exhaustive] pub enum tokio_io::AsyncDriveError<E>
 pub tokio_io::AsyncDriveError::Cancelled(enough::reason::StopReason)
@@ -169,8 +169,9 @@ pub fn tokio_io::Compute::runs_inline(&self) -> bool
 pub fn tokio_io::Compute::spawn(&self, tokio_io::Job)
 pub fn tokio_io::decode_async<'a, D, S, Src, C>(D, S, &'a mut Src, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<(zencodec::cost::OutputInfo, S), tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: zencodec::sink::DecodeRowSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, C: tokio_io::Compute + 'a
 pub fn tokio_io::pull_decode_on_thread<'a, R, S, Src, C>(R, S, &'a mut Src, C, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<(zencodec::cost::OutputInfo, S), tokio_io::AsyncDriveError<zencodec::traits::BoxedError>>> + core::marker::Send + 'a where R: core::ops::function::FnOnce(&mut dyn zencodec::source::DynReadAt, &mut dyn zencodec::sink::DecodeRowSink) -> core::result::Result<zencodec::cost::OutputInfo, zencodec::traits::BoxedError> + core::marker::Send + 'static, S: zencodec::sink::DecodeRowSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, C: tokio_io::Compute + 'a
-pub fn tokio_io::transcode_async<'a, D, E, Src, W, C>(D, E, &'a mut Src, &'a mut W, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<u64, tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, E: zencodec::traits::encoder::Encoder + core::marker::Send + 'static, <E as zencodec::traits::encoder::Encoder>::Error: core::marker::Send + core::marker::Sync, Src: tokio_io::AsyncSource + ?core::marker::Sized, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + core::marker::Send + ?core::marker::Sized, C: tokio_io::Compute + 'a
-pub async fn tokio_io::write_pending_async<E, W>(&mut E, &mut W) -> core::io::error::Result<usize> where E: zencodec::traits::encoder::Encoder, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + ?core::marker::Sized
+pub fn tokio_io::transcode_async<'a, D, S, Src, W, C>(D, S, &'a mut Src, &'a mut W, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<u64, tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: zencodec::row_start::RowEncodeStart + core::marker::Send + 'static, <S as zencodec::row_start::RowEncodeStart>::RowEnc: core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + core::marker::Send + ?core::marker::Sized, C: tokio_io::Compute + 'a
+pub async fn tokio_io::write_pending_async<E, W>(&mut E, &mut W) -> core::io::error::Result<usize> where E: zencodec::traits::encoder::RowEncoder, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + ?core::marker::Sized
+pub async fn tokio_io::write_pending_async_dyn<W>(&mut (dyn zencodec::traits::dyn_encoding::DynRowEncoder + '_), &mut W) -> core::io::error::Result<usize> where W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + ?core::marker::Sized
 pub type tokio_io::Job = alloc::boxed::Box<(dyn core::ops::function::FnOnce() + core::marker::Send + 'static)>
 #[non_exhaustive] pub enum BufferPolicy
 pub BufferPolicy::Spool
@@ -199,7 +200,7 @@ pub struct BufferedReadAt<R: alloc::io::read::Read>
 pub fn BufferedReadAt<R>::new(R, BufferPolicy) -> Self
 pub fn BufferedReadAt<R>::retained_bytes(&self) -> usize
 pub fn BufferedReadAt<R>::watermark(&self) -> u64
-pub fn EncoderSink<E>::write_pending(&mut self, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
+pub fn EncoderSink<S>::write_pending(&mut self, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
 pub struct FileReadAt
 pub fn FileReadAt::new(std::fs::File) -> core::result::Result<Self, StdSourceError>
 pub fn FileReadAt::open(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, StdSourceError>
@@ -211,8 +212,9 @@ pub fn ReadCursor::new(usize, usize) -> Self
 pub fn ReadCursor::next<S, R>(&mut self, &mut R, &mut S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Yield<<S as ByteStepper>::Output>, PumpFailure<<S as ByteStepper>::Error>> where S: ByteStepper + ?core::marker::Sized, R: alloc::io::read::Read + ?core::marker::Sized
 pub fn ReadCursor::retained_input_capacity(&self) -> usize
 pub fn pump_read_to_sink<R, D>(R, &mut D, &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, usize, usize) -> core::result::Result<zencodec::cost::OutputInfo, PumpError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>> where R: alloc::io::read::Read, D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized
-pub fn write_pending<E: zencodec::traits::encoder::Encoder>(&mut E, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
+pub fn write_pending<E: zencodec::traits::encoder::RowEncoder>(&mut E, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
 pub fn write_pending_animation<A: zencodec::traits::encoder::AnimationFrameEncoder>(&mut A, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
+pub fn write_pending_dyn(&mut (dyn zencodec::traits::dyn_encoding::DynRowEncoder + '_), &mut impl core::io::write::Write) -> core::io::error::Result<usize>
 pub type PumpError<E> = PumpFailure<zencodec::traits::incremental::StepError<E>>
 
 ## trait impls (25 types)
