@@ -6,25 +6,25 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-io.txt 155 lines (supported surface) | zencodec-io.features.txt 226 added (features: std,tokio) | zencodec-io.internal.txt 17 lines (17 hidden + 0 excluded-feature)
+# files: zencodec-io.txt 218 lines (supported surface) | zencodec-io.features.txt 234 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 1
-#   pub types (struct/enum/trait/alias)        23
-#   pub consts/statics                         12
-#   free functions                              4
-#   inherent methods                           42
+#   pub types (struct/enum/trait/alias)        30
+#   pub consts/statics                         15
+#   free functions                              5
+#   inherent methods                           75
 #   struct fields                              18
-#   enum variants                              25
-#   trait roster entries (type × trait)        55
-#   auto-trait-complete types                   9
-#   auto-trait exceptions                      10
+#   enum variants                              36
+#   trait roster entries (type × trait)        69
+#   auto-trait-complete types                  11
+#   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          125
+#   (root)                          180
 
-## items (125 lines)
+## items (180 lines)
 
 pub mod zencodec_io
 #[non_exhaustive] pub enum ControlledEvent
@@ -66,6 +66,20 @@ pub enum Step<O>
 pub Step::Finished(O)
 pub Step::Need
 pub Step::Output(O)
+#[non_exhaustive] pub enum StillPumpError<CE>
+pub StillPumpError::AlreadyFinished
+pub StillPumpError::Input(InputError)
+pub StillPumpError::Protocol(ProtocolViolation)
+pub StillPumpError::Step(zencodec::traits::incremental::StepError<CE>)
+#[non_exhaustive] pub enum StillPumpEvent
+pub StillPumpEvent::Done(zencodec::output_info::OutputInfo)
+pub StillPumpEvent::NeedInput
+pub StillPumpEvent::OutputReady
+pub StillPumpEvent::Yield
+#[non_exhaustive] pub enum StillPumpFinishError<SE>
+pub StillPumpFinishError::Finish(SE)
+pub StillPumpFinishError::NotFinished
+pub StillPumpFinishError::Validation(zencodec::sink::SinkError)
 pub enum Yield<O>
 pub Yield::Finished(O)
 pub Yield::Output(O)
@@ -77,11 +91,14 @@ pub fn CollectSink::bytes(&self) -> &[u8]
 pub fn CollectSink::finished(&self) -> bool
 pub fn CollectSink::height(&self) -> u32
 pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::buffer::PixelBuf>
+pub fn CollectSink::into_reusable_storage(self) -> core::option::Option<zenpixels::storage::PixelStorage>
 pub fn CollectSink::new() -> Self
 pub fn CollectSink::pixel_format(&self) -> core::option::Option<zenpixels::color::PixelFormat>
+pub fn CollectSink::reset_reusing_storage(&mut self)
 pub fn CollectSink::rows_written(&self) -> u64
 pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::buffer::PixelBuf>
 pub fn CollectSink::width(&self) -> u32
+pub fn CollectSink::with_reusable_storage(zenpixels::storage::PixelStorage) -> Self
 pub struct ControlledStepper<'a, D, S>
 pub fn ControlledStepper<'a, D, S>::info(&self) -> core::option::Option<&zencodec::info::ImageInfo>
 pub fn ControlledStepper<'a, D, S>::new(D, &'a mut S) -> Self
@@ -95,7 +112,9 @@ pub DriveOptions::max_gap: u64
 pub DriveOptions::read_size: usize
 pub DriveOptions::work_quota: WorkQuota
 pub const fn DriveOptions::new(u64, usize) -> Self
+pub const fn DriveOptions::output_flush_bytes(&self) -> core::option::Option<usize>
 pub const fn DriveOptions::with_limits(self, IoLimits) -> Self
+pub const fn DriveOptions::with_output_flush_bytes(self, usize) -> Self
 pub const fn DriveOptions::with_work_quota(self, WorkQuota) -> Self
 pub struct DriveStats
 pub DriveStats::bytes_read: u64
@@ -114,22 +133,30 @@ pub fn EncoderSink<S>::row_encoder(&self) -> core::option::Option<&<S as zencode
 pub fn EncoderSink<S>::rows_pushed(&self) -> u64
 pub fn EncoderSink<S>::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn EncoderSink<S>::with_max_buffer_rows(self, core::num::nonzero::NonZeroU32) -> Self
+pub fn EncoderSink<S>::with_unbounded_buffer_rows(self) -> Self
 pub struct IoLimits
 pub const fn IoLimits::max_in_flight(self) -> usize
 pub const fn IoLimits::max_input_bytes(self) -> usize
 pub const fn IoLimits::max_ranges(self) -> usize
 pub const fn IoLimits::new(usize, usize, usize) -> Self
 pub const fn IoLimits::unlimited() -> Self
+pub struct IoScratch
+pub fn IoScratch::clear_and_shrink(&mut self, usize)
+pub const fn IoScratch::new() -> Self
+pub fn IoScratch::retained_bytes(&self) -> usize
+pub fn IoScratch::with_capacity(usize) -> Self
 pub struct PolicyDecoder<D, R>
 pub fn PolicyDecoder<D, R>::try_new<E>(impl core::ops::function::FnOnce() -> core::result::Result<D, E>, R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, zencodec::traits::incremental::StepError<PolicyDecodeError<E>>>
 pub fn PolicyDecoder<D, R>::new(D, R) -> Self
 pub const fn PolicyDecoder<D, R>::report(&self) -> &zencodec::operation::policy::OperationReport
 pub struct ReadAtCursor
 pub fn ReadAtCursor::bind_reposition(&mut self, &zencodec::source::SourceAccess, zencodec::source::AccessPattern, zencodec::traits::incremental::InputRequest) -> core::result::Result<(), InputError>
+pub fn ReadAtCursor::into_scratch(self) -> IoScratch
 pub fn ReadAtCursor::new(DriveOptions) -> Self
 pub fn ReadAtCursor::next<S, Src>(&mut self, &mut Src, &mut S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Yield<<S as ByteStepper>::Output>, DriveFailure<<S as ByteStepper>::Error, <Src as zencodec::source::ReadAt>::Error>> where S: ByteStepper + ?core::marker::Sized, Src: zencodec::source::ReadAt + ?core::marker::Sized
 pub fn ReadAtCursor::retained_input_capacity(&self) -> usize
 pub fn ReadAtCursor::stats(&self) -> DriveStats
+pub fn ReadAtCursor::with_scratch(DriveOptions, IoScratch) -> Self
 pub struct SliceCursor
 pub fn SliceCursor::new(usize) -> Self
 pub fn SliceCursor::next<S: ByteStepper + ?core::marker::Sized>(&mut self, &[u8], &mut S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Yield<<S as ByteStepper>::Output>, DriveFailure<<S as ByteStepper>::Error, core::convert::Infallible>>
@@ -137,6 +164,25 @@ pub fn SliceCursor::stats(&self) -> DriveStats
 pub struct Stepped<O>
 pub Stepped::consumed: usize
 pub Stepped::step: Step<O>
+pub struct StillStreamPump<D, S>
+pub fn StillStreamPump<D, S>::consume_output(&mut self, usize)
+pub fn StillStreamPump<D, S>::decoder(&self) -> &D
+pub fn StillStreamPump<D, S>::finish(self) -> core::result::Result<(zencodec::output::EncodeOutput, zencodec::output_info::OutputInfo, DriveStats, IoScratch), StillPumpFinishError<<S as OutputSink>::FinishError>>
+pub fn StillStreamPump<D, S>::into_scratch(self) -> IoScratch
+pub fn StillStreamPump<D, S>::new(D, S, DriveOptions) -> Self
+pub fn StillStreamPump<D, S>::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
+pub fn StillStreamPump<D, S>::pending_output(&self) -> &[u8]
+pub fn StillStreamPump<D, S>::requested(&self) -> &[zencodec::traits::incremental::InputRequest]
+pub fn StillStreamPump<D, S>::retained_input_capacity(&self) -> usize
+pub fn StillStreamPump<D, S>::set_total_len(&mut self, u64)
+pub fn StillStreamPump<D, S>::sink(&self) -> &S
+pub fn StillStreamPump<D, S>::sink_mut(&mut self) -> &mut S
+pub fn StillStreamPump<D, S>::stats(&self) -> DriveStats
+pub fn StillStreamPump<D, S>::step(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<StillPumpEvent, StillPumpError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>
+pub fn StillStreamPump<D, S>::step_slice(&mut self, &[u8], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<StillPumpEvent, StillPumpError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>
+pub fn StillStreamPump<D, S>::supply_input(&mut self, u64, &[u8], bool) -> core::result::Result<(), InputError>
+pub fn StillStreamPump<D, S>::take_output(&mut self, &mut alloc::vec::Vec<u8>)
+pub fn StillStreamPump<D, S>::with_scratch(D, S, DriveOptions, IoScratch) -> Self
 pub struct WorkQuota(_)
 pub const fn WorkQuota::max_steps(self) -> usize
 pub const fn WorkQuota::new(usize) -> core::option::Option<Self>
@@ -146,13 +192,22 @@ pub type ByteStepper::Error
 pub type ByteStepper::Output
 pub fn ByteStepper::requested(&self) -> &[zencodec::traits::incremental::InputRequest]
 pub fn ByteStepper::step(&mut self, zencodec::traits::incremental::Input<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Stepped<Self::Output>, Self::Error>
+pub trait OutputSink: zencodec::sink::DecodeRowSink
+pub type OutputSink::FinishError: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn OutputSink::consume_output(&mut self, usize)
+pub fn OutputSink::finish_output(self) -> core::result::Result<zencodec::output::EncodeOutput, Self::FinishError>
+pub fn OutputSink::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
+pub fn OutputSink::pending_output(&self) -> &[u8]
+pub fn OutputSink::take_output(&mut self, &mut alloc::vec::Vec<u8>)
+pub fn OutputSink::validate_completion(&self, &zencodec::output_info::OutputInfo) -> core::result::Result<(), zencodec::sink::SinkError>
 pub fn coalesce_byte_ranges(&[zencodec::traits::incremental::ByteRange], u64) -> alloc::vec::Vec<zencodec::traits::incremental::ByteRange>
 pub fn coalesce_into(&[zencodec::traits::incremental::ByteRange], u64, &mut alloc::vec::Vec<zencodec::traits::incremental::ByteRange>)
 pub fn drive_from_read_at<D, S>(&mut D, &mut S, &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, DriveOptions) -> core::result::Result<(zencodec::output_info::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, <S as zencodec::source::ReadAt>::Error>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized, S: zencodec::source::ReadAt + ?core::marker::Sized
+pub fn drive_from_read_at_with_scratch<D, S>(&mut D, &mut S, &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, DriveOptions, IoScratch) -> core::result::Result<(zencodec::output_info::OutputInfo, DriveStats, IoScratch), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, <S as zencodec::source::ReadAt>::Error>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized, S: zencodec::source::ReadAt + ?core::marker::Sized
 pub fn drive_from_slice<D>(&mut D, &[u8], &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, usize) -> core::result::Result<(zencodec::output_info::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, core::convert::Infallible>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized
 pub type DriveError<CE, SE> = DriveFailure<zencodec::traits::incremental::StepError<CE>, SE>
 
-## trait impls (19 types)
+## trait impls (24 types)
 
 CollectSink: Debug, Default, zencodec::sink::DecodeRowSink
 ControlledEvent: Debug
@@ -160,10 +215,11 @@ ControlledStepper<'_, D, S>: ByteStepper
 DriveFailure<E, SE>: Debug, Display, Error
 DriveOptions: Clone, Copy, Debug, Default, Eq, PartialEq
 DriveStats: Clone, Copy, Debug, Default, Eq, PartialEq
-EncoderSink<S>: Debug, zencodec::sink::DecodeRowSink
+EncoderSink<S>: Debug, OutputSink, zencodec::sink::DecodeRowSink
 EncoderSinkError<E>: Debug, Display, Error
 InputError: Debug, Display, Error
 IoLimits: Clone, Copy, Debug, Default, Eq, PartialEq
+IoScratch: Debug, Default
 PolicyDecodeError<E>: Debug, Display, Error
 PolicyDecoder<D, R>: zencodec::traits::incremental::IncrementalDecode
 ProtocolViolation: Clone, Debug, Display, Eq, Error, PartialEq
@@ -171,12 +227,16 @@ ReadAtCursor: Debug
 SliceCursor: Debug
 Step<O>: Debug
 Stepped<O>: Debug
+StillPumpError<CE>: Debug, Display, Error
+StillPumpEvent: Clone, Debug, Eq, PartialEq
+StillPumpFinishError<SE>: Debug, Display, Error
+StillStreamPump<D, S>: Debug
 WorkQuota: Clone, Copy, Debug, Default, Eq, PartialEq
 Yield<O>: Debug
 
 ## auto traits
 
-9 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+11 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CollectSink: !RefUnwindSafe !UnwindSafe
 ControlledStepper<'a, D, S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 DriveFailure<E, SE>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
@@ -186,4 +246,7 @@ PolicyDecodeError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 PolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 Step<O>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 Stepped<O>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+StillPumpError<CE>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+StillPumpFinishError<SE>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+StillStreamPump<D, S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 Yield<O>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

@@ -12,8 +12,8 @@
 #   pub modules                                 3
 #   pub types (struct/enum/trait/alias)        32
 #   pub consts/statics                          6
-#   free functions                             13
-#   inherent methods                           47
+#   free functions                             16
+#   inherent methods                           52
 #   struct fields                              33
 #   enum variants                              54
 #   trait roster entries (type × trait)        71
@@ -21,12 +21,12 @@
 #   auto-trait exceptions                      12
 #
 # per-module pub lines:
-#   (root)                           59
+#   (root)                           61
 #   destination                       6
 #   row_encode                       74
-#   tokio_io                         49
+#   tokio_io                         55
 
-## items (188 lines)
+## items (196 lines)
 
 pub mod destination
 pub struct destination::Forward<W>(pub W)
@@ -132,9 +132,11 @@ pub tokio_io::StripEvent::Strip::meta: zencodec::traits::incremental::BatchMeta
 pub tokio_io::StripEvent::Strip::pixels: zenpixels::buffer::PixelBuf
 pub struct tokio_io::AsyncCursor
 pub fn tokio_io::AsyncCursor::bind_reposition(&mut self, &zencodec::source::SourceAccess, zencodec::source::AccessPattern, zencodec::traits::incremental::InputRequest) -> core::result::Result<(), InputError>
+pub fn tokio_io::AsyncCursor::into_scratch(self) -> IoScratch
 pub fn tokio_io::AsyncCursor::new(DriveOptions) -> Self
 pub async fn tokio_io::AsyncCursor::next<S, Src>(&mut self, &mut Src, &mut S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Yield<<S as ByteStepper>::Output>, DriveFailure<<S as ByteStepper>::Error, zencodec::traits::BoxedError>> where S: ByteStepper + ?core::marker::Sized, Src: tokio_io::AsyncSource + ?core::marker::Sized
 pub fn tokio_io::AsyncCursor::retained_input_capacity(&self) -> usize
+pub fn tokio_io::AsyncCursor::with_scratch(DriveOptions, IoScratch) -> Self
 pub struct tokio_io::AsyncReadSource<R>
 pub fn tokio_io::AsyncReadSource<R>::new(R) -> Self
 pub async fn tokio_io::AsyncReadSource<R>::len(&mut self) -> core::result::Result<u64, zencodec::traits::BoxedError>
@@ -152,6 +154,7 @@ pub fn tokio_io::ChannelRowSink::new(tokio::sync::mpsc::bounded::Sender<tokio_io
 pub fn tokio_io::ChannelRowSink::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 pub struct tokio_io::Inline
 pub trait tokio_io::AsyncSource: core::marker::Send
+pub fn tokio_io::AsyncSource::as_shared_bytes(&self) -> core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub fn tokio_io::AsyncSource::len(&mut self) -> impl core::future::future::Future<Output = core::result::Result<u64, zencodec::traits::BoxedError>> + core::marker::Send
 pub fn tokio_io::AsyncSource::len_hint(&self) -> core::option::Option<u64>
 pub fn tokio_io::AsyncSource::read_at(&mut self, u64, &mut [u8]) -> impl core::future::future::Future<Output = core::result::Result<usize, zencodec::traits::BoxedError>> + core::marker::Send
@@ -168,8 +171,11 @@ pub trait tokio_io::Compute: core::marker::Send + core::marker::Sync
 pub fn tokio_io::Compute::runs_inline(&self) -> bool
 pub fn tokio_io::Compute::spawn(&self, tokio_io::Job)
 pub fn tokio_io::decode_async<'a, D, S, Src, C>(D, S, &'a mut Src, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<(zencodec::output_info::OutputInfo, S), tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: zencodec::sink::DecodeRowSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, C: tokio_io::Compute + 'a
+pub fn tokio_io::decode_async_with_scratch<'a, D, S, Src, C>(D, S, &'a mut Src, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>, IoScratch) -> impl core::future::future::Future<Output = core::result::Result<(zencodec::output_info::OutputInfo, S, IoScratch), tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: zencodec::sink::DecodeRowSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, C: tokio_io::Compute + 'a
 pub fn tokio_io::pull_decode_on_thread<'a, R, S, Src, C>(R, S, &'a mut Src, C, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<(zencodec::output_info::OutputInfo, S), tokio_io::AsyncDriveError<zencodec::traits::BoxedError>>> + core::marker::Send + 'a where R: core::ops::function::FnOnce(&mut dyn zencodec::source::DynReadAt, &mut dyn zencodec::sink::DecodeRowSink) -> core::result::Result<zencodec::output_info::OutputInfo, zencodec::traits::BoxedError> + core::marker::Send + 'static, S: zencodec::sink::DecodeRowSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, C: tokio_io::Compute + 'a
 pub fn tokio_io::transcode_async<'a, D, S, Src, W, C>(D, S, &'a mut Src, &'a mut W, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<u64, tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: zencodec::row_start::RowEncodeStart + core::marker::Send + 'static, <S as zencodec::row_start::RowEncodeStart>::RowEnc: core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + core::marker::Send + ?core::marker::Sized, C: tokio_io::Compute + 'a
+pub fn tokio_io::transcode_async_with_sink<'a, D, S, Src, W, C>(D, S, &'a mut Src, &'a mut W, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>) -> impl core::future::future::Future<Output = core::result::Result<u64, tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: OutputSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + core::marker::Send + ?core::marker::Sized, C: tokio_io::Compute + 'a
+pub fn tokio_io::transcode_async_with_sink_and_scratch<'a, D, S, Src, W, C>(D, S, &'a mut Src, &'a mut W, C, DriveOptions, core::option::Option<how_far::pulse::SharedPulse>, IoScratch) -> impl core::future::future::Future<Output = core::result::Result<(u64, IoScratch), tokio_io::AsyncDriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>> + core::marker::Send + 'a where D: zencodec::traits::incremental::IncrementalDecode + core::marker::Send + 'static, S: OutputSink + core::marker::Send + 'static, Src: tokio_io::AsyncSource + ?core::marker::Sized, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + core::marker::Send + ?core::marker::Sized, C: tokio_io::Compute + 'a
 pub async fn tokio_io::write_pending_async<E, W>(&mut E, &mut W) -> core::io::error::Result<usize> where E: zencodec::traits::encoder::RowEncoder, W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + ?core::marker::Sized
 pub async fn tokio_io::write_pending_async_dyn<W>(&mut (dyn zencodec::traits::dyn_encoding::DynRowEncoder + '_), &mut W) -> core::io::error::Result<usize> where W: tokio::io::async_write::AsyncWrite + core::marker::Unpin + ?core::marker::Sized
 pub type tokio_io::Job = alloc::boxed::Box<(dyn core::ops::function::FnOnce() + core::marker::Send + 'static)>
@@ -208,9 +214,11 @@ pub struct ReadAtReader<S>
 pub fn ReadAtReader<S>::into_inner(self) -> S
 pub const fn ReadAtReader<S>::new(S) -> Self
 pub struct ReadCursor
+pub fn ReadCursor::into_scratch(self) -> IoScratch
 pub fn ReadCursor::new(usize, usize) -> Self
 pub fn ReadCursor::next<S, R>(&mut self, &mut R, &mut S, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Yield<<S as ByteStepper>::Output>, PumpFailure<<S as ByteStepper>::Error>> where S: ByteStepper + ?core::marker::Sized, R: alloc::io::read::Read + ?core::marker::Sized
 pub fn ReadCursor::retained_input_capacity(&self) -> usize
+pub fn ReadCursor::with_scratch(usize, usize, IoScratch) -> Self
 pub fn pump_read_to_sink<R, D>(R, &mut D, &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, usize, usize) -> core::result::Result<zencodec::output_info::OutputInfo, PumpError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>> where R: alloc::io::read::Read, D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized
 pub fn write_pending<E: zencodec::traits::encoder::RowEncoder>(&mut E, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
 pub fn write_pending_animation<A: zencodec::traits::encoder::AnimationFrameEncoder>(&mut A, &mut impl core::io::write::Write) -> core::io::error::Result<usize>
