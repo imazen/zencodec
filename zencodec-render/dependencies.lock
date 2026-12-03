@@ -202,7 +202,7 @@ checksum = "d107c80dd656e1a2c254dfb1d57ece73b7f515b8a8684c270c23cab68f4a440d"
 
 [[package]]
 name = "zencodec"
-version = "0.3.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "enough",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-io"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "enough",
  "how-far",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "zencodec-media"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "enough",
  "spin",
