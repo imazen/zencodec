@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-io.txt 218 lines (supported surface) | zencodec-io.features.txt 234 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
+# files: zencodec-io.txt 224 lines (supported surface) | zencodec-io.features.txt 234 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,7 +14,7 @@
 #   pub types (struct/enum/trait/alias)        30
 #   pub consts/statics                         15
 #   free functions                              5
-#   inherent methods                           75
+#   inherent methods                           81
 #   struct fields                              18
 #   enum variants                              36
 #   trait roster entries (type × trait)        69
@@ -22,9 +22,9 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          180
+#   (root)                          186
 
-## items (180 lines)
+## items (186 lines)
 
 pub mod zencodec_io
 #[non_exhaustive] pub enum ControlledEvent
@@ -126,6 +126,8 @@ pub fn EncoderSink<zencodec::row_start::BufferedEncode<E>>::buffered(E) -> Self
 pub fn EncoderSink<zencodec::row_start::StartedRowEncoder<R>>::from_row_encoder(R) -> Self
 pub fn EncoderSink<S>::consume_output(&mut self, usize)
 pub fn EncoderSink<S>::finish(self) -> core::result::Result<zencodec::output::EncodeOutput, EncoderSinkError<<<S as zencodec::row_start::RowEncodeStart>::RowEnc as zencodec::traits::encoder::RowEncoder>::Error>>
+pub fn EncoderSink<S>::flush_pending_rows(&mut self) -> core::result::Result<(), zencodec::sink::SinkError>
+pub fn EncoderSink<S>::input_retention(&self) -> core::option::Option<zencodec::encode_plan::InputRetention>
 pub fn EncoderSink<S>::new(S) -> Self
 pub fn EncoderSink<S>::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
 pub fn EncoderSink<S>::pending_output(&self) -> &[u8]
@@ -168,6 +170,7 @@ pub struct StillStreamPump<D, S>
 pub fn StillStreamPump<D, S>::consume_output(&mut self, usize)
 pub fn StillStreamPump<D, S>::decoder(&self) -> &D
 pub fn StillStreamPump<D, S>::finish(self) -> core::result::Result<(zencodec::output::EncodeOutput, zencodec::output_info::OutputInfo, DriveStats, IoScratch), StillPumpFinishError<<S as OutputSink>::FinishError>>
+pub fn StillStreamPump<D, S>::input_retention(&self) -> core::option::Option<zencodec::encode_plan::InputRetention>
 pub fn StillStreamPump<D, S>::into_scratch(self) -> IoScratch
 pub fn StillStreamPump<D, S>::new(D, S, DriveOptions) -> Self
 pub fn StillStreamPump<D, S>::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
@@ -180,6 +183,7 @@ pub fn StillStreamPump<D, S>::sink_mut(&mut self) -> &mut S
 pub fn StillStreamPump<D, S>::stats(&self) -> DriveStats
 pub fn StillStreamPump<D, S>::step(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<StillPumpEvent, StillPumpError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>
 pub fn StillStreamPump<D, S>::step_slice(&mut self, &[u8], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<StillPumpEvent, StillPumpError<<D as zencodec::traits::incremental::IncrementalDecode>::Error>>
+pub fn StillStreamPump<D, S>::streams_before_eof(&self) -> core::option::Option<bool>
 pub fn StillStreamPump<D, S>::supply_input(&mut self, u64, &[u8], bool) -> core::result::Result<(), InputError>
 pub fn StillStreamPump<D, S>::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn StillStreamPump<D, S>::with_scratch(D, S, DriveOptions, IoScratch) -> Self
@@ -196,6 +200,8 @@ pub trait OutputSink: zencodec::sink::DecodeRowSink
 pub type OutputSink::FinishError: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn OutputSink::consume_output(&mut self, usize)
 pub fn OutputSink::finish_output(self) -> core::result::Result<zencodec::output::EncodeOutput, Self::FinishError>
+pub fn OutputSink::flush_pending_rows(&mut self) -> core::result::Result<(), zencodec::sink::SinkError>
+pub fn OutputSink::input_retention(&self) -> core::option::Option<zencodec::encode_plan::InputRetention>
 pub fn OutputSink::output_timing(&self) -> core::option::Option<zencodec::output::OutputTiming>
 pub fn OutputSink::pending_output(&self) -> &[u8]
 pub fn OutputSink::take_output(&mut self, &mut alloc::vec::Vec<u8>)

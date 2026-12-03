@@ -9,8 +9,8 @@ use zencodec::decode::{
     BatchMeta, DecodeRowSink, OutputInfo, RowMetadata, RowStrip, SinkError, StripDimensions,
 };
 use zencodec::encode::{
-    BufferedEncode, EncodeDeclaration, EncodeOutput, Encoder, OutputTiming, RowEncodeStart,
-    RowEncoder, StartedRowEncoder,
+    BufferedEncode, EncodeDeclaration, EncodeOutput, Encoder, InputRetention, OutputTiming,
+    RowEncodeStart, RowEncoder, StartedRowEncoder,
 };
 use zenpixels::{
     ByteStorage, ByteStorageMut, PixelBuf, PixelFormat, PixelStorage, PixelView, PixelViewMut,
@@ -31,6 +31,26 @@ pub trait OutputSink: DecodeRowSink {
     /// `None` before [`DecodeRowSink::begin`] succeeds.
     fn output_timing(&self) -> Option<OutputTiming> {
         None
+    }
+
+    /// Input-retention policy reported by the underlying encoder once declared,
+    /// or `None` before [`DecodeRowSink::begin`] succeeds.
+    fn input_retention(&self) -> Option<InputRetention> {
+        None
+    }
+
+    /// Push any completed strip buffered from the previous
+    /// [`DecodeRowSink::provide_next_buffer`] loan into the downstream encoder.
+    ///
+    /// Drivers invoke this immediately after an incremental decoder emits
+    /// [`Event::Rows`](zencodec::decode::Event::Rows) — at which point the
+    /// borrowed `PixelViewMut` has been dropped and filled — eliminating the
+    /// one-strip latency lag before encoded bytes appear in
+    /// [`pending_output`](Self::pending_output).
+    ///
+    /// Default is a no-op.
+    fn flush_pending_rows(&mut self) -> Result<(), SinkError> {
+        Ok(())
     }
 
     /// Encoded bytes ready to send or flush downstream.
@@ -112,16 +132,23 @@ enum SinkEncoder<S: RowEncodeStart> {
 /// - [`RowEncodeFn`](zencodec::encode::RowEncodeFn) custom factory
 ///
 /// `provide_next_buffer` returns the sink's own strip buffer, so the
-/// decoder writes straight into the bytes the encoder reads; the strip is
-/// pushed on the next `provide_next_buffer` or on `finish`. No pixel is
-/// copied by this handoff; the encoder may copy or retain its own input/state.
+/// decoder writes straight into the bytes the encoder reads; drivers flush each
+/// finished strip right after [`Event::Rows`](zencodec::decode::Event::Rows)
+/// via [`flush_pending_rows`](Self::flush_pending_rows) (or on the next
+/// `provide_next_buffer` / `finish`), dispatching through
+/// [`RowEncoder::push_rows_in_place`] when no provenance/claims require an
+/// immutable view. Decoders that already hold rows in an internal buffer can
+/// also call [`DecodeRowSink::push_rows`] to forward directly to
+/// [`RowEncoder::push_rows`] with zero strip allocation and zero pixel copy.
 ///
 /// Drain encoded bytes between decode steps with
 /// [`pending_output`](Self::pending_output) and
 /// [`consume_output`](Self::consume_output) to keep output memory bounded.
 /// That bounds queued encoded bytes only. Awaiting a slow writer can keep
-/// much larger raw/intermediate allocations alive; output timing alone does
-/// not establish when those allocations are released.
+/// much larger raw/intermediate allocations alive; check
+/// [`input_retention`](Self::input_retention) alongside
+/// [`output_timing`](Self::output_timing) to select an appropriate draining and
+/// finalization schedule.
 /// Encoder errors reach the decoder's caller as the sink error, typed, so
 /// they can be told apart from malformed input.
 pub struct EncoderSink<S: RowEncodeStart> {
@@ -134,6 +161,7 @@ pub struct EncoderSink<S: RowEncodeStart> {
     failed: bool,
     rows_pushed: u64,
     timing: Option<OutputTiming>,
+    retention: Option<InputRetention>,
 }
 
 impl<E: Encoder> EncoderSink<BufferedEncode<E>> {
@@ -167,6 +195,7 @@ impl<S: RowEncodeStart> EncoderSink<S> {
             failed: false,
             rows_pushed: 0,
             timing: None,
+            retention: None,
         }
     }
 
@@ -189,11 +218,25 @@ impl<S: RowEncodeStart> EncoderSink<S> {
     /// whether its bytes stream and how many rows it holds back. `None` until
     /// the decoder has declared the image.
     ///
-    /// The sink pushes each strip when the decoder asks for the next one,
-    /// so one strip more than the encoder's
-    /// [`lag_rows`](OutputTiming::lag_rows) can wait here.
+    /// Drivers that call [`flush_pending_rows`](Self::flush_pending_rows) after
+    /// each [`Event::Rows`](zencodec::decode::Event::Rows) push every strip
+    /// immediately; callers driving [`DecodeRowSink`] manually push each strip
+    /// on the next `provide_next_buffer` or on `finish`.
     pub fn output_timing(&self) -> Option<OutputTiming> {
         self.timing
+    }
+
+    /// Input-retention policy reported by the started row encoder's
+    /// [`plan`](RowEncoder::plan), or `None` before [`DecodeRowSink::begin`].
+    pub fn input_retention(&self) -> Option<InputRetention> {
+        self.retention
+    }
+
+    /// Push any completed strip buffered from the previous
+    /// [`DecodeRowSink::provide_next_buffer`] loan into the row encoder
+    /// immediately, eliminating the one-strip latency lag.
+    pub fn flush_pending_rows(&mut self) -> Result<(), SinkError> {
+        self.push_pending()
     }
 
     /// Rows pushed into the encoder so far.
@@ -253,20 +296,47 @@ impl<S: RowEncodeStart> EncoderSink<S> {
             .as_ref()
             .expect("pending strip was declared");
         let stride = decl.width as usize * decl.pixel_format.layout().bytes_per_pixel();
-        let slice = PixelView::new(
-            self.strip
-                .as_ref()
-                .expect("pending strip has storage")
-                .as_bytes(),
-            decl.width,
-            rows,
-            stride,
-            &decl.pixel_format,
-        )?;
-        let SinkEncoder::Running(enc) = &mut self.state else {
-            return Err(SinkError::from("EncoderSink: encoder not running"));
+        let len = stride * rows as usize;
+        // `PixelViewMut` does not carry `ColorOrigin` or `SampleClaims`, so
+        // preserve them via `push_rows` when present; otherwise pass a mutable
+        // view through `push_rows_in_place` so encoders can swizzle in place.
+        let has_view_only_metadata =
+            metadata.claims != zenpixels::SampleClaims::NONE || metadata.origin.is_some();
+        let result = if has_view_only_metadata {
+            let slice = PixelView::new(
+                &self
+                    .strip
+                    .as_ref()
+                    .expect("pending strip has storage")
+                    .as_bytes()[..len],
+                decl.width,
+                rows,
+                stride,
+                &decl.pixel_format,
+            )?;
+            let SinkEncoder::Running(enc) = &mut self.state else {
+                return Err(SinkError::from("EncoderSink: encoder not running"));
+            };
+            enc.push_rows(metadata.attach(slice))
+        } else {
+            let slice = PixelViewMut::new(
+                &mut self
+                    .strip
+                    .as_mut()
+                    .expect("pending strip has storage")
+                    .as_bytes_mut()[..len],
+                decl.width,
+                rows,
+                stride,
+                &decl.pixel_format,
+            )?
+            .with_hdr(metadata.hdr);
+            let SinkEncoder::Running(enc) = &mut self.state else {
+                return Err(SinkError::from("EncoderSink: encoder not running"));
+            };
+            enc.push_rows_in_place(slice)
         };
-        if let Err(error) = enc.push_rows(metadata.attach(slice)) {
+        if let Err(error) = result {
             self.failed = true;
             return Err(Box::new(error));
         }
@@ -335,8 +405,10 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
             }
         };
         let timing = enc.plan().timing;
+        let retention = enc.plan().retention;
         self.declaration = Some(declaration);
         self.timing = Some(timing);
+        self.retention = Some(retention);
         self.state = SinkEncoder::Running(enc);
         Ok(())
     }
@@ -419,6 +491,39 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
         Ok(view.with_hdr(metadata.hdr))
     }
 
+    fn push_rows(&mut self, meta: BatchMeta, rows: PixelView<'_>) -> Result<(), SinkError> {
+        let Some(decl) = &self.declaration else {
+            return Err("EncoderSink: rows before begin".into());
+        };
+        if self.finished || self.failed {
+            return Err("EncoderSink: rows after termination".into());
+        }
+        let width = rows.width();
+        let height = rows.height();
+        let next = self.rows_pushed + self.pending.as_ref().map_or(0, |(n, _)| u64::from(*n));
+        if !meta.is_final
+            || u64::from(meta.y) != next
+            || width != decl.width
+            || rows.format() != &decl.pixel_format
+            || height == 0
+            || next + u64::from(height) > u64::from(decl.height)
+        {
+            return Err(
+                "EncoderSink: strip disagrees with the declared raster order or spec".into(),
+            );
+        }
+        self.push_pending()?;
+        let SinkEncoder::Running(enc) = &mut self.state else {
+            return Err(SinkError::from("EncoderSink: encoder not running"));
+        };
+        if let Err(error) = enc.push_rows(rows) {
+            self.failed = true;
+            return Err(Box::new(error));
+        }
+        self.rows_pushed += u64::from(height);
+        Ok(())
+    }
+
     fn finish(&mut self) -> Result<(), SinkError> {
         let Some(decl) = &self.declaration else {
             return Err("EncoderSink: finish before begin".into());
@@ -441,6 +546,14 @@ impl<S: RowEncodeStart> OutputSink for EncoderSink<S> {
 
     fn output_timing(&self) -> Option<OutputTiming> {
         EncoderSink::output_timing(self)
+    }
+
+    fn input_retention(&self) -> Option<InputRetention> {
+        EncoderSink::input_retention(self)
+    }
+
+    fn flush_pending_rows(&mut self) -> Result<(), SinkError> {
+        EncoderSink::flush_pending_rows(self)
     }
 
     fn pending_output(&self) -> &[u8] {
@@ -696,5 +809,190 @@ mod tests {
             );
             assert_eq!(sink.finish().unwrap().data(), &[10, 20, 30, 40, 50, 60]);
         }
+    }
+
+    #[test]
+    fn encoder_sink_push_rows_forwards_zero_copy_without_strip_allocation() {
+        use zenpixels::{ColorOrigin, ContentLightLevel, HdrMetadata};
+
+        struct DirectEnc {
+            plan: EncodePlan,
+            seen_origins: Vec<Option<ColorOrigin>>,
+            seen_hdr: Vec<HdrMetadata>,
+            bytes: Vec<u8>,
+        }
+        impl RowEncoder for DirectEnc {
+            type Error = UnsupportedOperation;
+            fn reject(op: UnsupportedOperation) -> Self::Error {
+                op
+            }
+            fn plan(&self) -> &EncodePlan {
+                &self.plan
+            }
+            fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
+                self.seen_origins.push(rows.origin().cloned());
+                self.seen_hdr.push(rows.hdr());
+                for y in 0..rows.height() {
+                    self.bytes.extend_from_slice(rows.row(y));
+                }
+                Ok(())
+            }
+            fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+                Ok(OutputFinish::forward(EncodeOutput::new(
+                    self.bytes,
+                    ImageFormat::Pnm,
+                )))
+            }
+        }
+
+        let spec = PixelFormat::RGB8_SRGB;
+        let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
+        let hdr = HdrMetadata::new(Some(ContentLightLevel::new(900, 300)), None);
+        // Set max_buffer_rows(1) to verify `push_rows` accepts multi-row views
+        // without lending or allocating `self.strip`.
+        let mut sink = EncoderSink::new(RowEncodeFn::new(|_decl: &EncodeDeclaration| {
+            Ok::<_, UnsupportedOperation>(DirectEnc {
+                plan: EncodePlan::rows(OutputTiming::streaming(0))
+                    .with_retention(InputRetention::bounded_strip(2)),
+                seen_origins: Vec::new(),
+                seen_hdr: Vec::new(),
+                bytes: Vec::new(),
+            })
+        }))
+        .with_max_buffer_rows(core::num::NonZeroU32::MIN);
+
+        sink.begin(2, 4, spec.clone()).unwrap();
+        assert_eq!(
+            sink.input_retention(),
+            Some(InputRetention::bounded_strip(2))
+        );
+
+        let raw: Vec<u8> = (0..24).collect();
+        let view = PixelView::new(&raw, 2, 4, 6, &spec)
+            .unwrap()
+            .with_origin(&origin)
+            .with_hdr(hdr);
+        // Wrong y rejected before pushing.
+        assert!(
+            sink.push_rows(BatchMeta::final_rows(1), view.clone())
+                .is_err()
+        );
+        // Provisional rejected.
+        assert!(
+            sink.push_rows(BatchMeta::new(0, false), view.clone())
+                .is_err()
+        );
+        // Valid 4-row direct push succeeds immediately with zero `self.strip` allocation.
+        sink.push_rows(BatchMeta::final_rows(0), view).unwrap();
+        assert!(sink.strip.is_none());
+        assert_eq!(sink.rows_pushed(), 4);
+        assert_eq!(
+            sink.row_encoder().unwrap().seen_origins,
+            alloc::vec![Some(origin)]
+        );
+        assert_eq!(sink.row_encoder().unwrap().seen_hdr, alloc::vec![hdr]);
+
+        DecodeRowSink::finish(&mut sink).unwrap();
+        assert_eq!(sink.finish().unwrap().data(), raw.as_slice());
+    }
+
+    #[test]
+    fn encoder_sink_dispatches_push_rows_in_place_when_no_origin_or_claims() {
+        use zenpixels::{ColorOrigin, ContentLightLevel, HdrMetadata};
+
+        struct InPlaceEnc {
+            plan: EncodePlan,
+            in_place_calls: usize,
+            immutable_calls: usize,
+            seen_hdr: Vec<HdrMetadata>,
+            bytes: Vec<u8>,
+        }
+        impl RowEncoder for InPlaceEnc {
+            type Error = UnsupportedOperation;
+            fn reject(op: UnsupportedOperation) -> Self::Error {
+                op
+            }
+            fn plan(&self) -> &EncodePlan {
+                &self.plan
+            }
+            fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
+                self.immutable_calls += 1;
+                self.seen_hdr.push(rows.hdr());
+                for y in 0..rows.height() {
+                    self.bytes.extend_from_slice(rows.row(y));
+                }
+                Ok(())
+            }
+            fn push_rows_in_place(
+                &mut self,
+                mut rows: PixelViewMut<'_>,
+            ) -> Result<(), Self::Error> {
+                self.in_place_calls += 1;
+                self.seen_hdr.push(rows.hdr());
+                for y in 0..rows.height() {
+                    for b in rows.row_mut(y) {
+                        *b ^= 0xFF;
+                    }
+                    self.bytes.extend_from_slice(rows.as_view().row(y));
+                }
+                Ok(())
+            }
+            fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+                Ok(OutputFinish::forward(EncodeOutput::new(
+                    self.bytes,
+                    ImageFormat::Pnm,
+                )))
+            }
+        }
+
+        let spec = PixelFormat::RGB8_SRGB;
+        let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), None);
+        let mut hdr_only_meta = RowMetadata::default();
+        hdr_only_meta.hdr = hdr;
+        let mut origin_meta = RowMetadata::default();
+        origin_meta.hdr = hdr;
+        origin_meta.origin = Some(ColorOrigin::from_cicp(zencodec::Cicp::SRGB));
+
+        let mut sink = EncoderSink::new(RowEncodeFn::new(|_decl: &EncodeDeclaration| {
+            Ok::<_, UnsupportedOperation>(InPlaceEnc {
+                plan: EncodePlan::rows(OutputTiming::streaming(0)),
+                in_place_calls: 0,
+                immutable_calls: 0,
+                seen_hdr: Vec::new(),
+                bytes: Vec::new(),
+            })
+        }));
+        sink.begin(1, 2, spec.clone()).unwrap();
+        // Row 0: HDR-only metadata -> uses push_rows_in_place (XORs [1, 2, 3]).
+        sink.provide_buffer_with_metadata(
+            BatchMeta::final_rows(0),
+            StripDimensions::new(1, 1),
+            &spec,
+            &hdr_only_meta,
+        )
+        .unwrap()
+        .row_mut(0)
+        .copy_from_slice(&[1, 2, 3]);
+        sink.flush_pending_rows().unwrap();
+        assert_eq!(sink.rows_pushed(), 1);
+        assert_eq!(sink.row_encoder().unwrap().in_place_calls, 1);
+        assert_eq!(sink.row_encoder().unwrap().immutable_calls, 0);
+
+        // Row 1: has ColorOrigin -> falls back to immutable push_rows preserving origin.
+        sink.provide_buffer_with_metadata(
+            BatchMeta::final_rows(1),
+            StripDimensions::new(1, 1),
+            &spec,
+            &origin_meta,
+        )
+        .unwrap()
+        .row_mut(0)
+        .copy_from_slice(&[4, 5, 6]);
+        DecodeRowSink::finish(&mut sink).unwrap();
+        let enc = sink.row_encoder().unwrap();
+        assert_eq!(enc.in_place_calls, 1);
+        assert_eq!(enc.immutable_calls, 1);
+        assert_eq!(enc.seen_hdr, alloc::vec![hdr, hdr]);
+        assert_eq!(sink.finish().unwrap().data(), &[!1, !2, !3, 4, 5, 6]);
     }
 }

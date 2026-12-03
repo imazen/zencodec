@@ -582,6 +582,16 @@ where
         match event {
             Event::Need => break Ok(BatchEnd::Need),
             Event::Done(info) => break Ok(BatchEnd::Done(info)),
+            Event::Rows { .. } => {
+                if let Err(e) = sink.flush_pending_rows() {
+                    break Err(BatchFail::Step(StepError::Sink(e)));
+                }
+                if let Some(limit) = output_flush_bytes
+                    && sink.pending_output().len() >= limit
+                {
+                    break Ok(BatchEnd::FlushOutput);
+                }
+            }
             _ => {
                 if let Some(limit) = output_flush_bytes
                     && sink.pending_output().len() >= limit
@@ -1127,9 +1137,18 @@ where
 /// [`DriveOptions::output_flush_bytes`], or finishes. A work-quota yield alone
 /// does not drain output. This does not establish an end-to-end memory bound:
 /// codec-owned raw/intermediate state and caller-owned input can remain live
-/// while the output is stalled. The current driver also drains pending output
-/// before finalizing the encoder. Select an operation strategy based on the
-/// actual configuration's retention and release behavior.
+/// while the output is stalled.
+///
+/// When decoding completes (`Event::Done`), the decoder is dropped immediately
+/// before awaiting output I/O. If the sink reports
+/// [`InputRetention::FullFrame`](zencodec::encode::InputRetention::FullFrame)
+/// (for example [`BufferedEncode`](zencodec::encode::BufferedEncode) or a
+/// two-pass encoder that retains the full uncompressed frame until
+/// finalization), the driver finalizes and drops the encoder on `compute`
+/// **before** awaiting `out.write_all` on any pending prefix so raw frame
+/// memory is released before slow network writes. Otherwise pending prefix
+/// bytes are written before finalization. Select an operation strategy based on
+/// the actual configuration's retention and release behavior.
 ///
 /// The row encoder is started through [`RowEncodeStart::start`] when the
 /// decoder reaches its header; an encoder whose committed
@@ -1280,14 +1299,72 @@ where
             if let Ok(BatchEnd::Done(ref info)) = outcome {
                 sink.validate_completion(info)
                     .map_err(|error| AsyncDriveError::Step(StepError::Sink(error)))?;
+                // The decoder is never stepped again after `Done`; drop it now
+                // so decode workspace is freed before awaiting output writes or
+                // encoder finalization.
+                drop(decoder);
+                if sink.input_retention() == Some(zencodec::encode::InputRetention::FullFrame) {
+                    let mut prefix = Vec::new();
+                    sink.take_output(&mut prefix);
+                    check_shared_pulse(pulse.as_ref())?;
+                    // Release the full-frame encoder (and its raw raster) on the
+                    // compute pool before awaiting potentially slow network I/O.
+                    let finish_pulse = pulse.clone();
+                    let rest = run_on(&compute, move || {
+                        check_shared_pulse::<core::convert::Infallible>(finish_pulse.as_ref())?;
+                        sink.finish_output()
+                            .map_err(|e| AsyncDriveError::Step(StepError::Sink(Box::new(e))))
+                    })
+                    .await
+                    .map_err(widen)?
+                    .map_err(widen)?;
+                    check_shared_pulse(pulse.as_ref())?;
+                    if !prefix.is_empty() {
+                        out.write_all(&prefix)
+                            .await
+                            .map_err(AsyncDriveError::Write)?;
+                        written += prefix.len() as u64;
+                        check_shared_pulse(pulse.as_ref())?;
+                    }
+                    out.write_all(rest.data())
+                        .await
+                        .map_err(AsyncDriveError::Write)?;
+                    check_shared_pulse(pulse.as_ref())?;
+                    out.flush().await.map_err(AsyncDriveError::Write)?;
+                    check_shared_pulse(pulse.as_ref())?;
+                    return Ok((written + rest.data().len() as u64, input.into_scratch()));
+                }
+                let pending = sink.pending_output().len();
+                if pending > 0 {
+                    out.write_all(sink.pending_output())
+                        .await
+                        .map_err(AsyncDriveError::Write)?;
+                    sink.consume_output(pending);
+                    written += pending as u64;
+                }
+                check_shared_pulse(pulse.as_ref())?;
+                // Finalization can perform most of a buffered encoder's CPU
+                // work. Keep it on the same executor as row processing.
+                let finish_pulse = pulse.clone();
+                let rest = run_on(&compute, move || {
+                    check_shared_pulse::<core::convert::Infallible>(finish_pulse.as_ref())?;
+                    sink.finish_output()
+                        .map_err(|e| AsyncDriveError::Step(StepError::Sink(Box::new(e))))
+                })
+                .await
+                .map_err(widen)?
+                .map_err(widen)?;
+                check_shared_pulse(pulse.as_ref())?;
+                out.write_all(rest.data())
+                    .await
+                    .map_err(AsyncDriveError::Write)?;
+                check_shared_pulse(pulse.as_ref())?;
+                out.flush().await.map_err(AsyncDriveError::Write)?;
+                check_shared_pulse(pulse.as_ref())?;
+                return Ok((written + rest.data().len() as u64, input.into_scratch()));
             }
             let pending = sink.pending_output().len();
-            if pending > 0
-                && matches!(
-                    outcome,
-                    Ok(BatchEnd::Need | BatchEnd::FlushOutput | BatchEnd::Done(_))
-                )
-            {
+            if pending > 0 && matches!(outcome, Ok(BatchEnd::Need | BatchEnd::FlushOutput)) {
                 out.write_all(sink.pending_output())
                     .await
                     .map_err(AsyncDriveError::Write)?;
@@ -1300,27 +1377,7 @@ where
             match outcome {
                 Ok(BatchEnd::Yield) => crate::work_quota::yield_once().await,
                 Ok(BatchEnd::FlushOutput) => {}
-                Ok(BatchEnd::Done(_)) => {
-                    // Finalization can perform most of a buffered encoder's CPU
-                    // work. Keep it on the same executor as row processing.
-                    let finish_pulse = pulse.clone();
-                    let rest = run_on(&compute, move || {
-                        check_shared_pulse::<core::convert::Infallible>(finish_pulse.as_ref())?;
-                        sink.finish_output()
-                            .map_err(|e| AsyncDriveError::Step(StepError::Sink(Box::new(e))))
-                    })
-                    .await
-                    .map_err(widen)?
-                    .map_err(widen)?;
-                    check_shared_pulse(pulse.as_ref())?;
-                    out.write_all(rest.data())
-                        .await
-                        .map_err(AsyncDriveError::Write)?;
-                    check_shared_pulse(pulse.as_ref())?;
-                    out.flush().await.map_err(AsyncDriveError::Write)?;
-                    check_shared_pulse(pulse.as_ref())?;
-                    return Ok((written + rest.data().len() as u64, input.into_scratch()));
-                }
+                Ok(BatchEnd::Done(_)) => unreachable!("handled above"),
                 Ok(BatchEnd::Need) => match &mut input {
                     BatchInput::Window(window) => {
                         // Copied into a reused list: the decoder is not `Sync`, so it
