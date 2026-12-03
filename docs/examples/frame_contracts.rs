@@ -62,30 +62,33 @@ mod implementor {
     // EXAMPLE: frame_native_loan
     // ANCHOR: frame_native_loan
     use zencodec::frame::MappedPlanes;
-    use zencodec::plane::{AnyPlane, PlaneEncoding, PlaneRef};
-    use zencodec::sample::SampleEncoding;
-    use zenpixels::SampleType;
+    use zencodec::plane::{PlaneFormat, PlaneRole, PlaneView, SampleStride};
+    use zenpixels::{BitPacking, SampleType};
     pub struct Gray10Loan<'a> {
         pub samples: &'a [u16],
-        pub width: usize,
-        pub height: usize,
+        pub width: u32,
+        pub height: u32,
         pub stride_words: usize,
     }
     impl MappedPlanes for Gray10Loan<'_> {
         fn plane_count(&self) -> usize {
             1
         }
-        fn plane(&self, index: usize) -> Option<AnyPlane<'_>> {
+        fn plane(&self, index: usize) -> Option<PlaneView<'_>> {
             if index != 0 {
                 return None;
             }
-            PlaneRef::new(self.samples, self.width, self.height, self.stride_words)
-                .ok()
-                .map(AnyPlane::U16)
-        }
-        fn encoding(&self, index: usize) -> Option<PlaneEncoding> {
-            (index == 0)
-                .then(|| PlaneEncoding::Code(SampleEncoding::new(SampleType::U16, 10, 0).unwrap()))
+            let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+                .try_with_packing(BitPacking::U10_LSB)
+                .ok()?;
+            PlaneView::from_samples_strided(
+                self.samples,
+                self.width,
+                self.height,
+                SampleStride(self.stride_words),
+                fmt,
+            )
+            .ok()
         }
     }
     // END: frame_native_loan
@@ -95,36 +98,24 @@ mod implementor {
 #[test]
 fn ordinary_use_and_prepared_conversion_share_the_exact_target() {
     use zencodec::frame::{FrameGeometry, FrameTiming, Presentation};
-    use zencodec::plane::{PlanarLayout, Plane, PlaneEncoding, PlaneRole, PlaneSpec};
-    use zencodec::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
-    use zencodec_media::frame::{OwnedPlane, OwnedPlanes};
-    use zenpixels::{ColorSpace, SampleType};
-    let encoding = SampleEncoding::new(SampleType::U16, 10, 0).unwrap();
+    use zencodec::plane::{PlanarLayout, PlaneBuf, PlaneFormat, PlaneRole};
+    use zencodec::sample::{ChromaSiting, ChromaSubsampling};
+    use zencodec_media::frame::OwnedPlanes;
+    use zenpixels::{BitPacking, ColorSpace, SampleType};
+    let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap();
     let signal = Arc::new(
         FrameInterpretation::new(
             FrameGeometry::full(3, 1),
-            PlanarLayout::new(
-                vec![PlaneSpec::new(
-                    PlaneRole::Luma,
-                    PlaneEncoding::Code(encoding),
-                )],
-                ChromaSubsampling::Mono,
-                ChromaSiting::Unknown,
-            )
-            .unwrap(),
+            PlanarLayout::new(&[fmt], ChromaSubsampling::Mono, ChromaSiting::Unknown).unwrap(),
         )
         .with_color_space(ColorSpace::SRGB),
     );
     let frame = Frame::new(
-        Arc::new(
-            OwnedPlanes::new(
-                vec![OwnedPlane::U16(
-                    Plane::new(vec![0, 577, 1023], 3, 1, 3).unwrap(),
-                )],
-                encoding,
-            )
-            .unwrap(),
-        ),
+        Arc::new(OwnedPlanes::new(vec![
+            PlaneBuf::from_samples(vec![0u16, 577, 1023], 3, 1, fmt).unwrap(),
+        ])),
         signal.clone(),
         FrameTiming::default(),
         Presentation::default(),

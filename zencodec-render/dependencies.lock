@@ -3,15 +3,6 @@
 version = 4
 
 [[package]]
-name = "almost-enough"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a21c2c51df646d0b968287162262608d29a13571cda4e314976c9ff49e99080"
-dependencies = [
- "enough",
-]
-
-[[package]]
 name = "archmage"
 version = "0.9.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -213,11 +204,9 @@ checksum = "d107c80dd656e1a2c254dfb1d57ece73b7f515b8a8684c270c23cab68f4a440d"
 name = "zencodec"
 version = "0.3.0"
 dependencies = [
- "almost-enough",
  "bytemuck",
  "enough",
  "how-far",
- "libm",
  "spin",
  "whereat",
  "zenpixels",
@@ -238,6 +227,7 @@ name = "zencodec-media"
 version = "0.2.0"
 dependencies = [
  "enough",
+ "spin",
  "zencodec",
  "zencodec-io",
  "zenpixels",
@@ -257,7 +247,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=43d428a2ac34cca89fb7c2ca83439d8d90a613e7#43d428a2ac34cca89fb7c2ca83439d8d90a613e7"
+source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
 dependencies = [
  "bytemuck",
  "whereat",
@@ -266,7 +256,7 @@ dependencies = [
 [[package]]
 name = "zenpixels-convert"
 version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=43d428a2ac34cca89fb7c2ca83439d8d90a613e7#43d428a2ac34cca89fb7c2ca83439d8d90a613e7"
+source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
 dependencies = [
  "archmage",
  "bytemuck",

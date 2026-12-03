@@ -1,7 +1,7 @@
 //! Reusable native-frame interchange checks, independent of a codec factory.
 use crate::{Conformance, Failure};
 use alloc::{string::ToString, vec::Vec};
-use zencodec::{frame::Frame, plane::AnyPlane};
+use zencodec::{frame::Frame, plane::PlaneView};
 
 fn fail(detail: &str) -> Failure {
     Failure {
@@ -11,7 +11,7 @@ fn fail(detail: &str) -> Failure {
 }
 
 /// Compare direct mapping and canonical planar lending.
-/// Checks every active sample bit, per-plane extent/stride/encoding/role, current
+/// Checks every active sample bit, per-plane extent/stride/format/role, current
 /// color/alpha, timing and interpretation retention. Padding is not pixel data.
 ///
 /// Run on native decoded outputs, including padded/odd/deep/float cases; a pass
@@ -27,18 +27,18 @@ pub fn check_frame_interchange(frame: &Frame) -> Conformance {
         expected.push((
             plane.width(),
             plane.height(),
-            plane.stride_bytes().map_err(|e| fail(&e.to_string()))?,
-            direct.encoding(index),
-            bytes(plane)?,
+            plane.stride_bytes(),
+            plane.format(),
+            bytes(plane),
         ));
     }
     drop(direct);
     frame
         .with_planar(None, |view| -> Conformance {
             let signal = frame.interpretation();
-            if view.layout() != &signal.layout
-                || view.alpha_mode() != signal.alpha_mode
-                || view.color_space() != signal.color_space.as_ref()
+            if view.chroma_siting() != signal.layout.siting()
+                || view.effective_alpha() != signal.alpha_mode
+                || view.color() != signal.color_space.as_ref()
                 || (view.width(), view.height())
                     != (signal.geometry.coded_width, signal.geometry.coded_height)
                 || view.planes().len() != expected.len()
@@ -46,16 +46,13 @@ pub fn check_frame_interchange(frame: &Frame) -> Conformance {
                 return Err(fail("lent interpretation changed"));
             }
             for (index, plane) in view.planes().iter().copied().enumerate() {
-                let (w, h, stride, encoding, data) = &expected[index];
-                if (
-                    plane.width(),
-                    plane.height(),
-                    plane.stride_bytes().map_err(|e| fail(&e.to_string()))?,
-                ) != (*w, *h, *stride)
-                    || *encoding != Some(view.layout().planes()[index].encoding())
-                    || bytes(plane)? != *data
+                let (w, h, stride, format, data) = &expected[index];
+                if (plane.width(), plane.height(), plane.stride_bytes()) != (*w, *h, *stride)
+                    || plane.format() != *format
+                    || plane.format() != signal.layout.planes()[index]
+                    || bytes(plane) != *data
                 {
-                    return Err(fail("lent samples or encoding changed"));
+                    return Err(fail("lent samples or format changed"));
                 }
             }
             Ok(())
@@ -64,19 +61,10 @@ pub fn check_frame_interchange(frame: &Frame) -> Conformance {
     Ok(())
 }
 
-fn bytes(plane: AnyPlane<'_>) -> Result<Vec<u8>, Failure> {
+fn bytes(plane: PlaneView<'_>) -> Vec<u8> {
     let mut out = Vec::new();
-    match plane {
-        AnyPlane::U8(p) => p.rows().for_each(|row| out.extend_from_slice(row)),
-        AnyPlane::U16(p) => p.rows().for_each(|row| {
-            row.iter()
-                .for_each(|v| out.extend_from_slice(&v.to_le_bytes()))
-        }),
-        AnyPlane::F32(p) => p.rows().for_each(|row| {
-            row.iter()
-                .for_each(|v| out.extend_from_slice(&v.to_bits().to_le_bytes()))
-        }),
-        _ => return Err(fail("unqualified native plane type")),
+    for y in 0..plane.height() {
+        out.extend_from_slice(plane.row(y));
     }
-    Ok(out)
+    out
 }

@@ -17,24 +17,19 @@ use core::fmt;
 use core::num::NonZeroUsize;
 
 use zencodec::encode::BoxedError;
-use zencodec::plane::{
-    AnyPlane, FloatEncoding, PlanarLayout, Plane, PlaneEncoding, PlaneRole as MediaPlaneRole,
-    PlaneSpec,
-};
+use zencodec::plane::{PlanarLayout, PlaneBuf};
 use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 use zencodec::storage::{OwnedStorage, StorageBudget};
 use zencodec_media::adapt::{CaptureFrame, RenderFrame};
 use zencodec_media::frame::{
-    ColorClaim, Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlane, OwnedPlanes,
-    Presentation,
+    ColorClaim, Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlanes, Presentation,
 };
 use zencodec_media::session::CodecConfig;
 use zencodec_media::track::TrackInfo;
 use zenpixels::{
-    AlphaMode, BitPacking, Cicp, ColorSpace, DiffuseWhite, FloatClaims, PixelBuf, PixelFormat,
-    PixelRect, PixelView, PixelViewMut, PlanarView, PlanarViewMut, PlaneFormat,
-    PlaneRole as PixelPlaneRole, PlaneView, PlaneViewMut, Primaries, SampleLayout, SampleType,
-    SignalRange, Transfer,
+    AlphaMode, Cicp, ColorSpace, DiffuseWhite, FloatClaims, PixelBuf, PixelFormat, PixelRect,
+    PixelView, PixelViewMut, PlanarView, PlanarViewMut, PlaneFormat, PlaneRole, PlaneView,
+    PlaneViewMut, Primaries, SampleLayout, SampleType, SignalRange, Transfer,
 };
 use zenpixels_convert::{
     CaptureScratch, ColorServices, ConvertError, ConvertPolicy, DepthPolicy, PlanarCaptureOptions,
@@ -274,97 +269,41 @@ impl RenderFrame for VideoRenderPlan {
         let mut max_code_bits = 8u8;
 
         // Build zero-copy zenpixels::PlaneView slices covering the halo-expanded coded window.
-        let mut raw_planes: Vec<AnyPlane<'_>> = Vec::with_capacity(interp.layout.planes().len());
-        let mut plane_meta: Vec<(PlaneFormat, u32, u32, usize, usize, usize)> =
-            Vec::with_capacity(interp.layout.planes().len());
-        for (idx, spec) in interp.layout.planes().iter().enumerate() {
-            let role = media_to_pixel_role(spec.role());
-            if role == PixelPlaneRole::Alpha {
+        let mut views: Vec<PlaneView<'_>> = Vec::with_capacity(interp.layout.plane_count());
+        for (idx, &pf) in interp.layout.planes().iter().enumerate() {
+            let role = pf.role();
+            if role == PlaneRole::Alpha {
                 has_alpha = true;
-            } else if role != PixelPlaneRole::Y {
+            } else if role != PlaneRole::Y {
                 is_mono = false;
             }
-            let (hx, vy) = if is_chroma_role(spec.role()) {
-                (hx_chroma, vy_chroma)
-            } else {
-                (1u8, 1u8)
-            };
-            let (sample, packing) = plane_encoding_to_zenpixels(spec.encoding())?;
-            match spec.encoding() {
-                PlaneEncoding::Float(_) => {
+            match pf.sample() {
+                SampleType::F32 => {
                     max_src_sample = SampleType::F32;
                     max_code_bits = 32;
                 }
-                PlaneEncoding::Code(se) => {
-                    max_code_bits = max_code_bits.max(se.code_bits());
-                    if max_src_sample != SampleType::F32 && se.code_bits() > 8 {
+                _ => {
+                    let bits = pf
+                        .sample_encoding()
+                        .map_or(pf.sample().bits(), |se| se.code_bits());
+                    max_code_bits = max_code_bits.max(bits);
+                    if max_src_sample != SampleType::F32 && bits > 8 {
                         max_src_sample = SampleType::U16;
                     }
                 }
-                _ => {}
             }
-            let pf = PlaneFormat::new(role, sample)
-                .try_with_packing(packing)
-                .map_err(|error| box_err(MediaBridgeError::Backend(Box::new(error))))?
-                .with_subsampling(hx, vy);
+            let (hx, vy) = pf.subsampling_divisors();
             let (ew, eh) = pf
                 .cropped_plane_dimensions(win)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let comps = usize::from(pf.components());
-            let x0 = (win.x / u32::from(hx)) as usize * comps;
-            let y0 = (win.y / u32::from(vy)) as usize;
+            let plane_rect = PixelRect::new(win.x / u32::from(hx), win.y / u32::from(vy), ew, eh);
             let plane = mapped
                 .plane(idx)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            raw_planes.push(plane);
-            plane_meta.push((pf, ew, eh, x0, y0, comps));
-        }
-
-        let mut cropped_planes: Vec<AnyPlane<'_>> = Vec::with_capacity(raw_planes.len());
-        for (plane, &(_, ew, eh, x0, y0, comps)) in raw_planes.iter().zip(&plane_meta) {
-            let cropped = match plane {
-                AnyPlane::U8(p) => AnyPlane::U8(
-                    p.sub(x0, y0, (ew as usize) * comps, eh as usize)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                ),
-                AnyPlane::U16(p) => AnyPlane::U16(
-                    p.sub(x0, y0, (ew as usize) * comps, eh as usize)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                ),
-                AnyPlane::F32(p) => AnyPlane::F32(
-                    p.sub(x0, y0, (ew as usize) * comps, eh as usize)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                ),
-                _ => {
-                    return Err(box_err(MediaBridgeError::UnsupportedLayout(
-                        "unknown plane sample storage",
-                    )));
-                }
-            };
-            cropped_planes.push(cropped);
-        }
-
-        let mut views: Vec<PlaneView<'_>> = Vec::with_capacity(cropped_planes.len());
-        for (cropped, &(pf, ew, eh, _, _, _)) in cropped_planes.iter().zip(&plane_meta) {
-            let (bytes, stride_bytes): (&[u8], usize) = match cropped {
-                AnyPlane::U8(sub_p) => (sub_p.strided_samples(), sub_p.stride()),
-                AnyPlane::U16(sub_p) => (
-                    bytemuck::cast_slice(sub_p.strided_samples()),
-                    sub_p.stride() * 2,
-                ),
-                AnyPlane::F32(sub_p) => (
-                    bytemuck::cast_slice(sub_p.strided_samples()),
-                    sub_p.stride() * 4,
-                ),
-                _ => {
-                    return Err(box_err(MediaBridgeError::UnsupportedLayout(
-                        "unknown plane sample storage",
-                    )));
-                }
-            };
-            let pv = PlaneView::new(bytes, ew, eh, stride_bytes, pf)
+            let cropped = plane
+                .crop(plane_rect)
                 .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-            views.push(pv);
+            views.push(cropped);
         }
 
         let range = if cicp.full_range {
@@ -862,7 +801,7 @@ impl VideoCapturePlan {
         // Never invent a bitstream color claim prior to encode: preserve any independently
         // sourced container color claim (`video.color`) and record `self.signal` as the
         // resolved sample color actually captured into the planes.
-        let has_alpha_plane = layout.roles().any(|role| role == MediaPlaneRole::Alpha);
+        let has_alpha_plane = layout.has_alpha();
         let mut interp = FrameInterpretation::new(FrameGeometry::full(width, height), layout)
             .with_color(ColorClaim::new(None, container_color, Some(self.signal)))
             .with_config_epoch(epoch);
@@ -885,27 +824,24 @@ impl VideoCapturePlan {
 enum StagingPlane {
     U8 {
         buf: OwnedStorage<u8>,
-        width_samples: usize,
-        height: usize,
-        stride_samples: usize,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
         pf: PlaneFormat,
-        enc: PlaneEncoding,
     },
     U16 {
         buf: OwnedStorage<u16>,
-        width_samples: usize,
-        height: usize,
-        stride_samples: usize,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
         pf: PlaneFormat,
-        enc: PlaneEncoding,
     },
     F32 {
         buf: OwnedStorage<f32>,
-        width_samples: usize,
-        height: usize,
-        stride_samples: usize,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
         pf: PlaneFormat,
-        enc: PlaneEncoding,
     },
 }
 
@@ -984,12 +920,9 @@ impl CaptureFrame for VideoCapturePlan {
             let width_samples = (pw as usize)
                 .checked_mul(comps)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let height = ph as usize;
-            let stride_samples = width_samples;
-            let total_samples = stride_samples
-                .checked_mul(height)
+            let total_samples = width_samples
+                .checked_mul(ph as usize)
                 .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let enc = plane_format_to_media_encoding(pf)?;
             match pf.sample() {
                 SampleType::U8 => {
                     let buf = self
@@ -998,11 +931,10 @@ impl CaptureFrame for VideoCapturePlan {
                         .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
                     staging.push(StagingPlane::U8 {
                         buf,
-                        width_samples,
-                        height,
-                        stride_samples,
+                        width: pw,
+                        height: ph,
+                        stride_bytes: width_samples,
                         pf,
-                        enc,
                     });
                 }
                 SampleType::U16 => {
@@ -1012,11 +944,10 @@ impl CaptureFrame for VideoCapturePlan {
                         .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
                     staging.push(StagingPlane::U16 {
                         buf,
-                        width_samples,
-                        height,
-                        stride_samples,
+                        width: pw,
+                        height: ph,
+                        stride_bytes: width_samples * 2,
                         pf,
-                        enc,
                     });
                 }
                 SampleType::F32 => {
@@ -1026,11 +957,10 @@ impl CaptureFrame for VideoCapturePlan {
                         .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
                     staging.push(StagingPlane::F32 {
                         buf,
-                        width_samples,
-                        height,
-                        stride_samples,
+                        width: pw,
+                        height: ph,
+                        stride_bytes: width_samples * 4,
                         pf,
-                        enc,
                     });
                 }
                 _ => {
@@ -1047,39 +977,29 @@ impl CaptureFrame for VideoCapturePlan {
                 match sp {
                     StagingPlane::U8 {
                         buf,
-                        width_samples,
+                        width,
                         height,
-                        stride_samples,
+                        stride_bytes,
                         pf,
-                        ..
                     } => {
-                        let pw = (*width_samples / usize::from(pf.components())) as u32;
                         plane_views.push(
-                            PlaneViewMut::new(
-                                buf.as_mut_slice(),
-                                pw,
-                                *height as u32,
-                                *stride_samples,
-                                *pf,
-                            )
-                            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
+                            PlaneViewMut::new(buf.as_mut_slice(), *width, *height, *stride_bytes, *pf)
+                                .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
                         );
                     }
                     StagingPlane::U16 {
                         buf,
-                        width_samples,
+                        width,
                         height,
-                        stride_samples,
+                        stride_bytes,
                         pf,
-                        ..
                     } => {
-                        let pw = (*width_samples / usize::from(pf.components())) as u32;
                         plane_views.push(
                             PlaneViewMut::new(
                                 bytemuck::cast_slice_mut(buf.as_mut_slice()),
-                                pw,
-                                *height as u32,
-                                *stride_samples * 2,
+                                *width,
+                                *height,
+                                *stride_bytes,
                                 *pf,
                             )
                             .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
@@ -1087,19 +1007,17 @@ impl CaptureFrame for VideoCapturePlan {
                     }
                     StagingPlane::F32 {
                         buf,
-                        width_samples,
+                        width,
                         height,
-                        stride_samples,
+                        stride_bytes,
                         pf,
-                        ..
                     } => {
-                        let pw = (*width_samples / usize::from(pf.components())) as u32;
                         plane_views.push(
                             PlaneViewMut::new(
                                 bytemuck::cast_slice_mut(buf.as_mut_slice()),
-                                pw,
-                                *height as u32,
-                                *stride_samples * 4,
+                                *width,
+                                *height,
+                                *stride_bytes,
                                 *pf,
                             )
                             .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
@@ -1124,50 +1042,37 @@ impl CaptureFrame for VideoCapturePlan {
                 .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
         }
 
-        let mut encoded_planes: Vec<(OwnedPlane, PlaneEncoding)> =
-            Vec::with_capacity(staging.len());
+        let mut owned_planes: Vec<PlaneBuf> = Vec::with_capacity(staging.len());
         for sp in staging {
-            match sp {
+            let plane = match sp {
                 StagingPlane::U8 {
                     buf,
-                    width_samples,
+                    width,
                     height,
-                    stride_samples,
-                    enc,
-                    ..
-                } => {
-                    let plane = Plane::new(buf.freeze(), width_samples, height, stride_samples)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    encoded_planes.push((OwnedPlane::AccountedU8(plane), enc));
-                }
+                    stride_bytes,
+                    pf,
+                } => PlaneBuf::from_external(buf.freeze(), width, height, stride_bytes, pf)
+                    .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?,
                 StagingPlane::U16 {
                     buf,
-                    width_samples,
+                    width,
                     height,
-                    stride_samples,
-                    enc,
-                    ..
-                } => {
-                    let plane = Plane::new(buf.freeze(), width_samples, height, stride_samples)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    encoded_planes.push((OwnedPlane::AccountedU16(plane), enc));
-                }
+                    stride_bytes,
+                    pf,
+                } => PlaneBuf::from_external(buf.freeze(), width, height, stride_bytes, pf)
+                    .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?,
                 StagingPlane::F32 {
                     buf,
-                    width_samples,
+                    width,
                     height,
-                    stride_samples,
-                    enc,
-                    ..
-                } => {
-                    let plane = Plane::new(buf.freeze(), width_samples, height, stride_samples)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    encoded_planes.push((OwnedPlane::AccountedF32(plane), enc));
-                }
-            }
+                    stride_bytes,
+                    pf,
+                } => PlaneBuf::from_external(buf.freeze(), width, height, stride_bytes, pf)
+                    .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?,
+            };
+            owned_planes.push(plane);
         }
-        let picture = OwnedPlanes::from_encoded_planes(encoded_planes)
-            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
+        let picture = OwnedPlanes::new(owned_planes);
         Ok(Frame::new(
             Arc::new(picture),
             Arc::clone(interp),
@@ -1186,98 +1091,19 @@ fn subsampling_divisors(sub: ChromaSubsampling) -> (u8, u8) {
     }
 }
 
-fn media_to_pixel_role(role: MediaPlaneRole) -> PixelPlaneRole {
-    match role {
-        MediaPlaneRole::Luma => PixelPlaneRole::Y,
-        MediaPlaneRole::Cb => PixelPlaneRole::Cb,
-        MediaPlaneRole::Cr => PixelPlaneRole::Cr,
-        MediaPlaneRole::CbCr => PixelPlaneRole::CbCr,
-        MediaPlaneRole::CrCb => PixelPlaneRole::CrCb,
-        MediaPlaneRole::Red => PixelPlaneRole::R,
-        MediaPlaneRole::Green => PixelPlaneRole::G,
-        MediaPlaneRole::Blue => PixelPlaneRole::B,
-        MediaPlaneRole::Alpha => PixelPlaneRole::Alpha,
-        _ => PixelPlaneRole::Y,
-    }
-}
-
-fn pixel_to_media_role(role: PixelPlaneRole) -> Result<MediaPlaneRole, BoxedError> {
-    match role {
-        PixelPlaneRole::Y => Ok(MediaPlaneRole::Luma),
-        PixelPlaneRole::Cb => Ok(MediaPlaneRole::Cb),
-        PixelPlaneRole::Cr => Ok(MediaPlaneRole::Cr),
-        PixelPlaneRole::CbCr => Ok(MediaPlaneRole::CbCr),
-        PixelPlaneRole::CrCb => Ok(MediaPlaneRole::CrCb),
-        PixelPlaneRole::R => Ok(MediaPlaneRole::Red),
-        PixelPlaneRole::G => Ok(MediaPlaneRole::Green),
-        PixelPlaneRole::B => Ok(MediaPlaneRole::Blue),
-        PixelPlaneRole::Alpha => Ok(MediaPlaneRole::Alpha),
-        _ => Err(box_err(MediaBridgeError::UnsupportedLayout(
-            "plane role has no media PlanarLayout equivalent",
-        ))),
-    }
-}
-
-fn is_chroma_role(role: MediaPlaneRole) -> bool {
-    matches!(
-        role,
-        MediaPlaneRole::Cb | MediaPlaneRole::Cr | MediaPlaneRole::CbCr | MediaPlaneRole::CrCb
-    )
-}
-
-fn plane_encoding_to_zenpixels(enc: PlaneEncoding) -> Result<(SampleType, BitPacking), BoxedError> {
-    match enc {
-        PlaneEncoding::Code(se) => {
-            let packing = se.to_bit_packing().ok_or_else(|| {
-                box_err(MediaBridgeError::UnsupportedLayout(
-                    "SampleEncoding not representable in BitPacking",
-                ))
-            })?;
-            Ok((se.storage(), packing))
-        }
-        PlaneEncoding::Float(fe) => {
-            if fe != FloatEncoding::NOMINAL {
-                return Err(box_err(MediaBridgeError::UnsupportedLayout(
-                    "non-nominal FloatEncoding scale/offset not supported in PlanarView",
-                )));
-            }
-            Ok((SampleType::F32, BitPacking::Full))
-        }
-        _ => Err(box_err(MediaBridgeError::UnsupportedLayout(
-            "unknown PlaneEncoding variant",
-        ))),
-    }
-}
-
-fn plane_format_to_media_encoding(pf: PlaneFormat) -> Result<PlaneEncoding, BoxedError> {
-    if pf.sample() == SampleType::F32 {
-        return Ok(PlaneEncoding::Float(FloatEncoding::NOMINAL));
-    }
-    let se = pf.sample_encoding().ok_or_else(|| {
-        box_err(MediaBridgeError::UnsupportedLayout(
-            "destination plane has no uniform SampleEncoding",
-        ))
-    })?;
-    Ok(PlaneEncoding::Code(se))
-}
-
 fn build_media_planar_layout(
     planes: &[PlaneFormat],
     resolved_siting: ChromaSiting,
 ) -> Result<PlanarLayout, BoxedError> {
-    let mut specs = Vec::with_capacity(planes.len());
     let mut chroma_sub: Option<(u8, u8)> = None;
     let mut has_chroma = false;
     let mut is_rgb = false;
     for &pf in planes {
-        let role = pixel_to_media_role(pf.role())?;
-        if matches!(
-            role,
-            MediaPlaneRole::Red | MediaPlaneRole::Green | MediaPlaneRole::Blue
-        ) {
+        let role = pf.role();
+        if role.is_rgb() {
             is_rgb = true;
         }
-        if is_chroma_role(role) {
+        if role.is_chroma() {
             has_chroma = true;
             let sub = pf.subsampling_divisors();
             if let Some(prev) = chroma_sub {
@@ -1290,8 +1116,6 @@ fn build_media_planar_layout(
                 chroma_sub = Some(sub);
             }
         }
-        let enc = plane_format_to_media_encoding(pf)?;
-        specs.push(PlaneSpec::new(role, enc));
     }
     let subsampling = if is_rgb {
         ChromaSubsampling::Yuv444
@@ -1309,7 +1133,7 @@ fn build_media_planar_layout(
             }
         }
     };
-    PlanarLayout::new(specs, subsampling, resolved_siting)
+    PlanarLayout::new(planes, subsampling, resolved_siting)
         .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))
 }
 

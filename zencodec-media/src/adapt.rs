@@ -39,7 +39,7 @@ use zenpixels::{PixelBuf, PixelFormat, PixelView, PixelViewMut};
 
 use crate::container::{DemuxEvent, DemuxStage, Demuxer, MuxHint, Muxer};
 use crate::frame::{
-    Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, OwnedPlane, OwnedPlanes,
+    Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, OwnedPlanes, PlaneFormat,
     PlaneRole, Presentation,
 };
 use crate::session::{
@@ -121,7 +121,7 @@ impl RenderFrame for Gray8 {
     fn render(&mut self, frame: &Frame, canvas: &mut PixelViewMut<'_>) -> Result<(), BoxedError> {
         let interp = frame.interpretation();
         if interp.layout.planes().len() != 1
-            || interp.layout.planes()[0].role() != PlaneRole::Luma
+            || interp.layout.planes()[0].role() != PlaneRole::Y
             || interp.layout.subsampling() != ChromaSubsampling::Mono
             || interp.uniform_code_encoding()
                 != Some(SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap())
@@ -146,14 +146,15 @@ impl RenderFrame for Gray8 {
         let plane = mapped
             .plane(0)
             .ok_or_else(|| convert_error("frame has no plane"))?;
-        if plane.width() != canvas.width() as usize || plane.height() != canvas.height() as usize {
+        if plane.width() != canvas.width() || plane.height() != canvas.height() {
             return Err(convert_error("frame size differs from the canvas"));
         }
-        let zencodec::plane::AnyPlane::U8(plane) = plane else {
-            return Err(convert_error("8-bit frame with 16-bit storage"));
-        };
-        for (y, row) in plane.rows().enumerate() {
-            canvas.row_mut(y as u32)[..row.len()].copy_from_slice(row);
+        if plane.format().sample() != zenpixels::SampleType::U8 {
+            return Err(convert_error("8-bit frame with non-u8 storage"));
+        }
+        for y in 0..plane.height() {
+            let row = plane.row(y);
+            canvas.row_mut(y)[..row.len()].copy_from_slice(row);
         }
         Ok(())
     }
@@ -182,24 +183,14 @@ impl CaptureFrame for Gray8 {
         {
             return Err(convert_error("frame size differs from the encoder's"));
         }
+        let y_format = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8);
         let interpretation = match &self.interpretation {
             Some(i) if i.geometry == FrameGeometry::full(w, h) => Arc::clone(i),
             _ => {
                 let i = Arc::new(FrameInterpretation::new(
                     FrameGeometry::full(w, h),
                     zencodec::plane::PlanarLayout::new(
-                        (vec![PlaneRole::Luma])
-                            .into_iter()
-                            .map(|role| {
-                                zencodec::plane::PlaneSpec::new(
-                                    role,
-                                    zencodec::plane::PlaneEncoding::Code(
-                                        SampleEncoding::new(zenpixels::SampleType::U8, 8, 0)
-                                            .unwrap(),
-                                    ),
-                                )
-                            })
-                            .collect(),
+                        &[y_format],
                         ChromaSubsampling::Mono,
                         ChromaSiting::Unknown,
                     )?,
@@ -215,12 +206,9 @@ impl CaptureFrame for Gray8 {
         for y in 0..h {
             data.extend_from_slice(&pixels.row(y)[..wu]);
         }
-        let planes = OwnedPlanes::new(
-            vec![OwnedPlane::U8(
-                zencodec::plane::PlaneBuf::new(data, wu, hu, wu).map_err(Box::new)?,
-            )],
-            SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap(),
-        )?;
+        let plane = zencodec::plane::PlaneBuf::from_samples(data, w, h, y_format)
+            .map_err(Box::new)?;
+        let planes = OwnedPlanes::new(vec![plane]);
         Ok(Frame::new(
             Arc::new(planes),
             interpretation,

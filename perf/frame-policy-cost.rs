@@ -1,6 +1,6 @@
 //! Shared workload for wall-clock and fixed-work profiling of the real policy API.
 use std::hint::black_box;
-use zencodec::sample::SampleEncoding;
+use zencodec::plane::{PlanarLayout, PlaneFormat};
 use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 use zencodec::{
     frame::{FrameGeometry, FrameInterpretation, FrameTiming, PlaneRole},
@@ -17,20 +17,21 @@ pub struct Workload {
 }
 impl Workload {
     pub fn new() -> Self {
+        let y_fmt = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U16)
+            .try_with_packing(zenpixels::BitPacking::U10_LSB)
+            .unwrap();
+        let cb_fmt = PlaneFormat::new(PlaneRole::Cb, zenpixels::SampleType::U16)
+            .try_with_packing(zenpixels::BitPacking::U10_LSB)
+            .unwrap()
+            .with_subsampling_420();
+        let cr_fmt = PlaneFormat::new(PlaneRole::Cr, zenpixels::SampleType::U16)
+            .try_with_packing(zenpixels::BitPacking::U10_LSB)
+            .unwrap()
+            .with_subsampling_420();
         let interpretation = FrameInterpretation::new(
             FrameGeometry::full(1920, 1080),
-            zencodec::plane::PlanarLayout::new(
-                [PlaneRole::Luma, PlaneRole::Cb, PlaneRole::Cr]
-                    .into_iter()
-                    .map(|role| {
-                        zencodec::plane::PlaneSpec::new(
-                            role,
-                            zencodec::plane::PlaneEncoding::Code(
-                                SampleEncoding::new(zenpixels::SampleType::U16, 10, 0).unwrap(),
-                            ),
-                        )
-                    })
-                    .collect(),
+            PlanarLayout::new(
+                &[y_fmt, cb_fmt, cr_fmt],
                 ChromaSubsampling::Yuv420,
                 ChromaSiting::Unknown,
             )

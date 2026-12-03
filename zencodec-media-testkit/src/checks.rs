@@ -12,7 +12,7 @@ use enough::{Stop, StopReason};
 use zencodec::decode::{AnimationFrameDecoder, Input};
 use zencodec::encode::AnimationFrameEncoder;
 use zencodec::how_far::NoPulse;
-use zencodec::plane::AnyPlane;
+use zencodec::plane::PlaneFormat;
 use zencodec::source::{ReadAt, SourceError};
 use zencodec::time::{FrameDuration, TimeBase, Timestamp};
 use zencodec_io::{DriveFailure, DriveOptions, ReadAtCursor, SliceCursor, Yield};
@@ -67,18 +67,11 @@ impl Stop for Tripped {
     }
 }
 
-/// Active typed samples, including exact floating-point payload bits.
-#[derive(Debug, PartialEq, Eq)]
-enum PlaneSamples {
-    U8(Vec<u8>),
-    U16(Vec<u16>),
-    F32(Vec<u32>),
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct PlaneSnapshot {
-    dimensions: (usize, usize),
-    samples: PlaneSamples,
+    dimensions: (u32, u32),
+    format: PlaneFormat,
+    bytes: Vec<u8>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,19 +88,14 @@ fn shown(frame: &Frame) -> Result<Shown, String> {
         .map(|i| {
             let plane = mapped.plane(i).ok_or("plane disappeared")?;
             let dimensions = (plane.width(), plane.height());
-            let samples = match plane {
-                AnyPlane::U8(plane) => PlaneSamples::U8(plane.rows().flatten().copied().collect()),
-                AnyPlane::U16(plane) => {
-                    PlaneSamples::U16(plane.rows().flatten().copied().collect())
-                }
-                AnyPlane::F32(plane) => {
-                    PlaneSamples::F32(plane.rows().flatten().map(|v| v.to_bits()).collect())
-                }
-                _ => return Err("new plane storage requires an exact sample snapshot"),
-            };
+            let mut bytes = Vec::new();
+            for y in 0..plane.height() {
+                bytes.extend_from_slice(plane.row(y));
+            }
             Ok(PlaneSnapshot {
                 dimensions,
-                samples,
+                format: plane.format(),
+                bytes,
             })
         })
         .collect::<Result<_, &str>>()?;

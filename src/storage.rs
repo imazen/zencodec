@@ -454,13 +454,6 @@ impl<T: bytemuck::Pod> zenpixels::ByteStorage for SharedStorage<T> {
     }
 }
 
-impl<T: crate::plane::PlaneSample> crate::plane::SampleStorage for SharedStorage<T> {
-    type Sample = T;
-    fn samples(&self) -> &[T] {
-        self.as_slice()
-    }
-}
-
 #[cfg(test)]
 mod byte_storage_tests {
     use super::*;

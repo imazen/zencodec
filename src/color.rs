@@ -374,22 +374,12 @@ pub fn resolve_color_emit(
     // the BT.709 OETF and the sRGB curve differ across the whole range (encoded
     // 0.5 is linear 0.2140 under sRGB, 0.2597 under BT.709), so an untagged
     // (1, 1) image is read with the wrong curve (imazen/zenpixels#88).
-    let is_assumed_default = |c: &Cicp| {
-        (matches!(c.color_primaries, 1 | 2) && matches!(c.transfer_characteristics, 2 | 13))
-            || (c.color_primaries == 2 && c.transfer_characteristics == 1)
-    };
     let can_synthesize = |c: Cicp| {
-        // ICC export describes full-range RGB or gray samples. CICP's matrix and
-        // narrow-range coding cannot be baked into that profile.
-        c.matrix_coefficients == 0
-            && c.full_range
-            && (is_gray || c.color_primaries != 10)
-            && (matches!(
-                c.color_primaries,
-                1 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 22
-            ) || (is_gray && c.color_primaries == 2))
-            && matches!(c.transfer_characteristics, 1 | 4..=17)
-            && !is_assumed_default(&c)
+        if is_gray {
+            c.can_synthesize_gray_icc()
+        } else {
+            c.can_synthesize_rgb_icc()
+        }
     };
     let synthesize = repr_cicp.filter(|&c| {
         target.icc()
@@ -416,7 +406,7 @@ pub fn resolve_color_emit(
         .zip(repr_cicp)
         .is_some_and(|(out, repr)| cicp_equivalent(out, repr));
     let color_is_default = repr_cicp
-        .is_some_and(|c| c.full_range && c.matrix_coefficients == 0 && is_assumed_default(&c));
+        .is_some_and(|c| c.full_range && c.matrix_coefficients == 0 && c.is_assumed_srgb_default());
     if !cicp_carries_color && icc == IccDisposition::Drop && !color_is_default {
         return Err(ColorEmitError::Unrepresentable);
     }

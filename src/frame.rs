@@ -4,18 +4,13 @@
 //! operations. Mapping borrows native storage without conversion. Media codec
 //! sessions and accounted software allocations stay outside this crate.
 
-pub use crate::frame_storage::{Frame, MapError, MappedPlanes, Picture, PlaneError, Presentation};
-use crate::{
-    plane::{PlanarLayout, PlaneEncoding},
-    sample::SampleEncoding,
-};
-
+pub use crate::frame_storage::{Frame, MapError, MappedPlanes, Picture, Presentation};
+use crate::sample::SampleEncoding;
 use crate::time::Timestamp;
 use core::fmt;
 use zenpixels::{AlphaMode, Cicp, ColorSpace};
 
-pub use crate::plane::{AnyPlane, PlaneRef, PlaneRole};
-pub use zenpixels::PixelRect;
+pub use zenpixels::{PixelRect, PlanarLayout, PlanarView, PlaneFormat, PlaneRole, PlaneView};
 
 /// The shape of a decoded picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -129,13 +124,11 @@ impl FrameInterpretation {
     /// A common integer encoding only when every plane has exactly that encoding.
     /// Mixed-depth or floating-point layouts return `None`.
     pub fn uniform_code_encoding(&self) -> Option<SampleEncoding> {
-        let PlaneEncoding::Code(first) = self.layout.planes().first()?.encoding() else {
-            return None;
-        };
+        let first = self.layout.planes().first()?.sample_encoding()?;
         self.layout
             .planes()
             .iter()
-            .all(|p| p.encoding() == PlaneEncoding::Code(first))
+            .all(|p| p.sample_encoding() == Some(first))
             .then_some(first)
     }
 

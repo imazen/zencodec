@@ -185,11 +185,9 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     use zencodec::frame::{
         ColorClaim, Frame, FrameGeometry, FrameInterpretation, PixelRect as Rect, Presentation,
     };
-    use zencodec::plane::{
-        PlanarLayout, PlaneBuf, PlaneEncoding, PlaneRole as MediaPlaneRole, PlaneSpec,
-    };
-    use zencodec::sample::{ChromaSubsampling, SampleEncoding};
-    use zencodec_media::frame::{OwnedPlane, OwnedPlanes};
+    use zencodec::plane::{PlanarLayout, PlaneBuf};
+    use zencodec::sample::ChromaSubsampling;
+    use zencodec_media::frame::OwnedPlanes;
 
     // Nonuniform 10x10 4:2:0 frame (5x5 chroma) with steep gradients in BOTH Y, Cb, and Cr
     // so discarding the 1-sample chroma halo at crop origin (2, 2) or odd (1, 1) visibly alters
@@ -211,26 +209,16 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
         }
     }
 
-    let enc = SampleEncoding::new(SampleType::U8, 8, 0).unwrap();
-    let planes: Arc<dyn zencodec_media::frame::Picture> = Arc::new(
-        OwnedPlanes::new(
-            vec![
-                OwnedPlane::U8(
-                    PlaneBuf::new(y_data, cw as usize, ch as usize, cw as usize).unwrap(),
-                ),
-                OwnedPlane::U8(PlaneBuf::new(cb_data, uw, uh, uw).unwrap()),
-                OwnedPlane::U8(PlaneBuf::new(cr_data, uw, uh, uw).unwrap()),
-            ],
-            enc,
-        )
-        .unwrap(),
-    );
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    let cb_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420();
+    let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420();
+    let planes: Arc<dyn zencodec_media::frame::Picture> = Arc::new(OwnedPlanes::new(vec![
+        PlaneBuf::from_samples(y_data, cw, ch, y_fmt).unwrap(),
+        PlaneBuf::from_samples(cb_data, uw as u32, uh as u32, cb_fmt).unwrap(),
+        PlaneBuf::from_samples(cr_data, uw as u32, uh as u32, cr_fmt).unwrap(),
+    ]));
     let layout = PlanarLayout::new(
-        vec![
-            PlaneSpec::new(MediaPlaneRole::Luma, PlaneEncoding::Code(enc)),
-            PlaneSpec::new(MediaPlaneRole::Cb, PlaneEncoding::Code(enc)),
-            PlaneSpec::new(MediaPlaneRole::Cr, PlaneEncoding::Code(enc)),
-        ],
+        &[y_fmt, cb_fmt, cr_fmt],
         ChromaSubsampling::Yuv420,
         ChromaSiting::Center,
     )
@@ -239,7 +227,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     let tb = TimeBase::new(1, 30).unwrap();
 
     let full_interp = Arc::new(
-        FrameInterpretation::new(FrameGeometry::full(cw, ch), layout.clone())
+        FrameInterpretation::new(FrameGeometry::full(cw, ch), layout)
             .with_color(ColorClaim::new(None, None, Some(bt709))),
     );
     let full_frame = Frame::new(
@@ -282,7 +270,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
             let mut geom = FrameGeometry::full(cw, ch);
             geom.crop = crop;
             let cropped_interp = Arc::new(
-                FrameInterpretation::new(geom, layout.clone()).with_color(ColorClaim::new(
+                FrameInterpretation::new(geom, layout).with_color(ColorClaim::new(
                     None,
                     None,
                     Some(bt709),
@@ -317,7 +305,17 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     // Also test 10-bit YUV -> 8-bit RGB with OrderedDither across non-mod-4 crop origins
     // ((1, 1), (2, 2), (3, 3)) so BOTH chroma halo AND 4×4 Bayer dither phase match
     // full-frame reconstruction + crop with 0-bit exactness!
-    let enc10 = SampleEncoding::new(SampleType::U16, 10, 0).unwrap();
+    let y10_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap();
+    let cb10_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap()
+        .with_subsampling_420();
+    let cr10_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U16)
+        .try_with_packing(BitPacking::U10_LSB)
+        .unwrap()
+        .with_subsampling_420();
     let mut y10 = Vec::with_capacity((cw * ch) as usize);
     for y in 0..ch {
         for x in 0..cw {
@@ -332,23 +330,13 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
             cr10.push((840 - cx * 125 - cy * 61) as u16);
         }
     }
-    let planes10: Arc<dyn zencodec_media::frame::Picture> = Arc::new(
-        OwnedPlanes::new(
-            vec![
-                OwnedPlane::U16(PlaneBuf::new(y10, cw as usize, ch as usize, cw as usize).unwrap()),
-                OwnedPlane::U16(PlaneBuf::new(cb10, uw, uh, uw).unwrap()),
-                OwnedPlane::U16(PlaneBuf::new(cr10, uw, uh, uw).unwrap()),
-            ],
-            enc10,
-        )
-        .unwrap(),
-    );
+    let planes10: Arc<dyn zencodec_media::frame::Picture> = Arc::new(OwnedPlanes::new(vec![
+        PlaneBuf::from_samples(y10, cw, ch, y10_fmt).unwrap(),
+        PlaneBuf::from_samples(cb10, uw as u32, uh as u32, cb10_fmt).unwrap(),
+        PlaneBuf::from_samples(cr10, uw as u32, uh as u32, cr10_fmt).unwrap(),
+    ]));
     let layout10 = PlanarLayout::new(
-        vec![
-            PlaneSpec::new(MediaPlaneRole::Luma, PlaneEncoding::Code(enc10)),
-            PlaneSpec::new(MediaPlaneRole::Cb, PlaneEncoding::Code(enc10)),
-            PlaneSpec::new(MediaPlaneRole::Cr, PlaneEncoding::Code(enc10)),
-        ],
+        &[y10_fmt, cb10_fmt, cr10_fmt],
         ChromaSubsampling::Yuv420,
         ChromaSiting::Center,
     )
@@ -356,7 +344,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     let full10 = Frame::new(
         Arc::clone(&planes10),
         Arc::new(
-            FrameInterpretation::new(FrameGeometry::full(cw, ch), layout10.clone())
+            FrameInterpretation::new(FrameGeometry::full(cw, ch), layout10)
                 .with_color(ColorClaim::new(None, None, Some(bt709))),
         ),
         FrameTiming::at(Timestamp::new(0, tb)),
@@ -396,7 +384,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
         let cropped10 = Frame::new(
             Arc::clone(&planes10),
             Arc::new(
-                FrameInterpretation::new(geom, layout10.clone()).with_color(ColorClaim::new(
+                FrameInterpretation::new(geom, layout10).with_color(ColorClaim::new(
                     None,
                     None,
                     Some(bt709),

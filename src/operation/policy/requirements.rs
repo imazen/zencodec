@@ -588,16 +588,15 @@ mod tests {
             FrameConversionOffer, FrameRoute, FrameRouteOffer, FrameRouteState, FrameSummary,
             resolve_frame_route,
         };
-        use crate::plane::{PlanarLayout, PlaneEncoding, PlaneRole, PlaneSpec};
-        use crate::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
+        use crate::plane::{PlanarLayout, PlaneFormat, PlaneRole};
+        use crate::sample::{ChromaSiting, ChromaSubsampling};
         use zenpixels::SampleType;
 
-        let u8_codes = PlaneEncoding::Code(SampleEncoding::new(SampleType::U8, 8, 0).unwrap());
         let layout = PlanarLayout::new(
-            alloc::vec![
-                PlaneSpec::new(PlaneRole::Luma, u8_codes),
-                PlaneSpec::new(PlaneRole::Cb, u8_codes),
-                PlaneSpec::new(PlaneRole::Cr, u8_codes),
+            &[
+                PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+                PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420(),
+                PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420(),
             ],
             ChromaSubsampling::Yuv420,
             ChromaSiting::Unknown,

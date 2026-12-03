@@ -2,7 +2,6 @@
 //! Run with `cargo test -p zencodec-media-testkit --features zencodec-media/std --test policy_completion_review`.
 use core::convert::Infallible;
 use std::cell::Cell;
-use zencodec::sample::SampleEncoding;
 use zencodec::sample::{ChromaSiting, ChromaSubsampling};
 use zencodec::{
     At,
@@ -212,31 +211,20 @@ fn empty_staged_finish_cannot_discharge_unproven_bound_requirements() {
 fn frame() -> zencodec::frame::Frame {
     use std::sync::Arc;
     use zencodec::frame::{
-        Frame, FrameGeometry, FrameInterpretation, FrameTiming, PlaneRole, Presentation,
+        Frame, FrameGeometry, FrameInterpretation, FrameTiming, PlaneFormat, PlaneRole,
+        Presentation,
     };
-    use zencodec_media::frame::{OwnedPlane, OwnedPlanes};
-    let encoding = SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap();
-    let pixels = OwnedPlanes::new(
-        vec![OwnedPlane::U8(
-            zencodec::plane::Plane::new(vec![42], 1, 1, 1).unwrap(),
-        )],
-        encoding,
-    )
-    .unwrap();
+    use zencodec_media::frame::OwnedPlanes;
+    let fmt = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8);
+    let pixels = OwnedPlanes::new(vec![
+        zencodec::plane::PlaneBuf::from_samples(vec![42u8], 1, 1, fmt).unwrap(),
+    ]);
     Frame::new(
         Arc::new(pixels),
         Arc::new(FrameInterpretation::new(
             FrameGeometry::full(1, 1),
             zencodec::plane::PlanarLayout::new(
-                (vec![PlaneRole::Luma])
-                    .into_iter()
-                    .map(|role| {
-                        zencodec::plane::PlaneSpec::new(
-                            role,
-                            zencodec::plane::PlaneEncoding::Code(encoding),
-                        )
-                    })
-                    .collect(),
+                &[fmt],
                 ChromaSubsampling::Mono,
                 ChromaSiting::Unknown,
             )

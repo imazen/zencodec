@@ -9,37 +9,32 @@ use zencodec::{
         Frame, FrameGeometry, FrameInterpretation, FrameTiming, MapError, MappedPlanes, Picture,
         Presentation,
     },
-    plane::{
-        AnyPlane, FloatEncoding, LayoutError, PlanarLayout, Plane, PlaneEncoding, PlaneRef,
-        PlaneRole, PlaneSpec,
-    },
+    plane::{PlanarLayout, PlaneBuf, PlaneFormat, PlaneRole, PlaneView, SampleStride},
     sample::{ChromaSiting, ChromaSubsampling, SampleEncoding},
     time::{FrameDuration, TimeBase, Timestamp},
 };
 use zencodec_media::{
     container::{DynMuxer, MuxFinish, MuxHint, MuxTiming, Muxer, MuxerShim},
-    frame::{OwnedPlane, OwnedPlanes},
+    frame::OwnedPlanes,
     output::{Forward, Output, PreparedOutput},
     packet::Packet,
     session::{SessionError, UnsupportedMedia},
     timeline::{EditRate, EditSegment, TrackTiming},
     track::{CodecId, TrackInfo, VideoTrackInfo},
 };
-use zenpixels::{AlphaMode, Cicp, ColorSpace, RenderingIntent, SampleType};
+use zenpixels::{AlphaMode, BitPacking, Cicp, ColorSpace, RenderingIntent, SampleType};
 
-fn encoding(bits: u8) -> PlaneEncoding {
-    PlaneEncoding::Code(SampleEncoding::new(SampleType::U16, bits, 0).unwrap())
+fn fmt_u16(bits: u8) -> PlaneFormat {
+    let se = SampleEncoding::new(SampleType::U16, bits, 0).unwrap();
+    PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(se.to_bit_packing().unwrap())
+        .unwrap()
 }
 
 fn interpretation() -> FrameInterpretation {
     FrameInterpretation::new(
         FrameGeometry::full(3, 1),
-        PlanarLayout::new(
-            vec![PlaneSpec::new(PlaneRole::Luma, encoding(10))],
-            ChromaSubsampling::Mono,
-            ChromaSiting::Unknown,
-        )
-        .unwrap(),
+        PlanarLayout::new(&[fmt_u16(10)], ChromaSubsampling::Mono, ChromaSiting::Unknown).unwrap(),
     )
 }
 
@@ -53,47 +48,34 @@ fn frame(picture: Arc<dyn Picture>, interpretation: FrameInterpretation) -> Fram
 }
 
 fn owned() -> Arc<dyn Picture> {
-    Arc::new(
-        OwnedPlanes::new(
-            vec![OwnedPlane::U16(
-                Plane::new(vec![0, 512, 1023], 3, 1, 3).unwrap(),
-            )],
-            SampleEncoding::new(SampleType::U16, 10, 0).unwrap(),
-        )
-        .unwrap(),
-    )
+    Arc::new(OwnedPlanes::new(vec![
+        PlaneBuf::from_samples(vec![0u16, 512, 1023], 3, 1, fmt_u16(10)).unwrap(),
+    ]))
 }
 
 #[test]
 fn context_and_alpha_lending_preserve_odd_coded_geometry_strides_and_payloads() {
-    let e = PlaneEncoding::Code(SampleEncoding::new(SampleType::U16, 10, 6).unwrap());
-    let a = PlaneEncoding::Code(SampleEncoding::new(SampleType::U8, 8, 0).unwrap());
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::msb(10).unwrap())
+        .unwrap();
+    let uv_fmt = PlaneFormat::new(PlaneRole::CrCb, SampleType::U16)
+        .try_with_packing(BitPacking::msb(10).unwrap())
+        .unwrap()
+        .with_subsampling_420();
+    let a_fmt = PlaneFormat::new(PlaneRole::Alpha, SampleType::U8);
     let layout = PlanarLayout::new(
-        vec![
-            PlaneSpec::new(PlaneRole::Luma, e),
-            PlaneSpec::new(PlaneRole::CrCb, e),
-            PlaneSpec::new(PlaneRole::Alpha, a),
-        ],
+        &[y_fmt, uv_fmt, a_fmt],
         ChromaSubsampling::Yuv420,
         ChromaSiting::Left,
     )
     .unwrap();
-    let y = vec![0u16; 19];
+    let y = vec![0u16; 21];
     let y_pointer = y.as_ptr() as usize;
-    let owner = Arc::new(
-        OwnedPlanes::from_encoded_planes(vec![
-            (OwnedPlane::U16(Plane::new(y, 5, 3, 7).unwrap()), e),
-            (
-                OwnedPlane::U16(Plane::new(vec![0u16; 14], 6, 2, 8).unwrap()),
-                e,
-            ),
-            (
-                OwnedPlane::U8(Plane::new(vec![255u8; 17], 5, 3, 6).unwrap()),
-                a,
-            ),
-        ])
-        .unwrap(),
-    );
+    let owner = Arc::new(OwnedPlanes::new(vec![
+        PlaneBuf::from_samples_strided(y, 5, 3, SampleStride(7), y_fmt).unwrap(),
+        PlaneBuf::from_samples_strided(vec![0u16; 16], 3, 2, SampleStride(8), uv_fmt).unwrap(),
+        PlaneBuf::from_samples_strided(vec![255u8; 18], 5, 3, SampleStride(6), a_fmt).unwrap(),
+    ]));
     let mut profile = vec![0u8; 132];
     profile[16..20].copy_from_slice(b"RGB ");
     profile[36..40].copy_from_slice(b"acsp");
@@ -119,15 +101,13 @@ fn context_and_alpha_lending_preserve_odd_coded_geometry_strides_and_payloads() 
     let f = frame(owner.clone(), signal);
     f.with_planar(None, |view| {
         assert_eq!((view.width(), view.height()), (5, 3));
-        assert_eq!(view.alpha_mode(), Some(AlphaMode::Straight));
-        assert_eq!(view.color_space(), Some(&color_space));
-        assert_eq!(view.layout().siting(), ChromaSiting::Left);
-        let AnyPlane::U16(y_plane) = view.planes()[0] else {
-            panic!("expected u16 luma");
-        };
-        assert_eq!(y_plane.into_strided_samples().as_ptr() as usize, y_pointer);
-        assert_eq!(view.planes()[1].stride_bytes().unwrap(), 16);
-        assert_eq!(view.planes()[1].width(), 6);
+        assert_eq!(view.effective_alpha(), Some(AlphaMode::Straight));
+        assert_eq!(view.color(), Some(&color_space));
+        assert_eq!(view.chroma_siting(), ChromaSiting::Left);
+        let y_plane = view.planes()[0];
+        assert_eq!(y_plane.row_as::<u16>(0).unwrap().as_ptr() as usize, y_pointer);
+        assert_eq!(view.planes()[1].stride_bytes(), 16);
+        assert_eq!(view.planes()[1].width(), 3);
     })
     .unwrap();
     assert_eq!(f.interpretation().geometry, geometry);
@@ -149,27 +129,25 @@ fn unknown_context_is_not_invented_from_source_claims() {
         )),
     );
     f.with_planar(None, |view| {
-        assert_eq!(view.color_space(), None);
+        assert_eq!(view.color(), None);
     })
     .unwrap();
 }
 
 struct Native {
-    encoding: Option<PlaneEncoding>,
+    format: PlaneFormat,
     calls: Arc<AtomicUsize>,
     stopped: Arc<AtomicBool>,
     fail: bool,
 }
+static NATIVE_SAMPLES: [u16; 3] = [0, 512, 1023];
 struct Loan<'a>(&'a Native);
 impl MappedPlanes for Loan<'_> {
     fn plane_count(&self) -> usize {
         1
     }
-    fn plane(&self, index: usize) -> Option<AnyPlane<'_>> {
-        (index == 0).then(|| AnyPlane::U16(PlaneRef::new(&[0, 512, 1023][..], 3, 1, 3).unwrap()))
-    }
-    fn encoding(&self, index: usize) -> Option<PlaneEncoding> {
-        if index == 0 { self.0.encoding } else { None }
+    fn plane(&self, index: usize) -> Option<PlaneView<'_>> {
+        (index == 0).then(|| PlaneView::from_samples(&NATIVE_SAMPLES, 3, 1, self.0.format).unwrap())
     }
 }
 #[derive(Debug)]
@@ -195,27 +173,26 @@ impl Picture for Native {
 }
 
 #[test]
-fn missing_and_contradictory_encoding_refuse_before_any_consumer_callback() {
-    for actual in [None, Some(encoding(12))] {
-        let f = frame(
-            Arc::new(Native {
-                encoding: actual,
-                calls: Arc::new(AtomicUsize::new(0)),
-                stopped: Arc::new(AtomicBool::new(false)),
-                fail: false,
-            }),
-            interpretation(),
-        );
-        assert!(matches!(
-            f.with_planar(None, |_| panic!("must not lend")),
-            Err(MapError::Component {
-                index: 0,
-                actual_encoding,
-                ..
-            }) if actual_encoding == actual
-        ));
-        assert!(f.map().is_err());
-    }
+fn contradictory_format_refuses_before_any_consumer_callback() {
+    let actual = fmt_u16(12);
+    let f = frame(
+        Arc::new(Native {
+            format: actual,
+            calls: Arc::new(AtomicUsize::new(0)),
+            stopped: Arc::new(AtomicBool::new(false)),
+            fail: false,
+        }),
+        interpretation(),
+    );
+    assert!(matches!(
+        f.with_planar(None, |_| panic!("must not lend")),
+        Err(MapError::Component {
+            index: 0,
+            actual_format,
+            ..
+        }) if actual_format == actual
+    ));
+    assert!(f.map().is_err());
 }
 
 #[test]
@@ -234,7 +211,7 @@ fn invalid_alpha_and_geometry_refuse_before_mapping() {
         }
         let f = frame(
             Arc::new(Native {
-                encoding: Some(encoding(10)),
+                format: fmt_u16(10),
                 calls: calls.clone(),
                 stopped: Arc::new(AtomicBool::new(false)),
                 fail: false,
@@ -243,7 +220,7 @@ fn invalid_alpha_and_geometry_refuse_before_mapping() {
         );
         assert!(matches!(
             f.map(),
-            Err(MapError::Layout(LayoutError::AlphaInterpretation) | MapError::InvalidGeometry)
+            Err(MapError::AlphaInterpretation | MapError::InvalidGeometry)
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -267,7 +244,7 @@ fn post_mapping_timeout_preserves_reason_and_native_failure_priority() {
         let control = zencodec::how_far::StopOnly::new(Control(stopped.clone()));
         let f = frame(
             Arc::new(Native {
-                encoding: Some(encoding(10)),
+                format: fmt_u16(10),
                 calls: Arc::new(AtomicUsize::new(0)),
                 stopped,
                 fail,
@@ -292,47 +269,48 @@ fn post_mapping_timeout_preserves_reason_and_native_failure_priority() {
 #[test]
 fn shared_interchange_checks_float_payload_bits_and_unshifted_12bit_codes() {
     for floating in [false, true] {
-        let (plane, encoding) = if floating {
+        let (plane, fmt) = if floating {
+            let fmt = PlaneFormat::new(PlaneRole::Y, SampleType::F32);
             (
-                OwnedPlane::F32(
-                    Plane::new(
-                        vec![
-                            f32::from_bits(0x7fc00077),
-                            -0.0,
-                            -2.0,
-                            1000.0,
-                            77.0,
-                            0.5,
-                            1.0,
-                            2.0,
-                            3.0,
-                        ],
-                        4,
-                        2,
-                        5,
-                    )
-                    .unwrap(),
-                ),
-                PlaneEncoding::Float(FloatEncoding::NOMINAL),
+                PlaneBuf::from_samples_strided(
+                    vec![
+                        f32::from_bits(0x7fc00077),
+                        -0.0,
+                        -2.0,
+                        1000.0,
+                        77.0,
+                        0.5,
+                        1.0,
+                        2.0,
+                        3.0,
+                        0.0,
+                    ],
+                    4,
+                    2,
+                    SampleStride(5),
+                    fmt,
+                )
+                .unwrap(),
+                fmt,
             )
         } else {
+            let fmt = fmt_u16(12);
             (
-                OwnedPlane::U16(
-                    Plane::new(vec![0, 1, 2048, 4095, 0xffff, 57, 234, 577, 1023], 4, 2, 5)
-                        .unwrap(),
-                ),
-                PlaneEncoding::Code(SampleEncoding::new(SampleType::U16, 12, 0).unwrap()),
+                PlaneBuf::from_samples_strided(
+                    vec![0u16, 1, 2048, 4095, 0xffff, 57, 234, 577, 1023, 0],
+                    4,
+                    2,
+                    SampleStride(5),
+                    fmt,
+                )
+                .unwrap(),
+                fmt,
             )
         };
-        let owner = Arc::new(OwnedPlanes::from_encoded_planes(vec![(plane, encoding)]).unwrap());
+        let owner = Arc::new(OwnedPlanes::new(vec![plane]));
         let signal = FrameInterpretation::new(
             FrameGeometry::full(4, 2),
-            PlanarLayout::new(
-                vec![PlaneSpec::new(PlaneRole::Luma, encoding)],
-                ChromaSubsampling::Mono,
-                ChromaSiting::Unknown,
-            )
-            .unwrap(),
+            PlanarLayout::new(&[fmt], ChromaSubsampling::Mono, ChromaSiting::Unknown).unwrap(),
         );
         zencodec_media_testkit::check_frame_interchange(&frame(owner, signal)).unwrap();
     }

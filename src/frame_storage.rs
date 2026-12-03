@@ -4,9 +4,9 @@
 //! this module nor its owners depend on media sessions or I/O drivers.
 
 use crate::frame::{FrameInterpretation, FrameTiming};
-use crate::plane::{AnyPlane, LayoutError, PlanarSlice, PlaneEncoding, PlaneRole};
 use alloc::{boxed::Box, sync::Arc};
 use core::fmt;
+use zenpixels::{LayoutError, PlanarView, PlaneFormat, PlaneView};
 
 /// Facts about one presentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -33,8 +33,6 @@ impl Presentation {
     };
 }
 
-pub use crate::plane::PlaneError;
-
 /// A picture's planes, mapped. Views borrow the mapping, which borrows the
 /// picture, so storage stays put while it is read (rav1d-safe: "a mapped
 /// plane owns a borrow guard").
@@ -42,13 +40,8 @@ pub trait MappedPlanes {
     /// Number of planes.
     fn plane_count(&self) -> usize;
 
-    /// Plane `index`.
-    fn plane(&self, index: usize) -> Option<AnyPlane<'_>>;
-
-    /// Encoding actually written to plane `index`. Required for every present plane;
-    /// `None` is valid only past the end. Checked frame mapping compares this with
-    /// the immutable interpretation before exposing samples.
-    fn encoding(&self, index: usize) -> Option<PlaneEncoding>;
+    /// Plane `index` as a self-describing [`PlaneView`].
+    fn plane(&self, index: usize) -> Option<PlaneView<'_>>;
 }
 
 /// A picture could not be mapped.
@@ -60,23 +53,21 @@ pub enum MapError {
     InvalidGeometry,
     /// Storage shape, role, type or alpha interpretation disagrees with the layout.
     Layout(LayoutError),
-    /// A present owner omitted or contradicted the declared sample encoding.
+    /// A present plane's format or dimensions disagreed with the declared layout.
     Component {
         /// Index in the retained layout.
         index: usize,
-        /// Active sample-word dimensions required by the interpretation.
-        expected_dimensions: (usize, usize),
-        /// Active sample-word dimensions returned by the owner.
-        actual_dimensions: (usize, usize),
-        /// Encoding required by the interpretation.
-        expected_encoding: PlaneEncoding,
-        /// Encoding recorded by the owner; absence is not evidence.
-        actual_encoding: Option<PlaneEncoding>,
-        /// Actual storage type, independent of the owner's encoding claim.
-        actual_storage: zenpixels::SampleType,
+        /// Active plane dimensions required by the interpretation.
+        expected_dimensions: (u32, u32),
+        /// Active plane dimensions returned by the owner.
+        actual_dimensions: (u32, u32),
+        /// Format required by the interpretation.
+        expected_format: PlaneFormat,
+        /// Format reported by the mapped plane.
+        actual_format: PlaneFormat,
     },
-    /// Borrowed-plane handle storage could not be reserved.
-    AllocationFailed,
+    /// Alpha association disagrees with whether the layout contains an alpha plane.
+    AlphaInterpretation,
     /// The backend refused. Preserve its concrete error and any location trace
     /// instead of formatting them into a message.
     Backend(Box<dyn core::error::Error + Send + Sync + 'static>),
@@ -90,17 +81,15 @@ impl fmt::Debug for MapError {
                 index,
                 expected_dimensions,
                 actual_dimensions,
-                expected_encoding,
-                actual_encoding,
-                actual_storage,
+                expected_format,
+                actual_format,
             } => f
                 .debug_struct("Component")
                 .field("index", index)
                 .field("expected_dimensions", expected_dimensions)
                 .field("actual_dimensions", actual_dimensions)
-                .field("expected_encoding", expected_encoding)
-                .field("actual_encoding", actual_encoding)
-                .field("actual_storage", actual_storage)
+                .field("expected_format", expected_format)
+                .field("actual_format", actual_format)
                 .finish(),
             Self::Layout(error) => f.debug_tuple("Layout").field(error).finish(),
             _ => fmt::Display::fmt(self, f),
@@ -117,9 +106,11 @@ impl fmt::Display for MapError {
             Self::Layout(error) => error.fmt(f),
             Self::Component { index, .. } => write!(
                 f,
-                "plane {index} storage or encoding disagrees with frame interpretation"
+                "plane {index} storage or format disagrees with frame interpretation"
             ),
-            Self::AllocationFailed => f.write_str("could not allocate mapped plane handles"),
+            Self::AlphaInterpretation => f.write_str(
+                "alpha mode disagrees with whether the planar layout has an alpha plane",
+            ),
         }
     }
 }
@@ -130,7 +121,7 @@ impl core::error::Error for MapError {
             Self::Unavailable
             | Self::InvalidGeometry
             | Self::Component { .. }
-            | Self::AllocationFailed => None,
+            | Self::AlphaInterpretation => None,
             Self::Layout(error) => Some(error),
             Self::Backend(error) => Some(&**error),
         }
@@ -222,41 +213,50 @@ impl Frame {
     ///
     /// The mapping loan cannot escape:
     /// ```compile_fail
-    /// use zencodec::frame::Frame;
-    /// use zencodec::plane::PlanarSlice;
-    /// fn escape(frame: &Frame) -> PlanarSlice<'_> {
+    /// use zencodec::frame::{Frame, PlanarView};
+    /// fn escape(frame: &Frame) -> PlanarView<'_> {
     ///     frame.with_planar(None, |view| view).unwrap()
     /// }
     /// ```
     pub fn with_planar<T>(
         &self,
         pulse: Option<&dyn crate::Pulse>,
-        callback: impl FnOnce(PlanarSlice<'_>) -> T,
+        callback: impl FnOnce(PlanarView<'_>) -> T,
     ) -> Result<T, MapError> {
         let mapped = self.map_controlled(pulse)?;
-        let mut planes = alloc::vec::Vec::new();
-        planes
-            .try_reserve_exact(mapped.plane_count())
-            .map_err(|_| MapError::AllocationFailed)?;
-        for index in 0..mapped.plane_count() {
-            planes.push(
-                mapped
-                    .plane(index)
-                    .ok_or(MapError::Layout(LayoutError::PlaneIndex {
-                        index,
-                        count: mapped.plane_count(),
-                    }))?,
-            );
+        let count = mapped.plane_count();
+        if count == 0 || count > 4 {
+            return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
+                expected: self.interpretation.layout.plane_count(),
+                actual: count,
+            }));
         }
-        let view = PlanarSlice::new(
-            &planes,
-            &self.interpretation.layout,
+        let first = mapped
+            .plane(0)
+            .ok_or(MapError::Layout(LayoutError::PlaneIndexOutOfBounds {
+                index: 0,
+                count,
+            }))?;
+        let mut planes = [first; 4];
+        for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
+            *slot = mapped.plane(index).ok_or(MapError::Layout(
+                LayoutError::PlaneIndexOutOfBounds { index, count },
+            ))?;
+        }
+        let mut view = PlanarView::new_with_crop_origin(
             self.interpretation.geometry.coded_width,
             self.interpretation.geometry.coded_height,
-            self.interpretation.color_space.as_ref(),
-            self.interpretation.alpha_mode,
+            (0, 0),
+            self.interpretation.layout.siting(),
+            &planes[..count],
         )
-        .map_err(MapError::Layout)?;
+        .map_err(|err| MapError::Backend(Box::new(err)))?;
+        if let Some(color_space) = self.interpretation.color_space.as_ref() {
+            view = view.with_color_ref(color_space);
+        }
+        if let Some(alpha) = self.interpretation.alpha_mode {
+            view = view.with_alpha_override(alpha);
+        }
         Ok(callback(view))
     }
 
@@ -267,11 +267,13 @@ impl Frame {
         check(pulse)?;
         let interpretation = &self.interpretation;
         let geometry = interpretation.geometry;
-        if geometry
-            .crop
-            .x
-            .checked_add(geometry.crop.width)
-            .is_none_or(|end| end > geometry.coded_width)
+        if geometry.coded_width == 0
+            || geometry.coded_height == 0
+            || geometry
+                .crop
+                .x
+                .checked_add(geometry.crop.width)
+                .is_none_or(|end| end > geometry.coded_width)
             || geometry
                 .crop
                 .y
@@ -283,10 +285,7 @@ impl Frame {
         {
             return Err(MapError::InvalidGeometry);
         }
-        let has_alpha = interpretation
-            .layout
-            .roles()
-            .any(|role| role == PlaneRole::Alpha);
+        let has_alpha = interpretation.layout.has_alpha();
         if has_alpha != interpretation.alpha_mode.is_some()
             || interpretation.alpha_mode.is_some_and(|alpha| {
                 !matches!(
@@ -297,45 +296,38 @@ impl Frame {
                 )
             })
         {
-            return Err(MapError::Layout(LayoutError::AlphaInterpretation));
+            return Err(MapError::AlphaInterpretation);
         }
         let mapped = self.picture.map()?;
         check(pulse)?;
-        if mapped.plane_count() != interpretation.layout.planes().len() {
-            return Err(MapError::Layout(LayoutError::PlaneCount {
-                expected: interpretation.layout.planes().len(),
+        if mapped.plane_count() != interpretation.layout.plane_count() {
+            return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
+                expected: interpretation.layout.plane_count(),
                 actual: mapped.plane_count(),
             }));
         }
-        for (index, spec) in interpretation.layout.planes().iter().enumerate() {
-            let plane = mapped
-                .plane(index)
-                .ok_or(MapError::Layout(LayoutError::PlaneIndex {
+        for (index, &spec) in interpretation.layout.planes().iter().enumerate() {
+            let plane = mapped.plane(index).ok_or(MapError::Layout(
+                LayoutError::PlaneIndexOutOfBounds {
                     index,
                     count: mapped.plane_count(),
-                }))?;
-            let shape = interpretation.layout.check_plane(
-                index,
-                &plane,
-                geometry.coded_width,
-                geometry.coded_height,
-            );
-            let actual_encoding = mapped.encoding(index);
-            if shape.is_err() || actual_encoding != Some(spec.encoding()) {
-                let (width, height) = interpretation
+                },
+            ))?;
+            if interpretation
+                .layout
+                .validate_plane_view(index, &plane, geometry.coded_width, geometry.coded_height)
+                .is_err()
+            {
+                let expected_dimensions = interpretation
                     .layout
-                    .plane_size(index, geometry.coded_width, geometry.coded_height)
+                    .plane_dimensions(index, geometry.coded_width, geometry.coded_height)
                     .expect("index from validated layout");
                 return Err(MapError::Component {
                     index,
-                    expected_dimensions: (
-                        (width as usize).saturating_mul(spec.role().components()),
-                        height as usize,
-                    ),
+                    expected_dimensions,
                     actual_dimensions: (plane.width(), plane.height()),
-                    expected_encoding: spec.encoding(),
-                    actual_encoding,
-                    actual_storage: plane.channel_type(),
+                    expected_format: spec,
+                    actual_format: plane.format(),
                 });
             }
         }

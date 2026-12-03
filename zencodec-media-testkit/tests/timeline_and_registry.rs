@@ -30,7 +30,7 @@ use zencodec_media::container::{
     erase_demuxer, erase_seekable_demuxer,
 };
 use zencodec_media::frame::{
-    Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlane, OwnedPlanes, PlaneRole,
+    Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlanes, PlaneFormat, PlaneRole,
     Presentation,
 };
 use zencodec_media::limits::MediaLimits;
@@ -60,21 +60,14 @@ fn tb_30() -> TimeBase {
 }
 
 fn make_frame_with_epoch(pts_ticks: i64, dur_ticks: Option<u64>, epoch: u32, val: u8) -> Frame {
-    let enc = zencodec::sample::SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap();
-    let planes = OwnedPlanes::new(
-        vec![OwnedPlane::U8(
-            zencodec::plane::PlaneBuf::new(vec![val; 4], 2, 2, 2).unwrap(),
-        )],
-        enc,
-    )
-    .unwrap();
+    let fmt = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8);
+    let planes = OwnedPlanes::new(vec![
+        zencodec::plane::PlaneBuf::from_samples(vec![val; 4], 2, 2, fmt).unwrap(),
+    ]);
     let interp = FrameInterpretation::new(
         FrameGeometry::full(2, 2),
         zencodec::plane::PlanarLayout::new(
-            vec![zencodec::plane::PlaneSpec::new(
-                PlaneRole::Luma,
-                zencodec::plane::PlaneEncoding::Code(enc),
-            )],
+            &[fmt],
             zencodec::sample::ChromaSubsampling::Mono,
             zencodec::sample::ChromaSiting::Unknown,
         )

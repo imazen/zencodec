@@ -23,7 +23,7 @@ use zencodec::{
     time::{TimeBase, Timestamp},
 };
 use zencodec_media::{
-    frame::{Frame, OwnedPlane, OwnedPlanes, Presentation},
+    frame::{Frame, OwnedPlanes, PlaneFormat, Presentation},
     packet::Packet,
     policy::{Stage, VideoPolicyDecoder as PolicyDecoder},
     session::{CodecConfig, Receive, SendStatus, SessionError, VideoDecoder, VideoStreamInfo},
@@ -36,29 +36,16 @@ fn frame(budget: &StorageBudget, i: u16) -> Frame {
         .as_mut_slice()
         .copy_from_slice(&[i, 512, 1023, 60000, i + 1, 511, 1022, 60001]);
     let encoding = SampleEncoding::new(zenpixels::SampleType::U16, 10, 0).unwrap();
-    let picture = OwnedPlanes::new(
-        vec![OwnedPlane::AccountedU16(
-            zencodec::plane::Plane::new(words.freeze(), 3, 2, (8) / 2).unwrap(),
-        )],
-        encoding,
-    )
-    .unwrap();
+    let fmt = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U16)
+        .try_with_packing(encoding.to_bit_packing().unwrap())
+        .unwrap();
+    let picture = OwnedPlanes::new(vec![
+        zencodec::plane::PlaneBuf::from_external(words.freeze(), 3, 2, 8, fmt).unwrap(),
+    ]);
     let interpretation = FrameInterpretation::new(
         FrameGeometry::full(3, 2),
-        zencodec::plane::PlanarLayout::new(
-            (vec![PlaneRole::Luma])
-                .into_iter()
-                .map(|role| {
-                    zencodec::plane::PlaneSpec::new(
-                        role,
-                        zencodec::plane::PlaneEncoding::Code(encoding),
-                    )
-                })
-                .collect(),
-            ChromaSubsampling::Mono,
-            ChromaSiting::Unknown,
-        )
-        .expect("valid fixture layout"),
+        zencodec::plane::PlanarLayout::new(&[fmt], ChromaSubsampling::Mono, ChromaSiting::Unknown)
+            .expect("valid fixture layout"),
     )
     .with_config_epoch(u32::from(i % 2));
     Frame::new(
@@ -289,7 +276,7 @@ fn every_native_presentation_keeps_samples_and_facts_and_the_report_is_bounded()
                     .iter()
                     .map(|p| p.role())
                     .collect::<Vec<_>>(),
-                [PlaneRole::Luma]
+                [PlaneRole::Y]
             );
             assert_eq!(interpretation.config_epoch, seen % 2);
             assert_eq!(timing.pts.unwrap().ticks(), i64::from(seen));
@@ -305,12 +292,8 @@ fn every_native_presentation_keeps_samples_and_facts_and_the_report_is_bounded()
         assert!(Arc::ptr_eq(output.picture(), &owner.upgrade().unwrap()));
         let mapping = output.map().unwrap();
         let plane = mapping.plane(0).unwrap();
-        assert!(
-            matches!(plane, zencodec::plane::AnyPlane::U16(p) if p.row(0).unwrap() == [i as u16, 512, 1023])
-        );
-        assert!(
-            matches!(plane, zencodec::plane::AnyPlane::U16(p) if p.row(1).unwrap() == [i as u16 + 1, 511, 1022])
-        );
+        assert_eq!(plane.row_as::<u16>(0).unwrap(), &[i as u16, 512, 1023]);
+        assert_eq!(plane.row_as::<u16>(1).unwrap(), &[i as u16 + 1, 511, 1022]);
     }
     assert_eq!(decoder.report().decisions().count(), 16);
     assert_eq!(decoder.report().dropped_decisions(), 8);
@@ -391,10 +374,8 @@ fn stale_policy_choice_publishes_no_second_frame_and_releases_all_native_owners(
     );
     assert_finished(&mut decoder);
     let mapped = old.map().unwrap();
-    let zencodec::frame::AnyPlane::U16(plane) = mapped.plane(0).unwrap() else {
-        panic!("expected u16 plane");
-    };
-    assert_eq!(plane.row(0).unwrap()[2], 1023);
+    let plane = mapped.plane(0).unwrap();
+    assert_eq!(plane.row_as::<u16>(0).unwrap()[2], 1023);
     drop(mapped);
     drop(old);
     assert_eq!(budget.reserved_bytes(), 0);

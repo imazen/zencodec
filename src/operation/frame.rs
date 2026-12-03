@@ -2,7 +2,7 @@
 use super::{
     DecisionContext, DecisionRecord, OperationPolicy, PolicyFailure, Question, Selection, policy,
 };
-use crate::plane::PlaneSpec;
+use crate::plane::PlaneFormat;
 use crate::sample::SampleEncoding;
 use crate::sample::{ChromaSiting, ChromaSubsampling};
 use crate::{
@@ -26,7 +26,7 @@ pub struct FrameSummary {
     pub encoding: Option<SampleEncoding>,
     /// Complete ordered plane declarations. Validated RGB/YCbCr/gray layouts
     /// contain at most four planes (including alpha); unused entries are None.
-    pub plane_specs: [Option<PlaneSpec>; 4],
+    pub plane_specs: [Option<PlaneFormat>; 4],
     /// Number of native component roles.
     pub planes: usize,
     /// Bitstream, container and selected color declarations.

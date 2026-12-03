@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn cicp_display_srgb() {
         let s = alloc::format!("{}", crate::helpers::CicpDisplay(Cicp::SRGB));
-        assert_eq!(s, "BT.709/sRGB / sRGB / Identity/RGB (full range)");
+        assert_eq!(s, "BT.709 / sRGB / Identity (RGB) (full range)");
     }
 
     #[test]
@@ -1058,35 +1058,50 @@ mod tests {
             "{}",
             crate::helpers::CicpDisplay(Cicp::BT2100_PQ_YCBCR_FULL)
         );
-        assert_eq!(s, "BT.2020 / PQ (HDR) / BT.2020 NCL (full range)");
+        assert_eq!(
+            s,
+            "BT.2020 / PQ (SMPTE ST 2084) / BT.2020 NCL (full range)"
+        );
     }
 
     #[test]
     fn cicp_display_limited_range() {
         let cicp = Cicp::new(1, 1, 1, false);
         let s = alloc::format!("{}", crate::helpers::CicpDisplay(cicp));
-        assert_eq!(s, "BT.709/sRGB / BT.709 / BT.709 (limited range)");
+        assert_eq!(s, "BT.709 / BT.709 / BT.709 (limited range)");
     }
 
     #[test]
     fn cicp_name_helpers() {
-        assert_eq!(crate::helpers::color_primaries_name(1), "BT.709/sRGB");
-        assert_eq!(crate::helpers::color_primaries_name(12), "Display P3");
-        assert_eq!(crate::helpers::color_primaries_name(255), "Unknown");
+        assert_eq!(crate::helpers::color_primaries_name(1), Some("BT.709"));
+        assert_eq!(
+            crate::helpers::color_primaries_name(12),
+            Some("SMPTE 432-1 (Display P3)")
+        );
+        assert_eq!(crate::helpers::color_primaries_name(255), None);
 
-        assert_eq!(crate::helpers::transfer_characteristics_name(13), "sRGB");
+        assert_eq!(
+            crate::helpers::transfer_characteristics_name(13),
+            Some("sRGB")
+        );
         assert_eq!(
             crate::helpers::transfer_characteristics_name(16),
-            "PQ (HDR)"
+            Some("PQ (SMPTE ST 2084)")
         );
         assert_eq!(
             crate::helpers::transfer_characteristics_name(18),
-            "HLG (HDR)"
+            Some("HLG (ARIB STD-B67)")
         );
 
-        assert_eq!(crate::helpers::matrix_coefficients_name(0), "Identity/RGB");
-        assert_eq!(crate::helpers::matrix_coefficients_name(6), "BT.601");
-        assert_eq!(crate::helpers::matrix_coefficients_name(9), "BT.2020 NCL");
+        assert_eq!(
+            crate::helpers::matrix_coefficients_name(0),
+            Some("Identity (RGB)")
+        );
+        assert_eq!(crate::helpers::matrix_coefficients_name(6), Some("BT.601"));
+        assert_eq!(
+            crate::helpers::matrix_coefficients_name(9),
+            Some("BT.2020 NCL")
+        );
     }
 
     // -----------------------------------------------------------------------

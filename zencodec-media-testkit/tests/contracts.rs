@@ -177,11 +177,8 @@ fn absent_container_and_decode_controls_match_explicit_noop_bytes_samples_and_ti
             assert_eq!(frame.timing().pts, Some(Timestamp::new(i as i64, tb())));
             let mapped = frame.map().unwrap();
             let plane = mapped.plane(0).unwrap();
-            let zencodec::plane::AnyPlane::U8(plane) = plane else {
-                panic!("unexpected sample type")
-            };
-            for y in 0..H as usize {
-                let row = plane.row(y).unwrap();
+            for y in 0..H {
+                let row = plane.row(y);
                 assert_eq!(row, &gray(i as u8)[..W as usize]);
             }
         }
@@ -347,10 +344,8 @@ fn packets_are_not_frames_and_show_existing_shares_storage() {
     );
     assert_eq!(frames[0].timing().packet_ordinal, None);
     let p2 = frames[2].map().unwrap();
-    let zencodec::frame::AnyPlane::U8(plane2) = p2.plane(0).unwrap() else {
-        panic!("expected u8 luma plane");
-    };
-    assert_eq!(plane2.row(0).unwrap()[0], 2);
+    let plane2 = p2.plane(0).unwrap();
+    assert_eq!(plane2.row(0)[0], 2);
 }
 
 #[test]
@@ -380,15 +375,10 @@ fn an_old_mapping_survives_more_decoding_reset_and_decoder_drop() {
         panic!()
     };
     drop(dec);
-    let zencodec::frame::AnyPlane::U8(plane1) = plane else {
-        panic!("expected u8 luma plane");
-    };
-    assert_eq!(plane1.row(2).unwrap()[3], 9);
+    assert_eq!(plane.row(2)[3], 9);
     let m2 = second.map().unwrap();
-    let zencodec::frame::AnyPlane::U8(plane2) = m2.plane(0).unwrap() else {
-        panic!("expected u8 luma plane");
-    };
-    assert_eq!(plane2.row(0).unwrap()[0], 5);
+    let plane2 = m2.plane(0).unwrap();
+    assert_eq!(plane2.row(0)[0], 5);
     assert!(!first.shares_picture(&second));
 }
 
