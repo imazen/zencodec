@@ -21,7 +21,9 @@ use zencodec::source::ReadAt;
 
 use crate::admission::{self, InputError};
 use crate::drive::{DriveOptions, DriveStats};
-use crate::window::{ProtocolViolation, Window, check_consumed, check_need, read_target};
+use crate::window::{
+    IoScratch, ProtocolViolation, Window, check_consumed, check_need, read_target,
+};
 
 /// A stage that consumes bytes through the sans-I/O dialogue.
 pub trait ByteStepper {
@@ -283,10 +285,16 @@ pub struct ReadAtCursor {
 impl ReadAtCursor {
     /// A cursor with the given read sizes.
     pub fn new(opts: DriveOptions) -> Self {
+        Self::with_scratch(opts, IoScratch::new())
+    }
+
+    /// A cursor reusing an existing [`IoScratch`] input window buffer.
+    pub fn with_scratch(opts: DriveOptions, scratch: IoScratch) -> Self {
+        let limit = opts.limits.max_input_bytes();
         Self {
             opts,
             stats: DriveStats::default(),
-            window: Window::new(),
+            window: Window::from_scratch(scratch, limit),
             started: false,
             fetched: Vec::new(),
             coalesced: Vec::new(),
@@ -294,6 +302,11 @@ impl ReadAtCursor {
             slice: None,
             pending_request: None,
         }
+    }
+
+    /// Reclaim the cursor's input window allocation for reuse on another drive.
+    pub fn into_scratch(self) -> IoScratch {
+        self.window.into_scratch()
     }
 
     /// Steps, reads and bytes read so far.
@@ -779,11 +792,21 @@ mod read {
         /// A cursor reading `read_size` bytes at a time (at least 512) and
         /// holding at most `max_window` contiguous bytes for one request.
         pub fn new(read_size: usize, max_window: usize) -> Self {
+            Self::with_scratch(read_size, max_window, IoScratch::new())
+        }
+
+        /// A cursor reusing an existing [`IoScratch`] input window buffer.
+        pub fn with_scratch(read_size: usize, max_window: usize, scratch: IoScratch) -> Self {
             Self {
                 read_size: read_size.max(512),
                 max_window,
-                window: Window::new(),
+                window: Window::from_scratch(scratch, max_window),
             }
+        }
+
+        /// Reclaim the cursor's input window allocation for reuse on another drive.
+        pub fn into_scratch(self) -> IoScratch {
+            self.window.into_scratch()
         }
 
         /// Retained input allocation capacity, excluding the reader's own buffers.

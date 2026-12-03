@@ -7,6 +7,46 @@ use core::fmt;
 use crate::admission::{InputError, reserve};
 use zencodec::decode::{Input, InputRequest};
 
+/// Reusable driver-owned input window buffer for request-scoped pooling.
+///
+/// Pass an `IoScratch` into scratch-accepting drivers and cursors (such as
+/// [`drive_from_read_at_with_scratch`](crate::drive_from_read_at_with_scratch),
+/// [`ReadAtCursor::with_scratch`](crate::ReadAtCursor::with_scratch), or
+/// `tokio_io::decode_async_with_scratch`) and reclaim it afterwards to eliminate
+/// per-request input window allocations and zero-fill faults on hot server paths.
+#[derive(Debug, Default)]
+pub struct IoScratch {
+    buf: Vec<u8>,
+}
+
+impl IoScratch {
+    /// An empty scratch buffer with no allocation.
+    pub const fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    /// A scratch buffer with `bytes` of pre-reserved capacity.
+    pub fn with_capacity(bytes: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(bytes),
+        }
+    }
+
+    /// Currently retained heap capacity in bytes.
+    pub fn retained_bytes(&self) -> usize {
+        self.buf.capacity()
+    }
+
+    /// Clear logical contents and shrink retained capacity to at most
+    /// `max_retain` bytes.
+    pub fn clear_and_shrink(&mut self, max_retain: usize) {
+        self.buf.clear();
+        if self.buf.capacity() > max_retain {
+            self.buf.shrink_to(max_retain);
+        }
+    }
+}
+
 /// Bytes the driver holds: `buf[head..end]` starts at absolute `base`.
 ///
 /// `buf` is zeroed once as it grows and then reused: reads go straight into
@@ -23,8 +63,28 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    #[cfg_attr(not(any(test, feature = "tokio")), allow(dead_code))]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn from_scratch(scratch: IoScratch, limit: usize) -> Self {
+        let buf = if scratch.buf.capacity() <= limit {
+            scratch.buf
+        } else {
+            Vec::new()
+        };
+        Self {
+            buf,
+            head: 0,
+            end: 0,
+            base: 0,
+            total: None,
+        }
+    }
+
+    pub(crate) fn into_scratch(self) -> IoScratch {
+        IoScratch { buf: self.buf }
     }
 
     pub(crate) fn base(&self) -> u64 {
@@ -125,10 +185,21 @@ impl Window {
             self.head = 0;
         }
         if self.buf.len() - self.end < n {
+            debug_assert_eq!(self.head, 0);
+            let needed_len = self.end + n;
+            // When total length is known, avoid over-allocating beyond the
+            // remaining unread bytes of the source.
+            let known_cap = self
+                .total
+                .and_then(|t| t.checked_sub(self.base))
+                .and_then(|rem| usize::try_from(rem).ok())
+                .filter(|&rem| rem >= needed_len)
+                .unwrap_or(limit);
             // Grow geometrically so a stream of reads zeroes O(total) bytes.
-            let want = (self.end + n)
+            let want = needed_len
                 .max(self.buf.len().saturating_mul(2))
-                .min(limit);
+                .min(limit)
+                .min(known_cap);
             reserve(&mut self.buf, want)?;
             if self.buf.capacity() > limit {
                 let needed = self.buf.capacity() as u64;
@@ -338,5 +409,28 @@ mod tests {
         ));
         let short = Input::new(0, &bytes[..2]);
         assert_eq!(check_need(&[r], &short, 0), Ok(()));
+    }
+
+    #[test]
+    fn window_known_len_caps_geometric_growth_and_reuses_scratch() {
+        let mut w = Window::new();
+        w.total = Some(100);
+        let _ = w.try_spare(64, 1024).unwrap();
+        w.commit(64);
+        assert_eq!(w.buf.len(), 64);
+        // Without known_len cap, 64*2 = 128; with total = 100 it caps at 100.
+        let _ = w.try_spare(36, 1024).unwrap();
+        w.commit(36);
+        assert_eq!(w.buf.len(), 100);
+
+        let ptr = w.buf.as_ptr();
+        let mut scratch = w.into_scratch();
+        assert!(scratch.retained_bytes() >= 100);
+        let mut w2 = Window::from_scratch(scratch, 1024);
+        let spare = w2.try_spare(80, 1024).unwrap();
+        assert_eq!(spare.as_ptr(), ptr);
+        scratch = w2.into_scratch();
+        scratch.clear_and_shrink(0);
+        assert_eq!(scratch.retained_bytes(), 0);
     }
 }

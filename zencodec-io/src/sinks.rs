@@ -7,33 +7,91 @@ use zencodec::decode::{
     BatchMeta, DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions,
 };
 use zenpixels::{
-    ByteStorage, ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelView, PixelViewMut,
+    ByteStorage, ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelStorage, PixelView,
+    PixelViewMut,
 };
+
+#[derive(Default)]
+enum StripMetaState {
+    #[default]
+    None,
+    Default,
+    Custom(RowMetadata),
+}
 
 /// A sink that collects every final row into one tightly packed image.
 ///
 /// `begin` sizes the buffer; `provide_next_buffer` hands out the rows in
 /// place, so the decoder writes straight into the final image. Final-row
 /// coverage is tracked separately: repeated or overlapping strips cannot hide
-/// missing rows at finish. The coverage bitmap uses eight bytes per 64 rows
-/// (rounded up), independent of image width. Supplying a buffer does not prove
-/// that the codec actually wrote every byte; native correctness remains required.
+/// missing rows at finish. Sequential top-to-bottom delivery tracks coverage in
+/// O(1) without allocating a bitmap; out-of-order or overlapping strips lazily
+/// allocate an 8-byte-per-64-row coverage bitmap. Supplying a buffer does not
+/// prove that the codec actually wrote every byte; native correctness remains
+/// required.
+///
+/// Callers decoding many images on a worker thread can reuse a backing
+/// [`PixelStorage`] across decodes via [`with_reusable_storage`](Self::with_reusable_storage),
+/// [`reset_reusing_storage`](Self::reset_reusing_storage), and
+/// [`into_reusable_storage`](Self::into_reusable_storage), eliminating per-image
+/// allocation, zero-fill, and `munmap` overhead.
 #[derive(Default)]
 pub struct CollectSink {
     data: Option<PixelBufParts>,
+    reusable: Option<PixelStorage>,
     width: u32,
     height: u32,
+    used_bytes: usize,
     rows_written: u64,
+    contiguous_rows: u32,
     covered_rows: Vec<u64>,
     unique_rows: u32,
     finished: bool,
-    metadata: Option<RowMetadata>,
+    metadata: StripMetaState,
 }
 
 impl CollectSink {
     /// An empty sink.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A sink pre-loaded with a reusable [`PixelStorage`] backing.
+    ///
+    /// When [`DecodeRowSink::begin`] is called, the backing is reused in place
+    /// with zero allocation or zero-fill whenever it is mutable in place, large
+    /// enough for the requested image, and satisfies the format's alignment
+    /// requirement (matching native element alignment, 64-byte aligned storage,
+    /// or pointer-aligned external mutable storage). Otherwise a fresh
+    /// [`PixelBuf`] is allocated.
+    pub fn with_reusable_storage(storage: PixelStorage) -> Self {
+        Self {
+            reusable: Some(storage),
+            ..Self::default()
+        }
+    }
+
+    /// Reset the sink for another decode while retaining its backing
+    /// [`PixelStorage`] for reuse in the next [`DecodeRowSink::begin`].
+    pub fn reset_reusing_storage(&mut self) {
+        if let Some(parts) = self.data.take() {
+            self.reusable = Some(parts.storage);
+        }
+        self.width = 0;
+        self.height = 0;
+        self.used_bytes = 0;
+        self.rows_written = 0;
+        self.contiguous_rows = 0;
+        self.covered_rows.clear();
+        self.unique_rows = 0;
+        self.finished = false;
+        self.metadata = StripMetaState::None;
+    }
+
+    /// Reclaim the underlying [`PixelStorage`], whether from an active/finished
+    /// decode or an unused reusable slot.
+    pub fn into_reusable_storage(self) -> Option<PixelStorage> {
+        self.data.map(|parts| parts.storage).or(self.reusable)
     }
 
     /// Output width, once `begin` has been called.
@@ -63,16 +121,16 @@ impl CollectSink {
 
     /// The collected pixels, tightly packed.
     pub fn bytes(&self) -> &[u8] {
-        self.data
-            .as_ref()
-            .map_or(&[], |buffer| buffer.storage.as_bytes())
+        self.data.as_ref().map_or(&[], |buffer| {
+            &buffer.storage.as_bytes()[buffer.byte_offset..buffer.byte_offset + self.used_bytes]
+        })
     }
 
     /// A zero-copy view of the collected image.
     pub fn as_pixel_view(&self) -> Option<PixelView<'_>> {
         let parts = self.data.as_ref()?;
         let view = PixelView::new(
-            &parts.storage.as_bytes()[parts.byte_offset..],
+            &parts.storage.as_bytes()[parts.byte_offset..parts.byte_offset + self.used_bytes],
             parts.width,
             parts.height,
             parts.stride_bytes,
@@ -80,7 +138,7 @@ impl CollectSink {
         )
         .ok()?;
         Some(match (&self.metadata, self.finished) {
-            (Some(metadata), true) => metadata.attach(view),
+            (StripMetaState::Custom(metadata), true) => metadata.attach(view),
             _ => view,
         })
     }
@@ -94,12 +152,139 @@ impl CollectSink {
     pub fn into_buffer(self) -> Option<PixelBuf> {
         let parts = self.finished.then_some(self.data).flatten()?;
         let buffer = PixelBuf::from_parts(parts).ok()?;
-        Some(self.metadata.unwrap_or_default().attach_owned(buffer))
+        Some(match self.metadata {
+            StripMetaState::Custom(metadata) => metadata.attach_owned(buffer),
+            StripMetaState::None | StripMetaState::Default => buffer,
+        })
     }
 
     /// Copy the collected image into an owned [`PixelBuf`].
     pub fn to_buffer(&self) -> Option<PixelBuf> {
         self.as_pixel_view()?.to_tight_buf().ok()
+    }
+
+    #[cold]
+    fn ensure_coverage_bitmap(&mut self) -> Result<(), SinkError> {
+        if !self.covered_rows.is_empty() {
+            return Ok(());
+        }
+        let words = usize::try_from(u64::from(self.height).div_ceil(64))
+            .map_err(|_| SinkError::from("CollectSink: coverage too large"))?;
+        self.covered_rows.try_reserve_exact(words)?;
+        self.covered_rows.resize(words, 0);
+        let full_words = (self.contiguous_rows / 64) as usize;
+        for word in &mut self.covered_rows[..full_words] {
+            *word = !0u64;
+        }
+        let rem = self.contiguous_rows % 64;
+        if rem != 0 {
+            self.covered_rows[full_words] = (1u64 << rem) - 1;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn mark_bitmap_rows(&mut self, y: u32, height: u32) {
+        for row in y..y + height {
+            let word = &mut self.covered_rows[(row / 64) as usize];
+            let bit = 1u64 << (row % 64);
+            if *word & bit == 0 {
+                self.unique_rows += 1;
+                *word |= bit;
+            }
+        }
+    }
+
+    #[inline]
+    fn provide_buffer_inner(
+        &mut self,
+        meta: BatchMeta,
+        size: StripDimensions,
+        descriptor: PixelFormat,
+        metadata: Option<&RowMetadata>,
+    ) -> Result<PixelViewMut<'_>, SinkError> {
+        let StripDimensions { width, height } = size;
+        if !meta.is_final {
+            return Err("CollectSink: provisional rows are not admitted".into());
+        }
+        let y = meta.y;
+        if self.finished {
+            return Err("CollectSink: rows after finish".into());
+        }
+        let Some(parts) = self.data.as_ref() else {
+            return Err("CollectSink: rows before begin".into());
+        };
+        if width != self.width || descriptor != parts.format {
+            return Err(format!(
+                "CollectSink: strip {width}x{height} {:?} does not match image {}x{} {:?}",
+                descriptor.layout(),
+                self.width,
+                self.height,
+                parts.format.layout()
+            )
+            .into());
+        }
+        let end = y
+            .checked_add(height)
+            .filter(|end| *end <= self.height)
+            .ok_or_else(|| {
+                SinkError::from(format!(
+                    "CollectSink: rows {y}..{} exceed height {}",
+                    y as u64 + height as u64,
+                    self.height
+                ))
+            })?;
+
+        let sequential = height == 0 || (self.covered_rows.is_empty() && y == self.contiguous_rows);
+        if !sequential {
+            self.ensure_coverage_bitmap()?;
+        }
+
+        if height != 0 {
+            match (&mut self.metadata, metadata) {
+                (StripMetaState::None, None) => {
+                    self.metadata = StripMetaState::Default;
+                }
+                (StripMetaState::Default, None) => {}
+                (StripMetaState::Custom(prior), None) => {
+                    prior.merge(&RowMetadata::default())?;
+                }
+                (StripMetaState::None, Some(m)) => {
+                    self.metadata = StripMetaState::Custom(m.clone());
+                }
+                (StripMetaState::Default, Some(m)) => {
+                    let mut prior = RowMetadata::default();
+                    prior.merge(m)?;
+                    self.metadata = StripMetaState::Custom(prior);
+                }
+                (StripMetaState::Custom(prior), Some(m)) => {
+                    prior.merge(m)?;
+                }
+            }
+
+            if sequential {
+                self.contiguous_rows = end;
+                self.unique_rows = end;
+            } else {
+                self.mark_bitmap_rows(y, height);
+            }
+            self.rows_written += height as u64;
+        }
+
+        let parts = self.data.as_mut().expect("checked above");
+        let start = parts.byte_offset + y as usize * parts.stride_bytes;
+        let limit = parts.byte_offset + self.used_bytes;
+        let rows = PixelViewMut::new(
+            &mut parts.storage.as_bytes_mut()[start..limit],
+            width,
+            height,
+            parts.stride_bytes,
+            &parts.format,
+        )?;
+        Ok(match metadata {
+            Some(m) => rows.with_hdr(m.hdr),
+            None => rows,
+        })
     }
 }
 
@@ -123,17 +308,70 @@ impl DecodeRowSink for CollectSink {
         if self.data.is_some() {
             return Err("CollectSink: begin called twice".into());
         }
-        // Leaves state unchanged on failure. Allocates the format's own sample type, so
-        // the rows are aligned whatever the allocator returns for bytes, and the
-        // decoded buffer can move to a typed owner without a copy.
+        // Leaves state unchanged on failure.
+        descriptor.validate()?;
+        let layout = descriptor.layout();
+        let tight_dims = usize::try_from(width)
+            .ok()
+            .and_then(|w| w.checked_mul(layout.bytes_per_pixel()))
+            .and_then(|stride| {
+                usize::try_from(height)
+                    .ok()
+                    .and_then(|h| stride.checked_mul(h))
+                    .map(|needed| (stride, needed))
+            });
+
+        if let (Some((stride_bytes, needed)), Some(storage)) = (tight_dims, self.reusable.as_ref())
+        {
+            let min_align = layout.min_alignment();
+            let align_ok = storage.is_external() || storage.allocation_alignment() >= min_align;
+            let ptr_aligned = (storage.as_bytes().as_ptr() as usize).is_multiple_of(min_align);
+            if width != 0
+                && height != 0
+                && storage.is_mutable_in_place()
+                && align_ok
+                && ptr_aligned
+                && stride_bytes.is_multiple_of(min_align)
+                && storage.byte_len() >= needed
+            {
+                let storage = self.reusable.take().expect("checked above");
+                let buffer = PixelBuf::from_storage_parts(
+                    storage,
+                    0,
+                    width,
+                    height,
+                    stride_bytes,
+                    descriptor,
+                )?;
+                self.covered_rows.clear();
+                self.contiguous_rows = 0;
+                self.unique_rows = 0;
+                self.rows_written = 0;
+                self.finished = false;
+                self.metadata = StripMetaState::None;
+                self.used_bytes = needed;
+                self.data = Some(buffer.into_parts());
+                self.width = width;
+                self.height = height;
+                return Ok(());
+            }
+        }
+
+        // Allocates the format's own sample type, so the rows are aligned
+        // whatever the allocator returns for bytes, and the decoded buffer can
+        // move to a typed owner without a copy.
         let buffer = PixelBuf::new(width, height, descriptor)?;
-        let words = usize::try_from(u64::from(height).div_ceil(64))
-            .map_err(|_| SinkError::from("CollectSink: coverage too large"))?;
-        let mut coverage = Vec::new();
-        coverage.try_reserve_exact(words)?;
-        coverage.resize(words, 0);
-        self.covered_rows = coverage;
-        self.data = Some(buffer.into_parts());
+        let parts = buffer.into_parts();
+        let used_bytes = parts.stride_bytes * (height as usize);
+        self.reusable = None;
+        self.covered_rows.clear();
+        self.contiguous_rows = 0;
+        self.unique_rows = 0;
+        self.rows_written = 0;
+        self.finished = false;
+        self.metadata = StripMetaState::None;
+        self.used_bytes = used_bytes;
+        self.data = Some(parts);
         self.width = width;
         self.height = height;
         Ok(())
@@ -144,11 +382,11 @@ impl DecodeRowSink for CollectSink {
         strip: RowStrip,
         descriptor: PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
-        self.provide_buffer_with_metadata(
+        self.provide_buffer_inner(
             BatchMeta::final_rows(strip.y),
             StripDimensions::new(strip.width, strip.height),
             descriptor,
-            &RowMetadata::default(),
+            None,
         )
     }
 
@@ -159,61 +397,7 @@ impl DecodeRowSink for CollectSink {
         descriptor: PixelFormat,
         metadata: &RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
-        let StripDimensions { width, height } = size;
-        if !meta.is_final {
-            return Err("CollectSink: provisional rows are not admitted".into());
-        }
-        let y = meta.y;
-        if self.finished {
-            return Err("CollectSink: rows after finish".into());
-        }
-        let Some(parts) = self.data.as_mut() else {
-            return Err("CollectSink: rows before begin".into());
-        };
-        if width != self.width || descriptor != parts.format {
-            return Err(format!(
-                "CollectSink: strip {width}x{height} {:?} does not match image {}x{} {:?}",
-                descriptor.layout(),
-                self.width,
-                self.height,
-                parts.format.layout()
-            )
-            .into());
-        }
-        y.checked_add(height)
-            .filter(|end| *end <= self.height)
-            .ok_or_else(|| {
-                SinkError::from(format!(
-                    "CollectSink: rows {y}..{} exceed height {}",
-                    y as u64 + height as u64,
-                    self.height
-                ))
-            })?;
-        let start = y as usize * parts.stride_bytes;
-        let rows = PixelViewMut::new(
-            &mut parts.storage.as_bytes_mut()[start..],
-            width,
-            height,
-            parts.stride_bytes,
-            &parts.format,
-        )?;
-        if height != 0 {
-            if let Some(prior) = &mut self.metadata {
-                prior.merge(metadata)?;
-            } else {
-                self.metadata = Some(metadata.clone());
-            }
-        }
-        for row in y..y + height {
-            let word = &mut self.covered_rows[(row / 64) as usize];
-            let bit = 1u64 << (row % 64);
-            if *word & bit == 0 {
-                self.unique_rows += 1;
-                *word |= bit;
-            }
-        }
-        self.rows_written += height as u64;
-        Ok(rows.with_hdr(metadata.hdr))
+        self.provide_buffer_inner(meta, size, descriptor, Some(metadata))
     }
 
     fn finish(&mut self) -> Result<(), SinkError> {
@@ -405,5 +589,119 @@ mod metadata_tests {
         assert_eq!(output.attached_claims().depth, Some(depth));
         assert_eq!(output.origin(), &origin);
         assert_eq!(output.hdr(), hdr);
+    }
+
+    #[test]
+    fn sequential_fast_path_skips_bitmap_and_backfills_on_late_overlap() {
+        let mut sink = CollectSink::new();
+        sink.begin(2, 130, PixelFormat::GRAY8_SRGB).unwrap();
+        // Deliver 70 sequential rows (spanning >1 u64 word): bitmap stays unallocated.
+        for y in 0..70 {
+            sink.provide_next_buffer(RowStrip::new(y, 2, 1), PixelFormat::GRAY8_SRGB)
+                .unwrap();
+        }
+        assert!(sink.covered_rows.is_empty());
+        assert_eq!(sink.unique_rows, 70);
+        // Overlapping row 10 triggers lazy bitmap backfill of rows 0..70.
+        sink.provide_next_buffer(RowStrip::new(10, 2, 5), PixelFormat::GRAY8_SRGB)
+            .unwrap();
+        assert!(!sink.covered_rows.is_empty());
+        assert_eq!(sink.unique_rows, 70);
+        assert!(sink.finish().is_err());
+        // Deliver remaining rows 70..130 out of order.
+        sink.provide_next_buffer(RowStrip::new(100, 2, 30), PixelFormat::GRAY8_SRGB)
+            .unwrap();
+        sink.provide_next_buffer(RowStrip::new(70, 2, 30), PixelFormat::GRAY8_SRGB)
+            .unwrap();
+        sink.finish().unwrap();
+        assert_eq!(sink.unique_rows, 130);
+    }
+
+    #[test]
+    fn default_and_custom_strip_metadata_disagreement_is_rejected() {
+        let mut custom = RowMetadata::default();
+        custom.origin = Some(ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3));
+        // Default first, custom second -> error.
+        let mut sink = CollectSink::new();
+        sink.begin(2, 2, PixelFormat::GRAY8_SRGB).unwrap();
+        sink.provide_next_buffer(RowStrip::new(0, 2, 1), PixelFormat::GRAY8_SRGB)
+            .unwrap();
+        assert!(
+            sink.provide_buffer_with_metadata(
+                BatchMeta::final_rows(1),
+                StripDimensions::new(2, 1),
+                PixelFormat::GRAY8_SRGB,
+                &custom,
+            )
+            .is_err()
+        );
+        // Custom first, default second -> error.
+        let mut sink = CollectSink::new();
+        sink.begin(2, 2, PixelFormat::GRAY8_SRGB).unwrap();
+        sink.provide_buffer_with_metadata(
+            BatchMeta::final_rows(0),
+            StripDimensions::new(2, 1),
+            PixelFormat::GRAY8_SRGB,
+            &custom,
+        )
+        .unwrap();
+        assert!(
+            sink.provide_next_buffer(RowStrip::new(1, 2, 1), PixelFormat::GRAY8_SRGB)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn reusable_storage_avoids_reallocation_and_bounds_bytes_and_completion() {
+        let mut sink = CollectSink::new();
+        sink.begin(8, 8, PixelFormat::RGB8_SRGB).unwrap();
+        let ptr1 = sink.bytes().as_ptr();
+        for y in 0..8 {
+            sink.provide_next_buffer(RowStrip::new(y, 8, 1), PixelFormat::RGB8_SRGB)
+                .unwrap()
+                .row_mut(0)
+                .fill(0xAA);
+        }
+        sink.finish().unwrap();
+        assert_eq!(sink.bytes().len(), 8 * 8 * 3);
+
+        // Reset and decode a smaller image into the same allocation.
+        sink.reset_reusing_storage();
+        sink.begin(4, 3, PixelFormat::RGB8_SRGB).unwrap();
+        assert_eq!(sink.bytes().as_ptr(), ptr1);
+        assert_eq!(sink.bytes().len(), 4 * 3 * 3);
+        for y in 0..2 {
+            sink.provide_next_buffer(RowStrip::new(y, 4, 1), PixelFormat::RGB8_SRGB)
+                .unwrap()
+                .row_mut(0)
+                .fill(0x55);
+        }
+        // Partial frame must still refuse finish even on reused storage.
+        assert!(sink.finish().is_err());
+        sink.provide_next_buffer(RowStrip::new(2, 4, 1), PixelFormat::RGB8_SRGB)
+            .unwrap()
+            .row_mut(0)
+            .fill(0x55);
+        sink.finish().unwrap();
+        assert!(sink.bytes().iter().all(|&b| b == 0x55));
+
+        // Reclaim storage and pass into a new sink with Aligned64 or native storage.
+        let storage = sink.into_reusable_storage().unwrap();
+        let mut sink2 = CollectSink::with_reusable_storage(storage);
+        sink2.begin(6, 6, PixelFormat::RGB8_SRGB).unwrap();
+        assert_eq!(sink2.bytes().as_ptr(), ptr1);
+        assert_eq!(sink2.bytes().len(), 6 * 6 * 3);
+        for y in 0..6 {
+            sink2
+                .provide_next_buffer(RowStrip::new(y, 6, 1), PixelFormat::RGB8_SRGB)
+                .unwrap()
+                .row_mut(0)
+                .fill(0x33);
+        }
+        sink2.finish().unwrap();
+        let buf = sink2.into_buffer().unwrap();
+        assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr1);
+        assert_eq!(buf.as_view().width(), 6);
+        assert_eq!(buf.as_view().height(), 6);
     }
 }
