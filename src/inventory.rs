@@ -40,6 +40,7 @@
 //! ```
 
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
@@ -56,6 +57,10 @@ use crate::ImageFormat;
 /// [`Inventory::with_max_parts`] when auditing trusted, unusually fragmented
 /// files; walkers should stop collecting at the cap rather than after it.
 pub const DEFAULT_MAX_PARTS: u32 = 1 << 20;
+
+/// Maximum nesting depth of [`Part::decoded`] sub-inventories enforced by
+/// [`Inventory::validate`] and traversed by [`Inventory::unconsumed_recursive`].
+pub const MAX_DECODED_DEPTH: usize = 16;
 
 /// Index of a part within its [`Inventory`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -337,6 +342,10 @@ pub struct Part {
     /// Free-form detail: why a part is malformed, an item's MIME type, an
     /// auxiliary image URN.
     detail: Option<String>,
+    /// Optional structural inventory of this part's decompressed or decoded
+    /// inner byte stream (e.g., an inflated PNG `iCCP`/`zTXt`, a brotli-boxed
+    /// JXL payload, or an embedded TIFF/EXIF container).
+    decoded: Option<Box<Inventory>>,
 }
 
 impl Part {
@@ -351,6 +360,7 @@ impl Part {
             body: None,
             disposition,
             detail: None,
+            decoded: None,
         }
     }
 
@@ -369,6 +379,13 @@ impl Part {
     /// Set the free-form detail.
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// Attach a structural inventory describing this part's decompressed or
+    /// decoded inner byte stream.
+    pub fn with_decoded(mut self, decoded: Inventory) -> Self {
+        self.decoded = Some(Box::new(decoded));
         self
     }
 
@@ -394,6 +411,12 @@ impl Part {
         self.detail = Some(detail.into());
     }
 
+    /// Attach a decoded sub-inventory, before the part is pushed.
+    /// (After `push`, use [`Inventory::set_decoded`].)
+    pub fn set_decoded(&mut self, decoded: Inventory) {
+        self.decoded = Some(Box::new(decoded));
+    }
+
     /// Remove a declared body, before the part is pushed.
     pub fn clear_body(&mut self) {
         self.body = None;
@@ -402,6 +425,11 @@ impl Part {
     /// Remove the detail, before the part is pushed.
     pub fn clear_detail(&mut self) {
         self.detail = None;
+    }
+
+    /// Remove any attached decoded sub-inventory.
+    pub fn clear_decoded(&mut self) {
+        self.decoded = None;
     }
 
     /// The part this one is nested in, or `None` at the top level.
@@ -442,6 +470,16 @@ impl Part {
     /// The walker's free-form remark, if any.
     pub fn detail(&self) -> Option<&str> {
         self.detail.as_deref()
+    }
+
+    /// Optional inventory of this part's decompressed or decoded inner stream.
+    pub fn decoded(&self) -> Option<&Inventory> {
+        self.decoded.as_deref()
+    }
+
+    /// Mutable access to this part's decoded sub-inventory, if attached.
+    pub fn decoded_mut(&mut self) -> Option<&mut Inventory> {
+        self.decoded.as_deref_mut()
     }
 
     /// Number of bytes the part spans.
@@ -500,6 +538,20 @@ pub enum InventoryError {
         /// The uncovered bytes.
         range: Range<u64>,
     },
+    /// A [`Part::decoded`] sub-inventory nested deeper than [`MAX_DECODED_DEPTH`].
+    DecodedDepthExceeded {
+        /// The part carrying the too-deeply-nested sub-inventory.
+        part: PartId,
+        /// The maximum permitted nesting depth.
+        max_depth: usize,
+    },
+    /// A [`Part::decoded`] sub-inventory failed validation.
+    DecodedSubInventory {
+        /// The part whose decoded sub-inventory is invalid.
+        part: PartId,
+        /// The validation error reported by the sub-inventory.
+        error: Box<InventoryError>,
+    },
 }
 
 impl fmt::Display for InventoryError {
@@ -538,11 +590,26 @@ impl fmt::Display for InventoryError {
                 "bytes {}..{} inside the body of part {} are not covered",
                 range.start, range.end, p.0
             ),
+            Self::DecodedDepthExceeded { part, max_depth } => write!(
+                f,
+                "part {} decoded sub-inventory exceeds maximum nesting depth {max_depth}",
+                part.0
+            ),
+            Self::DecodedSubInventory { part, error } => {
+                write!(f, "part {} decoded sub-inventory invalid: {error}", part.0)
+            }
         }
     }
 }
 
-impl core::error::Error for InventoryError {}
+impl core::error::Error for InventoryError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::DecodedSubInventory { error, .. } => Some(error.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 impl crate::CategorizedError for InventoryError {
     fn codec_name(&self) -> Option<&'static str> {
@@ -555,11 +622,27 @@ impl crate::CategorizedError for InventoryError {
             Self::TooManyParts { .. } => crate::ErrorCategory::Resource(
                 crate::ResourceError::Limits(crate::LimitKind::InventoryParts),
             ),
+            Self::DecodedSubInventory { error, .. } => error.category(),
             // Malformed file bytes belong in the inventory. These variants
             // instead describe an inconsistent map constructed by a walker.
             _ => crate::ErrorCategory::Internal(crate::InternalKind::Bug),
         }
     }
+}
+
+/// An unconsumed part located at the top level or inside one or more
+/// [`Part::decoded`] sub-inventories.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnconsumedPart<'a> {
+    /// Ancestor parts whose [`Part::decoded`] sub-inventories were entered to
+    /// reach [`part`](Self::part), from outermost to innermost. Empty for
+    /// top-level unconsumed parts.
+    pub containers: Vec<PartId>,
+    /// ID of [`part`](Self::part) inside its immediate [`Inventory`].
+    pub id: PartId,
+    /// The unconsumed part record.
+    pub part: &'a Part,
 }
 
 /// Shared default keeps native codec errors unconstrained and the cause visible
@@ -715,6 +798,18 @@ impl Inventory {
         }
     }
 
+    /// Attach or replace a recorded part's decoded sub-inventory.
+    /// Returns `false` when `id` names no part.
+    pub fn set_decoded(&mut self, id: PartId, decoded: Inventory) -> bool {
+        match self.parts.get_mut(id.index()) {
+            Some(p) => {
+                p.decoded = Some(Box::new(decoded));
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Children of `parent` (`None` = top level), sorted by start offset.
     ///
     /// Panics if allocation fails; use [`try_children`](Self::try_children)
@@ -811,10 +906,16 @@ impl Inventory {
     /// - every parent is an earlier part, and every part lies within its parent;
     /// - siblings do not overlap;
     /// - the top-level parts tile `0..input_len()` exactly;
-    /// - a part's children tile its [`body`](Part::body) exactly, when it has one.
+    /// - a part's children tile its [`body`](Part::body) exactly, when it has one;
+    /// - every [`Part::decoded`] sub-inventory is recursively valid up to
+    ///   [`MAX_DECODED_DEPTH`].
     ///
     /// An empty input has a valid empty inventory.
     pub fn validate(&self) -> Result<(), InventoryError> {
+        self.validate_depth(0)
+    }
+
+    fn validate_depth(&self, depth: usize) -> Result<(), InventoryError> {
         for (i, part) in self.parts.iter().enumerate() {
             let id = PartId(i as u32);
             if part.range.start >= part.range.end {
@@ -845,12 +946,25 @@ impl Inventory {
         self.children_into(None, &mut level)?;
         self.check_level(None, &level, Some(0..self.len))?;
         for (i, part) in self.parts.iter().enumerate() {
-            if self.first_child[i] == NONE && part.body.is_none() {
-                continue;
-            }
             let id = PartId(i as u32);
-            self.children_into(Some(id), &mut level)?;
-            self.check_level(Some(id), &level, part.body.clone())?;
+            if self.first_child[i] != NONE || part.body.is_some() {
+                self.children_into(Some(id), &mut level)?;
+                self.check_level(Some(id), &level, part.body.clone())?;
+            }
+            if let Some(decoded) = &part.decoded {
+                if depth >= MAX_DECODED_DEPTH {
+                    return Err(InventoryError::DecodedDepthExceeded {
+                        part: id,
+                        max_depth: MAX_DECODED_DEPTH,
+                    });
+                }
+                decoded.validate_depth(depth + 1).map_err(|error| {
+                    InventoryError::DecodedSubInventory {
+                        part: id,
+                        error: Box::new(error),
+                    }
+                })?;
+            }
         }
         Ok(())
     }
@@ -906,6 +1020,40 @@ impl Inventory {
             .map(|(i, p)| (PartId(i as u32), p))
     }
 
+    /// Unconsumed parts across this inventory and any nested [`Part::decoded`]
+    /// sub-inventories (bounded by [`MAX_DECODED_DEPTH`]), in recorded order.
+    ///
+    /// Recurses into every part that carries a decoded sub-inventory even when
+    /// the outer compressed/encoded part itself has a consumed disposition, so
+    /// unconsumed structures hidden inside a decompressed stream are surfaced
+    /// along with the ancestor [`PartId`] chain leading to them.
+    pub fn unconsumed_recursive(&self) -> Vec<UnconsumedPart<'_>> {
+        let mut out = Vec::new();
+        let mut path = Vec::new();
+        self.collect_unconsumed(&mut path, &mut out);
+        out
+    }
+
+    fn collect_unconsumed<'a>(&'a self, path: &mut Vec<PartId>, out: &mut Vec<UnconsumedPart<'a>>) {
+        for (i, part) in self.parts.iter().enumerate() {
+            let id = PartId(i as u32);
+            if !part.disposition.is_consumed() {
+                out.push(UnconsumedPart {
+                    containers: path.clone(),
+                    id,
+                    part,
+                });
+            }
+            if let Some(decoded) = &part.decoded
+                && path.len() < MAX_DECODED_DEPTH
+            {
+                path.push(id);
+                decoded.collect_unconsumed(path, out);
+                path.pop();
+            }
+        }
+    }
+
     /// Bytes per disposition name, counting only parts without children
     /// (leaves), so nested bytes are counted once.
     pub fn bytes_by_disposition(&self) -> Vec<(&'static str, u64)> {
@@ -928,6 +1076,7 @@ impl Inventory {
         f: &mut fmt::Formatter<'_>,
         parent: Option<PartId>,
         depth: usize,
+        decoded_depth: usize,
     ) -> fmt::Result {
         for id in self.children(parent) {
             let p = &self.parts[id.index()];
@@ -951,7 +1100,23 @@ impl Inventory {
                 write!(f, " ({detail})")?;
             }
             writeln!(f)?;
-            self.write_level(f, Some(id), depth + 1)?;
+            self.write_level(f, Some(id), depth + 1, decoded_depth)?;
+            if let Some(decoded) = &p.decoded
+                && decoded_depth < MAX_DECODED_DEPTH
+            {
+                writeln!(
+                    f,
+                    "{:>10} {:>10}  {:width$}[decoded {} ({} bytes, {} parts)]",
+                    "",
+                    "",
+                    "",
+                    decoded.format,
+                    decoded.len,
+                    decoded.parts.len(),
+                    width = (depth + 1) * 2
+                )?;
+                decoded.write_level(f, None, depth + 2, decoded_depth + 1)?;
+            }
         }
         Ok(())
     }
@@ -973,7 +1138,7 @@ impl fmt::Display for Inventory {
             "{:>10} {:>10}  {:<14} {:<10} {:<20} label",
             "offset", "length", "kind", "tag", "disposition"
         )?;
-        self.write_level(f, None, 0)
+        self.write_level(f, None, 0, 0)
     }
 }
 
@@ -1359,5 +1524,141 @@ mod tests {
             erased.find_cause::<InventoryError>(),
             Some(&InventoryError::Allocation)
         );
+    }
+
+    #[test]
+    fn decoded_sub_inventory_validates_recursively_and_rejects_inner_gaps() {
+        let mut inner = Inventory::new(ImageFormat::Unknown, 20);
+        inner
+            .push(None, part(PartKind::Header, 0..8, Disposition::Structure))
+            .unwrap();
+        inner
+            .push(None, part(PartKind::Chunk, 8..20, Disposition::ImageData))
+            .unwrap();
+
+        let mut outer = Inventory::new(ImageFormat::Png, 16);
+        let compressed = outer
+            .push(
+                None,
+                Part::new(
+                    PartKind::Chunk,
+                    PartTag::FourCc(*b"iCCP"),
+                    0..16,
+                    Disposition::Metadata(MetadataKind::Icc),
+                )
+                .with_decoded(inner),
+            )
+            .unwrap();
+        outer.validate().unwrap();
+        assert!(outer.get(compressed).unwrap().decoded().is_some());
+
+        // Replace with an invalid sub-inventory that leaves bytes 8..20 uncovered.
+        let mut bad_inner = Inventory::new(ImageFormat::Unknown, 20);
+        bad_inner
+            .push(None, part(PartKind::Header, 0..8, Disposition::Structure))
+            .unwrap();
+        assert!(outer.set_decoded(compressed, bad_inner));
+        let err = outer.validate().unwrap_err();
+        assert_eq!(
+            err,
+            InventoryError::DecodedSubInventory {
+                part: compressed,
+                error: Box::new(InventoryError::Uncovered {
+                    parent: None,
+                    range: 8..20,
+                }),
+            }
+        );
+        assert!(core::error::Error::source(&err).is_some());
+    }
+
+    #[test]
+    fn unconsumed_recursive_surfaces_unconsumed_parts_inside_consumed_streams() {
+        let mut inner = Inventory::new(ImageFormat::Unknown, 24);
+        inner
+            .push(None, part(PartKind::Header, 0..8, Disposition::Structure))
+            .unwrap();
+        let hidden = inner
+            .push(
+                None,
+                Part::new(
+                    PartKind::Chunk,
+                    PartTag::FourCc(*b"priv"),
+                    8..24,
+                    Disposition::Unknown,
+                )
+                .with_label("secret"),
+            )
+            .unwrap();
+
+        let mut outer = Inventory::new(ImageFormat::Jxl, 32);
+        let outer_part = outer
+            .push(
+                None,
+                Part::new(
+                    PartKind::Box,
+                    PartTag::FourCc(*b"brob"),
+                    0..20,
+                    Disposition::Metadata(MetadataKind::Exif),
+                )
+                .with_decoded(inner),
+            )
+            .unwrap();
+        let trailing = outer
+            .push(None, part(PartKind::Gap, 20..32, Disposition::Trailing))
+            .unwrap();
+        outer.validate().unwrap();
+
+        // Top-level unconsumed() only sees the trailing gap.
+        let top: Vec<PartId> = outer.unconsumed().map(|(id, _)| id).collect();
+        assert_eq!(top, alloc::vec![trailing]);
+
+        // unconsumed_recursive() also finds the unconsumed part inside the consumed outer box.
+        let found = outer.unconsumed_recursive();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].containers, alloc::vec![outer_part]);
+        assert_eq!(found[0].id, hidden);
+        assert_eq!(found[0].part.label(), Some("secret"));
+        assert!(found[1].containers.is_empty());
+        assert_eq!(found[1].id, trailing);
+    }
+
+    #[test]
+    fn decoded_sub_inventory_enforces_max_depth_without_overflow() {
+        // Build MAX_DECODED_DEPTH + 1 nested decoded inventories.
+        let mut current = Inventory::new(ImageFormat::Unknown, 4);
+        current
+            .push(None, part(PartKind::Chunk, 0..4, Disposition::Unknown))
+            .unwrap();
+        for _ in 0..=MAX_DECODED_DEPTH {
+            let mut next = Inventory::new(ImageFormat::Unknown, 4);
+            next.push(
+                None,
+                part(PartKind::Chunk, 0..4, Disposition::Structure).with_decoded(current),
+            )
+            .unwrap();
+            current = next;
+        }
+
+        // Validation rejects cleanly with DecodedDepthExceeded wrapped along the chain.
+        let mut err = current.validate().unwrap_err();
+        let mut depth = 0usize;
+        while let InventoryError::DecodedSubInventory { error, .. } = err {
+            depth += 1;
+            err = *error;
+        }
+        assert_eq!(depth, MAX_DECODED_DEPTH);
+        assert_eq!(
+            err,
+            InventoryError::DecodedDepthExceeded {
+                part: PartId(0),
+                max_depth: MAX_DECODED_DEPTH,
+            }
+        );
+
+        // unconsumed_recursive and Display also terminate cleanly at MAX_DECODED_DEPTH.
+        assert!(current.unconsumed_recursive().is_empty());
+        let rendered = format!("{current}");
+        assert!(rendered.contains("[decoded "));
     }
 }

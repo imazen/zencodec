@@ -50,7 +50,7 @@ type Cause = Box<dyn Error + Send + Sync>;
 /// Shared destination wrappers; media and raster routes use the same origin rules.
 pub use zencodec_io::destination::{Destination, Forward, SeekBack};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 /// Stage at which output stopped.
 pub enum Stage {
@@ -60,6 +60,8 @@ pub enum Stage {
     Packet,
     /// Publish the prepared header.
     Drain,
+    /// Release a ready fragment or flush the destination before completion.
+    Flush,
     /// Finalize, append the tail or flush.
     Finish,
     /// Apply or seek around a final patch.
@@ -420,6 +422,65 @@ impl<M: Muxer, D: Destination> Output<M, D> {
         self.mux = Some(mux);
         Ok(())
     }
+    /// Flush buffered destination writes without sealing a muxer fragment or
+    /// finalizing the container.
+    ///
+    /// Failure is terminal: the retained muxer is dropped so later calls fail
+    /// with [`SessionError::Finished`], while [`Failure::emitted`] and
+    /// [`Failure::cause`] preserve confirmed bytes and the original error.
+    pub fn flush_destination(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), Failure> {
+        let local_pulse = pulse.unwrap_or(&zencodec::NoPulse);
+        let mux = self.mux.take().ok_or_else(|| {
+            self.failure(
+                Stage::Flush,
+                Box::new(SessionError::<ErasedError>::Finished),
+            )
+        })?;
+        let mut work = || -> Result<(), Cause> {
+            stopped(local_pulse)?;
+            self.destination.flush()?;
+            stopped(local_pulse)?;
+            Ok(())
+        };
+        work().map_err(|cause| self.failure(Stage::Flush, cause))?;
+        self.mux = Some(mux);
+        Ok(())
+    }
+    /// Release any complete buffered fragment from the muxer, drain its bytes
+    /// into the destination, and flush the destination so live consumers can
+    /// read the fragment before later packets or [`finish`](Self::finish).
+    ///
+    /// Failure at any step (including [`UnsupportedMedia::ReadyFragmentRelease`],
+    /// write/flush I/O error, or cancellation) is terminal: the retained muxer
+    /// is dropped while [`Failure::emitted`] and [`Failure::cause`] preserve
+    /// exact confirmed bytes and the original error.
+    pub fn publish_ready_fragment(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), Failure> {
+        let local_pulse = pulse.unwrap_or(&zencodec::NoPulse);
+        let mut mux = self.mux.take().ok_or_else(|| {
+            self.failure(
+                Stage::Flush,
+                Box::new(SessionError::<ErasedError>::Finished),
+            )
+        })?;
+        let mut work = || -> Result<(), Cause> {
+            stopped(local_pulse)?;
+            mux.release_ready_fragment(pulse)?;
+            self.drain(&mut mux, local_pulse)?;
+            stopped(local_pulse)?;
+            self.destination.flush()?;
+            stopped(local_pulse)?;
+            Ok(())
+        };
+        work().map_err(|cause| self.failure(Stage::Flush, cause))?;
+        self.mux = Some(mux);
+        Ok(())
+    }
     /// Preflight final patches, append the tail, apply patches and flush.
     /// A patch I/O failure can leave partial overwrites; it is not a transaction.
     pub fn finish(mut self, pulse: Option<&dyn zencodec::Pulse>) -> Result<Stats, Failure> {
@@ -483,5 +544,427 @@ impl<M: Muxer, D: Destination> Output<M, D> {
             .map_err(|e| self.failure(Stage::Finish, Box::new(e)))?;
         stopped(local_pulse).map_err(|cause| self.failure(Stage::Finish, cause))?;
         Ok(self.stats)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::container::{DynMuxer, MuxFinish, MuxerShim};
+    use crate::track::{CodecId, VideoTrackInfo};
+    use std::io::BufWriter;
+    use std::sync::{Arc, Mutex};
+    use zencodec::time::{TimeBase, Timestamp};
+
+    fn video_track() -> TrackInfo {
+        TrackInfo::video(
+            0,
+            CodecId::Av1,
+            TimeBase::new(1, 90_000).unwrap(),
+            VideoTrackInfo::new(16, 16),
+        )
+        .build()
+        .unwrap()
+    }
+
+    fn sample_packet(pts: i64, dts: i64, duration: u64, payload: &[u8]) -> Packet {
+        let tb = TimeBase::new(1, 90_000).unwrap();
+        Packet::from_vec(payload.to_vec())
+            .unwrap()
+            .with_track(0)
+            .with_pts(Timestamp::new(pts, tb))
+            .with_dts(Timestamp::new(dts, tb))
+            .with_duration_ticks(duration)
+    }
+
+    struct DefaultNoFragmentMux {
+        pending: Vec<u8>,
+    }
+    impl Muxer for DefaultNoFragmentMux {
+        type Error = io::Error;
+        fn begin(
+            &mut self,
+            _: &[TrackInfo],
+            _: MuxHint,
+        ) -> Result<MuxTiming, SessionError<Self::Error>> {
+            self.pending.extend_from_slice(b"HDR!");
+            Ok(MuxTiming::streaming())
+        }
+        fn begin_exact_timing(
+            &mut self,
+            tracks: &[TrackInfo],
+            hint: MuxHint,
+        ) -> Result<MuxTiming, SessionError<Self::Error>> {
+            self.begin(tracks, hint)
+        }
+        fn write_packet(
+            &mut self,
+            packet: Packet,
+            _: Option<&dyn zencodec::Pulse>,
+        ) -> Result<(), SessionError<Self::Error>> {
+            self.pending.extend_from_slice(packet.bytes());
+            Ok(())
+        }
+        fn pending_output(&self) -> &[u8] {
+            &self.pending
+        }
+        fn consume_output(&mut self, n: usize) {
+            let n = n.min(self.pending.len());
+            self.pending.drain(..n);
+        }
+        fn take_output(&mut self, into: &mut Vec<u8>) {
+            into.append(&mut self.pending);
+        }
+        fn finish(
+            mut self,
+            _: Option<&dyn zencodec::Pulse>,
+        ) -> Result<MuxFinish, SessionError<Self::Error>> {
+            self.pending.extend_from_slice(b"END");
+            Ok(MuxFinish::new(self.pending, Vec::new()))
+        }
+    }
+
+    struct BufferedPacket {
+        track: u32,
+        pts: Option<i64>,
+        dts: Option<i64>,
+        duration: Option<u64>,
+        payload: Vec<u8>,
+    }
+
+    struct FragmentedMux {
+        buffered: Vec<BufferedPacket>,
+        pending: Vec<u8>,
+        releases: usize,
+    }
+    impl FragmentedMux {
+        fn new() -> Self {
+            Self {
+                buffered: Vec::new(),
+                pending: Vec::new(),
+                releases: 0,
+            }
+        }
+        fn flush_fragment(&mut self) {
+            if self.buffered.is_empty() {
+                return;
+            }
+            self.pending.extend_from_slice(b"FRAG[");
+            for BufferedPacket {
+                track,
+                pts,
+                dts,
+                duration,
+                payload,
+            } in self.buffered.drain(..)
+            {
+                self.pending.extend_from_slice(&track.to_le_bytes());
+                self.pending
+                    .extend_from_slice(&pts.unwrap_or(-1).to_le_bytes());
+                self.pending
+                    .extend_from_slice(&dts.unwrap_or(-1).to_le_bytes());
+                self.pending
+                    .extend_from_slice(&duration.unwrap_or(0).to_le_bytes());
+                self.pending
+                    .extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                self.pending.extend_from_slice(&payload);
+            }
+            self.pending.extend_from_slice(b"]");
+        }
+    }
+    impl Muxer for FragmentedMux {
+        type Error = io::Error;
+        fn begin(
+            &mut self,
+            _: &[TrackInfo],
+            _: MuxHint,
+        ) -> Result<MuxTiming, SessionError<Self::Error>> {
+            self.pending.extend_from_slice(b"INIT");
+            Ok(MuxTiming::streaming())
+        }
+        fn begin_exact_timing(
+            &mut self,
+            tracks: &[TrackInfo],
+            hint: MuxHint,
+        ) -> Result<MuxTiming, SessionError<Self::Error>> {
+            self.begin(tracks, hint)
+        }
+        fn write_packet(
+            &mut self,
+            packet: Packet,
+            _: Option<&dyn zencodec::Pulse>,
+        ) -> Result<(), SessionError<Self::Error>> {
+            self.buffered.push(BufferedPacket {
+                track: packet.track(),
+                pts: packet.pts().map(|t| t.ticks()),
+                dts: packet.dts().map(|t| t.ticks()),
+                duration: packet.duration_ticks(),
+                payload: packet.bytes().to_vec(),
+            });
+            Ok(())
+        }
+        fn release_ready_fragment(
+            &mut self,
+            pulse: Option<&dyn zencodec::Pulse>,
+        ) -> Result<(), SessionError<Self::Error>> {
+            if let Some(p) = pulse {
+                p.check()?;
+            }
+            self.releases += 1;
+            self.flush_fragment();
+            Ok(())
+        }
+        fn pending_output(&self) -> &[u8] {
+            &self.pending
+        }
+        fn consume_output(&mut self, n: usize) {
+            let n = n.min(self.pending.len());
+            self.pending.drain(..n);
+        }
+        fn take_output(&mut self, into: &mut Vec<u8>) {
+            into.append(&mut self.pending);
+        }
+        fn finish(
+            mut self,
+            _: Option<&dyn zencodec::Pulse>,
+        ) -> Result<MuxFinish, SessionError<Self::Error>> {
+            self.flush_fragment();
+            self.pending.extend_from_slice(b"TAIL");
+            Ok(MuxFinish::new(self.pending, Vec::new()))
+        }
+    }
+
+    struct SharedSink {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        fail_flush: bool,
+    }
+    impl Write for SharedSink {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.bytes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if self.fail_flush {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn default_release_ready_fragment_refuses_and_poisons_output() {
+        let track = video_track();
+        let mut shim = MuxerShim(DefaultNoFragmentMux {
+            pending: Vec::new(),
+        });
+        assert!(matches!(
+            shim.release_ready_fragment(None),
+            Err(SessionError::Unsupported(
+                UnsupportedMedia::ReadyFragmentRelease
+            ))
+        ));
+
+        let mut sink = Vec::new();
+        let mut output = Output::new(
+            DefaultNoFragmentMux {
+                pending: Vec::new(),
+            },
+            Forward(&mut sink),
+            &[track],
+            None,
+        )
+        .unwrap();
+        let err = output.publish_ready_fragment(None).unwrap_err();
+        assert_eq!(err.stage, Stage::Flush);
+        assert_eq!(err.emitted, 4);
+        assert!(output.is_failed());
+        let session_err = err
+            .cause
+            .downcast_ref::<SessionError<io::Error>>()
+            .expect("preserves original muxer SessionError");
+        assert!(matches!(
+            session_err,
+            SessionError::Unsupported(UnsupportedMedia::ReadyFragmentRelease)
+        ));
+
+        let later = output.send(sample_packet(0, 0, 1, b"x"), None).unwrap_err();
+        assert!(matches!(
+            later.cause.downcast_ref::<SessionError<ErasedError>>(),
+            Some(SessionError::Finished)
+        ));
+    }
+
+    #[test]
+    fn publish_ready_fragment_flushes_buffered_writer_midstream_with_exact_timing() {
+        let track = video_track();
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        let writer = BufWriter::with_capacity(
+            4096,
+            SharedSink {
+                bytes: Arc::clone(&shared),
+                fail_flush: false,
+            },
+        );
+        let mut output =
+            Output::new(FragmentedMux::new(), Forward(writer), &[track], None).unwrap();
+
+        // Header is still buffered in BufWriter; nothing visible to downstream yet.
+        assert!(
+            shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
+
+        output
+            .send(sample_packet(3000, 1000, 3000, b"keyframe-0"), None)
+            .unwrap();
+        assert!(
+            shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
+
+        // Publish fragment 1 mid-stream: sealed, drained, and flushed out of BufWriter.
+        output.publish_ready_fragment(None).unwrap();
+        let after_frag1 = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert!(after_frag1.starts_with(b"INITFRAG["));
+        assert!(after_frag1.ends_with(b"]"));
+        assert_eq!(output.stats().emitted, after_frag1.len() as u64);
+        // Verify exact pts/dts/duration/payload inside fragment 1.
+        let body1 = &after_frag1[b"INITFRAG[".len()..after_frag1.len() - 1];
+        assert_eq!(u32::from_le_bytes(body1[0..4].try_into().unwrap()), 0);
+        assert_eq!(i64::from_le_bytes(body1[4..12].try_into().unwrap()), 3000);
+        assert_eq!(i64::from_le_bytes(body1[12..20].try_into().unwrap()), 1000);
+        assert_eq!(u64::from_le_bytes(body1[20..28].try_into().unwrap()), 3000);
+        assert_eq!(&body1[32..], b"keyframe-0");
+
+        // Continue with packet 2 and finish cleanly.
+        output
+            .send(sample_packet(6000, 4000, 3000, b"delta-1"), None)
+            .unwrap();
+        output.publish_ready_fragment(None).unwrap();
+        let after_frag2_len = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        assert!(after_frag2_len > after_frag1.len());
+
+        let stats = output.finish(None).unwrap();
+        let final_bytes = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(stats.emitted, final_bytes.len() as u64);
+        assert!(final_bytes.ends_with(b"TAIL"));
+        let frag2 = &final_bytes[after_frag1.len()..after_frag2_len];
+        assert!(frag2.starts_with(b"FRAG[") && frag2.ends_with(b"]"));
+        let body2 = &frag2[b"FRAG[".len()..frag2.len() - 1];
+        assert_eq!(i64::from_le_bytes(body2[4..12].try_into().unwrap()), 6000);
+        assert_eq!(i64::from_le_bytes(body2[12..20].try_into().unwrap()), 4000);
+        assert_eq!(u64::from_le_bytes(body2[20..28].try_into().unwrap()), 3000);
+        assert_eq!(&body2[32..], b"delta-1");
+    }
+
+    #[test]
+    fn flush_destination_and_publish_poison_on_flush_failure_and_cancellation() {
+        let track = video_track();
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        let writer = BufWriter::with_capacity(
+            4096,
+            SharedSink {
+                bytes: Arc::clone(&shared),
+                fail_flush: false,
+            },
+        );
+        let mut output = Output::new(
+            FragmentedMux::new(),
+            Forward(writer),
+            core::slice::from_ref(&track),
+            None,
+        )
+        .unwrap();
+        output.flush_destination(None).unwrap();
+        assert_eq!(
+            *shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            b"INIT"
+        );
+        assert!(!output.is_failed());
+        output.finish(None).unwrap();
+
+        // Flush failure during publish_ready_fragment preserves exact emitted bytes & io::Error.
+        let shared2 = Arc::new(Mutex::new(Vec::new()));
+        let mut output2 = Output::new(
+            FragmentedMux::new(),
+            Forward(SharedSink {
+                bytes: Arc::clone(&shared2),
+                fail_flush: true,
+            }),
+            core::slice::from_ref(&track),
+            None,
+        )
+        .unwrap();
+        output2
+            .send(sample_packet(0, 0, 1000, b"frag"), None)
+            .unwrap();
+        let err = output2.publish_ready_fragment(None).unwrap_err();
+        assert_eq!(err.stage, Stage::Flush);
+        let written_len = shared2
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len() as u64;
+        assert_eq!(err.emitted, written_len);
+        assert!(written_len > 4);
+        assert_eq!(
+            err.cause.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        assert!(output2.is_failed());
+
+        // Pre-cancelled pulse aborts before release/flush and poisons output.
+        struct CancelledPulse;
+        impl zencodec::enough::Stop for CancelledPulse {
+            fn check(&self) -> Result<(), zencodec::enough::StopReason> {
+                Err(zencodec::enough::StopReason::Cancelled)
+            }
+        }
+        impl zencodec::how_far::Report for CancelledPulse {
+            fn advance(&self, _: u64) {}
+        }
+        impl zencodec::Pulse for CancelledPulse {
+            fn split(
+                &self,
+                _: zencodec::how_far::Execution,
+                _: &[zencodec::how_far::PhaseSpec<'_>],
+            ) -> Result<Vec<zencodec::how_far::Child<'_>>, zencodec::how_far::PlanError>
+            {
+                Err(zencodec::how_far::PlanError::Unsupported)
+            }
+        }
+        let mut sink3 = Vec::new();
+        let mut output3 =
+            Output::new(FragmentedMux::new(), Forward(&mut sink3), &[track], None).unwrap();
+        let err = output3
+            .publish_ready_fragment(Some(&CancelledPulse))
+            .unwrap_err();
+        assert_eq!(err.stage, Stage::Flush);
+        assert_eq!(err.emitted, 4);
+        assert!(matches!(
+            err.cause.downcast_ref::<SessionError<ErasedError>>(),
+            Some(SessionError::Cancelled(
+                zencodec::enough::StopReason::Cancelled
+            ))
+        ));
+        assert!(output3.is_failed());
     }
 }

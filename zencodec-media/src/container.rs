@@ -572,6 +572,26 @@ pub trait Muxer {
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), SessionError<Self::Error>>;
 
+    /// Seal and make pending any complete buffered fragment or cluster so a
+    /// live caller can drain and flush it before [`finish`](Self::finish),
+    /// without closing the container or altering subsequent packet timing.
+    ///
+    /// If no packets are buffered since the header or previous fragment, an
+    /// implementation may succeed as a no-op. Containers that cannot release
+    /// self-contained fragments mid-stream refuse with
+    /// [`UnsupportedMedia::ReadyFragmentRelease`] (the default).
+    fn release_ready_fragment(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<Self::Error>> {
+        if let Some(p) = pulse {
+            p.check()?;
+        }
+        Err(SessionError::Unsupported(
+            UnsupportedMedia::ReadyFragmentRelease,
+        ))
+    }
+
     /// Bytes ready to send, not yet consumed.
     fn pending_output(&self) -> &[u8];
 
@@ -624,6 +644,19 @@ pub trait DynMuxer {
         packet: Packet,
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), SessionError<ErasedError>>;
+    /// See [`Muxer::release_ready_fragment`]. Default refuses with
+    /// [`UnsupportedMedia::ReadyFragmentRelease`].
+    fn release_ready_fragment(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<ErasedError>> {
+        if let Some(p) = pulse {
+            p.check()?;
+        }
+        Err(SessionError::Unsupported(
+            UnsupportedMedia::ReadyFragmentRelease,
+        ))
+    }
     /// See [`Muxer::pending_output`].
     fn pending_output(&self) -> &[u8];
     /// See [`Muxer::consume_output`].
@@ -688,6 +721,14 @@ impl<M: Muxer> DynMuxer for MuxerShim<M> {
             .write_packet(packet, pulse)
             .map_err(|e| e.map_codec(|c| ErasedError::new(Box::new(c))))
     }
+    fn release_ready_fragment(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<ErasedError>> {
+        self.0
+            .release_ready_fragment(pulse)
+            .map_err(|e| e.map_codec(|c| ErasedError::new(Box::new(c))))
+    }
     fn pending_output(&self) -> &[u8] {
         self.0.pending_output()
     }
@@ -745,6 +786,12 @@ impl<M: BoundedMuxer> DynMuxer for BoundedMuxerShim<M> {
         pulse: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), SessionError<ErasedError>> {
         self.0.write_packet(packet, pulse)
+    }
+    fn release_ready_fragment(
+        &mut self,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<ErasedError>> {
+        self.0.release_ready_fragment(pulse)
     }
     fn pending_output(&self) -> &[u8] {
         self.0.pending_output()

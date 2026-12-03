@@ -501,4 +501,123 @@ mod tests {
         assert_eq!(sink.pending_output(), &[0xCC, 1, 2, 3]);
         assert_eq!(sink.rows_pushed(), 1);
     }
+
+    #[test]
+    fn encoder_sink_preserves_display_p3_icc_color_and_row_metadata_handoff() {
+        use alloc::sync::Arc;
+        use zenpixels::{
+            AlphaMode, ColorOrigin, ColorSpace, ContentLightLevel, HdrMetadata, RenderingIntent,
+            SampleLayout,
+        };
+
+        let mut raw_icc = alloc::vec![0u8; 132];
+        raw_icc[0..4].copy_from_slice(&132u32.to_be_bytes());
+        raw_icc[12..16].copy_from_slice(b"mntr");
+        raw_icc[16..20].copy_from_slice(b"RGB ");
+        raw_icc[20..24].copy_from_slice(b"XYZ ");
+        raw_icc[36..40].copy_from_slice(b"acsp");
+        let icc_bytes: Arc<[u8]> = Arc::from(raw_icc);
+        let color = ColorSpace::from_icc(
+            Arc::clone(&icc_bytes),
+            AlphaMode::None,
+            RenderingIntent::Perceptual,
+        )
+        .unwrap();
+        let icc_spec = PixelFormat::new(SampleLayout::RGB8, color).unwrap();
+        let mut hdr = HdrMetadata::default();
+        hdr.content_light_level = Some(ContentLightLevel::new(1000, 400));
+        let mut row_meta = RowMetadata::default();
+        row_meta.hdr = hdr;
+        row_meta.origin = Some(ColorOrigin::from_icc(Arc::clone(&icc_bytes)));
+
+        struct InspectRows {
+            plan: EncodePlan,
+            declared_format: PixelFormat,
+            observed_formats: Vec<PixelFormat>,
+            observed_hdr: Vec<HdrMetadata>,
+            observed_origins: Vec<Option<ColorOrigin>>,
+            bytes: Vec<u8>,
+        }
+        impl RowEncoder for InspectRows {
+            type Error = UnsupportedOperation;
+            fn reject(error: UnsupportedOperation) -> Self::Error {
+                error
+            }
+            fn plan(&self) -> &EncodePlan {
+                &self.plan
+            }
+            fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
+                self.observed_formats.push(rows.format().clone());
+                self.observed_hdr.push(rows.hdr());
+                self.observed_origins.push(rows.origin().cloned());
+                self.bytes.extend_from_slice(rows.row(0));
+                Ok(())
+            }
+            fn pending_output(&self) -> &[u8] {
+                &self.bytes
+            }
+            fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+                assert_eq!(self.observed_formats.len(), 2);
+                assert!(
+                    self.observed_formats
+                        .iter()
+                        .all(|f| f == &self.declared_format)
+                );
+                Ok(OutputFinish::forward(EncodeOutput::new(
+                    self.bytes,
+                    ImageFormat::Png,
+                )))
+            }
+        }
+
+        // Verify both Display P3 and ICC-carrying PixelFormats plus HDR/origin RowMetadata.
+        for spec in [PixelFormat::RGB8_DISPLAY_P3, icc_spec] {
+            let expected_spec = spec.clone();
+            let mut sink = EncoderSink::new(RowEncodeFn::new(
+                move |decl: &EncodeDeclaration| -> Result<InspectRows, UnsupportedOperation> {
+                    assert_eq!(decl.pixel_format, expected_spec);
+                    Ok(InspectRows {
+                        plan: EncodePlan::rows(OutputTiming::streaming(0)),
+                        declared_format: decl.pixel_format.clone(),
+                        observed_formats: Vec::new(),
+                        observed_hdr: Vec::new(),
+                        observed_origins: Vec::new(),
+                        bytes: Vec::new(),
+                    })
+                },
+            ));
+            sink.begin(1, 2, spec.clone()).unwrap();
+            sink.provide_buffer_with_metadata(
+                BatchMeta::final_rows(0),
+                StripDimensions::new(1, 1),
+                spec.clone(),
+                &row_meta,
+            )
+            .unwrap()
+            .row_mut(0)
+            .copy_from_slice(&[10, 20, 30]);
+            sink.provide_buffer_with_metadata(
+                BatchMeta::final_rows(1),
+                StripDimensions::new(1, 1),
+                spec.clone(),
+                &row_meta,
+            )
+            .unwrap()
+            .row_mut(0)
+            .copy_from_slice(&[40, 50, 60]);
+            DecodeRowSink::finish(&mut sink).unwrap();
+            let enc = sink
+                .row_encoder()
+                .expect("started encoder retained until finish");
+            assert_eq!(enc.observed_hdr, alloc::vec![hdr, hdr]);
+            assert_eq!(
+                enc.observed_origins,
+                alloc::vec![
+                    Some(ColorOrigin::from_icc(Arc::clone(&icc_bytes))),
+                    Some(ColorOrigin::from_icc(Arc::clone(&icc_bytes))),
+                ]
+            );
+            assert_eq!(sink.finish().unwrap().data(), &[10, 20, 30, 40, 50, 60]);
+        }
+    }
 }

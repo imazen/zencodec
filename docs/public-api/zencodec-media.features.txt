@@ -12,21 +12,21 @@
 #   pub modules                                 3
 #   pub types (struct/enum/trait/alias)        14
 #   pub consts/statics                          3
-#   inherent methods                           21
+#   inherent methods                           23
 #   struct fields                              15
-#   enum variants                              29
+#   enum variants                              30
 #   re-exports                                  3
-#   trait roster entries (type × trait)        34
+#   trait roster entries (type × trait)        36
 #   auto-trait-complete types                   8
 #   auto-trait exceptions                       5
 #
 # per-module pub lines:
 #   (root)                            6
-#   output                           31
+#   output                           34
 #   staged                           37
 #   staging                          14
 
-## items (85 lines)
+## items (88 lines)
 
 pub mod output
 pub use output::Destination
@@ -35,6 +35,7 @@ pub use output::SeekBack
 #[non_exhaustive] pub enum output::Stage [also: staged]
 pub output::Stage::Drain
 pub output::Stage::Finish
+pub output::Stage::Flush
 pub output::Stage::Packet
 pub output::Stage::Patch
 pub output::Stage::Prepare
@@ -45,9 +46,11 @@ pub output::Failure::stage: output::Stage
 pub struct output::Output<M, D>
 pub fn output::Output<M, D>::facts(&self) -> zencodec::operation::transition::DestinationFacts
 pub fn output::Output<M, D>::finish(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<output::Stats, output::Failure>
+pub fn output::Output<M, D>::flush_destination(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), output::Failure>
 pub fn output::Output<M, D>::is_failed(&self) -> bool
 pub fn output::Output<M, D>::new(M, D, &[track::TrackInfo], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, output::Failure>
 pub fn output::Output<M, D>::preserving_presentation(M, D, &[track::TrackInfo], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, output::Failure>
+pub fn output::Output<M, D>::publish_ready_fragment(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), output::Failure>
 pub fn output::Output<M, D>::send(&mut self, packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), output::Failure>
 pub const fn output::Output<M, D>::stats(&self) -> &output::Stats
 pub fn output::Output<M, D>::with_container_timing(M, D, &[track::TrackInfo], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, output::Failure>
@@ -117,7 +120,7 @@ pub fn staging::Staging::memory(zencodec::storage::StorageBudget) -> Self
 ## trait impls (9 types)
 
 output::Failure: Debug, Display, Error
-output::Stage: Clone, Copy, Debug
+output::Stage: Clone, Copy, Debug, Eq, PartialEq
 output::Stats: Debug, Default
 staged::Completed: Debug
 staged::Failure: Debug, Display, Error

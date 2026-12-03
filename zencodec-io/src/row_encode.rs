@@ -43,14 +43,14 @@ use zencodec::{
         InputRequirement, RowEncodeStart, RowEncoder,
     },
     operation::{
-        OperationPolicy, OperationReport, OutputSchedule, OutputScheduleFacts, OutputScheduleOffer,
-        OutputSource, StagingFacts, StagingKind, resolve_output_schedule,
+        OperationPolicy, OperationReport, OutputSchedule, OutputScheduleOffer, OutputSource,
+        StagingFacts, StagingKind,
     },
     storage::{OwnedStorage, StorageBudget},
 };
 use zenpixels::{ColorSpace, PixelFormat, PixelView, PixelViewMut};
 
-mod planned;
+mod engine;
 
 /// Fixed sample declaration for this operation. Color conversion is not implicit.
 #[derive(Clone, Debug, PartialEq)]
@@ -235,7 +235,7 @@ pub struct Options {
     max_output_bytes: u64,
     batch_rows: NonZeroU32,
     disk: Option<Disk>,
-    raw_disk: Option<planned::RawDisk>,
+    raw_disk: Option<engine::RawDisk>,
 }
 impl Options {
     /// Row buffers and compressed staging share this admission pool.
@@ -288,7 +288,7 @@ impl Options {
                 "raw scratch must start at its end",
             ));
         }
-        self.raw_disk = Some(planned::RawDisk {
+        self.raw_disk = Some(engine::RawDisk {
             file,
             origin,
             max_bytes,
@@ -592,7 +592,7 @@ pub fn encode_to_destination<E: RowEncodeStart, S: Source, D: Destination, R: Op
     options: Options,
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>> {
-    run_rows(
+    engine::run(
         DirectStartup {
             starter: Some(encoder),
             started: None,
@@ -650,7 +650,7 @@ pub fn encode_job_to_destination<J: EncodeJob, S: Source, D: Destination, R: Ope
 where
     J::RowEnc: RowEncoder,
 {
-    planned::run(
+    engine::run(
         PlannedStartup(job),
         source,
         writer,
@@ -691,7 +691,7 @@ pub fn encode_dyn_job_to_destination<S: Source, D: Destination, R: OperationPoli
     options: Options,
     pulse: Option<&dyn zencodec::Pulse>,
 ) -> Result<Completed, At<Failure>> {
-    planned::run(
+    engine::run(
         DynPlannedStartup(job),
         source,
         writer,
@@ -712,12 +712,39 @@ fn validate_row_plan(
     Ok(plan)
 }
 
+enum StartupPlan {
+    ObservedRows(zencodec::encode::OutputTiming),
+    Declared(EncodePlan),
+}
+impl StartupPlan {
+    fn timing(&self) -> zencodec::encode::OutputTiming {
+        match self {
+            Self::ObservedRows(timing) => *timing,
+            Self::Declared(plan) => plan.timing,
+        }
+    }
+    fn input(&self) -> InputRequirement {
+        match self {
+            Self::ObservedRows(_) => InputRequirement::Rows,
+            Self::Declared(plan) => plan.input,
+        }
+    }
+    fn output_phase(&self) -> Option<zencodec::encode::OutputPhase> {
+        match self {
+            Self::ObservedRows(_) => None,
+            Self::Declared(plan) => Some(plan.output_phase),
+        }
+    }
+}
+
 trait RowStartup {
     type Enc: RowEncoder;
-    // Preserve early buffer admission ordering on the direct row-start adapter.
-    const EARLY_BUFFER: bool;
-    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause>;
-    fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause>;
+    // Direct row-start entry points preserve supplied-encoder buffer ordering
+    // and OutputSchedule-only policy resolution.
+    const SUPPLIED_ENCODER: bool;
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<StartupPlan, Cause>;
+    fn start(self, declaration: &EncodeDeclaration, plan: &StartupPlan)
+    -> Result<Self::Enc, Cause>;
 }
 struct DirectStartup<S: RowEncodeStart> {
     starter: Option<S>,
@@ -725,8 +752,8 @@ struct DirectStartup<S: RowEncodeStart> {
 }
 impl<S: RowEncodeStart> RowStartup for DirectStartup<S> {
     type Enc = S::RowEnc;
-    const EARLY_BUFFER: bool = true;
-    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
+    const SUPPLIED_ENCODER: bool = true;
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<StartupPlan, Cause> {
         let starter = self.starter.take().ok_or(Refusal::PullProtocol)?;
         let enc = starter.start(declaration)?;
         let plan = enc.plan().clone();
@@ -734,9 +761,9 @@ impl<S: RowEncodeStart> RowStartup for DirectStartup<S> {
             return Err(EncodePlanError::InputProtocol.into());
         }
         self.started = Some(enc);
-        Ok(plan)
+        Ok(StartupPlan::ObservedRows(plan.timing))
     }
-    fn start(self, _: &EncodeDeclaration, _: &EncodePlan) -> Result<Self::Enc, Cause> {
+    fn start(self, _: &EncodeDeclaration, _: &StartupPlan) -> Result<Self::Enc, Cause> {
         self.started.ok_or_else(|| Refusal::PullProtocol.into())
     }
 }
@@ -746,11 +773,21 @@ where
     J::RowEnc: RowEncoder,
 {
     type Enc = J::RowEnc;
-    const EARLY_BUFFER: bool = false;
-    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
-        validate_row_plan(self.0.plan_encode(declaration)?, declaration)
+    const SUPPLIED_ENCODER: bool = false;
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<StartupPlan, Cause> {
+        Ok(StartupPlan::Declared(validate_row_plan(
+            self.0.plan_encode(declaration)?,
+            declaration,
+        )?))
     }
-    fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause> {
+    fn start(
+        self,
+        declaration: &EncodeDeclaration,
+        plan: &StartupPlan,
+    ) -> Result<Self::Enc, Cause> {
+        let StartupPlan::Declared(plan) = plan else {
+            return Err(Refusal::PullProtocol.into());
+        };
         let encoder = self.0.row_encoder(declaration)?;
         plan.validate_started(encoder.plan())?;
         Ok(encoder)
@@ -760,270 +797,24 @@ where
 struct DynPlannedStartup(Box<dyn DynEncodeJob>);
 impl RowStartup for DynPlannedStartup {
     type Enc = DynRowAdapter;
-    const EARLY_BUFFER: bool = false;
-    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<EncodePlan, Cause> {
-        validate_row_plan(self.0.plan_encode(declaration)?, declaration)
+    const SUPPLIED_ENCODER: bool = false;
+    fn plan(&mut self, declaration: &EncodeDeclaration) -> Result<StartupPlan, Cause> {
+        Ok(StartupPlan::Declared(validate_row_plan(
+            self.0.plan_encode(declaration)?,
+            declaration,
+        )?))
     }
-    fn start(self, declaration: &EncodeDeclaration, plan: &EncodePlan) -> Result<Self::Enc, Cause> {
+    fn start(
+        self,
+        declaration: &EncodeDeclaration,
+        plan: &StartupPlan,
+    ) -> Result<Self::Enc, Cause> {
+        let StartupPlan::Declared(plan) = plan else {
+            return Err(Refusal::PullProtocol.into());
+        };
         let encoder = self.0.into_row_encoder(declaration)?;
         plan.validate_started(encoder.plan())?;
         Ok(DynRowAdapter(encoder))
-    }
-}
-
-fn run_rows<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
-    mut startup: P,
-    mut source: S,
-    mut writer: D,
-    mut resolver: R,
-    mut options: Options,
-    pulse: Option<&dyn zencodec::Pulse>,
-) -> Result<Completed, At<Failure>> {
-    let control = pulse.unwrap_or(&zencodec::NoPulse);
-    let mut boundary = Stage::Prepare;
-    let mut emitted = 0;
-    let mut patched_bytes = 0;
-    let mut report = OperationReport::default();
-    let bound_requirements = resolver.requirements();
-    let run = || -> Result<OutputSchedule, Cause> {
-        check(control)?;
-        // This adapter has no qualified native preparation/workspace bound.
-        // Refuse before asking the job to prepare any state. These checks do
-        // not discharge the unchanged requirements at final route selection.
-        boundary = Stage::Policy;
-        if let Some(required) = bound_requirements {
-            required.check_workspace(None)?;
-        }
-        boundary = Stage::Prepare;
-        let desc = source.description();
-        let mechanism = source.mechanism();
-        if desc.width == 0 || desc.height == 0 {
-            return Err(Refusal::Empty.into());
-        }
-        desc.pixel_format.validate()?;
-        let stride = (desc.width as usize)
-            .checked_mul(desc.pixel_format.layout().bytes_per_pixel())
-            .ok_or(Refusal::Overflow)?;
-        let rows = options.batch_rows.get().min(desc.height);
-        let len = stride.checked_mul(rows as usize).ok_or(Refusal::Overflow)?;
-        let early_buffer = if P::EARLY_BUFFER {
-            Some(options.storage.bytes(len)?)
-        } else {
-            None
-        };
-        let access = if writer.can_patch() {
-            OutputAccess::SeekBack
-        } else {
-            OutputAccess::Forward
-        };
-        let declaration = desc.encode_declaration(access);
-        // Includes the legacy path, whose plan() may start native headers.
-        // This validates structure only; planning must not read source samples.
-        declaration.validate_exact_depth()?;
-        let plan = startup.plan(&declaration)?;
-        let timing = plan.timing;
-        if timing.patches_at_finish() && !writer.can_patch() {
-            return Err(Refusal::Patches.into());
-        }
-        check(control)?;
-        let mut finish_first = OutputScheduleOffer::new(OutputSchedule::FinishFirst);
-        finish_first.staging = Some(StagingFacts::new(
-            if options.disk.is_some() {
-                StagingKind::Disk
-            } else {
-                StagingKind::Memory
-            },
-            0,
-            if options.disk.is_some() {
-                options.max_output_bytes
-            } else {
-                options.storage.max_bytes() as u64
-            },
-        ));
-        let offers = [finish_first, OutputScheduleOffer::new(OutputSchedule::Live)];
-        let offers = &offers[..if timing.streams() { 2 } else { 1 }];
-        boundary = Stage::Policy;
-        let (index, record) = match resolve_output_schedule(
-            OutputScheduleFacts::new(timing, mechanism),
-            offers,
-            &mut resolver,
-            pulse,
-        ) {
-            Ok(selected) => selected,
-            Err(error) => {
-                report.record(error.error().record());
-                return Err(error.into());
-            }
-        };
-        report.record(record);
-        let schedule = offers[index].schedule;
-        check(control)?;
-        boundary = Stage::Read;
-        validate_source(&source, &desc, mechanism)?;
-        let current_access = if writer.can_patch() {
-            OutputAccess::SeekBack
-        } else {
-            OutputAccess::Forward
-        };
-        if current_access != access {
-            return Err(Refusal::DestinationChanged.into());
-        }
-        boundary = Stage::Prepare;
-        let mut buffer = match early_buffer {
-            Some(buffer) => buffer,
-            None => options.storage.bytes(len)?,
-        };
-        check(control)?;
-        boundary = Stage::Start;
-        let mut encoder = startup.start(&declaration, &plan)?;
-        // Exact carrier evidence can own ICC bytes. Release it before final
-        // destination waits; the executing encoder owns its admitted metadata.
-        drop(plan);
-        let mut staged = VecDeque::new();
-        let mut produced = 0;
-        let mut y = 0;
-        loop {
-            check(control)?;
-            boundary = Stage::Read;
-            validate_source(&source, &desc, mechanism)?;
-            // The final pending bytes belong to finish. Do not introduce an
-            // avoidable writer wait just before releasing native/source state.
-            if y == desc.height {
-                break;
-            }
-            boundary = Stage::Encode;
-            let pending = encoder.pending_output();
-            count(&mut produced, pending.len(), options.max_output_bytes)?;
-            if schedule == OutputSchedule::Live {
-                boundary = Stage::Write;
-                write_all(&mut writer, pending, &mut emitted, control)?;
-            } else {
-                boundary = Stage::Encode;
-                if let Some(disk) = &mut options.disk {
-                    disk.origin.checked_add(produced).ok_or(Refusal::Overflow)?;
-                    disk.append(pending, control)?;
-                } else {
-                    stage(pending, &options.storage, &mut staged)?;
-                }
-            }
-            encoder.consume_output(pending.len());
-            let count = rows.min(desc.height - y);
-            let size = stride
-                .checked_mul(count as usize)
-                .ok_or(Refusal::Overflow)?;
-            boundary = Stage::Read;
-            validate_source(&source, &desc, mechanism)?;
-            let destination = PixelViewMut::new(
-                &mut buffer.as_mut_slice()[..size],
-                desc.width,
-                count,
-                stride,
-                &desc.pixel_format,
-            )?;
-            source.read_rows(y, destination, pulse)?;
-            check(control)?;
-            validate_source(&source, &desc, mechanism)?;
-            boundary = Stage::Encode;
-            let pixels = PixelView::new(
-                &buffer.as_slice()[..size],
-                desc.width,
-                count,
-                stride,
-                &desc.pixel_format,
-            )?;
-            if let Some(exact) = desc.exact_depth {
-                // Check untagged rows written through the mutable source view.
-                // Per-row checks retain the first contradictory absolute row;
-                // nothing in this strip reaches the encoder until all pass.
-                for row in 0..pixels.height() {
-                    check(control)?;
-                    if !exact.holds_for(&pixels.sub_rows(row, 1)?)? {
-                        return Err(ExactDepthContradiction {
-                            first_row: y + row,
-                            claim: exact,
-                        }
-                        .into());
-                    }
-                }
-                // A Pulse callback during verification can also mutate a
-                // source declaration. Keep that mutation from reaching push.
-                boundary = Stage::Read;
-                validate_source(&source, &desc, mechanism)?;
-                boundary = Stage::Encode;
-            }
-            encoder.push_rows(desc.attach_to_verified_rows(pixels))?;
-            y += count;
-        }
-        drop(source);
-        drop(buffer);
-        drop(desc);
-        boundary = Stage::Finish;
-        check(control)?;
-        let finished = encoder.finish_output()?;
-        check(control)?;
-        finished.validate(produced)?;
-        if !finished.patches.is_empty() && (!writer.can_patch() || !timing.patches_at_finish()) {
-            return Err(Refusal::Patches.into());
-        }
-        let patches = finished.patches;
-        let rest = finished.tail;
-        count(&mut produced, rest.len(), options.max_output_bytes)?;
-        if schedule == OutputSchedule::FinishFirst {
-            if let Some(disk) = &mut options.disk {
-                disk.origin.checked_add(produced).ok_or(Refusal::Overflow)?;
-                disk.append(rest.data(), control)?;
-                drop(rest);
-                disk.replay(
-                    produced,
-                    &options.storage,
-                    &mut writer,
-                    &mut emitted,
-                    &mut boundary,
-                    control,
-                )?;
-            } else {
-                stage(rest.data(), &options.storage, &mut staged)?;
-                drop(rest);
-                boundary = Stage::Write;
-                while let Some(bytes) = staged.pop_front() {
-                    write_all(&mut writer, bytes.as_slice(), &mut emitted, control)?;
-                }
-            }
-        } else {
-            boundary = Stage::Write;
-            write_all(&mut writer, rest.data(), &mut emitted, control)?;
-        }
-        check(control)?;
-        if !patches.is_empty() {
-            boundary = Stage::Patch;
-            for patch in patches {
-                check(control)?;
-                writer.position(patch.offset)?;
-                write_all(&mut writer, &patch.bytes, &mut patched_bytes, control)?;
-            }
-            check(control)?;
-            writer.position(produced)?;
-        }
-        boundary = Stage::Write;
-        check(control)?;
-        writer.flush()?;
-        check(control)?;
-        Ok(schedule)
-    };
-    match run() {
-        Ok(schedule) => Ok(Completed {
-            emitted,
-            patched_bytes,
-            schedule,
-            report,
-        }),
-        Err(cause) => Err(At::wrap(Failure {
-            stage: boundary,
-            emitted,
-            patched_bytes,
-            report: Box::new(report),
-            cause,
-        })),
     }
 }
 
