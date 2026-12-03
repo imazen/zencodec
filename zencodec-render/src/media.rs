@@ -983,8 +983,14 @@ impl CaptureFrame for VideoCapturePlan {
                         pf,
                     } => {
                         plane_views.push(
-                            PlaneViewMut::new(buf.as_mut_slice(), *width, *height, *stride_bytes, *pf)
-                                .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
+                            PlaneViewMut::new(
+                                buf.as_mut_slice(),
+                                *width,
+                                *height,
+                                *stride_bytes,
+                                *pf,
+                            )
+                            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
                         );
                     }
                     StagingPlane::U16 {

@@ -248,12 +248,12 @@ impl<E: Encoder> RowEncoder for BufferedRowEncoder<E> {
         }
         if let Some(exact) = self.declaration.exact_depth {
             for y in 0..h {
-                let row_view = rows.sub_rows(y, 1).map_err(|_| {
-                    BufferedRowError::RowCountMismatch {
-                        expected: self.declaration.height,
-                        actual: self.rows_pushed.saturating_add(y),
-                    }
-                })?;
+                let row_view =
+                    rows.sub_rows(y, 1)
+                        .map_err(|_| BufferedRowError::RowCountMismatch {
+                            expected: self.declaration.height,
+                            actual: self.rows_pushed.saturating_add(y),
+                        })?;
                 if !exact
                     .holds_for(&row_view)
                     .map_err(BufferedRowError::ExactDepth)?

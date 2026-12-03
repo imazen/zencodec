@@ -83,7 +83,16 @@ fn mixed_depth_alpha_keeps_native_words_and_no_false_uniform_depth() {
 fn float_mapping_keeps_excursions_and_nan_bits_without_conversion() {
     let f32_y = PlaneFormat::new(PlaneRole::Y, SampleType::F32);
     let payload_nan = f32::from_bits(0x7fc01234);
-    let data = vec![-128.0f32, 0.0, 127.0, 777.0, -129.0, 128.0, payload_nan, 0.0];
+    let data = vec![
+        -128.0f32,
+        0.0,
+        127.0,
+        777.0,
+        -129.0,
+        128.0,
+        payload_nan,
+        0.0,
+    ];
     let pointer = data.as_ptr();
     let output = make_frame(
         vec![PlaneBuf::from_samples_strided(data, 3, 2, SampleStride(4), f32_y).unwrap()],
@@ -236,8 +245,11 @@ fn gray_renderer_rejects_range_transfer_and_crop_before_touching_destination() {
                 height: 1,
             };
         }
-        let interp = FrameInterpretation::new(geometry, layout)
-            .with_color(ColorClaim::new(Some(color), None, Some(color)));
+        let interp = FrameInterpretation::new(geometry, layout).with_color(ColorClaim::new(
+            Some(color),
+            None,
+            Some(color),
+        ));
         let frame = Frame::new(
             samples.clone(),
             Arc::new(interp),

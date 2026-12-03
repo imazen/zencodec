@@ -137,10 +137,7 @@ pub struct ParsedGainMapXmp {
 /// assert_eq!(parsed.gain_map_byte_len, Some(5_000));
 /// assert!((parsed.params.channel(0).max_gain_stops().to_f64() - 2.0).abs() < 1e-5);
 /// ```
-pub fn generate_xmp(
-    metadata: &GainMapMetadata,
-    gainmap_length: usize,
-) -> Result<String, XmpError> {
+pub fn generate_xmp(metadata: &GainMapMetadata, gainmap_length: usize) -> Result<String, XmpError> {
     let items = alloc::vec![
         ContainerItem::primary("image/jpeg"),
         ContainerItem::secondary(ItemSemantic::GainMap, "image/jpeg", gainmap_length),
@@ -235,7 +232,11 @@ fn write_packet(metadata: &GainMapMetadata, items: Option<&[ContainerItem]>) -> 
     use core::fmt::Write;
     let mut attrs = String::new();
     let mut elements = String::new();
-    let ch = [metadata.channel(0), metadata.channel(1), metadata.channel(2)];
+    let ch = [
+        metadata.channel(0),
+        metadata.channel(1),
+        metadata.channel(2),
+    ];
     push_channel_property(
         &mut attrs,
         &mut elements,
@@ -538,7 +539,9 @@ pub fn parse_xmp_with(xmp: &str, strictness: Strictness) -> Result<ParsedGainMap
     let alt_hr_f = f64_to_unsigned_fraction(alternate_hdr_headroom)
         .ok_or_else(|| XmpError::Invalid("HDRCapacityMax out of rational range".into()))?;
     let metadata = GainMapMetadata::new(channels, base_hr_f, alt_hr_f, GainMapColorSpace::Base)
-        .ok_or_else(|| XmpError::Invalid("HDRCapacityMax must be greater than HDRCapacityMin".into()))?;
+        .ok_or_else(|| {
+            XmpError::Invalid("HDRCapacityMax must be greater than HDRCapacityMin".into())
+        })?;
     validate_for_xmp(&metadata)?;
     let items = checked_container_items(&packet)?;
     let mut gainmaps = items.iter().filter(|i| i.semantic == ItemSemantic::GainMap);
@@ -760,8 +763,12 @@ mod tests {
         for i in 0..3 {
             let p = parsed.channel(i);
             let o = original.channel(i);
-            assert!((p.min_gain_stops().to_f64() - o.min_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL);
-            assert!((p.max_gain_stops().to_f64() - o.max_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL);
+            assert!(
+                (p.min_gain_stops().to_f64() - o.min_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL
+            );
+            assert!(
+                (p.max_gain_stops().to_f64() - o.max_gain_stops().to_f64()).abs() < XMP_FLOAT_TOL
+            );
             assert!((p.gamma().to_f64() - o.gamma().to_f64()).abs() < XMP_FLOAT_TOL);
             assert!((p.base_offset().to_f64() - o.base_offset().to_f64()).abs() < XMP_FLOAT_TOL);
             assert!(
@@ -1153,7 +1160,9 @@ mod tests {
             0.0f64..1.0,      // base_offset (must be >= 0)
             0.0f64..1.0,      // alternate_offset (must be >= 0)
         )
-            .prop_map(|(min, max, gamma, bo, ao)| make_comp(min.min(max), min.max(max), gamma, bo, ao));
+            .prop_map(|(min, max, gamma, bo, ao)| {
+                make_comp(min.min(max), min.max(max), gamma, bo, ao)
+            });
 
         (
             [ch_arb.clone(), ch_arb.clone(), ch_arb],

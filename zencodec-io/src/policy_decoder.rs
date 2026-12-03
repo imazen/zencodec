@@ -166,14 +166,13 @@ impl<D: ControlledIncrementalDecode, R: OperationPolicy> IncrementalDecode for P
             ControlledProgress::Decode(progress) => progress,
             ControlledProgress::Suspended { consumed, boundary } => {
                 let id = boundary.id();
-                let (action, record) =
-                    match resolve_boundary(boundary, &mut self.resolver, pulse) {
-                        Ok(answer) => answer,
-                        Err(error) => {
-                            self.report.record(error.error().record());
-                            return Err(StepError::Codec(PolicyDecodeError::Policy(error)));
-                        }
-                    };
+                let (action, record) = match resolve_boundary(boundary, &mut self.resolver, pulse) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        self.report.record(error.error().record());
+                        return Err(StepError::Codec(PolicyDecodeError::Policy(error)));
+                    }
+                };
                 self.report.record(record);
                 decoder
                     .resume(id, action, pulse)

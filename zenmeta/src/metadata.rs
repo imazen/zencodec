@@ -83,7 +83,11 @@ pub fn with_artist(metadata: Metadata, artist: &str) -> Metadata {
     set_exif_string(metadata, artist, |e, t| e.set_artist(t))
 }
 
-fn set_exif_string(mut metadata: Metadata, text: &str, set: impl FnOnce(&mut Exif<'_>, &str)) -> Metadata {
+fn set_exif_string(
+    mut metadata: Metadata,
+    text: &str,
+    set: impl FnOnce(&mut Exif<'_>, &str),
+) -> Metadata {
     let bytes = {
         let mut exif = metadata
             .exif
@@ -190,7 +194,11 @@ mod tests {
             Some(icc.as_slice())
         );
         let drop = MetadataFields::KEEP_ALL.with_icc(IccRetention::Drop);
-        assert!(filter(&meta, &MetadataPolicy::Custom(drop)).icc_profile.is_none());
+        assert!(
+            filter(&meta, &MetadataPolicy::Custom(drop))
+                .icc_profile
+                .is_none()
+        );
     }
 
     #[test]
@@ -247,7 +255,10 @@ mod tests {
     fn with_copyright_creates_and_merges_and_with_artist_creates() {
         let meta = with_copyright(Metadata::none(), "(c) 2026 Lilith");
         let e = meta.exif.as_deref().expect("EXIF created");
-        assert_eq!(Exif::parse(e).unwrap().copyright().unwrap(), "(c) 2026 Lilith");
+        assert_eq!(
+            Exif::parse(e).unwrap().copyright().unwrap(),
+            "(c) 2026 Lilith"
+        );
 
         let src = src_exif(6, "old", false);
         let merged = with_copyright(Metadata::none().with_exif(src), "(c) New Owner");
@@ -287,7 +298,10 @@ mod tests {
         let src = src_exif(6, "(c) Owner", false);
         let fields = MetadataFields::KEEP_ALL
             .with_exif(ExifPolicy::KEEP_ALL.with_camera(Retention::Discard));
-        let out = filter(&Metadata::none().with_exif(src), &MetadataPolicy::Custom(fields));
+        let out = filter(
+            &Metadata::none().with_exif(src),
+            &MetadataPolicy::Custom(fields),
+        );
         let e = out.exif.as_deref().expect("EXIF");
         let ex = Exif::parse(e).expect("parses");
         assert_eq!(ex.orientation(), Some(Orientation::Rotate90));

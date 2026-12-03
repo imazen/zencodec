@@ -160,8 +160,16 @@ mod tests {
             1.9999999999999998,
             -1.9999999999999998,
         ] {
-            assert_eq!(floor_f64(value).to_bits(), value.floor().to_bits(), "floor({value})");
-            assert_eq!(round_f64(value).to_bits(), value.round().to_bits(), "round({value})");
+            assert_eq!(
+                floor_f64(value).to_bits(),
+                value.floor().to_bits(),
+                "floor({value})"
+            );
+            assert_eq!(
+                round_f64(value).to_bits(),
+                value.round().to_bits(),
+                "round({value})"
+            );
         }
         let mut bits = 0x51d734f03e991b65u64;
         for _ in 0..16384 {

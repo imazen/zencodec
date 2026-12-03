@@ -104,11 +104,11 @@ pub use set::{CodecSet, CodecSetError, CodecSetIncrementalDecoder, TranscodeBarr
 
 // Image descriptors, metadata & color intent
 pub use color::ColorEmitPolicy;
-pub use zenpixels::PixelRect;
 pub use info::{
     Cicp, ContentLightLevel, ImageInfo, ImageSequence, MasteringDisplay, Resolution,
     ResolutionUnit, SourceColor,
 };
+pub use zenpixels::PixelRect;
 mod resolution;
 pub use metadata::{IccRetention, Metadata, MetadataPolicy};
 pub use orientation::{Orientation, OrientationHint};
@@ -164,12 +164,12 @@ pub use whereat::{At, ErrorAtExt, ResultAtExt};
 // =========================================================================
 
 pub(crate) use capabilities::{DecodeCapabilities, EncodeCapabilities};
-pub(crate) use output_info::OutputInfo;
 pub(crate) use error::{CategorizedError, InternalKind, ResourceError};
 pub(crate) use extensions::Extensions;
 pub(crate) use gainmap::GainMapRender;
 pub(crate) use limits::LimitKind;
 pub(crate) use output::{DecodeOutput, EncodeOutput};
+pub(crate) use output_info::OutputInfo;
 pub(crate) use policy::{DecodePolicy, EncodePolicy};
 pub(crate) use resolution::ResolutionError;
 pub(crate) use sink::DecodeRowSink;
@@ -272,8 +272,8 @@ pub mod decode {
 
     // Types
     pub use crate::capabilities::DecodeCapabilities;
-    pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
+    pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::policy::DecodePolicy;
     pub use crate::sink::{DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions};
     pub use crate::traits::ByteRange;

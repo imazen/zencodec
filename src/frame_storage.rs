@@ -231,12 +231,13 @@ impl Frame {
                 actual: count,
             }));
         }
-        let first = mapped
-            .plane(0)
-            .ok_or(MapError::Layout(LayoutError::PlaneIndexOutOfBounds {
-                index: 0,
-                count,
-            }))?;
+        let first =
+            mapped
+                .plane(0)
+                .ok_or(MapError::Layout(LayoutError::PlaneIndexOutOfBounds {
+                    index: 0,
+                    count,
+                }))?;
         let mut planes = [first; 4];
         for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
             *slot = mapped.plane(index).ok_or(MapError::Layout(

@@ -855,7 +855,10 @@ fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() 
         let declaration = raster.description();
         assert_eq!(declaration.exact_depth, Some(exact));
         let mut job = job(&s);
-        job.interpretation = Some((declaration.pixel_format, declaration.pixel_metadata.unwrap()));
+        job.interpretation = Some((
+            declaration.pixel_format,
+            declaration.pixel_metadata.unwrap(),
+        ));
         run(
             route,
             job,

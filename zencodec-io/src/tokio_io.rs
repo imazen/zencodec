@@ -1495,7 +1495,12 @@ impl ChannelRowSink {
 }
 
 impl DecodeRowSink for ChannelRowSink {
-    fn begin(&mut self, width: u32, height: u32, pixel_format: PixelFormat) -> Result<(), SinkError> {
+    fn begin(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixel_format: PixelFormat,
+    ) -> Result<(), SinkError> {
         self.send(StripEvent::Begin {
             width,
             height,

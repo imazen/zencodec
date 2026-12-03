@@ -76,8 +76,7 @@ fn evidence_survives_plain_send_and_send_sync_erased_jobs_and_row_encoders() {
             job
         },
         {
-            let job: Box<dyn DynEncodeJob + Send + Sync> =
-                Box::new(EncodeJobShim::new(Job(exact)));
+            let job: Box<dyn DynEncodeJob + Send + Sync> = Box::new(EncodeJobShim::new(Job(exact)));
             job
         },
     ];

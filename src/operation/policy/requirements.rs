@@ -582,7 +582,7 @@ mod tests {
 
     #[test]
     fn allow_assumed_chroma_siting_false_excludes_before_callback_and_extended_range_reports_contradicted()
-    {
+     {
         use crate::frame::{FrameGeometry, FrameInterpretation, FrameTiming};
         use crate::operation::{
             FrameConversionOffer, FrameRoute, FrameRouteOffer, FrameRouteState, FrameSummary,

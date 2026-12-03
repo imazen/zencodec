@@ -74,7 +74,7 @@ pub ColorSignalPresence::has_icc: bool
 pub const fn ColorSignalPresence::from_source_color(&zencodec::info::SourceColor) -> Self
 pub struct DisplayFrameCase<'a>
 pub DisplayFrameCase::pixels: zenpixels::buffer::PixelView<'a>
-pub DisplayFrameCase::timing: zencodec::cost::FrameCompletion
+pub DisplayFrameCase::timing: zencodec::output_info::FrameCompletion
 pub struct Failure
 pub Failure::check: &'static str
 pub Failure::detail: alloc::string::String

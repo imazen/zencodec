@@ -6,15 +6,16 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-render.txt 62 lines (supported surface) | zencodec-render.features.txt 35 added (features: media) | zencodec-render.internal.txt 3 lines (4 hidden + 0 excluded-feature)
+# files: zencodec-render.txt 61 lines (supported surface) | zencodec-render.features.txt 35 added (features: media) | zencodec-render.internal.txt 3 lines (4 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 2
 #   pub types (struct/enum/trait/alias)         7
+#   pub consts/statics                          3
 #   free functions                              1
 #   inherent methods                           11
-#   struct fields                              16
+#   struct fields                              12
 #   enum variants                              12
 #   re-exports                                  3
 #   trait roster entries (type × trait)        20
@@ -22,10 +23,10 @@
 #   auto-trait exceptions                       3
 #
 # per-module pub lines:
-#   (root)                           37
+#   (root)                           36
 #   geometry                         15
 
-## items (52 lines)
+## items (51 lines)
 
 pub mod zencodec_render
 pub use CmsBinding
@@ -40,13 +41,13 @@ pub geometry::Refusal::AuxiliaryGrid::registration: zencodec::image::AuxiliaryGr
 pub geometry::Refusal::Composition(core::option::Option<zencodec::collection::Composition>)
 pub geometry::Refusal::Interpretation
 pub geometry::Refusal::MissingStoredRegion
-pub geometry::Refusal::MissingStoredRegion::available: zencodec::image::Rect
-pub geometry::Refusal::MissingStoredRegion::required: zencodec::image::Rect
+pub geometry::Refusal::MissingStoredRegion::available: zenpixels::layout::PixelRect
+pub geometry::Refusal::MissingStoredRegion::required: zenpixels::layout::PixelRect
 pub geometry::Refusal::Placement
 pub struct geometry::ProjectionSource
 pub geometry::ProjectionSource::geometry: zencodec::image::ImageGeometry
 pub geometry::ProjectionSource::orientation: zenpixels::orientation::Orientation
-pub fn geometry::project(&zencodec::image::ImageOutput, core::option::Option<zencodec::image::Rect>, &zencodec::storage::StorageBudget, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::image::ImageOutput, zencodec::collection::Cause>
+pub fn geometry::project(&zencodec::image::ImageOutput, core::option::Option<zenpixels::layout::PixelRect>, &zencodec::storage::StorageBudget, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::image::ImageOutput, zencodec::collection::Cause>
 #[non_exhaustive] pub enum ColorTarget
 pub ColorTarget::Current
 pub ColorTarget::Icc(alloc::rcs::arc::Arc<[u8]>)
@@ -60,22 +61,21 @@ pub struct RenderFailure
 pub RenderFailure::stage: RenderStage
 pub struct RenderRequest
 pub RenderRequest::conversion: zenpixels_convert::policy::ConvertPolicy
-pub RenderRequest::region: core::option::Option<zencodec::image::Rect>
+pub RenderRequest::region: core::option::Option<zenpixels::layout::PixelRect>
 pub RenderRequest::required: zenpixels::color::PixelFormat
 pub RenderRequest::target: ColorTarget
 pub fn RenderRequest::new(zenpixels::color::PixelFormat) -> Self
 pub fn RenderRequest::with_conversion(self, zenpixels_convert::policy::ConvertPolicy) -> Self
-pub fn RenderRequest::with_region(self, core::option::Option<zencodec::image::Rect>) -> Self
+pub fn RenderRequest::with_region(self, core::option::Option<zenpixels::layout::PixelRect>) -> Self
 pub fn RenderRequest::with_target(self, ColorTarget) -> Self
 pub struct Renderer
-pub Renderer::cms: core::option::Option<alloc::rcs::arc::Arc<dyn zenpixels_convert::cms::CmsBackend>>
-pub Renderer::color_services: zenpixels_convert::cms::ColorServices
-pub Renderer::request: RenderRequest
-pub Renderer::storage: zencodec::storage::StorageBudget
+pub const fn Renderer::color_services(&self) -> &zenpixels_convert::cms::ColorServices
 pub fn Renderer::new(zencodec::storage::StorageBudget) -> Self
 pub fn Renderer::render<R: zencodec::operation::binding::OperationPolicy + ?core::marker::Sized>(&self, zencodec::image::ImageOutput, &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<zencodec::operation::Outcome<zencodec::image::ImageOutput>, whereat::at::At<RenderFailure>>
 pub fn Renderer::render_first<C: zencodec::collection::Collection, R: zencodec::operation::binding::OperationPolicy>(&self, &mut zencodec::operation::collection::CheckedCollection<C, R>) -> core::result::Result<core::option::Option<zencodec::operation::Outcome<zencodec::image::ImageOutput>>, whereat::at::At<zencodec::operation::collection::CollectionOperationError>>
 pub fn Renderer::render_selected<C: zencodec::collection::Collection, R: zencodec::operation::binding::OperationPolicy>(&self, &mut zencodec::operation::collection::CheckedCollection<C, R>, &zencodec::collection::ImageId) -> core::result::Result<zencodec::operation::Outcome<zencodec::image::ImageOutput>, whereat::at::At<zencodec::operation::collection::CollectionOperationError>>
+pub const fn Renderer::request(&self) -> &RenderRequest
+pub const fn Renderer::storage(&self) -> &zencodec::storage::StorageBudget
 pub fn Renderer::with_cms(self, alloc::rcs::arc::Arc<dyn zenpixels_convert::cms::CmsBackend>) -> Self
 pub fn Renderer::with_color_services(self, zenpixels_convert::cms::ColorServices) -> Self
 pub fn Renderer::with_request(self, RenderRequest) -> Self

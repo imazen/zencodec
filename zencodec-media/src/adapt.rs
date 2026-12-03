@@ -206,8 +206,8 @@ impl CaptureFrame for Gray8 {
         for y in 0..h {
             data.extend_from_slice(&pixels.row(y)[..wu]);
         }
-        let plane = zencodec::plane::PlaneBuf::from_samples(data, w, h, y_format)
-            .map_err(Box::new)?;
+        let plane =
+            zencodec::plane::PlaneBuf::from_samples(data, w, h, y_format).map_err(Box::new)?;
         let planes = OwnedPlanes::new(vec![plane]);
         Ok(Frame::new(
             Arc::new(planes),

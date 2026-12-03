@@ -103,11 +103,11 @@ use zencodec::gainmap::{
     GainMapMetadata, GainMapPresence, GainMapRender, GainMapSource, SignedFraction,
     UnsignedFraction,
 };
-use zenmeta::exif::Exif;
 use zencodec::{
     Cicp, CodecError, ContentLightLevel, ErrorCategory, ImageFormat, MasteringDisplay, Metadata,
     MetadataPolicy, Orientation, SourceColor, UnsupportedOperation,
 };
+use zenmeta::exif::Exif;
 use zenpixels::{
     AlignedSamples, ByteStorage, ColorSpace, PixelBuf, PixelFormat, PixelStorage, PixelView,
     PixelViewMut, SampleLayout, Transfer,
@@ -4375,11 +4375,9 @@ mod tests {
         for case in GAIN_MAP_CASES {
             let p = gain_map_params(case);
             for fmt in [Iso21496Format::JxlJhgm, Iso21496Format::AvifTmap] {
-                let back = parse_iso21496_metadata(
-                    &serialize_iso21496_metadata(&p, fmt).unwrap(),
-                    fmt,
-                )
-                .unwrap();
+                let back =
+                    parse_iso21496_metadata(&serialize_iso21496_metadata(&p, fmt).unwrap(), fmt)
+                        .unwrap();
                 assert_eq!(back, p, "{} via {fmt:?}", case.name);
             }
         }

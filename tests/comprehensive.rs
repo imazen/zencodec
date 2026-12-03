@@ -203,10 +203,7 @@ fn buffered_row_encoder_adapts_one_shot_encoder() {
     let config = MockEncoderConfig::new();
     let decl = EncodeDeclaration::new(4, 8, PixelFormat::RGB8_SRGB);
     let mut enc = config.job().buffered_row_encoder(&decl).unwrap();
-    assert_eq!(
-        enc.plan().timing,
-        zencodec::encode::OutputTiming::AT_FINISH
-    );
+    assert_eq!(enc.plan().timing, zencodec::encode::OutputTiming::AT_FINISH);
 
     let buf = make_rgb8_buffer(4, 8);
     let ps = buf.as_view();
@@ -810,10 +807,7 @@ fn decode_policy_on_job() {
 #[test]
 fn encode_policy_on_job() {
     let config = MockEncoderConfig::new();
-    let job = config
-        .job()
-        .try_with_policy(EncodePolicy::none())
-        .unwrap();
+    let job = config.job().try_with_policy(EncodePolicy::none()).unwrap();
     let enc = job.encoder().unwrap();
     let buf = make_rgb8_buffer(2, 2);
     let output = enc.encode(buf.as_view()).unwrap();
@@ -883,10 +877,8 @@ fn metadata_policy_filters_before_codec() {
         .with_xmp(b"<x/>".to_vec());
 
     // Discard-all policy => nothing survives.
-    let stripped = zenmeta::metadata::filter(
-        &meta,
-        &MetadataPolicy::Custom(MetadataFields::DISCARD_ALL),
-    );
+    let stripped =
+        zenmeta::metadata::filter(&meta, &MetadataPolicy::Custom(MetadataFields::DISCARD_ALL));
     assert!(stripped.is_empty(), "discard policy must strip everything");
 
     // PreserveExact => byte-identical passthrough.

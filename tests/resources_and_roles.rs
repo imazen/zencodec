@@ -154,18 +154,12 @@ fn codec_set_multi_provider_roles_dedup_keys_and_operation_defaults_flag() {
             .has_operation_defaults()
     );
 
-    let f1 = NamedFactory::<AlphaRole>::try_new(
-        "org.imazen.jpeg.lossless_a",
-        "0.1.0",
-        Arc::new(|| "a"),
-    )
-    .unwrap();
-    let f2 = NamedFactory::<AlphaRole>::try_new(
-        "org.imazen.jpeg.lossless_b",
-        "0.2.0",
-        Arc::new(|| "b"),
-    )
-    .unwrap();
+    let f1 =
+        NamedFactory::<AlphaRole>::try_new("org.imazen.jpeg.lossless_a", "0.1.0", Arc::new(|| "a"))
+            .unwrap();
+    let f2 =
+        NamedFactory::<AlphaRole>::try_new("org.imazen.jpeg.lossless_b", "0.2.0", Arc::new(|| "b"))
+            .unwrap();
     let dup = NamedFactory::<AlphaRole>::try_new(
         "org.imazen.jpeg.lossless_a",
         "0.3.0",

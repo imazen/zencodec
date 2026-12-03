@@ -502,7 +502,10 @@ mod tests {
 
     #[test]
     fn rejects_bigtiff_magic_and_out_of_bounds_ifd() {
-        assert!(ClassicTiff::parse(b"II\x2b\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").is_none());
+        assert!(
+            ClassicTiff::parse(b"II\x2b\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+                .is_none()
+        );
         assert!(ClassicTiff::parse(b"II\x2a\x00\x04\x00\x00\x00").is_none());
         assert!(ClassicTiff::parse(b"II\x2a\x00\xff\x00\x00\x00").is_none());
     }

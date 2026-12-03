@@ -6,37 +6,38 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-media.txt 717 lines (supported surface) | zencodec-media.features.txt 100 added (features: std) | zencodec-media.internal.txt 58 lines (58 hidden + 0 excluded-feature)
+# files: zencodec-media.txt 730 lines (supported surface) | zencodec-media.features.txt 100 added (features: std) | zencodec-media.internal.txt 56 lines (56 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                11
-#   pub types (struct/enum/trait/alias)       104
-#   pub consts/statics                         51
+#   pub modules                                12
+#   pub types (struct/enum/trait/alias)       103
+#   pub consts/statics                         54
 #   free functions                             11
-#   inherent methods                          169
-#   struct fields                             113
-#   enum variants                             131
-#   re-exports                                 21
-#   trait roster entries (type × trait)       298
+#   inherent methods                          179
+#   struct fields                             112
+#   enum variants                             124
+#   re-exports                                 28
+#   trait roster entries (type × trait)       291
 #   conditional trait impls (verbatim)          3
-#   auto-trait-complete types                  61
-#   auto-trait exceptions                      20
+#   auto-trait-complete types                  58
+#   auto-trait exceptions                      22
 #
 # per-module pub lines:
-#   (root)                           58
+#   (root)                           62
 #   adapt                            27
 #   container                       103
-#   frame                            27
+#   frame                            17
 #   limits                           16
 #   packet                           55
 #   policy                            9
 #   registry                        104
+#   resources                        18
 #   session                          92
 #   timeline                         58
 #   track                            62
 
-## items (611 lines)
+## items (623 lines)
 
 pub mod zencodec_media
 pub mod adapt
@@ -65,7 +66,7 @@ pub trait adapt::CaptureFrame
 pub fn adapt::CaptureFrame::capture(&mut self, &zenpixels::buffer::PixelView<'_>, &session::CodecConfig, zencodec::frame::FrameTiming) -> core::result::Result<zencodec::frame_storage::Frame, zencodec::traits::BoxedError>
 pub fn adapt::CaptureFrame::validate_input(&self, &zenpixels::color::PixelFormat, &session::CodecConfig) -> core::result::Result<(), zencodec::traits::BoxedError>
 pub trait adapt::RenderFrame
-pub fn adapt::RenderFrame::canvas_descriptor(&self, &track::TrackInfo) -> core::result::Result<zenpixels::color::PixelFormat, zencodec::traits::BoxedError>
+pub fn adapt::RenderFrame::canvas_pixel_format(&self, &track::TrackInfo) -> core::result::Result<zenpixels::color::PixelFormat, zencodec::traits::BoxedError>
 pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
 pub mod container
 pub use container::AccessPattern
@@ -193,25 +194,15 @@ pub use frame::FrameTiming
 pub use frame::MapError
 pub use frame::MappedPlanes
 pub use frame::Picture
-pub use frame::PlaneError
+pub use frame::PixelRect
+pub use frame::PlanarLayout
+pub use frame::PlanarView
+pub use frame::PlaneFormat
 pub use frame::PlaneRole
 pub use frame::Presentation
-pub use frame::Rect
-#[non_exhaustive] pub enum frame::OwnedPlane
-pub frame::OwnedPlane::AccountedF32(zencodec::plane::Plane<zencodec::storage::SharedStorage<f32>>)
-pub frame::OwnedPlane::AccountedU16(zencodec::plane::Plane<zencodec::storage::SharedStorage<u16>>)
-pub frame::OwnedPlane::AccountedU8(zencodec::plane::Plane<zencodec::storage::SharedStorage<u8>>)
-pub frame::OwnedPlane::F32(zencodec::plane::PlaneBuf<f32>)
-pub frame::OwnedPlane::U16(zencodec::plane::PlaneBuf<u16>)
-pub frame::OwnedPlane::U8(zencodec::plane::PlaneBuf<u8>)
-pub fn frame::OwnedPlane::view(&self) -> zencodec::plane::AnyPlane<'_>
-#[non_exhaustive] pub enum frame::OwnedPlanesError
-pub frame::OwnedPlanesError::StorageMismatch
-pub frame::OwnedPlanesError::StorageMismatch::index: usize
 pub struct frame::OwnedPlanes
-pub fn frame::OwnedPlanes::encoding(&self, usize) -> core::option::Option<zencodec::plane::PlaneEncoding>
-pub fn frame::OwnedPlanes::from_encoded_planes(alloc::vec::Vec<(frame::OwnedPlane, zencodec::plane::PlaneEncoding)>) -> core::result::Result<Self, frame::OwnedPlanesError>
-pub fn frame::OwnedPlanes::new(alloc::vec::Vec<frame::OwnedPlane>, zenpixels::sample::SampleEncoding) -> core::result::Result<Self, frame::OwnedPlanesError>
+pub fn frame::OwnedPlanes::new(alloc::vec::Vec<zenpixels::buffer::PlaneBuf>) -> Self
+pub fn frame::OwnedPlanes::planes(&self) -> &[zenpixels::buffer::PlaneBuf]
 pub mod limits
 #[non_exhaustive] pub struct limits::MediaLimitExceeded
 pub limits::MediaLimitExceeded::kind: zencodec::limits::LimitKind
@@ -302,11 +293,11 @@ pub policy::Stage::Policy
 pub struct policy::Error
 pub fn policy::Error::report(&self) -> &zencodec::operation::policy::OperationReport
 pub const fn policy::Error::stage(&self) -> policy::Stage
-pub struct policy::PolicyDecoder<D, R>
-pub const fn policy::PolicyDecoder<D, R>::is_failed(&self) -> bool
-pub fn policy::PolicyDecoder<D, R>::new(D, R) -> Self
-pub fn policy::PolicyDecoder<D, R>::report(&self) -> &zencodec::operation::policy::OperationReport
-pub fn policy::PolicyDecoder<D, R>::try_new<E: core::error::Error + core::marker::Send + core::marker::Sync + 'static>(impl core::ops::function::FnOnce() -> core::result::Result<D, E>, R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, policy::Error>
+pub struct policy::VideoPolicyDecoder<D, R>
+pub const fn policy::VideoPolicyDecoder<D, R>::is_failed(&self) -> bool
+pub fn policy::VideoPolicyDecoder<D, R>::new(D, R) -> Self
+pub fn policy::VideoPolicyDecoder<D, R>::report(&self) -> &zencodec::operation::policy::OperationReport
+pub fn policy::VideoPolicyDecoder<D, R>::try_new<E: core::error::Error + core::marker::Send + core::marker::Sync + 'static>(impl core::ops::function::FnOnce() -> core::result::Result<D, E>, R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, policy::Error>
 pub mod registry
 #[non_exhaustive] pub enum registry::ContainerId
 pub registry::ContainerId::Custom(registry::ContainerTag)
@@ -371,7 +362,7 @@ pub registry::ProbeLimits::max_boxes: u32
 pub registry::ProbeLimits::max_probe_bytes: usize
 pub const fn registry::ProbeLimits::new(usize, u32) -> Self
 #[non_exhaustive] pub struct registry::VideoDecodeNeeds
-pub registry::VideoDecodeNeeds::accepted_layouts: alloc::rcs::arc::Arc<[zencodec::plane::PlanarLayout]>
+pub registry::VideoDecodeNeeds::accepted_layouts: alloc::rcs::arc::Arc<[zenpixels::layout::PlanarLayout]>
 pub registry::VideoDecodeNeeds::max_held_pictures: usize
 pub registry::VideoDecodeNeeds::maximum_coded_extent: (u32, u32)
 pub fn registry::VideoDecodeNeeds::new((u32, u32), usize) -> Self
@@ -401,23 +392,45 @@ pub registry::VideoEncodePlan::workspace: zencodec::source::NativeBound<u64>
 pub fn registry::VideoEncodePlan::new(track::CodecId, alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>, zencodec::time::TimeBase, zencodec::source::NativeBound<u64>, u32) -> Self
 pub fn registry::VideoEncodePlan::with_fidelity(self, core::option::Option<zencodec::fidelity::Fidelity>) -> Self
 pub trait registry::DemuxFactory: core::marker::Send + core::marker::Sync
-pub fn registry::DemuxFactory::open(&self, &registry::DemuxOffer, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynDemuxer + core::marker::Send)>, registry::MediaError>
+pub fn registry::DemuxFactory::open(&self, &registry::DemuxOffer, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynDemuxer + core::marker::Send)>, registry::MediaError>
 pub fn registry::DemuxFactory::probe(&self, zencodec::traits::incremental::Input<'_>, &registry::ProbeLimits) -> core::result::Result<registry::ContainerProbe, registry::MediaError>
-pub fn registry::DemuxFactory::quote(&self, &registry::DemuxNeeds, &zencodec::source::SourceAccess, &zencodec::resources::JobResources) -> core::result::Result<registry::DemuxOffer, registry::MediaError>
+pub fn registry::DemuxFactory::quote(&self, &registry::DemuxNeeds, &zencodec::source::SourceAccess, &resources::JobResources) -> core::result::Result<registry::DemuxOffer, registry::MediaError>
 pub trait registry::MuxFactory: core::marker::Send + core::marker::Sync
-pub fn registry::MuxFactory::open(&self, &registry::MuxPlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynMuxer + core::marker::Send)>, registry::MediaError>
-pub fn registry::MuxFactory::quote(&self, &registry::MuxNeeds, &zencodec::resources::JobResources) -> core::result::Result<registry::MuxPlan, registry::MediaError>
+pub fn registry::MuxFactory::open(&self, &registry::MuxPlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynMuxer + core::marker::Send)>, registry::MediaError>
+pub fn registry::MuxFactory::quote(&self, &registry::MuxNeeds, &resources::JobResources) -> core::result::Result<registry::MuxPlan, registry::MediaError>
 pub trait registry::VideoDecodeFactory: core::marker::Send + core::marker::Sync
-pub fn registry::VideoDecodeFactory::open(&self, &registry::VideoDecodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalVideoDecoder>, registry::MediaError>
-pub fn registry::VideoDecodeFactory::open_send(&self, &registry::VideoDecodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoDecoder>, registry::MediaError>
-pub fn registry::VideoDecodeFactory::quote(&self, &session::CodecConfig, &registry::VideoDecodeNeeds, &zencodec::resources::JobResources) -> core::result::Result<registry::VideoDecodePlan, registry::MediaError>
+pub fn registry::VideoDecodeFactory::open(&self, &registry::VideoDecodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalVideoDecoder>, registry::MediaError>
+pub fn registry::VideoDecodeFactory::open_send(&self, &registry::VideoDecodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoDecoder>, registry::MediaError>
+pub fn registry::VideoDecodeFactory::quote(&self, &session::CodecConfig, &registry::VideoDecodeNeeds, &resources::JobResources) -> core::result::Result<registry::VideoDecodePlan, registry::MediaError>
 pub trait registry::VideoEncodeFactory: core::marker::Send + core::marker::Sync
-pub fn registry::VideoEncodeFactory::open(&self, &registry::VideoEncodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalVideoEncoder>, registry::MediaError>
-pub fn registry::VideoEncodeFactory::open_send(&self, &registry::VideoEncodePlan, &zencodec::resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoEncoder>, registry::MediaError>
-pub fn registry::VideoEncodeFactory::quote(&self, &registry::VideoEncodeNeeds, &zencodec::resources::JobResources) -> core::result::Result<registry::VideoEncodePlan, registry::MediaError>
+pub fn registry::VideoEncodeFactory::open(&self, &registry::VideoEncodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalVideoEncoder>, registry::MediaError>
+pub fn registry::VideoEncodeFactory::open_send(&self, &registry::VideoEncodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoEncoder>, registry::MediaError>
+pub fn registry::VideoEncodeFactory::quote(&self, &registry::VideoEncodeNeeds, &resources::JobResources) -> core::result::Result<registry::VideoEncodePlan, registry::MediaError>
 pub fn registry::check_media_pulse(core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), registry::MediaError>
 pub type registry::LocalVideoDecoder = dyn session::VideoDecoder<Error = zencodec::traits::incremental::ErasedError>
 pub type registry::LocalVideoEncoder = dyn session::VideoEncoder<Error = zencodec::traits::incremental::ErasedError>
+pub mod resources
+pub use resources::AllocPreference
+pub use resources::LimitExceeded
+pub use resources::LimitKind
+pub use resources::ResourceLimits
+pub use resources::ThreadingPolicy
+pub struct resources::JobResources
+pub fn resources::JobResources::check_stop(&self) -> core::result::Result<(), enough::reason::StopReason>
+pub const fn resources::JobResources::limits(&self) -> &zencodec::limits::ResourceLimits
+pub fn resources::JobResources::new(zencodec::limits::ResourceLimits, zencodec::storage::StorageBudget, how_far::pulse::SharedPulse) -> Self
+pub const fn resources::JobResources::pulse(&self) -> &how_far::pulse::SharedPulse
+pub fn resources::JobResources::record_frames(&self, u64) -> core::result::Result<u64, zencodec::limits::LimitExceeded>
+pub fn resources::JobResources::record_input_bytes(&self, u64) -> core::result::Result<u64, zencodec::limits::LimitExceeded>
+pub fn resources::JobResources::record_output_bytes(&self, u64) -> core::result::Result<u64, zencodec::limits::LimitExceeded>
+pub fn resources::JobResources::record_pixels(&self, u64) -> core::result::Result<u64, zencodec::limits::LimitExceeded>
+pub fn resources::JobResources::recorded_frames(&self) -> u64
+pub fn resources::JobResources::recorded_input_bytes(&self) -> u64
+pub fn resources::JobResources::recorded_output_bytes(&self) -> u64
+pub fn resources::JobResources::recorded_pixels(&self) -> u64
+pub const fn resources::JobResources::storage(&self) -> &zencodec::storage::StorageBudget
+pub fn resources::JobResources::tighten_limits(&self, zencodec::limits::ResourceLimits) -> Self
+pub fn resources::JobResources::with_child_pulse(&self, how_far::pulse::SharedPulse) -> Self
 pub mod session
 pub use session::ErasedError
 #[non_exhaustive] pub enum session::ProtocolViolation
@@ -557,7 +570,7 @@ pub const fn timeline::PresentationMap::expected_config_epoch(&self) -> u32
 pub fn timeline::PresentationMap::finish(&mut self, &mut dyn timeline::PresentationSink) -> core::result::Result<(), timeline::TimelineError>
 pub fn timeline::PresentationMap::map_frame(&mut self, zencodec::frame_storage::Frame, &mut dyn timeline::PresentationSink) -> core::result::Result<(), timeline::TimelineError>
 pub fn timeline::PresentationMap::map_frame_with_discard(&mut self, zencodec::frame_storage::Frame, core::option::Option<packet::Discard>, &mut dyn timeline::PresentationSink) -> core::result::Result<(), timeline::TimelineError>
-pub fn timeline::PresentationMap::prepare(&track::TrackInfo, timeline::TimingEvidence, &zencodec::resources::JobResources) -> core::result::Result<Self, timeline::TimelineError>
+pub fn timeline::PresentationMap::prepare(&track::TrackInfo, timeline::TimingEvidence, &resources::JobResources) -> core::result::Result<Self, timeline::TimelineError>
 #[non_exhaustive] pub struct timeline::TimingEvidence
 pub timeline::TimingEvidence::delay: timeline::TrimTreatment
 pub timeline::TimingEvidence::packet_discard: timeline::TrimTreatment
@@ -650,7 +663,7 @@ pub const fn track::VideoTrackInfo::new(u32, u32) -> Self
 pub const fn track::VideoTrackInfo::with_color(self, zenpixels::cicp::Cicp) -> Self
 pub const fn track::VideoTrackInfo::with_display(self, u32, u32) -> Self
 
-## trait impls (82 types)
+## trait impls (81 types)
 
 adapt::AdaptError<A, B>: Debug, Display
 adapt::Gray8: Clone, Debug, Default, adapt::CaptureFrame, adapt::RenderFrame
@@ -674,9 +687,7 @@ container::SeekScope: Clone, Copy, Debug, Eq, PartialEq
 container::SeekStatus: Clone, Copy, Debug, Eq, PartialEq
 container::SeekTarget: Clone, Copy, Debug
 container::SeekableDemuxerShim<D>: container::Demuxer, container::DynDemuxer
-frame::OwnedPlane: Clone, Debug
 frame::OwnedPlanes: Clone, Debug, zencodec::frame_storage::Picture
-frame::OwnedPlanesError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 limits::MediaLimitExceeded: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 limits::MediaLimits: Clone, Copy, Debug, Default, Eq, PartialEq
 packet::Discard: Clone, Copy, Debug, Eq, PartialEq
@@ -686,8 +697,8 @@ packet::PacketError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 packet::PacketPayload: Clone, Debug
 packet::RandomAccess: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 policy::Error: Debug, Display, Error
-policy::PolicyDecoder<D, R>: session::VideoDecoder
 policy::Stage: Clone, Copy, Debug, Eq, PartialEq
+policy::VideoPolicyDecoder<D, R>: session::VideoDecoder
 registry::ContainerId: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
 registry::ContainerProbe: Clone, Debug, Eq, PartialEq
 registry::ContainerTag: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
@@ -706,6 +717,7 @@ registry::VideoDecodeRole: zencodec::set::role::FactoryRole
 registry::VideoEncodeNeeds: Clone, Debug
 registry::VideoEncodePlan: Clone, Debug
 registry::VideoEncodeRole: zencodec::set::role::FactoryRole
+resources::JobResources: Clone, Debug
 session::CodecConfig: Clone, Debug, From<&track::TrackInfo>
 session::FusedDecoder<D>: session::VideoDecoder
 session::FusedEncoder<E>: session::VideoEncoder
@@ -740,7 +752,7 @@ impl<D, C, R> zencodec::traits::decoder::AnimationFrameDecoder for adapt::VideoA
 
 ## auto traits
 
-61 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+58 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 adapt::AdaptError<A, B>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 adapt::AnimationVideoEncoder<E, M, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 adapt::VideoAnimationDecoder<D, C, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
@@ -749,9 +761,11 @@ container::DemuxStage<'a, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindS
 container::DemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::MuxerShim<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::SeekableDemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+frame::OwnedPlanes: !RefUnwindSafe !UnwindSafe
 policy::Error: !RefUnwindSafe !UnwindSafe
-policy::PolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+policy::VideoPolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 registry::MediaError: !RefUnwindSafe !UnwindSafe
+resources::JobResources: !RefUnwindSafe !UnwindSafe
 session::FusedDecoder<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 session::FusedEncoder<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 session::PumpError<U, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

@@ -242,8 +242,7 @@ impl Renderer {
     ) -> Result<Outcome<ImageOutput>, At<RenderFailure>> {
         self.admit(policy, pulse)?;
         let output = self.apply(image, pulse)?;
-        resolve_image(output, policy, pulse)
-            .map_err(|e| fail(RenderStage::Publication, e))
+        resolve_image(output, policy, pulse).map_err(|e| fail(RenderStage::Publication, e))
     }
 
     fn admit<R: OperationPolicy + ?Sized>(

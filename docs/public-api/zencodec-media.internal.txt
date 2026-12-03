@@ -9,26 +9,24 @@
 
 ## summary
 #
-#   inherent methods                           22
-#   trait roster entries (type × trait)        36
+#   inherent methods                           21
+#   trait roster entries (type × trait)        35
 #
 # per-module pub lines:
 #   container                         5
-#   frame                             1
 #   limits                            2
 #   packet                            1
 #   registry                          4
 #   timeline                          4
 #   track                             5
 
-## items (22 lines)
+## items (21 lines)
 
 pub fn container::MuxOffer::assert_fields_are_eq(&self)
 pub fn container::MuxTiming::assert_fields_are_eq(&self)
 pub fn container::SeekOffer::assert_fields_are_eq(&self)
 pub fn container::SeekResult::assert_fields_are_eq(&self)
 pub fn container::SeekStatus::assert_fields_are_eq(&self)
-pub fn frame::OwnedPlanesError::assert_fields_are_eq(&self)
 pub fn limits::MediaLimitExceeded::assert_fields_are_eq(&self)
 pub fn limits::MediaLimits::assert_fields_are_eq(&self)
 pub fn packet::Discard::assert_fields_are_eq(&self)
@@ -46,7 +44,7 @@ pub fn track::CodecId::assert_fields_are_eq(&self)
 pub fn track::CodecTag::assert_fields_are_eq(&self)
 pub fn track::VideoTrackInfo::assert_fields_are_eq(&self)
 
-## trait impls (36 types)
+## trait impls (35 types)
 
 container::MuxHint: TrivialClone
 container::MuxOffer: TrivialClone
@@ -58,7 +56,6 @@ container::SeekResult: TrivialClone
 container::SeekScope: TrivialClone
 container::SeekStatus: TrivialClone
 container::SeekTarget: TrivialClone
-frame::OwnedPlanesError: TrivialClone
 limits::MediaLimitExceeded: TrivialClone
 limits::MediaLimits: TrivialClone
 output::Stage: TrivialClone

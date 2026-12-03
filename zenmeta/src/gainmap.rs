@@ -302,11 +302,23 @@ impl IsoGainMapRecord {
         for c in 0..ch_count {
             let comp = meta.channel(c);
             let i = 2 + c * 5;
-            pairs[i] = [comp.min_gain_stops().numerator as u32, comp.min_gain_stops().denominator.get()];
-            pairs[i + 1] = [comp.max_gain_stops().numerator as u32, comp.max_gain_stops().denominator.get()];
+            pairs[i] = [
+                comp.min_gain_stops().numerator as u32,
+                comp.min_gain_stops().denominator.get(),
+            ];
+            pairs[i + 1] = [
+                comp.max_gain_stops().numerator as u32,
+                comp.max_gain_stops().denominator.get(),
+            ];
             pairs[i + 2] = [comp.gamma().numerator, comp.gamma().denominator.get()];
-            pairs[i + 3] = [comp.base_offset().numerator as u32, comp.base_offset().denominator.get()];
-            pairs[i + 4] = [comp.alternate_offset().numerator as u32, comp.alternate_offset().denominator.get()];
+            pairs[i + 3] = [
+                comp.base_offset().numerator as u32,
+                comp.base_offset().denominator.get(),
+            ];
+            pairs[i + 4] = [
+                comp.alternate_offset().numerator as u32,
+                comp.alternate_offset().denominator.get(),
+            ];
         }
         let wire = IsoGainMapWire {
             writer_version: 0,

@@ -34,7 +34,12 @@ fn fmt_u16(bits: u8) -> PlaneFormat {
 fn interpretation() -> FrameInterpretation {
     FrameInterpretation::new(
         FrameGeometry::full(3, 1),
-        PlanarLayout::new(&[fmt_u16(10)], ChromaSubsampling::Mono, ChromaSiting::Unknown).unwrap(),
+        PlanarLayout::new(
+            &[fmt_u16(10)],
+            ChromaSubsampling::Mono,
+            ChromaSiting::Unknown,
+        )
+        .unwrap(),
     )
 }
 
@@ -105,7 +110,10 @@ fn context_and_alpha_lending_preserve_odd_coded_geometry_strides_and_payloads() 
         assert_eq!(view.color(), Some(&color_space));
         assert_eq!(view.chroma_siting(), ChromaSiting::Left);
         let y_plane = view.planes()[0];
-        assert_eq!(y_plane.row_as::<u16>(0).unwrap().as_ptr() as usize, y_pointer);
+        assert_eq!(
+            y_plane.row_as::<u16>(0).unwrap().as_ptr() as usize,
+            y_pointer
+        );
         assert_eq!(view.planes()[1].stride_bytes(), 16);
         assert_eq!(view.planes()[1].width(), 3);
     })

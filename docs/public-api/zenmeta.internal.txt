@@ -9,22 +9,31 @@
 
 ## summary
 #
-#   inherent methods                           13
-#   trait roster entries (type × trait)         9
+#   inherent methods                           20
+#   trait roster entries (type × trait)        17
 #
 # per-module pub lines:
-#   apple                             1
+#   apple                             2
 #   audit                             4
+#   display                           1
+#   exif                              2
+#   gainmap                           2
 #   ifd                               3
-#   xmp                               5
+#   xmp                               6
 
-## items (13 lines)
+## items (20 lines)
 
+pub fn apple::MakerNoteEntry<'a>::assert_fields_are_eq(&self)
 pub fn apple::MakerNoteEntryError::assert_fields_are_eq(&self)
 pub fn audit::Change<'a>::assert_fields_are_eq(&self)
 pub fn audit::Entry::assert_fields_are_eq(&self)
 pub fn audit::Finding::assert_fields_are_eq(&self)
 pub fn audit::Report::assert_fields_are_eq(&self)
+pub fn display::Error::assert_fields_are_eq(&self)
+pub fn exif::EntryRef<'e>::assert_fields_are_eq(&self)
+pub fn exif::Exif<'a>::assert_fields_are_eq(&self)
+pub fn gainmap::Fraction::assert_fields_are_eq(&self)
+pub fn gainmap::UFraction::assert_fields_are_eq(&self)
 pub fn ifd::walk::Kind::assert_fields_are_eq(&self)
 pub fn ifd::walk::Layout::assert_fields_are_eq(&self)
 pub fn ifd::walk::ValueLocation::assert_fields_are_eq(&self)
@@ -33,13 +42,22 @@ pub fn xmp::Field::assert_fields_are_eq(&self)
 pub fn xmp::Property::assert_fields_are_eq(&self)
 pub fn xmp::container::ContainerItem::assert_fields_are_eq(&self)
 pub fn xmp::container::ItemSemantic::assert_fields_are_eq(&self)
+pub fn xmp::gainmap::ParsedGainMapXmp::assert_fields_are_eq(&self)
 
-## trait impls (9 types)
+## trait impls (17 types)
 
 apple::AppleHdrInfo: TrivialClone
 apple::MakerNoteEntry<'a>: TrivialClone
 apple::MakerNoteEntryError: TrivialClone
+display::Error: TrivialClone
 display::RenderSignal: TrivialClone
+exif::EntryRef<'e>: TrivialClone
+exif::Ifd: TrivialClone
+exif::TextEncoding: TrivialClone
+gainmap::Fraction: TrivialClone
+gainmap::Iso21496Format: TrivialClone
+gainmap::IsoGainMapChannel: TrivialClone
+gainmap::UFraction: TrivialClone
 ifd::walk::DecodedChunkGeometry: TrivialClone
 ifd::walk::Kind: TrivialClone
 ifd::walk::Layout: TrivialClone

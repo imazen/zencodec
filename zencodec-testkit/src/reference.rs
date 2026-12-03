@@ -59,15 +59,13 @@ use zencodec::errors::{CategorizedError, CodecIoKind, ImageError};
 use zencodec::gainmap::{
     DecodedGainMap, GainMapInfo, GainMapPresence, GainMapRender, GainMapSource,
 };
-use zenmeta::gainmap::{
-    Iso21496Format, parse_iso21496_metadata, serialize_iso21496_metadata,
-};
 use zencodec::output_patch::OutputFinish;
 use zencodec::source::{AccessPattern, DynReadAt};
 use zencodec::{
     Cicp, CodecError, ContentLightLevel, ErrorCategory, ImageFormat, ImageInfo, ImageSequence,
     MasteringDisplay, Metadata, Orientation, ResourceLimits, SharedPulse, UnsupportedOperation,
 };
+use zenmeta::gainmap::{Iso21496Format, parse_iso21496_metadata, serialize_iso21496_metadata};
 use zenpixels::{IccColorSpace, PixelBuf, PixelFormat, PixelView};
 
 // ===========================================================================

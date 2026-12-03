@@ -6,42 +6,27 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-io.txt 168 lines (supported surface) | zencodec-io.features.txt 226 added (features: std,tokio) | zencodec-io.internal.txt 17 lines (17 hidden + 0 excluded-feature)
+# files: zencodec-io.txt 155 lines (supported surface) | zencodec-io.features.txt 226 added (features: std,tokio) | zencodec-io.internal.txt 17 lines (17 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                 2
+#   pub modules                                 1
 #   pub types (struct/enum/trait/alias)        23
 #   pub consts/statics                         12
 #   free functions                              4
 #   inherent methods                           42
 #   struct fields                              18
 #   enum variants                              25
-#   re-exports                                 12
 #   trait roster entries (type × trait)        55
 #   auto-trait-complete types                   9
 #   auto-trait exceptions                      10
 #
 # per-module pub lines:
-#   (root)                          134
-#   storage                           4
+#   (root)                          125
 
-## items (138 lines)
+## items (125 lines)
 
 pub mod zencodec_io
-pub use BufferedEncode
-pub use BufferedEncodeJob
-pub use CodecSetRowStart
-pub use DynRowAdapter
-pub use RowEncodeFn
-pub use RowEncodeStart
-pub use StartedRowEncoder
-pub use StartedRowError
-pub mod storage
-pub use storage::OwnedStorage
-pub use storage::SharedStorage
-pub use storage::StorageBudget
-pub use storage::StorageError
 #[non_exhaustive] pub enum ControlledEvent
 pub ControlledEvent::Decode(zencodec::traits::incremental::Event)
 pub ControlledEvent::Suspended(zencodec::traits::control::DecodeBoundary)
@@ -87,13 +72,13 @@ pub Yield::Output(O)
 pub fn Yield<O>::into_inner(self) -> O
 pub fn Yield<O>::is_finished(&self) -> bool
 pub struct CollectSink
-pub fn CollectSink::as_pixel_slice(&self) -> core::option::Option<zenpixels::buffer::PixelView<'_>>
+pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::buffer::PixelView<'_>>
 pub fn CollectSink::bytes(&self) -> &[u8]
-pub fn CollectSink::descriptor(&self) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn CollectSink::finished(&self) -> bool
 pub fn CollectSink::height(&self) -> u32
 pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::buffer::PixelBuf>
 pub fn CollectSink::new() -> Self
+pub fn CollectSink::pixel_format(&self) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn CollectSink::rows_written(&self) -> u64
 pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::buffer::PixelBuf>
 pub fn CollectSink::width(&self) -> u32
@@ -163,8 +148,8 @@ pub fn ByteStepper::requested(&self) -> &[zencodec::traits::incremental::InputRe
 pub fn ByteStepper::step(&mut self, zencodec::traits::incremental::Input<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Stepped<Self::Output>, Self::Error>
 pub fn coalesce_byte_ranges(&[zencodec::traits::incremental::ByteRange], u64) -> alloc::vec::Vec<zencodec::traits::incremental::ByteRange>
 pub fn coalesce_into(&[zencodec::traits::incremental::ByteRange], u64, &mut alloc::vec::Vec<zencodec::traits::incremental::ByteRange>)
-pub fn drive_from_read_at<D, S>(&mut D, &mut S, &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, DriveOptions) -> core::result::Result<(zencodec::cost::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, <S as zencodec::source::ReadAt>::Error>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized, S: zencodec::source::ReadAt + ?core::marker::Sized
-pub fn drive_from_slice<D>(&mut D, &[u8], &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, usize) -> core::result::Result<(zencodec::cost::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, core::convert::Infallible>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized
+pub fn drive_from_read_at<D, S>(&mut D, &mut S, &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, DriveOptions) -> core::result::Result<(zencodec::output_info::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, <S as zencodec::source::ReadAt>::Error>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized, S: zencodec::source::ReadAt + ?core::marker::Sized
+pub fn drive_from_slice<D>(&mut D, &[u8], &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, usize) -> core::result::Result<(zencodec::output_info::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, core::convert::Infallible>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized
 pub type DriveError<CE, SE> = DriveFailure<zencodec::traits::incremental::StepError<CE>, SE>
 
 ## trait impls (19 types)

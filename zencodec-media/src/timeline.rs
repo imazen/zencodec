@@ -9,8 +9,8 @@ use alloc::sync::Arc;
 use core::fmt;
 use core::num::NonZeroU32;
 
-use zencodec::decode::BoxedError;
 use crate::resources::JobResources;
+use zencodec::decode::BoxedError;
 use zencodec::time::{FrameDuration, TimeBase, Timestamp, TimingError, duration_to_ticks};
 
 use crate::frame::Frame;

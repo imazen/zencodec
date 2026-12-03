@@ -6,51 +6,51 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 3904 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 249 lines (249 hidden + 0 excluded-feature)
+# files: zencodec.txt 3587 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 227 lines (227 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       503
-#   pub consts/statics                        413
-#   free functions                            134
-#   inherent methods                         1251
-#   struct fields                             636
-#   enum variants                             707
-#   re-exports                                 27
-#   trait roster entries (type × trait)      1318
-#   conditional trait impls (verbatim)         19
-#   auto-trait-complete types                 231
-#   auto-trait exceptions                      67
+#   pub types (struct/enum/trait/alias)       459
+#   pub consts/statics                        383
+#   free functions                            105
+#   inherent methods                         1166
+#   struct fields                             567
+#   enum variants                             631
+#   re-exports                                 59
+#   trait roster entries (type × trait)      1189
+#   conditional trait impls (verbatim)         14
+#   auto-trait-complete types                 208
+#   auto-trait exceptions                      65
 #
 # per-module pub lines:
-#   (root)                          950
-#   advanced                        272
+#   (root)                          895
+#   advanced                        278
 #   animation                        57
-#   collection                      100
+#   collection                       96
 #   color                            30
-#   decode                          319
-#   encode                          294
+#   decode                          320
+#   encode                          299
 #   errors                          120
 #   estimate                         49
-#   exif                             65
-#   frame                            87
-#   gainmap                         117
+#   exif                             43
+#   frame                            65
+#   gainmap                          58
 #   helpers                          15
-#   image                           153
+#   image                           117
 #   inventory                       103
 #   metadata_rewrite                 58
-#   operation                       333
+#   operation                       316
 #   output_patch                     16
-#   plane                           100
-#   prelude                         249
-#   resources                        82
+#   plane                            12
+#   prelude                         252
+#   resources                        69
 #   sample                           10
 #   source                           56
 #   storage                          40
 #   time                             22
 
-## items (3498 lines)
+## items (3220 lines)
 
 pub mod zencodec
 pub use At
@@ -60,16 +60,19 @@ pub use ErrorAtExt
 pub use MasteringDisplay
 pub use NoPulse
 pub use Orientation
+pub use PixelRect
 pub use Pulse
 pub use ResultAtExt
 pub use SharedPulse
-pub use StopToken
 pub use Unstoppable
 pub use enough
 pub use how_far
 pub use whereat
 pub mod advanced
 pub mod advanced::helpers
+pub use advanced::helpers::color_primaries_name
+pub use advanced::helpers::matrix_coefficients_name
+pub use advanced::helpers::transfer_characteristics_name
 pub fn helpers::WholeFileIncremental<J>::new(J, &[zenpixels::color::PixelFormat]) -> Self
 pub const fn advanced::helpers::codec_spec(zenpixels::layout::SampleLayout) -> zenpixels::color::PixelFormat
 pub advanced::BoundaryAction::AdoptInterpretation
@@ -95,7 +98,6 @@ pub advanced::EncodePlanError::InputProtocol
 pub advanced::EncodePlanError::Orientation
 pub advanced::EncodePlanError::OutputLag
 pub advanced::EncodePlanError::PassRange
-pub enum advanced::EncodedTransformRole
 pub enum advanced::ImageDecodeRole
 pub enum advanced::ImageEncodeRole
 pub advanced::InputRequest::AtLeast
@@ -295,9 +297,6 @@ pub fn advanced::ControlledIncrementalDecode::step_controlled(&mut self, advance
 pub fn &mut D::resume(&mut self, advanced::BoundaryId, advanced::BoundaryAction, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), advanced::StepError<Self::Error>> [also: (root)]
 pub fn &mut D::step_controlled(&mut self, advanced::Input<'_>, &mut dyn decode::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<advanced::ControlledProgress, advanced::StepError<Self::Error>> [also: (root)]
 pub fn advanced::EncodeRows::fill(&mut self, advanced::RowDemand<'_>) -> core::result::Result<(), advanced::RowFillError>
-pub trait advanced::EncodedTransformFactory: core::marker::Send + core::marker::Sync
-pub fn advanced::EncodedTransformFactory::describe(&self) -> &'static str
-pub fn advanced::EncodedTransformFactory::transform_bytes(&self, &[u8], core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<alloc::vec::Vec<u8>, encode::BoxedError>
 pub trait advanced::FactoryRole: core::marker::Send + core::marker::Sync + 'static
 pub type advanced::FactoryRole::Factory: ?core::marker::Sized + core::marker::Send + core::marker::Sync + 'static
 pub type advanced::FactoryRole::Key: core::clone::Clone + core::cmp::Eq + core::marker::Send + core::marker::Sync + 'static
@@ -328,15 +327,25 @@ pub fn advanced::StillDecoder::output_info_still(&self, &[u8], &ResourceLimits) 
 pub fn advanced::StillDecoder::probe_still(&self, &[u8], &ResourceLimits) -> core::result::Result<ImageInfo, Self::Error>
 pub fn advanced::StillDecoder::reject(UnsupportedOperation) -> Self::Error
 pub fn advanced::StillDecoder::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn advanced::StillDecoder::try_set_policy(&mut self, decode::DecodePolicy) -> core::result::Result<(), UnsupportedOperation>
 pub fn advanced::StillDecoder::validate_input(&self, &[u8], &ResourceLimits) -> core::result::Result<(), Self::Error>
+pub fn advanced::StillDecoder::with_crop_hint(self, zenpixels::layout::PixelRect) -> Self
+pub fn advanced::StillDecoder::with_orientation(self, OrientationHint) -> Self
 pub fn advanced::StillDecoder::wrap_sink_error(decode::SinkError) -> Self::Error
 pub trait advanced::StillEncoder: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
 pub type advanced::StillEncoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn advanced::StillEncoder::alpha_quality(&self) -> core::option::Option<f32>
 pub fn advanced::StillEncoder::capabilities() -> &'static encode::EncodeCapabilities
 pub fn advanced::StillEncoder::encode_still(self, zenpixels::buffer::PixelView<'_>, core::option::Option<Metadata>, ResourceLimits, how_far::pulse::SharedPulse) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn advanced::StillEncoder::format() -> ImageFormat
+pub fn advanced::StillEncoder::generic_effort(&self) -> core::option::Option<i32>
 pub fn advanced::StillEncoder::reject(UnsupportedOperation) -> Self::Error
+pub fn advanced::StillEncoder::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub fn advanced::StillEncoder::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn advanced::StillEncoder::try_set_policy(&mut self, encode::EncodePolicy) -> core::result::Result<(), UnsupportedOperation>
+pub fn advanced::StillEncoder::with_alpha_quality(self, f32) -> Self
+pub fn advanced::StillEncoder::with_fidelity(self, encode::Fidelity) -> Self
+pub fn advanced::StillEncoder::with_generic_effort(self, i32) -> Self
 pub mod animation
 pub animation::TimingError::Inexact
 pub animation::TimingError::Negative
@@ -372,6 +381,7 @@ pub fn animation::OwnedAnimationFrame::with_pts(self, core::option::Option<time:
 pub const fn animation::TimingQuantizer::new(u32, u64) -> core::result::Result<Self, animation::TimingError> [also: (root)]
 pub fn animation::TimingQuantizer::quantize(&mut self, animation::FrameDuration) -> core::result::Result<animation::FrameDuration, animation::TimingError>
 pub mod collection
+pub use collection::PixelRect
 #[non_exhaustive] pub enum collection::CollectionError
 pub collection::CollectionError::Backend(collection::Cause)
 pub collection::CollectionError::Requirement(collection::SelectionError)
@@ -394,8 +404,8 @@ pub collection::DiscoveryMethod::Images
 pub collection::DiscoveryMethod::Next
 #[non_exhaustive] pub enum collection::RegionRequest
 pub collection::RegionRequest::Full
-pub collection::RegionRequest::Stored(image::Rect)
-pub fn collection::RegionRequest::resolve(self, u32, u32) -> core::result::Result<image::Rect, collection::SelectionError>
+pub collection::RegionRequest::Stored(zenpixels::layout::PixelRect)
+pub fn collection::RegionRequest::resolve(self, u32, u32) -> core::result::Result<zenpixels::layout::PixelRect, collection::SelectionError>
 #[non_exhaustive] pub enum collection::SelectionError
 pub collection::SelectionError::Cycle
 pub collection::SelectionError::DiscoveryLimit
@@ -403,7 +413,7 @@ pub collection::SelectionError::ForeignCursor
 pub collection::SelectionError::ForeignImage
 pub collection::SelectionError::InvalidRegion
 pub collection::SelectionError::InvalidRegion::height: u32
-pub collection::SelectionError::InvalidRegion::requested: image::Rect
+pub collection::SelectionError::InvalidRegion::requested: zenpixels::layout::PixelRect
 pub collection::SelectionError::InvalidRegion::width: u32
 pub collection::SelectionError::UnsupportedChildren
 pub collection::SelectionError::UnsupportedComposition
@@ -443,7 +453,7 @@ pub const fn collection::ImageDescription::with_orientation(self, zenpixels::ori
 pub const fn collection::ImageDescription::with_placement(self, image::Placement) -> Self
 pub collection::ImageGeometry::canvas_height: u32
 pub collection::ImageGeometry::canvas_width: u32
-pub collection::ImageGeometry::region: image::Rect
+pub collection::ImageGeometry::region: zenpixels::layout::PixelRect
 pub fn image::ImageGeometry::validate(self) -> core::result::Result<(), image::GeometryError>
 pub struct collection::ImageId
 #[non_exhaustive] pub struct collection::ImageRequest
@@ -460,11 +470,6 @@ pub struct collection::Origin(_)
 pub fn collection::Origin::image(&self, u64) -> collection::ImageId
 pub fn collection::Origin::key(&self, &collection::ImageId) -> core::result::Result<u64, collection::SelectionError>
 pub fn collection::Origin::new() -> Self
-pub collection::Rect::height: u32
-pub collection::Rect::width: u32
-pub collection::Rect::x: u32
-pub collection::Rect::y: u32
-pub const fn image::Rect::new(u32, u32, u32, u32) -> Self [also: (root)]
 pub trait collection::Collection
 pub type collection::Collection::Cursor
 pub fn collection::Collection::children(&mut self, &collection::ImageId) -> core::result::Result<Self::Cursor, whereat::at::At<collection::CollectionError>>
@@ -608,7 +613,6 @@ pub const fn decode::DecodeCapabilities::access_pattern(&self) -> source::Access
 pub const fn decode::DecodeCapabilities::animation(&self) -> bool
 pub const fn decode::DecodeCapabilities::cheap_probe(&self) -> bool
 pub const fn decode::DecodeCapabilities::cicp(&self) -> bool
-pub const fn decode::DecodeCapabilities::decode_into(&self) -> bool
 pub const fn decode::DecodeCapabilities::enforces_max_input_bytes(&self) -> bool
 pub const fn decode::DecodeCapabilities::enforces_max_memory(&self) -> bool
 pub const fn decode::DecodeCapabilities::enforces_max_pixels(&self) -> bool
@@ -624,6 +628,7 @@ pub const fn decode::DecodeCapabilities::native_alpha(&self) -> bool
 pub const fn decode::DecodeCapabilities::native_f32(&self) -> bool
 pub const fn decode::DecodeCapabilities::native_gray(&self) -> bool
 pub const fn decode::DecodeCapabilities::new() -> Self
+pub const fn decode::DecodeCapabilities::push_decoder(&self) -> bool
 pub const fn decode::DecodeCapabilities::reconstructs_hdr(&self) -> bool
 pub const fn decode::DecodeCapabilities::seekable(&self) -> bool
 pub const fn decode::DecodeCapabilities::stop(&self) -> bool
@@ -634,7 +639,6 @@ pub const fn decode::DecodeCapabilities::with_access_pattern(self, source::Acces
 pub const fn decode::DecodeCapabilities::with_animation(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_cheap_probe(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_cicp(self, bool) -> Self
-pub const fn decode::DecodeCapabilities::with_decode_into(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_enforces_max_input_bytes(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_enforces_max_memory(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_enforces_max_pixels(self, bool) -> Self
@@ -649,6 +653,7 @@ pub const fn decode::DecodeCapabilities::with_native_16bit(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_native_alpha(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_native_f32(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_native_gray(self, bool) -> Self
+pub const fn decode::DecodeCapabilities::with_push_decoder(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_reconstructs_hdr(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_seekable(self, bool) -> Self
 pub const fn decode::DecodeCapabilities::with_stop(self, bool) -> Self
@@ -727,6 +732,9 @@ pub fn decode::ErasedError::get_ref(&self) -> &(dyn core::error::Error + core::m
 pub fn decode::ErasedError::into_inner(self) -> encode::BoxedError
 pub fn decode::ErasedError::new(encode::BoxedError) -> Self
 pub struct decode::ErasedIncrementalDecoder<D>(pub D) [also: advanced]
+pub struct decode::FormatSelection<'a>
+pub decode::FormatSelection::kind: decode::FormatMatch
+pub decode::FormatSelection::spec: &'a zenpixels::color::PixelFormat
 pub struct decode::FrameCompletion
 pub decode::FrameCompletion::duration: animation::FrameDuration
 pub decode::FrameCompletion::frame_index: u32
@@ -745,9 +753,6 @@ pub decode::InterpretationFacts::pixel_format: core::option::Option<zenpixels::c
 pub decode::InterpretationFacts::state: advanced::InterpretationState
 pub decode::InterpretationFacts::unavailable: core::option::Option<advanced::InterpretationUnavailable>
 pub decode::InterpretationFacts::width: u32
-pub struct decode::NegotiatedFormat<'a>
-pub decode::NegotiatedFormat::kind: decode::FormatMatch
-pub decode::NegotiatedFormat::spec: &'a zenpixels::color::PixelFormat
 #[non_exhaustive] pub struct decode::OutputInfo
 pub decode::OutputInfo::crop_applied: core::option::Option<[u32; 4]>
 pub decode::OutputInfo::frame: core::option::Option<decode::FrameCompletion>
@@ -857,13 +862,14 @@ pub fn decode::DecodeJob::push_decoder_from_source(self, &mut dyn source::DynRea
 pub fn decode::DecodeJob::streaming_decoder(self, alloc::borrow::Cow<'a, [u8]>, &[zenpixels::color::PixelFormat]) -> core::result::Result<Self::StreamDec, Self::Error>
 pub fn decode::DecodeJob::try_set_policy(&mut self, decode::DecodePolicy) -> core::result::Result<(), UnsupportedOperation>
 pub fn decode::DecodeJob::try_with_policy(self, decode::DecodePolicy) -> core::result::Result<Self, UnsupportedOperation>
-pub fn decode::DecodeJob::with_crop_hint(self, image::Rect) -> Self
+pub fn decode::DecodeJob::with_crop_hint(self, zenpixels::layout::PixelRect) -> Self
 pub fn decode::DecodeJob::with_extract_gain_map(self, bool) -> Self
 pub fn decode::DecodeJob::with_gain_map_render(self, gainmap::GainMapRender) -> Self
 pub fn decode::DecodeJob::with_limits(self, ResourceLimits) -> Self
 pub fn decode::DecodeJob::with_orientation(self, OrientationHint) -> Self
 pub fn decode::DecodeJob::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 pub fn decode::DecodeJob::with_start_frame_index(self, u32) -> Self
+pub fn decode::DecodeJob::wrap_sink_error(decode::SinkError) -> Self::Error
 pub trait decode::DecodeRowSink
 pub fn decode::DecodeRowSink::accepts_provisional(&self) -> bool
 pub fn decode::DecodeRowSink::begin(&mut self, u32, u32, zenpixels::color::PixelFormat) -> core::result::Result<(), decode::SinkError>
@@ -906,7 +912,7 @@ pub fn decode::DynDecodeJob::probe(&self, &[u8]) -> core::result::Result<ImageIn
 pub fn decode::DynDecodeJob::probe_full(&self, &[u8]) -> core::result::Result<ImageInfo, encode::BoxedError>
 pub fn decode::DynDecodeJob::push_decode(alloc::boxed::Box<Self>, alloc::borrow::Cow<'a, [u8]>, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, encode::BoxedError>
 pub fn decode::DynDecodeJob::push_decoder_from_source(alloc::boxed::Box<Self>, &mut dyn source::DynReadAt, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, encode::BoxedError>
-pub fn decode::DynDecodeJob::set_crop_hint(&mut self, image::Rect)
+pub fn decode::DynDecodeJob::set_crop_hint(&mut self, zenpixels::layout::PixelRect)
 pub fn decode::DynDecodeJob::set_extract_gain_map(&mut self, bool)
 pub fn decode::DynDecodeJob::set_gain_map_render(&mut self, gainmap::GainMapRender)
 pub fn decode::DynDecodeJob::set_limits(&mut self, ResourceLimits)
@@ -947,7 +953,7 @@ pub fn decode::erase_incremental<D>(D) -> alloc::boxed::Box<decode::DynIncrement
 pub fn decode::is_format_available(zenpixels::layout::SampleLayout, &[zenpixels::color::PixelFormat]) -> bool
 pub fn decode::negotiate_pixel_format(&[zenpixels::color::PixelFormat], &[zenpixels::color::PixelFormat]) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn decode::negotiate_pixel_format_for_depth(&[zenpixels::color::PixelFormat], &[zenpixels::color::PixelFormat], u8) -> core::option::Option<zenpixels::color::PixelFormat>
-pub fn decode::negotiate_pixel_format_match<'a>(&[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat]) -> core::option::Option<decode::NegotiatedFormat<'a>>
+pub fn decode::negotiate_pixel_format_match<'a>(&[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat]) -> core::option::Option<decode::FormatSelection<'a>>
 pub type decode::BoxedError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)> [also: encode]
 pub type decode::DynControlledDecoder = (dyn advanced::ControlledIncrementalDecode<Error = decode::ErasedError> + core::marker::Send) [also: advanced]
 pub type decode::DynIncrementalDecoder = (dyn advanced::IncrementalDecode<Error = decode::ErasedError> + core::marker::Send)
@@ -961,6 +967,9 @@ pub encode::BufferedRowError::BufferLimitExceeded::required: usize
 pub encode::BufferedRowError::Color(whereat::at::At<zenpixels::color::ColorError>)
 pub encode::BufferedRowError::Encoder(E)
 pub encode::BufferedRowError::ExactDepth(zenpixels::sample::exact::ExactDepthError)
+pub encode::BufferedRowError::ExactDepthContradiction
+pub encode::BufferedRowError::ExactDepthContradiction::claim: zenpixels::sample::exact::ExactDepth
+pub encode::BufferedRowError::ExactDepthContradiction::first_row: u32
 pub encode::BufferedRowError::FormatMismatch
 pub encode::BufferedRowError::FormatMismatch::actual: zenpixels::color::PixelFormat
 pub encode::BufferedRowError::FormatMismatch::expected: zenpixels::color::PixelFormat
@@ -1042,10 +1051,14 @@ pub fn encode::BufferedRowEncoder<E>::with_max_bytes(E, &advanced::EncodeDeclara
 pub struct encode::CodecSetRowStart
 pub const fn encode::CodecSetRowStart::with_buffered_fallback(self, bool) -> Self
 pub const fn encode::CodecSetRowStart::with_fidelity(self, encode::Fidelity) -> Self
+pub const fn encode::CodecSetRowStart::with_max_buffered_bytes(self, usize) -> Self
 #[non_exhaustive] pub struct encode::ColorCarriers [also: advanced]
 pub encode::ColorCarriers::cicp: core::option::Option<zenpixels::cicp::Cicp>
 pub encode::ColorCarriers::icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub fn advanced::ColorCarriers::new(core::option::Option<alloc::rcs::arc::Arc<[u8]>>, core::option::Option<zenpixels::cicp::Cicp>) -> Self
+pub struct encode::DynOneShotAdapter(pub alloc::boxed::Box<dyn encode::DynEncoder>)
+pub fn encode::DynOneShotAdapter::into_inner(self) -> alloc::boxed::Box<dyn encode::DynEncoder>
+pub fn encode::DynOneShotAdapter::new(alloc::boxed::Box<dyn encode::DynEncoder>) -> Self
 pub struct encode::DynRowAdapter(pub alloc::boxed::Box<dyn encode::DynRowEncoder>)
 pub fn encode::DynRowAdapter::as_dyn(&self) -> &dyn encode::DynRowEncoder
 pub fn encode::DynRowAdapter::as_dyn_mut(&mut self) -> &mut dyn encode::DynRowEncoder
@@ -1072,6 +1085,7 @@ pub const fn encode::EncodeCapabilities::native_alpha(&self) -> bool
 pub const fn encode::EncodeCapabilities::native_f32(&self) -> bool
 pub const fn encode::EncodeCapabilities::native_gray(&self) -> bool
 pub const fn encode::EncodeCapabilities::new() -> Self
+pub const fn encode::EncodeCapabilities::pull_rows(&self) -> bool
 pub const fn encode::EncodeCapabilities::push_rows(&self) -> bool
 pub const fn encode::EncodeCapabilities::quality_range(&self) -> core::option::Option<[f32; 2]>
 pub const fn encode::EncodeCapabilities::stop(&self) -> bool
@@ -1096,6 +1110,7 @@ pub const fn encode::EncodeCapabilities::with_native_16bit(self, bool) -> Self
 pub const fn encode::EncodeCapabilities::with_native_alpha(self, bool) -> Self
 pub const fn encode::EncodeCapabilities::with_native_f32(self, bool) -> Self
 pub const fn encode::EncodeCapabilities::with_native_gray(self, bool) -> Self
+pub const fn encode::EncodeCapabilities::with_pull_rows(self, bool) -> Self
 pub const fn encode::EncodeCapabilities::with_push_rows(self, bool) -> Self
 pub const fn encode::EncodeCapabilities::with_quality_range(self, f32, f32) -> Self
 pub const fn encode::EncodeCapabilities::with_stop(self, bool) -> Self
@@ -1141,22 +1156,11 @@ pub fn advanced::EncodePlan::validate_started(&self, &Self) -> core::result::Res
 pub fn advanced::EncodePlan::with_carriers(self, advanced::ColorCarriers) -> Self
 #[non_exhaustive] pub struct encode::EncodePolicy
 pub encode::EncodePolicy::color: core::option::Option<color::ColorEmitPolicy>
-pub encode::EncodePolicy::embed_exif: core::option::Option<bool>
-pub encode::EncodePolicy::embed_icc: core::option::Option<bool>
-pub encode::EncodePolicy::embed_xmp: core::option::Option<bool>
 pub encode::EncodePolicy::strict: core::option::Option<bool>
 pub const fn encode::EncodePolicy::none() -> Self
-pub const fn encode::EncodePolicy::preserve_all() -> Self
 pub const fn encode::EncodePolicy::resolve_color(&self, color::ColorEmitPolicy) -> color::ColorEmitPolicy
-pub const fn encode::EncodePolicy::resolve_exif(&self, bool) -> bool
-pub const fn encode::EncodePolicy::resolve_icc(&self, bool) -> bool
 pub const fn encode::EncodePolicy::resolve_strict(&self, bool) -> bool
-pub const fn encode::EncodePolicy::resolve_xmp(&self, bool) -> bool
-pub const fn encode::EncodePolicy::strip_all() -> Self
 pub const fn encode::EncodePolicy::with_color(self, color::ColorEmitPolicy) -> Self
-pub const fn encode::EncodePolicy::with_embed_exif(self, bool) -> Self
-pub const fn encode::EncodePolicy::with_embed_icc(self, bool) -> Self
-pub const fn encode::EncodePolicy::with_embed_xmp(self, bool) -> Self
 pub const fn encode::EncodePolicy::with_strict(self, bool) -> Self
 #[non_exhaustive] pub struct encode::FidelityRejection
 pub encode::FidelityRejection::index: usize
@@ -1207,15 +1211,6 @@ pub fn encode::AnimationFrameEncoder::push_frame(&mut self, zenpixels::buffer::P
 pub fn encode::AnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn encode::AnimationFrameEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn encode::AnimationFrameEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
-pub type ()::Error = UnsupportedOperation [also: (root)]
-pub fn ()::begin(&mut self, u32, u32, zenpixels::color::PixelFormat, core::option::Option<u32>) -> core::result::Result<encode::AnimationOutputTiming, Self::Error> [also: (root)]
-pub fn ()::consume_output(&mut self, usize) [also: (root)]
-pub fn ()::finish(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<encode::EncodeOutput, Self::Error> [also: (root)]
-pub fn ()::pending_output(&self) -> &[u8] [also: (root)]
-pub fn ()::push_frame(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, Self::Error> [also: (root)]
-pub fn ()::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error> [also: (root)]
-pub fn ()::reject(UnsupportedOperation) -> Self::Error [also: (root)]
-pub fn ()::take_output(&mut self, &mut alloc::vec::Vec<u8>) [also: (root)]
 pub trait encode::DynAnimationFrameEncoder: core::marker::Send [also: prelude]
 pub fn encode::DynAnimationFrameEncoder::as_any(&self) -> &dyn core::any::Any
 pub fn encode::DynAnimationFrameEncoder::as_any_mut(&mut self) -> &mut dyn core::any::Any
@@ -1233,6 +1228,7 @@ pub fn encode::DynEncodeJob::extensions(&self) -> core::option::Option<&dyn core
 pub fn encode::DynEncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
 pub fn encode::DynEncodeJob::into_animation_frame_encoder(alloc::boxed::Box<Self>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
 pub fn encode::DynEncodeJob::into_buffered_row_encoder(alloc::boxed::Box<Self>, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError>
+pub fn encode::DynEncodeJob::into_buffered_row_encoder_with_max_bytes(alloc::boxed::Box<Self>, &advanced::EncodeDeclaration, usize) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError>
 pub fn encode::DynEncodeJob::into_encoder(alloc::boxed::Box<Self>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError>
 pub fn encode::DynEncodeJob::into_row_encoder(alloc::boxed::Box<Self>, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError>
 pub fn encode::DynEncodeJob::plan_encode(&self, &advanced::EncodeDeclaration) -> core::result::Result<advanced::EncodePlan, encode::BoxedError>
@@ -1241,6 +1237,8 @@ pub fn encode::DynEncodeJob::set_limits(&mut self, ResourceLimits)
 pub fn encode::DynEncodeJob::set_loop_count(&mut self, core::option::Option<u32>)
 pub fn encode::DynEncodeJob::set_pulse(&mut self, how_far::pulse::SharedPulse)
 pub fn encode::DynEncodeJob::set_unfiltered_metadata(&mut self, Metadata)
+pub fn encode::DynEncodeJob::try_set_gain_map_encoded(&mut self, gainmap::GainMapSource) -> core::result::Result<(), encode::BoxedError>
+pub fn encode::DynEncodeJob::try_set_gain_map_pixels(&mut self, gainmap::DecodedGainMap) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynEncodeJob::try_set_metadata_policy(&mut self, Metadata, MetadataPolicy) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynEncodeJob::try_set_orientation_mode(&mut self, encode::EncodeOrientation) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynEncodeJob::try_set_policy(&mut self, encode::EncodePolicy) -> core::result::Result<(), encode::BoxedError>
@@ -1262,7 +1260,6 @@ pub trait encode::DynRowEncoder: core::marker::Send [also: prelude]
 pub fn encode::DynRowEncoder::consume_output(&mut self, usize)
 pub fn encode::DynRowEncoder::finish(alloc::boxed::Box<Self>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
 pub fn encode::DynRowEncoder::finish_output(alloc::boxed::Box<Self>) -> core::result::Result<output_patch::OutputFinish<encode::EncodeOutput>, encode::BoxedError>
-pub fn encode::DynRowEncoder::output_timing(&self) -> advanced::OutputTiming
 pub fn encode::DynRowEncoder::pending_output(&self) -> &[u8]
 pub fn encode::DynRowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn encode::DynRowEncoder::preferred_strip_height(&self) -> u32
@@ -1270,21 +1267,22 @@ pub fn encode::DynRowEncoder::pull_rows(&mut self, &mut dyn advanced::EncodeRows
 pub fn encode::DynRowEncoder::push_rows(&mut self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynRowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub trait encode::EncodeJob: core::marker::Sized [also: prelude]
-pub type encode::EncodeJob::AnimationFrameEnc: core::marker::Sized + core::marker::Send + 'static
-pub type encode::EncodeJob::Enc: core::marker::Sized + 'static
+pub type encode::EncodeJob::AnimationFrameEnc: encode::AnimationFrameEncoder<Error = Self::Error> + core::marker::Send + 'static
+pub type encode::EncodeJob::Enc: encode::Encoder<Error = Self::Error> + 'static
 pub type encode::EncodeJob::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-pub type encode::EncodeJob::RowEnc: core::marker::Sized + 'static
+pub type encode::EncodeJob::RowEnc: encode::RowEncoder<Error = Self::Error> + 'static
 pub fn encode::EncodeJob::animation_frame_encoder(self) -> core::result::Result<Self::AnimationFrameEnc, Self::Error>
-pub fn encode::EncodeJob::buffered_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<encode::BufferedRowEncoder<Self::Enc>, encode::BufferedRowError<Self::Error>> where Self::Enc: encode::Encoder<Error = Self::Error>
-pub fn encode::EncodeJob::dyn_animation_frame_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError> where Self::AnimationFrameEnc: encode::AnimationFrameEncoder + core::marker::Send
-pub fn encode::EncodeJob::dyn_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError> where Self::Enc: encode::Encoder + core::marker::Send
-pub fn encode::EncodeJob::dyn_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError> where Self::RowEnc: encode::RowEncoder + core::marker::Send
-pub fn encode::EncodeJob::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self::Enc: encode::Encoder<Error = Self::Error>
+pub fn encode::EncodeJob::buffered_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<encode::BufferedRowEncoder<Self::Enc>, encode::BufferedRowError<Self::Error>>
+pub fn encode::EncodeJob::dyn_animation_frame_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
+pub fn encode::EncodeJob::dyn_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError> where Self::Enc: core::marker::Send
+pub fn encode::EncodeJob::dyn_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError> where Self::RowEnc: core::marker::Send
+pub fn encode::EncodeJob::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn encode::EncodeJob::encoder(self) -> core::result::Result<Self::Enc, Self::Error>
 pub fn encode::EncodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn encode::EncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
-pub fn encode::EncodeJob::into_dyn_job(self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)> where Self: core::marker::Send + 'static, Self::Enc: encode::Encoder + core::marker::Send, Self::RowEnc: encode::RowEncoder + core::marker::Send, Self::AnimationFrameEnc: encode::AnimationFrameEncoder
+pub fn encode::EncodeJob::into_dyn_job(self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)> where Self: core::marker::Send + 'static, Self::Enc: core::marker::Send, Self::RowEnc: core::marker::Send
 pub fn encode::EncodeJob::plan_encode(&self, &advanced::EncodeDeclaration) -> core::result::Result<advanced::EncodePlan, encode::BoxedError>
+pub fn encode::EncodeJob::resource_limits(&self) -> core::option::Option<ResourceLimits>
 pub fn encode::EncodeJob::row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<Self::RowEnc, Self::Error>
 pub fn encode::EncodeJob::try_set_metadata_policy(&mut self, Metadata, MetadataPolicy) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::EncodeJob::try_set_orientation_mode(&mut self, encode::EncodeOrientation) -> core::result::Result<(), UnsupportedOperation>
@@ -1295,8 +1293,8 @@ pub fn encode::EncodeJob::try_with_orientation_mode(self, encode::EncodeOrientat
 pub fn encode::EncodeJob::try_with_policy(self, encode::EncodePolicy) -> core::result::Result<Self, UnsupportedOperation>
 pub fn encode::EncodeJob::try_with_resolution(self, Resolution) -> core::result::Result<Self, errors::ResolutionError>
 pub fn encode::EncodeJob::with_canvas_size(self, u32, u32) -> Self
-pub fn encode::EncodeJob::with_gain_map_encoded(self, gainmap::GainMapSource) -> core::result::Result<Self, Self::Error> where Self::Enc: encode::Encoder<Error = Self::Error>
-pub fn encode::EncodeJob::with_gain_map_pixels(self, gainmap::DecodedGainMap) -> core::result::Result<Self, Self::Error> where Self::Enc: encode::Encoder<Error = Self::Error>
+pub fn encode::EncodeJob::with_gain_map_encoded(self, gainmap::GainMapSource) -> core::result::Result<Self, Self::Error>
+pub fn encode::EncodeJob::with_gain_map_pixels(self, gainmap::DecodedGainMap) -> core::result::Result<Self, Self::Error>
 pub fn encode::EncodeJob::with_limits(self, ResourceLimits) -> Self
 pub fn encode::EncodeJob::with_loop_count(self, core::option::Option<u32>) -> Self
 pub fn encode::EncodeJob::with_pulse(self, how_far::pulse::SharedPulse) -> Self
@@ -1314,7 +1312,7 @@ pub type encode::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
 pub fn encode::EncoderConfig::alpha_quality(&self) -> core::option::Option<f32>
 pub fn encode::EncoderConfig::capabilities() -> &'static encode::EncodeCapabilities
 pub fn encode::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
-pub fn encode::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized, <Self::Job as encode::EncodeJob>::Enc: encode::Encoder<Error = Self::Error>
+pub fn encode::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn encode::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::EncoderConfig::format() -> ImageFormat
 pub fn encode::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
@@ -1337,7 +1335,6 @@ pub type encode::RowEncoder::Error: core::error::Error + core::marker::Send + co
 pub fn encode::RowEncoder::consume_output(&mut self, usize)
 pub fn encode::RowEncoder::finish(self) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn encode::RowEncoder::finish_output(self) -> core::result::Result<output_patch::OutputFinish<encode::EncodeOutput>, Self::Error>
-pub fn encode::RowEncoder::output_timing(&self) -> advanced::OutputTiming
 pub fn encode::RowEncoder::pending_output(&self) -> &[u8]
 pub fn encode::RowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn encode::RowEncoder::preferred_strip_height(&self) -> u32
@@ -1437,7 +1434,6 @@ pub errors::UnsupportedImageKind::Type
 pub errors::UnsupportedOperation::AnimationDecode
 pub errors::UnsupportedOperation::AnimationEncode
 pub errors::UnsupportedOperation::AnimationTiming
-pub errors::UnsupportedOperation::DecodeInto
 pub errors::UnsupportedOperation::DecodePolicy
 pub errors::UnsupportedOperation::EncodeOrientation
 pub errors::UnsupportedOperation::EncodePlanning
@@ -1450,6 +1446,7 @@ pub errors::UnsupportedOperation::MetadataRetention
 pub errors::UnsupportedOperation::MultiImageDecode
 pub errors::UnsupportedOperation::PixelFormat
 pub errors::UnsupportedOperation::PullEncode
+pub errors::UnsupportedOperation::PushDecode
 pub errors::UnsupportedOperation::RowLevelDecode
 pub errors::UnsupportedOperation::RowLevelEncode
 pub errors::UnsupportedOperation::SeekableDecode
@@ -1542,50 +1539,22 @@ pub mod exif
 pub enum exif::ByteOrder
 pub exif::ByteOrder::Big
 pub exif::ByteOrder::Little
-#[non_exhaustive] pub enum exif::Ifd
-pub exif::Ifd::Exif
-pub exif::Ifd::Gps
-pub exif::Ifd::Ifd0
-pub exif::Ifd::Ifd1
-pub exif::Ifd::Interop
+pub fn exif::ByteOrder::read_u16(self, &[u8], usize) -> core::option::Option<u16>
+pub fn exif::ByteOrder::read_u32(self, &[u8], usize) -> core::option::Option<u32>
 #[non_exhaustive] pub enum exif::Retention
 pub exif::Retention::Discard
 pub exif::Retention::Keep
 pub const fn exif::Retention::discards(self) -> bool
 pub const fn exif::Retention::keeps(self) -> bool
-#[non_exhaustive] pub enum exif::TextEncoding
-pub exif::TextEncoding::Ascii
-pub exif::TextEncoding::Utf8
-pub struct exif::EntryRef<'e>
-pub exif::EntryRef::count: u32
-pub exif::EntryRef::ifd: exif::Ifd
-pub exif::EntryRef::kind: u16
-pub exif::EntryRef::tag: u16
-pub exif::EntryRef::value: &'e [u8]
-pub struct exif::Exif<'a>
-pub fn exif::Exif<'a>::artist(&self) -> core::option::Option<alloc::borrow::Cow<'_, str>>
-pub fn exif::Exif<'a>::artist_bytes(&self) -> core::option::Option<&[u8]>
-pub fn exif::Exif<'a>::byte_order(&self) -> exif::ByteOrder
-pub fn exif::Exif<'a>::copyright(&self) -> core::option::Option<alloc::borrow::Cow<'_, str>>
-pub fn exif::Exif<'a>::copyright_bytes(&self) -> core::option::Option<&[u8]>
-pub fn exif::Exif<'a>::entries(&self) -> impl core::iter::traits::iterator::Iterator<Item = exif::EntryRef<'_>> + '_
-pub fn exif::Exif<'a>::filtered(&self, &exif::ExifPolicy) -> exif::Exif<'a>
-pub fn exif::Exif<'a>::has_camera(&self) -> bool
-pub fn exif::Exif<'a>::has_camera_owner(&self) -> bool
-pub fn exif::Exif<'a>::has_color(&self) -> bool
-pub fn exif::Exif<'a>::has_datetimes(&self) -> bool
-pub fn exif::Exif<'a>::has_device_ids(&self) -> bool
-pub fn exif::Exif<'a>::has_gps(&self) -> bool
-pub fn exif::Exif<'a>::has_image_unique_id(&self) -> bool
-pub fn exif::Exif<'a>::has_thumbnail(&self) -> bool
-pub fn exif::Exif<'a>::has_time_offsets(&self) -> bool
-pub fn exif::Exif<'a>::new(exif::TextEncoding) -> Self
-pub fn exif::Exif<'a>::orientation(&self) -> core::option::Option<zenpixels::orientation::Orientation>
-pub fn exif::Exif<'a>::parse(&'a [u8]) -> core::option::Option<Self>
-pub fn exif::Exif<'a>::set_artist(&mut self, &str)
-pub fn exif::Exif<'a>::set_copyright(&mut self, &str)
-pub fn exif::Exif<'a>::set_orientation(&mut self, zenpixels::orientation::Orientation)
-pub fn exif::Exif<'a>::to_bytes(&self) -> alloc::vec::Vec<u8>
+pub struct exif::ClassicTiff<'a>
+pub exif::ClassicTiff::ifd0_offset: usize
+pub exif::ClassicTiff::order: exif::ByteOrder
+pub exif::ClassicTiff::prefix_len: usize
+pub exif::ClassicTiff::tiff: &'a [u8]
+pub fn exif::ClassicTiff<'a>::entry_u32(&self, &exif::RawIfdEntry<'_>) -> core::option::Option<u32>
+pub fn exif::ClassicTiff<'a>::exif_ifd_offset(&self) -> core::option::Option<usize>
+pub fn exif::ClassicTiff<'a>::find_entry(&self, usize, u16) -> core::option::Option<exif::RawIfdEntry<'a>>
+pub fn exif::ClassicTiff<'a>::parse(&'a [u8]) -> core::option::Option<Self>
 #[non_exhaustive] pub struct exif::ExifPolicy
 pub exif::ExifPolicy::camera: exif::Retention
 pub exif::ExifPolicy::camera_owner: exif::Retention
@@ -1617,46 +1586,33 @@ pub const fn exif::ExifPolicy::with_other(self, exif::Retention) -> Self
 pub const fn exif::ExifPolicy::with_rights(self, exif::Retention) -> Self
 pub const fn exif::ExifPolicy::with_thumbnail(self, exif::Retention) -> Self
 pub const fn exif::ExifPolicy::with_time_offsets(self, exif::Retention) -> Self
-pub fn exif::retain<'a>(&'a [u8], &exif::ExifPolicy) -> core::option::Option<alloc::borrow::Cow<'a, [u8]>>
+pub struct exif::RawIfdEntry<'a>
+pub exif::RawIfdEntry::count: u32
+pub exif::RawIfdEntry::is_inline: bool
+pub exif::RawIfdEntry::kind: u16
+pub exif::RawIfdEntry::tag: u16
+pub exif::RawIfdEntry::value: &'a [u8]
+pub exif::RawIfdEntry::value_offset: usize
+pub const fn exif::classic_type_size(u16) -> core::option::Option<usize>
 pub mod frame
-#[non_exhaustive] pub enum frame::AnyPlane<'a> [also: plane]
-pub frame::AnyPlane::F32(plane::PlaneRef<'a, f32>)
-pub frame::AnyPlane::U16(plane::PlaneRef<'a, u16>)
-pub frame::AnyPlane::U8(plane::PlaneRef<'a, u8>)
-pub fn plane::AnyPlane<'_>::channel_type(&self) -> zenpixels::layout::SampleType
-pub fn plane::AnyPlane<'_>::height(&self) -> usize
-pub fn plane::AnyPlane<'_>::stride_bytes(&self) -> core::result::Result<usize, plane::PlaneError>
-pub fn plane::AnyPlane<'_>::width(&self) -> usize
+pub use frame::PixelRect
+pub use frame::PlanarLayout
+pub use frame::PlanarView
+pub use frame::PlaneFormat
+pub use frame::PlaneRole
+pub use frame::PlaneView
 #[non_exhaustive] pub enum frame::MapError
-pub frame::MapError::AllocationFailed
+pub frame::MapError::AlphaInterpretation
 pub frame::MapError::Backend(alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>)
 pub frame::MapError::Component
-pub frame::MapError::Component::actual_dimensions: (usize, usize)
-pub frame::MapError::Component::actual_encoding: core::option::Option<plane::PlaneEncoding>
-pub frame::MapError::Component::actual_storage: zenpixels::layout::SampleType
-pub frame::MapError::Component::expected_dimensions: (usize, usize)
-pub frame::MapError::Component::expected_encoding: plane::PlaneEncoding
+pub frame::MapError::Component::actual_dimensions: (u32, u32)
+pub frame::MapError::Component::actual_format: zenpixels::layout::PlaneFormat
+pub frame::MapError::Component::expected_dimensions: (u32, u32)
+pub frame::MapError::Component::expected_format: zenpixels::layout::PlaneFormat
 pub frame::MapError::Component::index: usize
 pub frame::MapError::InvalidGeometry
-pub frame::MapError::Layout(plane::LayoutError)
+pub frame::MapError::Layout(zenpixels::layout::LayoutError)
 pub frame::MapError::Unavailable
-#[non_exhaustive] pub enum frame::PlaneError [also: plane]
-pub frame::PlaneError::AllocationFailed
-pub frame::PlaneError::GeometryOverflow
-pub frame::PlaneError::OutsidePlane
-pub frame::PlaneError::ShortBuffer
-pub frame::PlaneError::ShortStride
-#[non_exhaustive] pub enum frame::PlaneRole [also: plane]
-pub frame::PlaneRole::Alpha
-pub frame::PlaneRole::Blue
-pub frame::PlaneRole::Cb
-pub frame::PlaneRole::CbCr
-pub frame::PlaneRole::Cr
-pub frame::PlaneRole::CrCb
-pub frame::PlaneRole::Green
-pub frame::PlaneRole::Luma
-pub frame::PlaneRole::Red
-pub const fn plane::PlaneRole::components(self) -> usize [also: (root)]
 #[non_exhaustive] pub struct frame::ColorClaim
 pub frame::ColorClaim::bitstream: core::option::Option<zenpixels::cicp::Cicp>
 pub frame::ColorClaim::container: core::option::Option<zenpixels::cicp::Cicp>
@@ -1671,11 +1627,11 @@ pub fn frame::Frame::presentation(&self) -> frame::Presentation
 pub fn frame::Frame::represent(&self, frame::FrameTiming, frame::Presentation) -> Self
 pub fn frame::Frame::shares_picture(&self, &frame::Frame) -> bool
 pub fn frame::Frame::timing(&self) -> frame::FrameTiming
-pub fn frame::Frame::with_planar<T>(&self, core::option::Option<&dyn how_far::pulse::Pulse>, impl core::ops::function::FnOnce(plane::PlanarSlice<'_>) -> T) -> core::result::Result<T, frame::MapError>
+pub fn frame::Frame::with_planar<T>(&self, core::option::Option<&dyn how_far::pulse::Pulse>, impl core::ops::function::FnOnce(zenpixels::buffer::PlanarView<'_>) -> T) -> core::result::Result<T, frame::MapError>
 #[non_exhaustive] pub struct frame::FrameGeometry
 pub frame::FrameGeometry::coded_height: u32
 pub frame::FrameGeometry::coded_width: u32
-pub frame::FrameGeometry::crop: image::Rect
+pub frame::FrameGeometry::crop: zenpixels::layout::PixelRect
 pub frame::FrameGeometry::render: core::option::Option<(u32, u32)>
 pub const fn frame::FrameGeometry::full(u32, u32) -> Self
 #[non_exhaustive] pub struct frame::FrameInterpretation
@@ -1684,8 +1640,8 @@ pub frame::FrameInterpretation::color: frame::ColorClaim
 pub frame::FrameInterpretation::color_space: core::option::Option<zenpixels::color::ColorSpace>
 pub frame::FrameInterpretation::config_epoch: u32
 pub frame::FrameInterpretation::geometry: frame::FrameGeometry
-pub frame::FrameInterpretation::layout: plane::PlanarLayout
-pub fn frame::FrameInterpretation::new(frame::FrameGeometry, plane::PlanarLayout) -> Self
+pub frame::FrameInterpretation::layout: zenpixels::layout::PlanarLayout
+pub fn frame::FrameInterpretation::new(frame::FrameGeometry, zenpixels::layout::PlanarLayout) -> Self
 pub fn frame::FrameInterpretation::uniform_code_encoding(&self) -> core::option::Option<zenpixels::sample::SampleEncoding>
 pub fn frame::FrameInterpretation::with_alpha_mode(self, zenpixels::color::AlphaMode) -> Self
 pub fn frame::FrameInterpretation::with_color(self, frame::ColorClaim) -> Self
@@ -1704,47 +1660,24 @@ pub frame::Presentation::keyframe: bool
 pub frame::Presentation::show_existing: bool
 pub const frame::Presentation::KEYFRAME: Self
 pub const frame::Presentation::SHOW_EXISTING: Self
-pub frame::Rect::height: u32
-pub frame::Rect::width: u32
-pub frame::Rect::x: u32
-pub frame::Rect::y: u32
 pub trait frame::MappedPlanes
-pub fn frame::MappedPlanes::encoding(&self, usize) -> core::option::Option<plane::PlaneEncoding>
-pub fn frame::MappedPlanes::plane(&self, usize) -> core::option::Option<plane::AnyPlane<'_>>
+pub fn frame::MappedPlanes::plane(&self, usize) -> core::option::Option<zenpixels::buffer::PlaneView<'_>>
 pub fn frame::MappedPlanes::plane_count(&self) -> usize
 pub trait frame::Picture: core::marker::Send + core::marker::Sync
 pub fn frame::Picture::map(&self) -> core::result::Result<alloc::boxed::Box<(dyn frame::MappedPlanes + '_)>, frame::MapError>
-pub type frame::PlaneRef<'a, T> = plane::Plane<&'a [T]> [also: plane]
 pub mod gainmap
-pub enum gainmap::GainMapDirection
-pub gainmap::GainMapDirection::BaseIsHdr
-pub gainmap::GainMapDirection::BaseIsSdr
+pub use gainmap::GainMapChannels
+pub use gainmap::GainMapColorSpace
+pub use gainmap::GainMapComponent
+pub use gainmap::GainMapDirection
+pub use gainmap::GainMapMetadata
+pub use gainmap::SignedFraction
+pub use gainmap::UnsignedFraction
 #[non_exhaustive] pub enum gainmap::GainMapIngestError
 pub gainmap::GainMapIngestError::AlternateProfile
 pub gainmap::GainMapIngestError::BitDepth
 pub gainmap::GainMapIngestError::Layout
-pub gainmap::GainMapIngestError::Parameters(gainmap::GainMapParseError)
-#[non_exhaustive] pub enum gainmap::GainMapParseError
-pub gainmap::GainMapParseError::Allocation
-pub gainmap::GainMapParseError::InvalidGamma
-pub gainmap::GainMapParseError::InvalidGamma::channel: usize
-pub gainmap::GainMapParseError::InvalidGamma::value: f64
-pub gainmap::GainMapParseError::MinExceedsMax
-pub gainmap::GainMapParseError::MinExceedsMax::channel: usize
-pub gainmap::GainMapParseError::MinExceedsMax::max: f64
-pub gainmap::GainMapParseError::MinExceedsMax::min: f64
-pub gainmap::GainMapParseError::NonFiniteValue
-pub gainmap::GainMapParseError::NonFiniteValue::field: &'static str
-pub gainmap::GainMapParseError::TruncatedData
-pub gainmap::GainMapParseError::TruncatedData::actual: usize
-pub gainmap::GainMapParseError::TruncatedData::expected: usize
-pub gainmap::GainMapParseError::UnrepresentableValue
-pub gainmap::GainMapParseError::UnrepresentableValue::field: &'static str
-pub gainmap::GainMapParseError::UnsupportedVersion
-pub gainmap::GainMapParseError::UnsupportedVersion::version: u16
-pub gainmap::GainMapParseError::UrnMismatch
-pub gainmap::GainMapParseError::ZeroDenominator
-pub gainmap::GainMapParseError::ZeroDenominator::field: &'static str
+pub gainmap::GainMapIngestError::Parameters
 #[non_exhaustive] pub enum gainmap::GainMapPresence
 pub gainmap::GainMapPresence::Absent
 pub gainmap::GainMapPresence::Available(alloc::boxed::Box<gainmap::GainMapInfo>)
@@ -1758,10 +1691,6 @@ pub gainmap::GainMapRender::BaseOnly
 pub gainmap::GainMapRender::Components
 pub gainmap::GainMapRender::ReconstructHdr
 pub gainmap::GainMapRender::ReconstructHdr::target_headroom: core::option::Option<f32>
-#[non_exhaustive] pub enum gainmap::Iso21496Format
-pub gainmap::Iso21496Format::AvifTmap = 1
-pub gainmap::Iso21496Format::JpegApp2BodyWithUrn = 3
-pub gainmap::Iso21496Format::JxlJhgm = 2
 pub gainmap::DecodedGainMap::metadata: gainmap::GainMapInfo
 pub gainmap::DecodedGainMap::pixels: zenpixels::buffer::PixelBuf
 pub fn gainmap::DecodedGainMap::channels(&self) -> u8
@@ -1769,45 +1698,18 @@ pub fn gainmap::DecodedGainMap::height(&self) -> u32
 pub fn gainmap::DecodedGainMap::new(zenpixels::buffer::PixelBuf, gainmap::GainMapInfo) -> Self
 pub fn gainmap::DecodedGainMap::try_new(zenpixels::buffer::PixelBuf, gainmap::GainMapInfo) -> core::result::Result<Self, gainmap::GainMapIngestError>
 pub fn gainmap::DecodedGainMap::width(&self) -> u32
-pub struct gainmap::Fraction
-pub gainmap::Fraction::denominator: u32
-pub gainmap::Fraction::numerator: i32
-pub fn gainmap::Fraction::from_f64_cf(f64) -> Self
-pub fn gainmap::Fraction::is_valid(&self) -> bool
-pub fn gainmap::Fraction::to_f64(self) -> f64
-pub struct gainmap::GainMapChannel
-pub gainmap::GainMapChannel::alternate_offset: f64
-pub gainmap::GainMapChannel::base_offset: f64
-pub gainmap::GainMapChannel::gamma: f64
-pub gainmap::GainMapChannel::max: f64
-pub gainmap::GainMapChannel::min: f64
-pub fn gainmap::GainMapChannel::linear_max(&self) -> f64
-pub fn gainmap::GainMapChannel::linear_min(&self) -> f64
 #[non_exhaustive] pub struct gainmap::GainMapInfo
 pub gainmap::GainMapInfo::alternate_cicp: core::option::Option<zenpixels::cicp::Cicp>
 pub gainmap::GainMapInfo::alternate_icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub gainmap::GainMapInfo::bit_depth: u8
 pub gainmap::GainMapInfo::channels: u8
 pub gainmap::GainMapInfo::height: u32
-pub gainmap::GainMapInfo::params: gainmap::GainMapParams
+pub gainmap::GainMapInfo::params: zenpixels::color::GainMapMetadata
 pub gainmap::GainMapInfo::width: u32
-pub fn gainmap::GainMapInfo::new(gainmap::GainMapParams, u32, u32, u8) -> Self
+pub fn gainmap::GainMapInfo::new(zenpixels::color::GainMapMetadata, u32, u32, u8) -> Self
 pub fn gainmap::GainMapInfo::with_alternate_cicp(self, zenpixels::cicp::Cicp) -> Self
 pub fn gainmap::GainMapInfo::with_alternate_icc(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
 pub fn gainmap::GainMapInfo::with_bit_depth(self, u8) -> Self
-#[non_exhaustive] pub struct gainmap::GainMapParams
-pub gainmap::GainMapParams::alternate_hdr_headroom: f64
-pub gainmap::GainMapParams::backward_direction: bool
-pub gainmap::GainMapParams::base_hdr_headroom: f64
-pub gainmap::GainMapParams::channels: [gainmap::GainMapChannel; 3]
-pub gainmap::GainMapParams::use_base_color_space: bool
-pub fn gainmap::GainMapParams::direction(&self) -> gainmap::GainMapDirection
-pub fn gainmap::GainMapParams::exact_metadata(&self) -> core::result::Result<zenpixels::color::GainMapMetadata, gainmap::GainMapParseError>
-pub fn gainmap::GainMapParams::is_single_channel(&self) -> bool
-pub fn gainmap::GainMapParams::iso_channel_count(&self) -> core::option::Option<u8>
-pub fn gainmap::GainMapParams::linear_alternate_headroom(&self) -> f64
-pub fn gainmap::GainMapParams::linear_base_headroom(&self) -> f64
-pub fn gainmap::GainMapParams::validate(&self) -> core::result::Result<(), gainmap::GainMapParseError>
 #[non_exhaustive] pub struct gainmap::GainMapSource
 pub gainmap::GainMapSource::data: alloc::vec::Vec<u8>
 pub gainmap::GainMapSource::depth: u8
@@ -1815,33 +1717,22 @@ pub gainmap::GainMapSource::format: ImageFormat
 pub gainmap::GainMapSource::metadata: gainmap::GainMapInfo
 pub fn gainmap::GainMapSource::new(alloc::vec::Vec<u8>, ImageFormat, gainmap::GainMapInfo) -> Self
 pub fn gainmap::GainMapSource::with_depth(self, u8) -> Self
-pub struct gainmap::UFraction
-pub gainmap::UFraction::denominator: u32
-pub gainmap::UFraction::numerator: u32
-pub fn gainmap::UFraction::from_f64_cf(f64) -> Self
-pub fn gainmap::UFraction::is_valid(&self) -> bool
-pub fn gainmap::UFraction::to_f64(self) -> f64
-pub const gainmap::ISO_21496_1_PRIMARY_APP2_BODY: &[u8; 32]
-pub const gainmap::ISO_21496_1_URN: &[u8; 28]
-pub fn gainmap::parse_iso21496_fmt(&[u8], gainmap::Iso21496Format) -> core::result::Result<gainmap::GainMapParams, gainmap::GainMapParseError>
-pub fn gainmap::serialize_iso21496_fmt(&gainmap::GainMapParams, gainmap::Iso21496Format) -> core::result::Result<alloc::vec::Vec<u8>, gainmap::GainMapParseError>
-pub fn gainmap::serialize_iso21496_fmt_into(&gainmap::GainMapParams, gainmap::Iso21496Format, &mut alloc::vec::Vec<u8>) -> core::result::Result<(), gainmap::GainMapParseError>
 pub mod helpers
+pub use helpers::color_primaries_name
+pub use helpers::matrix_coefficients_name
+pub use helpers::transfer_characteristics_name
 pub struct helpers::CicpDisplay(pub zenpixels::cicp::Cicp) [also: advanced::helpers]
 pub struct helpers::WholeFileIncremental<J> [also: advanced::helpers]
 pub fn helpers::WholeFileIncremental<J>::new(J, &[zenpixels::color::PixelFormat]) -> Self
 pub const fn helpers::codec_spec(zenpixels::layout::SampleLayout) -> zenpixels::color::PixelFormat
-pub fn helpers::color_primaries_name(u8) -> &'static str [also: advanced::helpers]
 pub fn helpers::copy_decode_to_sink<'a, J>(J, alloc::borrow::Cow<'a, [u8]>, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat], fn(decode::SinkError) -> <J as decode::DecodeJob>::Error) -> core::result::Result<decode::OutputInfo, <J as decode::DecodeJob>::Error> where J: decode::DecodeJob<'a> [also: advanced::helpers]
 pub fn helpers::copy_frame_to_sink<D: decode::AnimationFrameDecoder>(&mut D, core::option::Option<&dyn how_far::pulse::Pulse>, &mut dyn decode::DecodeRowSink) -> core::result::Result<core::option::Option<decode::OutputInfo>, <D as decode::AnimationFrameDecoder>::Error> [also: advanced::helpers]
 pub fn helpers::copy_rows_to_sink(&mut dyn decode::DecodeRowSink, decode::BatchMeta, &zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), decode::SinkError> [also: advanced::helpers]
-pub fn helpers::matrix_coefficients_name(u8) -> &'static str [also: advanced::helpers]
 pub fn helpers::parse_exif_orientation(&[u8]) -> core::option::Option<zenpixels::orientation::Orientation> [also: advanced::helpers]
 pub fn helpers::pixel_format_for_decoded_pixels(zenpixels::layout::SampleLayout, &SourceColor, core::option::Option<&zenpixels::color::ColorSpace>) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<zenpixels::color::ColorError>> [also: advanced::helpers]
 pub fn helpers::resolve_color(&SourceColor, core::option::Option<&zenpixels::color::ColorSpace>) -> (zenpixels::color::Primaries, zenpixels::color::Transfer) [also: advanced::helpers]
 pub fn helpers::set_exif_color_space(&[u8], bool) -> core::option::Option<alloc::vec::Vec<u8>> [also: advanced::helpers]
 pub fn helpers::set_exif_orientation(&[u8], zenpixels::orientation::Orientation) -> core::option::Option<alloc::vec::Vec<u8>> [also: advanced::helpers]
-pub fn helpers::transfer_characteristics_name(u8) -> &'static str [also: advanced::helpers]
 pub mod image
 #[non_exhaustive] pub enum image::AuxiliaryGrid
 pub image::AuxiliaryGrid::ColorSamples
@@ -1865,7 +1756,6 @@ pub image::ColorContribution::Separate
 pub enum image::Meaning
 pub image::Meaning::Auxiliary(image::Auxiliary)
 pub image::Meaning::Color
-pub image::Meaning::Component(plane::PlaneRole)
 #[non_exhaustive] pub enum image::OutputError
 pub image::OutputError::AuxiliaryGrid
 pub image::OutputError::AuxiliaryGrid::actual: image::AuxiliaryGrid
@@ -1873,12 +1763,6 @@ pub image::OutputError::AuxiliaryGrid::auxiliary_dimensions: (u32, u32)
 pub image::OutputError::AuxiliaryGrid::color_dimensions: (u32, u32)
 pub image::OutputError::AuxiliaryGrid::expected: image::AuxiliaryGrid
 pub image::OutputError::AuxiliaryGrid::index: usize
-pub image::OutputError::Component
-pub image::OutputError::Component::actual_dimensions: (usize, usize)
-pub image::OutputError::Component::actual_encoding: plane::PlaneEncoding
-pub image::OutputError::Component::expected_dimensions: (usize, usize)
-pub image::OutputError::Component::expected_encoding: plane::PlaneEncoding
-pub image::OutputError::Component::index: usize
 pub image::OutputError::Composition
 pub image::OutputError::Composition::actual: collection::Composition
 pub image::OutputError::Composition::expected: collection::Composition
@@ -1895,17 +1779,10 @@ pub image::PlacementError::EmptyCanvas
 pub image::PlacementError::Region(image::GeometryError)
 #[non_exhaustive] pub enum image::Row<'a>
 pub image::Row::Bytes(&'a [u8])
-pub image::Row::Floats(&'a [f32])
-pub image::Row::Words16(&'a [u16])
 #[non_exhaustive] pub enum image::Samples<'a>
-pub image::Samples::Codes(image::ComponentCodePlane<'a>)
-pub image::Samples::Float
-pub image::Samples::Float::encoding: plane::FloatEncoding
-pub image::Samples::Float::plane: plane::PlaneRef<'a, f32>
 pub image::Samples::Pixels(zenpixels::buffer::PixelView<'a>)
 pub image::Samples::Values(image::ValueSlice<'a>)
 pub fn image::Samples<'_>::channel_type(&self) -> zenpixels::layout::SampleType
-pub fn image::Samples<'_>::code_encoding(&self) -> core::option::Option<zenpixels::sample::SampleEncoding>
 pub fn image::Samples<'_>::dimensions(&self) -> (usize, usize)
 pub fn image::Samples<'_>::row(&self, usize) -> core::option::Option<image::Row<'_>>
 pub fn image::Samples<'_>::stride_bytes(&self) -> usize
@@ -1921,59 +1798,38 @@ pub image::Auxiliary::kind: image::AuxiliaryKind
 pub image::Auxiliary::name: alloc::string::String
 pub image::Auxiliary::source_dim_shift: u32
 pub image::Auxiliary::source_sample_format: image::SourceSampleFormat
-pub struct image::ComponentCodePlane<'a>
-pub fn image::ComponentCodePlane<'a>::code(&self, usize, usize) -> core::option::Option<u16>
-pub fn image::ComponentCodePlane<'a>::component(&self, usize) -> core::result::Result<zenpixels::sample::plane::CodePlane<'a>, zenpixels::sample::plane::CodePlaneError>
-pub fn image::ComponentCodePlane<'a>::components(&self) -> usize
-pub fn image::ComponentCodePlane<'a>::encoding(&self) -> zenpixels::sample::SampleEncoding
-pub fn image::ComponentCodePlane<'a>::height(&self) -> usize
-pub fn image::ComponentCodePlane<'a>::new(plane::AnyPlane<'a>, zenpixels::sample::SampleEncoding) -> core::result::Result<Self, zenpixels::sample::plane::CodePlaneError>
-pub fn image::ComponentCodePlane<'a>::plane(&self) -> plane::AnyPlane<'a>
-pub fn image::ComponentCodePlane<'a>::row(&self, usize) -> core::option::Option<image::Row<'a>>
-pub fn image::ComponentCodePlane<'a>::stride_bytes(&self) -> usize
-pub fn image::ComponentCodePlane<'a>::width(&self) -> usize
 pub struct image::GeometryError
 pub image::GeometryError::geometry: image::ImageGeometry
 pub struct image::ImageGeometry [also: collection]
 pub image::ImageGeometry::canvas_height: u32
 pub image::ImageGeometry::canvas_width: u32
-pub image::ImageGeometry::region: image::Rect
+pub image::ImageGeometry::region: zenpixels::layout::PixelRect
 pub fn image::ImageGeometry::validate(self) -> core::result::Result<(), image::GeometryError>
 pub struct image::ImageInterpretation
 pub image::ImageInterpretation::composition: core::option::Option<collection::Composition>
 pub image::ImageInterpretation::geometry: image::ImageGeometry
 pub image::ImageInterpretation::orientation: core::option::Option<zenpixels::orientation::Orientation>
 pub image::ImageInterpretation::placement: core::option::Option<image::Placement>
-pub image::ImageInterpretation::presentation: core::option::Option<frame::Presentation>
-pub image::ImageInterpretation::signal: core::option::Option<alloc::rcs::arc::Arc<frame::FrameInterpretation>>
 pub image::ImageInterpretation::source_details: advanced::Extensions
-pub image::ImageInterpretation::source_frame: core::option::Option<alloc::rcs::arc::Arc<frame::FrameInterpretation>>
 pub image::ImageInterpretation::timing: core::option::Option<frame::FrameTiming>
 pub fn image::ImageInterpretation::packed(image::ImageGeometry, zenpixels::orientation::Orientation) -> Self
 pub struct image::ImageOutput
-pub fn image::ImageOutput::from_frame(frame::Frame) -> Self
+pub fn image::ImageOutput::from_packed_owner<P: image::PackedImageOwner + 'static>(P, alloc::vec::Vec<image::Auxiliary>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::interpretation(&self) -> &image::ImageInterpretation
 pub fn image::ImageOutput::map(&self) -> core::result::Result<alloc::boxed::Box<(dyn image::MappedImage + '_)>, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::packed(zenpixels::buffer::PixelBuf, alloc::vec::Vec<(image::Auxiliary, image::Values)>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
-pub fn image::ImageOutput::source_frame(&self) -> core::option::Option<&alloc::rcs::arc::Arc<frame::FrameInterpretation>>
 pub fn image::ImageOutput::with_pixels<T>(&self, impl core::ops::function::FnOnce(zenpixels::buffer::PixelView<'_>) -> T) -> core::result::Result<T, whereat::at::At<image::OutputError>>
-pub fn image::ImageOutput::from_frame_pixels<P: image::PackedImageOwner + 'static>(frame::Frame, P, zenpixels::orientation::Orientation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
-pub fn image::ImageOutput::from_packed_owner<P: image::PackedImageOwner + 'static>(P, alloc::vec::Vec<image::Auxiliary>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::replace_packed_color<P: image::PackedImageOwner + 'static>(self, P) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub struct image::Placement
 pub image::Placement::canvas: (u32, u32)
 pub image::Placement::origin: (i64, i64)
 pub fn image::Placement::visible(self, image::ImageGeometry) -> core::result::Result<core::option::Option<image::PlacementOverlap>, image::PlacementError>
 pub struct image::PlacementOverlap
-pub image::PlacementOverlap::canvas: image::Rect
-pub image::PlacementOverlap::samples: image::Rect
+pub image::PlacementOverlap::canvas: zenpixels::layout::PixelRect
+pub image::PlacementOverlap::samples: zenpixels::layout::PixelRect
 pub struct image::Plane<'a>
 pub image::Plane::meaning: &'a image::Meaning
 pub image::Plane::samples: image::Samples<'a>
-pub image::Rect::height: u32
-pub image::Rect::width: u32
-pub image::Rect::x: u32
-pub image::Rect::y: u32
 pub struct image::ValueSlice<'a>
 pub fn image::ValueSlice<'a>::as_strided_bytes(&self) -> &'a [u8]
 pub fn image::ValueSlice<'a>::grid(&self) -> image::AuxiliaryGrid
@@ -2193,7 +2049,6 @@ pub operation::DecisionContext::EncodeRoute(operation::EncodeRouteFacts)
 pub operation::DecisionContext::Frame(operation::FrameSummary)
 pub operation::DecisionContext::FrameRoute(operation::FrameRouteFacts)
 pub operation::DecisionContext::Image(operation::ImageSummary)
-pub operation::DecisionContext::ImageConversion(operation::ImageSummary)
 pub operation::DecisionContext::OutputSchedule(operation::OutputScheduleFacts)
 pub operation::DecisionContext::Transcode(advanced::InterpretationFacts)
 #[non_exhaustive] pub enum operation::Decline
@@ -2238,6 +2093,7 @@ pub operation::OutputSource::BorrowedRaster
 pub operation::OutputSource::PullRows
 pub operation::OutputSource::Unknown
 #[non_exhaustive] pub enum operation::PolicyRequirement
+pub operation::PolicyRequirement::AssumedChromaSiting
 pub operation::PolicyRequirement::EncodeRoute
 pub operation::PolicyRequirement::ExactReplay
 pub operation::PolicyRequirement::ExtendedRange
@@ -2274,10 +2130,6 @@ pub operation::Question::Image
 pub operation::Question::Image::choices: operation::Choices<'a, operation::PublicationOffer>
 pub operation::Question::Image::facts: &'a operation::ImageSummary
 pub operation::Question::Image::image: &'a image::ImageOutput
-pub operation::Question::ImageConversion
-pub operation::Question::ImageConversion::choices: operation::Choices<'a, operation::ImageConversionOffer>
-pub operation::Question::ImageConversion::facts: &'a operation::ImageSummary
-pub operation::Question::ImageConversion::image: &'a image::ImageOutput
 pub operation::Question::OutputSchedule
 pub operation::Question::OutputSchedule::choices: operation::Choices<'a, operation::OutputScheduleOffer>
 pub operation::Question::OutputSchedule::facts: operation::OutputScheduleFacts
@@ -2300,7 +2152,6 @@ pub operation::Selection::EncodeRoute(operation::EncodeRouteOffer)
 pub operation::Selection::Frame(operation::PublicationOffer)
 pub operation::Selection::FrameRoute(operation::FrameRouteOffer)
 pub operation::Selection::Image(operation::PublicationOffer)
-pub operation::Selection::ImageConversion(operation::ImageConversionOffer)
 pub operation::Selection::OutputSchedule(operation::OutputScheduleOffer)
 pub operation::Selection::Transcode(operation::TranscodeOffer)
 #[non_exhaustive] pub enum operation::StagingKind
@@ -2350,7 +2201,7 @@ pub operation::DecisionRecord::selected: core::option::Option<operation::Selecti
 pub operation::DecisionRecord::unmet_requirements: operation::UnmetRequirements
 pub operation::DecisionRecord::used_preset: bool
 pub struct operation::DecodeOptions
-pub fn operation::DecodeOptions::decode(&self, &CodecSet, &[u8]) -> core::result::Result<operation::Outcome<decode::DecodeOutput>, whereat::at::At<operation::OperationError>>
+pub fn operation::DecodeOptions::decode(&self, &CodecSet, &[u8]) -> core::result::Result<decode::DecodeOutput, whereat::at::At<operation::OperationError>>
 pub const fn operation::DecodeOptions::new() -> Self
 pub fn operation::DecodeOptions::prefer_pixel_formats(self, impl core::convert::Into<alloc::vec::Vec<zenpixels::color::PixelFormat>>) -> Self
 pub fn operation::DecodeOptions::require_pixel_format(self, zenpixels::color::PixelFormat) -> Self
@@ -2437,34 +2288,22 @@ pub operation::FrameSummary::color: frame::ColorClaim
 pub operation::FrameSummary::config_epoch: u32
 pub operation::FrameSummary::encoding: core::option::Option<zenpixels::sample::SampleEncoding>
 pub operation::FrameSummary::geometry: frame::FrameGeometry
-pub operation::FrameSummary::plane_specs: [core::option::Option<plane::PlaneSpec>; 4]
+pub operation::FrameSummary::plane_specs: [core::option::Option<zenpixels::layout::PlaneFormat>; 4]
 pub operation::FrameSummary::planes: usize
 pub operation::FrameSummary::siting: zenpixels::sample::plane::ChromaSiting
 pub operation::FrameSummary::subsampling: zenpixels::sample::plane::ChromaSubsampling
 pub operation::FrameSummary::timing: frame::FrameTiming
 pub fn operation::FrameSummary::new(&frame::FrameInterpretation, frame::FrameTiming) -> Self
-#[non_exhaustive] pub struct operation::ImageConversionOffer
-pub operation::ImageConversionOffer::admitted_bytes: usize
-pub operation::ImageConversionOffer::assumed_chroma_siting: core::option::Option<zenpixels::sample::plane::ChromaSiting>
-pub operation::ImageConversionOffer::geometry: image::ImageGeometry
-pub operation::ImageConversionOffer::orientation: zenpixels::orientation::Orientation
-pub operation::ImageConversionOffer::output: zenpixels::color::PixelFormat
-pub operation::ImageConversionOffer::preserves_extended_range: bool
-pub operation::ImageConversionOffer::workspace_upper_bound: core::option::Option<u64>
-pub const fn operation::ImageConversionOffer::new(zenpixels::color::PixelFormat, image::ImageGeometry, zenpixels::orientation::Orientation) -> Self
 #[non_exhaustive] pub struct operation::ImageSummary
 pub operation::ImageSummary::applied_spot_colors: usize
 pub operation::ImageSummary::auxiliaries: usize
 pub operation::ImageSummary::composition: core::option::Option<collection::Composition>
-pub operation::ImageSummary::frame: core::option::Option<operation::FrameSummary>
 pub operation::ImageSummary::geometry: image::ImageGeometry
 pub operation::ImageSummary::orientation: core::option::Option<zenpixels::orientation::Orientation>
 pub operation::ImageSummary::packed: core::option::Option<zenpixels::color::PixelFormat>
 pub operation::ImageSummary::placement: core::option::Option<image::Placement>
 pub operation::ImageSummary::planes: usize
-pub operation::ImageSummary::presentation: core::option::Option<frame::Presentation>
 pub operation::ImageSummary::source_details: usize
-pub operation::ImageSummary::source_frame: core::option::Option<operation::FrameSummary>
 pub operation::ImageSummary::timing: core::option::Option<frame::FrameTiming>
 pub fn operation::ImageSummary::new(&image::ImageOutput) -> Self
 pub struct operation::OperationReport
@@ -2540,14 +2379,13 @@ pub fn operation::OperationPolicy::requirements(&self) -> core::option::Option<o
 pub trait operation::PolicyResolver
 pub type operation::PolicyResolver::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn operation::PolicyResolver::resolve(&mut self, operation::Question<'_>) -> core::result::Result<operation::Decision, whereat::at::At<Self::Error>>
-pub fn operation::resolve_boundary<R: operation::OperationPolicy + ?core::marker::Sized>(advanced::DecodeBoundary, &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(advanced::BoundaryAction, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_encode_route<R: operation::OperationPolicy + ?core::marker::Sized>(&advanced::EncodeDeclaration, &advanced::EncodePlan, operation::EncodeEvidence, &[operation::EncodeRouteOffer], &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_frame<R: operation::OperationPolicy + ?core::marker::Sized>(&frame::FrameInterpretation, frame::FrameTiming, &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<operation::DecisionRecord, whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_frame_route<R: operation::OperationPolicy + ?core::marker::Sized>(&frame::FrameInterpretation, frame::FrameTiming, operation::FrameRouteState, &[operation::FrameRouteOffer], &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_image<R: operation::OperationPolicy + ?core::marker::Sized>(image::ImageOutput, &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<operation::Outcome<image::ImageOutput>, whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_image_conversion<R: operation::OperationPolicy + ?core::marker::Sized>(&image::ImageOutput, &[operation::ImageConversionOffer], &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_output_schedule<R: operation::OperationPolicy + ?core::marker::Sized>(operation::OutputScheduleFacts, &[operation::OutputScheduleOffer], &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
-pub fn operation::resolve_transcode<R: operation::OperationPolicy + ?core::marker::Sized>(advanced::DecodeBoundary, &[operation::TranscodeOffer], &mut R, operation::PolicySet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_boundary<R: operation::OperationPolicy + ?core::marker::Sized>(advanced::DecodeBoundary, &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(advanced::BoundaryAction, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_encode_route<R: operation::OperationPolicy + ?core::marker::Sized>(&advanced::EncodeDeclaration, &advanced::EncodePlan, operation::EncodeEvidence, &[operation::EncodeRouteOffer], &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_frame<R: operation::OperationPolicy + ?core::marker::Sized>(&frame::FrameInterpretation, frame::FrameTiming, &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<operation::DecisionRecord, whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_frame_route<R: operation::OperationPolicy + ?core::marker::Sized>(&frame::FrameInterpretation, frame::FrameTiming, operation::FrameRouteState, &[operation::FrameRouteOffer], &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_image<R: operation::OperationPolicy + ?core::marker::Sized>(image::ImageOutput, &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<operation::Outcome<image::ImageOutput>, whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_output_schedule<R: operation::OperationPolicy + ?core::marker::Sized>(operation::OutputScheduleFacts, &[operation::OutputScheduleOffer], &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
+pub fn operation::resolve_transcode<R: operation::OperationPolicy + ?core::marker::Sized>(advanced::DecodeBoundary, &[operation::TranscodeOffer], &mut R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(usize, operation::DecisionRecord), whereat::at::At<operation::PolicyFailure>>
 pub mod output_patch
 #[non_exhaustive] pub enum output_patch::OutputAccess
 pub output_patch::OutputAccess::Forward
@@ -2566,113 +2404,18 @@ pub struct output_patch::Patch
 pub output_patch::Patch::bytes: alloc::vec::Vec<u8>
 pub output_patch::Patch::offset: u64
 pub mod plane
-pub plane::AnyPlane::F32(plane::PlaneRef<'a, f32>)
-pub plane::AnyPlane::U16(plane::PlaneRef<'a, u16>)
-pub plane::AnyPlane::U8(plane::PlaneRef<'a, u8>)
-pub fn plane::AnyPlane<'_>::channel_type(&self) -> zenpixels::layout::SampleType
-pub fn plane::AnyPlane<'_>::height(&self) -> usize
-pub fn plane::AnyPlane<'_>::stride_bytes(&self) -> core::result::Result<usize, plane::PlaneError>
-pub fn plane::AnyPlane<'_>::width(&self) -> usize
-#[non_exhaustive] pub enum plane::FloatEncodingError
-pub plane::FloatEncodingError::NotFinite
-pub plane::FloatEncodingError::ZeroScale
-#[non_exhaustive] pub enum plane::LayoutError
-pub plane::LayoutError::AlphaInterpretation
-pub plane::LayoutError::Dimensions
-pub plane::LayoutError::Dimensions::actual: (usize, usize)
-pub plane::LayoutError::Dimensions::expected: (usize, usize)
-pub plane::LayoutError::Dimensions::index: usize
-pub plane::LayoutError::DuplicateRole(plane::PlaneRole)
-pub plane::LayoutError::Empty
-pub plane::LayoutError::MissingRole(plane::PlaneRole)
-pub plane::LayoutError::MixedFamilies
-pub plane::LayoutError::PlaneCount
-pub plane::LayoutError::PlaneCount::actual: usize
-pub plane::LayoutError::PlaneCount::expected: usize
-pub plane::LayoutError::PlaneIndex
-pub plane::LayoutError::PlaneIndex::count: usize
-pub plane::LayoutError::PlaneIndex::index: usize
-pub plane::LayoutError::SampleType
-pub plane::LayoutError::SampleType::index: usize
-pub plane::LayoutError::Subsampling
-#[non_exhaustive] pub enum plane::PlaneEncoding
-pub plane::PlaneEncoding::Code(zenpixels::sample::SampleEncoding)
-pub plane::PlaneEncoding::Float(plane::FloatEncoding)
-pub const fn plane::PlaneEncoding::channel_type(self) -> zenpixels::layout::SampleType
-pub plane::PlaneError::AllocationFailed
-pub plane::PlaneError::GeometryOverflow
-pub plane::PlaneError::OutsidePlane
-pub plane::PlaneError::ShortBuffer
-pub plane::PlaneError::ShortStride
-pub plane::PlaneRole::Alpha
-pub plane::PlaneRole::Blue
-pub plane::PlaneRole::Cb
-pub plane::PlaneRole::CbCr
-pub plane::PlaneRole::Cr
-pub plane::PlaneRole::CrCb
-pub plane::PlaneRole::Green
-pub plane::PlaneRole::Luma
-pub plane::PlaneRole::Red
-pub struct plane::AlignedSamples<T>
-pub fn plane::AlignedSamples<T>::try_zeroed(usize) -> core::result::Result<Self, plane::PlaneError>
-pub struct plane::FloatEncoding
-pub const plane::FloatEncoding::NOMINAL: Self
-pub fn plane::FloatEncoding::new(f32, f32) -> core::result::Result<Self, plane::FloatEncodingError>
-pub const fn plane::FloatEncoding::offset(self) -> f32
-pub const fn plane::FloatEncoding::scale(self) -> f32
-pub struct plane::PlanarLayout
-pub fn plane::PlanarLayout::check(&self, &[plane::AnyPlane<'_>], u32, u32) -> core::result::Result<(), plane::LayoutError>
-pub fn plane::PlanarLayout::check_plane(&self, usize, &plane::AnyPlane<'_>, u32, u32) -> core::result::Result<(), plane::LayoutError>
-pub fn plane::PlanarLayout::new(alloc::vec::Vec<plane::PlaneSpec>, zenpixels::sample::plane::ChromaSubsampling, zenpixels::sample::plane::ChromaSiting) -> core::result::Result<Self, plane::LayoutError>
-pub fn plane::PlanarLayout::plane_size(&self, usize, u32, u32) -> core::option::Option<(u32, u32)>
-pub fn plane::PlanarLayout::planes(&self) -> &[plane::PlaneSpec]
-pub fn plane::PlanarLayout::roles(&self) -> impl core::iter::traits::iterator::Iterator<Item = plane::PlaneRole> + '_
-pub fn plane::PlanarLayout::siting(&self) -> zenpixels::sample::plane::ChromaSiting
-pub fn plane::PlanarLayout::subsampling(&self) -> zenpixels::sample::plane::ChromaSubsampling
-pub struct plane::PlanarSlice<'a>
-pub const fn plane::PlanarSlice<'a>::alpha_mode(&self) -> core::option::Option<zenpixels::color::AlphaMode>
-pub const fn plane::PlanarSlice<'a>::color_space(&self) -> core::option::Option<&'a zenpixels::color::ColorSpace>
-pub const fn plane::PlanarSlice<'a>::height(&self) -> u32
-pub const fn plane::PlanarSlice<'a>::layout(&self) -> &'a plane::PlanarLayout
-pub fn plane::PlanarSlice<'a>::new(&'a [plane::AnyPlane<'a>], &'a plane::PlanarLayout, u32, u32, core::option::Option<&'a zenpixels::color::ColorSpace>, core::option::Option<zenpixels::color::AlphaMode>) -> core::result::Result<Self, plane::LayoutError>
-pub const fn plane::PlanarSlice<'a>::planes(&self) -> &'a [plane::AnyPlane<'a>]
-pub const fn plane::PlanarSlice<'a>::width(&self) -> u32
-pub struct plane::Plane<C>
-pub fn plane::Plane<&'a [T]>::into_strided_samples(self) -> &'a [T]
-pub fn plane::Plane<&'a mut [T]>::into_strided_samples_mut(self) -> &'a mut [T]
-pub fn plane::Plane<C>::height(&self) -> usize
-pub fn plane::Plane<C>::new(C, usize, usize, usize) -> core::result::Result<Self, plane::PlaneError>
-pub fn plane::Plane<C>::row(&self, usize) -> core::option::Option<&[<C as plane::SampleStorage>::Sample]>
-pub fn plane::Plane<C>::rows(&self) -> impl core::iter::traits::double_ended::DoubleEndedIterator<Item = &[<C as plane::SampleStorage>::Sample]> + core::iter::traits::exact_size::ExactSizeIterator
-pub fn plane::Plane<C>::stride(&self) -> usize
-pub fn plane::Plane<C>::strided_samples(&self) -> &[<C as plane::SampleStorage>::Sample]
-pub fn plane::Plane<C>::sub(&self, usize, usize, usize, usize) -> core::result::Result<plane::PlaneRef<'_, <C as plane::SampleStorage>::Sample>, plane::PlaneError>
-pub fn plane::Plane<C>::view(&self) -> plane::PlaneRef<'_, <C as plane::SampleStorage>::Sample>
-pub fn plane::Plane<C>::width(&self) -> usize
-pub fn plane::Plane<C>::row_mut(&mut self, usize) -> core::option::Option<&mut [<C as plane::SampleStorage>::Sample]>
-pub fn plane::Plane<C>::rows_mut(&mut self) -> impl core::iter::traits::double_ended::DoubleEndedIterator<Item = &mut [<C as plane::SampleStorage>::Sample]> + core::iter::traits::exact_size::ExactSizeIterator
-pub fn plane::Plane<C>::sub_mut(&mut self, usize, usize, usize, usize) -> core::result::Result<plane::PlaneMut<'_, <C as plane::SampleStorage>::Sample>, plane::PlaneError>
-pub fn plane::Plane<C>::view_mut(&mut self) -> plane::PlaneMut<'_, <C as plane::SampleStorage>::Sample>
-pub fn plane::Plane<&mut [T]>::split_at_row(self, usize) -> core::result::Result<(Self, Self), plane::PlaneError>
-pub fn plane::Plane<alloc::vec::Vec<T>>::try_into_vec(self) -> core::result::Result<alloc::vec::Vec<T>, Self>
-pub fn plane::Plane<plane::AlignedSamples<T>>::alloc(usize, usize) -> core::result::Result<Self, plane::PlaneError>
-pub struct plane::PlaneSpec
-pub const fn plane::PlaneSpec::encoding(self) -> plane::PlaneEncoding
-pub const fn plane::PlaneSpec::new(plane::PlaneRole, plane::PlaneEncoding) -> Self
-pub const fn plane::PlaneSpec::role(self) -> plane::PlaneRole
-pub trait plane::PlaneSample: plane::sealed::Sealed + bytemuck::pod::Pod + core::default::Default + core::cmp::PartialEq + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
-pub const plane::PlaneSample::CHANNEL_TYPE: zenpixels::layout::SampleType
-pub trait plane::SampleStorage
-pub type plane::SampleStorage::Sample: plane::PlaneSample
-pub fn plane::SampleStorage::samples(&self) -> &[Self::Sample]
-pub type &mut S::Sample = <S as plane::SampleStorage>::Sample
-pub fn &mut S::samples(&self) -> &[<S as plane::SampleStorage>::Sample]
-pub trait plane::SampleStorageMut: plane::SampleStorage
-pub fn plane::SampleStorageMut::samples_mut(&mut self) -> &mut [Self::Sample]
-pub fn &mut S::samples_mut(&mut self) -> &mut [<S as plane::SampleStorage>::Sample]
-pub type plane::AlignedPlane<T> = plane::Plane<plane::AlignedSamples<T>>
-pub type plane::PlaneBuf<T> = plane::Plane<alloc::vec::Vec<T>>
-pub type plane::PlaneMut<'a, T> = plane::Plane<&'a mut [T]>
+pub use plane::AlignedSamples
+pub use plane::BufferError
+pub use plane::LayoutError
+pub use plane::PlanarLayout
+pub use plane::PlanarView
+pub use plane::PlanarViewMut
+pub use plane::PlaneBuf
+pub use plane::PlaneFormat
+pub use plane::PlaneRole
+pub use plane::PlaneView
+pub use plane::PlaneViewMut
+pub use plane::SampleStride
 pub mod prelude
 pub use prelude::Pulse
 pub use prelude::SharedPulse
@@ -2718,13 +2461,14 @@ pub fn prelude::DecodeJob::push_decoder_from_source(self, &mut dyn source::DynRe
 pub fn prelude::DecodeJob::streaming_decoder(self, alloc::borrow::Cow<'a, [u8]>, &[zenpixels::color::PixelFormat]) -> core::result::Result<Self::StreamDec, Self::Error>
 pub fn prelude::DecodeJob::try_set_policy(&mut self, decode::DecodePolicy) -> core::result::Result<(), UnsupportedOperation>
 pub fn prelude::DecodeJob::try_with_policy(self, decode::DecodePolicy) -> core::result::Result<Self, UnsupportedOperation>
-pub fn prelude::DecodeJob::with_crop_hint(self, image::Rect) -> Self
+pub fn prelude::DecodeJob::with_crop_hint(self, zenpixels::layout::PixelRect) -> Self
 pub fn prelude::DecodeJob::with_extract_gain_map(self, bool) -> Self
 pub fn prelude::DecodeJob::with_gain_map_render(self, gainmap::GainMapRender) -> Self
 pub fn prelude::DecodeJob::with_limits(self, ResourceLimits) -> Self
 pub fn prelude::DecodeJob::with_orientation(self, OrientationHint) -> Self
 pub fn prelude::DecodeJob::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 pub fn prelude::DecodeJob::with_start_frame_index(self, u32) -> Self
+pub fn prelude::DecodeJob::wrap_sink_error(decode::SinkError) -> Self::Error
 pub type prelude::DecoderConfig::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub type prelude::DecoderConfig::Job<'a>: decode::DecodeJob<'a, Error = Self::Error> + 'static
 pub fn prelude::DecoderConfig::capabilities() -> &'static decode::DecodeCapabilities
@@ -2766,7 +2510,7 @@ pub fn prelude::DynDecodeJob::probe(&self, &[u8]) -> core::result::Result<ImageI
 pub fn prelude::DynDecodeJob::probe_full(&self, &[u8]) -> core::result::Result<ImageInfo, encode::BoxedError>
 pub fn prelude::DynDecodeJob::push_decode(alloc::boxed::Box<Self>, alloc::borrow::Cow<'a, [u8]>, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, encode::BoxedError>
 pub fn prelude::DynDecodeJob::push_decoder_from_source(alloc::boxed::Box<Self>, &mut dyn source::DynReadAt, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, encode::BoxedError>
-pub fn prelude::DynDecodeJob::set_crop_hint(&mut self, image::Rect)
+pub fn prelude::DynDecodeJob::set_crop_hint(&mut self, zenpixels::layout::PixelRect)
 pub fn prelude::DynDecodeJob::set_extract_gain_map(&mut self, bool)
 pub fn prelude::DynDecodeJob::set_gain_map_render(&mut self, gainmap::GainMapRender)
 pub fn prelude::DynDecodeJob::set_limits(&mut self, ResourceLimits)
@@ -2787,6 +2531,7 @@ pub fn prelude::DynEncodeJob::extensions(&self) -> core::option::Option<&dyn cor
 pub fn prelude::DynEncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
 pub fn prelude::DynEncodeJob::into_animation_frame_encoder(alloc::boxed::Box<Self>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
 pub fn prelude::DynEncodeJob::into_buffered_row_encoder(alloc::boxed::Box<Self>, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError>
+pub fn prelude::DynEncodeJob::into_buffered_row_encoder_with_max_bytes(alloc::boxed::Box<Self>, &advanced::EncodeDeclaration, usize) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError>
 pub fn prelude::DynEncodeJob::into_encoder(alloc::boxed::Box<Self>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError>
 pub fn prelude::DynEncodeJob::into_row_encoder(alloc::boxed::Box<Self>, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError>
 pub fn prelude::DynEncodeJob::plan_encode(&self, &advanced::EncodeDeclaration) -> core::result::Result<advanced::EncodePlan, encode::BoxedError>
@@ -2795,6 +2540,8 @@ pub fn prelude::DynEncodeJob::set_limits(&mut self, ResourceLimits)
 pub fn prelude::DynEncodeJob::set_loop_count(&mut self, core::option::Option<u32>)
 pub fn prelude::DynEncodeJob::set_pulse(&mut self, how_far::pulse::SharedPulse)
 pub fn prelude::DynEncodeJob::set_unfiltered_metadata(&mut self, Metadata)
+pub fn prelude::DynEncodeJob::try_set_gain_map_encoded(&mut self, gainmap::GainMapSource) -> core::result::Result<(), encode::BoxedError>
+pub fn prelude::DynEncodeJob::try_set_gain_map_pixels(&mut self, gainmap::DecodedGainMap) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynEncodeJob::try_set_metadata_policy(&mut self, Metadata, MetadataPolicy) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynEncodeJob::try_set_orientation_mode(&mut self, encode::EncodeOrientation) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynEncodeJob::try_set_policy(&mut self, encode::EncodePolicy) -> core::result::Result<(), encode::BoxedError>
@@ -2813,7 +2560,6 @@ pub fn prelude::DynEncoderConfig::try_fidelity_job(&self, encode::Fidelity) -> c
 pub fn prelude::DynRowEncoder::consume_output(&mut self, usize)
 pub fn prelude::DynRowEncoder::finish(alloc::boxed::Box<Self>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
 pub fn prelude::DynRowEncoder::finish_output(alloc::boxed::Box<Self>) -> core::result::Result<output_patch::OutputFinish<encode::EncodeOutput>, encode::BoxedError>
-pub fn prelude::DynRowEncoder::output_timing(&self) -> advanced::OutputTiming
 pub fn prelude::DynRowEncoder::pending_output(&self) -> &[u8]
 pub fn prelude::DynRowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn prelude::DynRowEncoder::preferred_strip_height(&self) -> u32
@@ -2822,21 +2568,22 @@ pub fn prelude::DynRowEncoder::push_rows(&mut self, zenpixels::buffer::PixelView
 pub fn prelude::DynRowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn prelude::DynStreamingDecoder::info(&self) -> &ImageInfo
 pub fn prelude::DynStreamingDecoder::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::buffer::PixelView<'_>)>, encode::BoxedError>
-pub type prelude::EncodeJob::AnimationFrameEnc: core::marker::Sized + core::marker::Send + 'static
-pub type prelude::EncodeJob::Enc: core::marker::Sized + 'static
+pub type prelude::EncodeJob::AnimationFrameEnc: encode::AnimationFrameEncoder<Error = Self::Error> + core::marker::Send + 'static
+pub type prelude::EncodeJob::Enc: encode::Encoder<Error = Self::Error> + 'static
 pub type prelude::EncodeJob::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-pub type prelude::EncodeJob::RowEnc: core::marker::Sized + 'static
+pub type prelude::EncodeJob::RowEnc: encode::RowEncoder<Error = Self::Error> + 'static
 pub fn prelude::EncodeJob::animation_frame_encoder(self) -> core::result::Result<Self::AnimationFrameEnc, Self::Error>
-pub fn prelude::EncodeJob::buffered_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<encode::BufferedRowEncoder<Self::Enc>, encode::BufferedRowError<Self::Error>> where Self::Enc: encode::Encoder<Error = Self::Error>
-pub fn prelude::EncodeJob::dyn_animation_frame_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError> where Self::AnimationFrameEnc: encode::AnimationFrameEncoder + core::marker::Send
-pub fn prelude::EncodeJob::dyn_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError> where Self::Enc: encode::Encoder + core::marker::Send
-pub fn prelude::EncodeJob::dyn_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError> where Self::RowEnc: encode::RowEncoder + core::marker::Send
-pub fn prelude::EncodeJob::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self::Enc: encode::Encoder<Error = Self::Error>
+pub fn prelude::EncodeJob::buffered_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<encode::BufferedRowEncoder<Self::Enc>, encode::BufferedRowError<Self::Error>>
+pub fn prelude::EncodeJob::dyn_animation_frame_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
+pub fn prelude::EncodeJob::dyn_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError> where Self::Enc: core::marker::Send
+pub fn prelude::EncodeJob::dyn_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError> where Self::RowEnc: core::marker::Send
+pub fn prelude::EncodeJob::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn prelude::EncodeJob::encoder(self) -> core::result::Result<Self::Enc, Self::Error>
 pub fn prelude::EncodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn prelude::EncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
-pub fn prelude::EncodeJob::into_dyn_job(self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)> where Self: core::marker::Send + 'static, Self::Enc: encode::Encoder + core::marker::Send, Self::RowEnc: encode::RowEncoder + core::marker::Send, Self::AnimationFrameEnc: encode::AnimationFrameEncoder
+pub fn prelude::EncodeJob::into_dyn_job(self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)> where Self: core::marker::Send + 'static, Self::Enc: core::marker::Send, Self::RowEnc: core::marker::Send
 pub fn prelude::EncodeJob::plan_encode(&self, &advanced::EncodeDeclaration) -> core::result::Result<advanced::EncodePlan, encode::BoxedError>
+pub fn prelude::EncodeJob::resource_limits(&self) -> core::option::Option<ResourceLimits>
 pub fn prelude::EncodeJob::row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<Self::RowEnc, Self::Error>
 pub fn prelude::EncodeJob::try_set_metadata_policy(&mut self, Metadata, MetadataPolicy) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::EncodeJob::try_set_orientation_mode(&mut self, encode::EncodeOrientation) -> core::result::Result<(), UnsupportedOperation>
@@ -2847,8 +2594,8 @@ pub fn prelude::EncodeJob::try_with_orientation_mode(self, encode::EncodeOrienta
 pub fn prelude::EncodeJob::try_with_policy(self, encode::EncodePolicy) -> core::result::Result<Self, UnsupportedOperation>
 pub fn prelude::EncodeJob::try_with_resolution(self, Resolution) -> core::result::Result<Self, errors::ResolutionError>
 pub fn prelude::EncodeJob::with_canvas_size(self, u32, u32) -> Self
-pub fn prelude::EncodeJob::with_gain_map_encoded(self, gainmap::GainMapSource) -> core::result::Result<Self, Self::Error> where Self::Enc: encode::Encoder<Error = Self::Error>
-pub fn prelude::EncodeJob::with_gain_map_pixels(self, gainmap::DecodedGainMap) -> core::result::Result<Self, Self::Error> where Self::Enc: encode::Encoder<Error = Self::Error>
+pub fn prelude::EncodeJob::with_gain_map_encoded(self, gainmap::GainMapSource) -> core::result::Result<Self, Self::Error>
+pub fn prelude::EncodeJob::with_gain_map_pixels(self, gainmap::DecodedGainMap) -> core::result::Result<Self, Self::Error>
 pub fn prelude::EncodeJob::with_limits(self, ResourceLimits) -> Self
 pub fn prelude::EncodeJob::with_loop_count(self, core::option::Option<u32>) -> Self
 pub fn prelude::EncodeJob::with_pulse(self, how_far::pulse::SharedPulse) -> Self
@@ -2862,7 +2609,7 @@ pub type prelude::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
 pub fn prelude::EncoderConfig::alpha_quality(&self) -> core::option::Option<f32>
 pub fn prelude::EncoderConfig::capabilities() -> &'static encode::EncodeCapabilities
 pub fn prelude::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
-pub fn prelude::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized, <Self::Job as encode::EncodeJob>::Enc: encode::Encoder<Error = Self::Error>
+pub fn prelude::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn prelude::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::EncoderConfig::format() -> ImageFormat
 pub fn prelude::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
@@ -2890,7 +2637,6 @@ pub type prelude::RowEncoder::Error: core::error::Error + core::marker::Send + c
 pub fn prelude::RowEncoder::consume_output(&mut self, usize)
 pub fn prelude::RowEncoder::finish(self) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn prelude::RowEncoder::finish_output(self) -> core::result::Result<output_patch::OutputFinish<encode::EncodeOutput>, Self::Error>
-pub fn prelude::RowEncoder::output_timing(&self) -> advanced::OutputTiming
 pub fn prelude::RowEncoder::pending_output(&self) -> &[u8]
 pub fn prelude::RowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn prelude::RowEncoder::preferred_strip_height(&self) -> u32
@@ -2959,22 +2705,6 @@ pub resources::ThreadingPolicy::Parallel
 pub resources::ThreadingPolicy::Sequential
 pub fn ThreadingPolicy::is_parallel(self) -> bool
 pub fn ThreadingPolicy::resolve_thread_count(self) -> u32
-pub struct resources::JobResources
-pub fn resources::JobResources::check_stop(&self) -> core::result::Result<(), enough::reason::StopReason>
-pub const fn resources::JobResources::limits(&self) -> &ResourceLimits
-pub fn resources::JobResources::new(ResourceLimits, storage::StorageBudget, how_far::pulse::SharedPulse) -> Self
-pub const fn resources::JobResources::pulse(&self) -> &how_far::pulse::SharedPulse
-pub fn resources::JobResources::record_frames(&self, u64) -> core::result::Result<u64, LimitExceeded>
-pub fn resources::JobResources::record_input_bytes(&self, u64) -> core::result::Result<u64, LimitExceeded>
-pub fn resources::JobResources::record_output_bytes(&self, u64) -> core::result::Result<u64, LimitExceeded>
-pub fn resources::JobResources::record_pixels(&self, u64) -> core::result::Result<u64, LimitExceeded>
-pub fn resources::JobResources::recorded_frames(&self) -> u64
-pub fn resources::JobResources::recorded_input_bytes(&self) -> u64
-pub fn resources::JobResources::recorded_output_bytes(&self) -> u64
-pub fn resources::JobResources::recorded_pixels(&self) -> u64
-pub const fn resources::JobResources::storage(&self) -> &storage::StorageBudget
-pub fn resources::JobResources::tighten_limits(&self, ResourceLimits) -> Self
-pub fn resources::JobResources::with_child_pulse(&self, how_far::pulse::SharedPulse) -> Self
 pub resources::ResourceLimits::max_animation_ms: core::option::Option<u64>
 pub resources::ResourceLimits::max_frames: core::option::Option<u32>
 pub resources::ResourceLimits::max_height: core::option::Option<u32>
@@ -3099,18 +2829,18 @@ pub fn source::ReadAt::read_at(&mut self, u64, &mut [u8]) -> core::result::Resul
 pub fn source::ReadAt::read_exact_at(&mut self, u64, &mut [u8]) -> core::result::Result<(), Self::Error>
 pub fn source::ReadAt::read_many_at(&mut self, &mut [(u64, &mut [u8])]) -> core::result::Result<(), Self::Error>
 pub mod storage
-#[non_exhaustive] pub enum storage::StorageError
-pub storage::StorageError::Allocation(alloc::collections::TryReserveError)
-pub storage::StorageError::Bytes
-pub storage::StorageError::Bytes::limit: usize
-pub storage::StorageError::Bytes::requested: usize
-pub storage::StorageError::Capacity
-pub storage::StorageError::Capacity::actual: usize
-pub storage::StorageError::Capacity::admitted: usize
-pub storage::StorageError::Objects
-pub storage::StorageError::Objects::limit: usize
-pub storage::StorageError::Range
-pub storage::StorageError::SizeOverflow
+#[non_exhaustive] pub enum storage::BudgetError
+pub storage::BudgetError::Allocation(alloc::collections::TryReserveError)
+pub storage::BudgetError::Bytes
+pub storage::BudgetError::Bytes::limit: usize
+pub storage::BudgetError::Bytes::requested: usize
+pub storage::BudgetError::Capacity
+pub storage::BudgetError::Capacity::actual: usize
+pub storage::BudgetError::Capacity::admitted: usize
+pub storage::BudgetError::Objects
+pub storage::BudgetError::Objects::limit: usize
+pub storage::BudgetError::Range
+pub storage::BudgetError::SizeOverflow
 pub struct storage::OwnedStorage<T>
 pub fn storage::OwnedStorage<T>::as_mut_slice(&mut self) -> &mut [T]
 pub fn storage::OwnedStorage<T>::as_slice(&self) -> &[T]
@@ -3118,26 +2848,26 @@ pub fn storage::OwnedStorage<T>::freeze(self) -> storage::SharedStorage<T>
 pub fn storage::OwnedStorage<T>::is_empty(&self) -> bool
 pub fn storage::OwnedStorage<T>::len(&self) -> usize
 pub struct storage::PreparedStorage<T>
-pub fn storage::PreparedStorage<T>::allocate(self) -> core::result::Result<storage::OwnedStorage<T>, storage::StorageError>
+pub fn storage::PreparedStorage<T>::allocate(self) -> core::result::Result<storage::OwnedStorage<T>, storage::BudgetError>
 pub fn storage::PreparedStorage<T>::reserved_bytes(&self) -> usize
 pub struct storage::SharedStorage<T>
 pub fn storage::SharedStorage<T>::as_slice(&self) -> &[T]
 pub fn storage::SharedStorage<T>::backing_allocation_bytes(&self) -> usize
 pub fn storage::SharedStorage<T>::is_empty(&self) -> bool
 pub fn storage::SharedStorage<T>::len(&self) -> usize
-pub fn storage::SharedStorage<T>::slice(&self, core::ops::range::Range<usize>) -> core::result::Result<Self, storage::StorageError>
+pub fn storage::SharedStorage<T>::slice(&self, core::ops::range::Range<usize>) -> core::result::Result<Self, storage::BudgetError>
 pub struct storage::StorageBudget(_)
-pub fn storage::StorageBudget::bytes(&self, usize) -> core::result::Result<storage::OwnedStorage<u8>, storage::StorageError>
-pub fn storage::StorageBudget::filled<T: core::marker::Copy>(&self, usize, T) -> core::result::Result<storage::OwnedStorage<T>, storage::StorageError>
-pub fn storage::StorageBudget::floats(&self, usize) -> core::result::Result<storage::OwnedStorage<f32>, storage::StorageError>
+pub fn storage::StorageBudget::bytes(&self, usize) -> core::result::Result<storage::OwnedStorage<u8>, storage::BudgetError>
+pub fn storage::StorageBudget::filled<T: core::marker::Copy>(&self, usize, T) -> core::result::Result<storage::OwnedStorage<T>, storage::BudgetError>
+pub fn storage::StorageBudget::floats(&self, usize) -> core::result::Result<storage::OwnedStorage<f32>, storage::BudgetError>
 pub fn storage::StorageBudget::max_bytes(&self) -> usize
 pub fn storage::StorageBudget::max_objects(&self) -> usize
 pub fn storage::StorageBudget::new(usize, usize) -> Self
-pub fn storage::StorageBudget::prepare_filled<T: core::marker::Copy>(&self, usize, T) -> core::result::Result<storage::PreparedStorage<T>, storage::StorageError>
-pub fn storage::StorageBudget::reserve_backing(&self, usize, core::num::nonzero::NonZeroUsize) -> core::result::Result<storage::StorageReservation, storage::StorageError>
+pub fn storage::StorageBudget::prepare_filled<T: core::marker::Copy>(&self, usize, T) -> core::result::Result<storage::PreparedStorage<T>, storage::BudgetError>
+pub fn storage::StorageBudget::reserve_backing(&self, usize, core::num::nonzero::NonZeroUsize) -> core::result::Result<storage::StorageReservation, storage::BudgetError>
 pub fn storage::StorageBudget::reserved_bytes(&self) -> usize
 pub fn storage::StorageBudget::reserved_objects(&self) -> usize
-pub fn storage::StorageBudget::words(&self, usize) -> core::result::Result<storage::OwnedStorage<u16>, storage::StorageError>
+pub fn storage::StorageBudget::words(&self, usize) -> core::result::Result<storage::OwnedStorage<u16>, storage::BudgetError>
 pub struct storage::StorageReservation
 pub const fn storage::StorageReservation::reserved_bytes(&self) -> usize
 pub const fn storage::StorageReservation::reserved_objects(&self) -> usize
@@ -3309,7 +3039,6 @@ pub TranscodeBarrier::Sequence
 pub UnsupportedOperation::AnimationDecode
 pub UnsupportedOperation::AnimationEncode
 pub UnsupportedOperation::AnimationTiming
-pub UnsupportedOperation::DecodeInto
 pub UnsupportedOperation::DecodePolicy
 pub UnsupportedOperation::EncodeOrientation
 pub UnsupportedOperation::EncodePlanning
@@ -3322,6 +3051,7 @@ pub UnsupportedOperation::MetadataRetention
 pub UnsupportedOperation::MultiImageDecode
 pub UnsupportedOperation::PixelFormat
 pub UnsupportedOperation::PullEncode
+pub UnsupportedOperation::PushDecode
 pub UnsupportedOperation::RowLevelDecode
 pub UnsupportedOperation::RowLevelEncode
 pub UnsupportedOperation::SeekableDecode
@@ -3377,14 +3107,14 @@ pub fn CodecSet::transcode(&self, &[u8], ImageFormat, encode::Fidelity, Metadata
 pub fn CodecSet::with_decode_policy(self, decode::DecodePolicy) -> Self
 pub fn CodecSet::with_decoder(self, impl decode::DecoderConfig + 'static) -> Self
 pub fn CodecSet::with_encode_policy(self, encode::EncodePolicy) -> Self
-pub fn CodecSet::with_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: encode::RowEncoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
+pub fn CodecSet::with_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
 pub fn CodecSet::with_limits(self, ResourceLimits) -> Self
 pub fn CodecSet::with_named_decoder<C>(self, advanced::RegistrationId, &'static str, C) -> core::result::Result<Self, advanced::RegistrationError> where C: decode::DecoderConfig + 'static
-pub fn CodecSet::with_named_encoder<C>(self, advanced::RegistrationId, &'static str, C) -> core::result::Result<Self, advanced::RegistrationError> where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: encode::RowEncoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
-pub fn CodecSet::with_named_send_encoder<C>(self, advanced::RegistrationId, &'static str, C) -> core::result::Result<Self, advanced::RegistrationError> where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: encode::RowEncoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
+pub fn CodecSet::with_named_encoder<C>(self, advanced::RegistrationId, &'static str, C) -> core::result::Result<Self, advanced::RegistrationError> where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
+pub fn CodecSet::with_named_send_encoder<C>(self, advanced::RegistrationId, &'static str, C) -> core::result::Result<Self, advanced::RegistrationError> where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
 pub fn CodecSet::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 pub fn CodecSet::with_role<R: advanced::FactoryRole>(self, impl core::iter::traits::collect::IntoIterator<Item = <R as advanced::FactoryRole>::Key>, advanced::NamedFactory<R>) -> core::result::Result<Self, advanced::RegistrationError>
-pub fn CodecSet::with_send_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: encode::RowEncoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
+pub fn CodecSet::with_send_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
 pub fn CodecSet::open_collection<'a, R: operation::OperationPolicy>(&self, ImageFormat, &'a mut dyn source::DynReadAt, collection::OpenRequest, R, how_far::pulse::SharedPulse) -> core::result::Result<operation::CheckedCollection<collection::Discovery<collection::ErasedCollection<'a>>, R>, whereat::at::At<operation::CollectionOperationError>>
 pub fn CodecSet::with_collection(self, impl collection::CollectionFactory + 'static) -> Self
 pub struct CodecSetIncrementalDecoder
@@ -3457,25 +3187,17 @@ pub Metadata::orientation: zenpixels::orientation::Orientation
 pub Metadata::xmp: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub fn Metadata::clear_diffuse_white(self) -> Self
 pub fn Metadata::color_primaries(&self) -> zenpixels::color::Primaries
-pub fn Metadata::filtered(&self, &MetadataPolicy) -> Metadata
 pub fn Metadata::is_empty(&self) -> bool
 pub fn Metadata::none() -> Self
 pub fn Metadata::transfer_function(&self) -> zenpixels::color::Transfer
-pub fn Metadata::with_artist(self, &str) -> Self
 pub fn Metadata::with_cicp(self, zenpixels::cicp::Cicp) -> Self
 pub fn Metadata::with_content_light_level(self, zenpixels::hdr::ContentLightLevel) -> Self
-pub fn Metadata::with_copyright(self, &str) -> Self
 pub fn Metadata::with_diffuse_white(self, zenpixels::hdr::DiffuseWhite) -> Self
 pub fn Metadata::with_exif(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
 pub fn Metadata::with_icc(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
 pub fn Metadata::with_mastering_display(self, zenpixels::hdr::MasteringDisplay) -> Self
 pub fn Metadata::with_orientation(self, zenpixels::orientation::Orientation) -> Self
 pub fn Metadata::with_xmp(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
-pub struct Rect [also: collection, frame, image]
-pub Rect::height: u32
-pub Rect::width: u32
-pub Rect::x: u32
-pub Rect::y: u32
 pub struct Resolution
 pub Resolution::unit: ResolutionUnit
 pub Resolution::x: f64
@@ -3551,14 +3273,12 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (319 types)
+## trait impls (287 types)
 
-&S: plane::SampleStorage
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
-&mut S: plane::SampleStorage, plane::SampleStorageMut, source::DynReadAt
+&mut S: source::DynReadAt
 &mut operation::BoundPolicy<R>: operation::OperationPolicy
 &mut operation::PolicySet: operation::OperationPolicy
-(): encode::AnimationFrameEncoder
 (dyn core::error::Error + 'static): CodecErrorExt
 (dyn core::error::Error + core::marker::Send + 'static): CodecErrorExt
 (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static): CodecErrorExt
@@ -3573,6 +3293,7 @@ ImageFormat: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 ImageFormatRegistry: Clone, Debug, Default
 ImageInfo: Clone, Debug, PartialEq
 ImageSequence: Clone, Debug, Default, Eq, PartialEq
+J: encode::RowEncodeStart
 LimitExceeded: Clone, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
 Metadata: Clone, Debug, Default, From<&ImageInfo>, PartialEq
 MetadataPolicy: Clone, Copy, Debug, Eq, PartialEq
@@ -3584,7 +3305,6 @@ SourceColor: Clone, Debug, Default, PartialEq
 ThreadingPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 TranscodeBarrier: Clone, Copy, Debug, Eq, PartialEq
 UnsupportedOperation: Clone, Copy, Debug, Display, Eq, Error, Hash, PartialEq, errors::CategorizedError
-[T]: plane::SampleStorage, plane::SampleStorageMut
 advanced::BoundaryAction: Clone, Copy, Debug, Eq, PartialEq
 advanced::BoundaryId: Clone, Copy, Debug, Eq, PartialEq
 advanced::ColorCarriers: Clone, Debug, Default, Eq, PartialEq
@@ -3594,7 +3314,6 @@ advanced::DecodeBoundary: Clone, Debug, Eq, PartialEq
 advanced::EncodeDeclaration: Clone, Debug, PartialEq
 advanced::EncodePlan: Clone, Debug, Eq, PartialEq
 advanced::EncodePlanError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-advanced::EncodedTransformRole: advanced::FactoryRole
 advanced::ErasedIncrementalDecoder<D>: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 advanced::Extensions: Clone, Debug, Default
 advanced::FusedIncrementalDecoder<D>: Debug, advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
@@ -3629,12 +3348,11 @@ advanced::StillEncodeJob<T>: Clone, Debug, encode::EncodeJob
 advanced::StillEncoderConfig<T>: Clone, Debug, Default, Eq, PartialEq, encode::EncoderConfig
 advanced::StripDimensions: Clone, Copy, Debug, Eq, Hash, PartialEq
 advanced::Supplements: Clone, Debug, Default, Eq, PartialEq
-advanced::Unsupported<E>: advanced::IncrementalDecode, decode::AnimationFrameDecoder, decode::StreamingDecode, encode::AnimationFrameEncoder, encode::RowEncoder
+advanced::Unsupported<E>: advanced::IncrementalDecode, decode::AnimationFrameDecoder, decode::StreamingDecode, encode::AnimationFrameEncoder, encode::Encoder, encode::RowEncoder
 alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>: encode::RowEncodeStart
 alloc::boxed::Box<D>: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
-alloc::boxed::Box<S>: plane::SampleStorage, plane::SampleStorageMut, source::DynReadAt
+alloc::boxed::Box<S>: source::DynReadAt
 alloc::boxed::Box<dyn encode::DynEncodeJob>: encode::RowEncodeStart
-alloc::vec::Vec<T>: plane::SampleStorage, plane::SampleStorageMut
 animation::AnimationFrame<'_>: Debug
 animation::FrameDuration: Clone, Copy, Debug, Eq, Hash, PartialEq
 animation::OwnedAnimationFrame: Debug
@@ -3654,7 +3372,7 @@ collection::ImageId: Clone, Debug, Eq, Hash, PartialEq
 collection::ImageRequest: Clone, Copy, Debug, Default
 collection::OpenRequest: Clone, Debug
 collection::Origin: Default
-collection::RegionRequest: Clone, Copy, Debug, Default, Eq, From<image::Rect>, PartialEq
+collection::RegionRequest: Clone, Copy, Debug, Default, Eq, From<zenpixels::layout::PixelRect>, PartialEq
 collection::SelectionError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 color::CicpEmission: Clone, Copy, Debug, Default, Eq, PartialEq
 color::ColorAuthority: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
@@ -3673,19 +3391,20 @@ decode::EmbeddedMetadata: Clone, Debug, Default, PartialEq
 decode::ErasedError: Debug, Display, Error
 decode::Event: Clone, Debug, Eq, PartialEq
 decode::FormatMatch: Clone, Copy, Debug, Eq, PartialEq
+decode::FormatSelection<'a>: Clone, Copy, Debug, Eq, PartialEq
 decode::FrameCompletion: Clone, Copy, Debug, Eq, PartialEq
 decode::MetadataUpdate: Clone, Copy, Debug, Eq, Hash, PartialEq
-decode::NegotiatedFormat<'a>: Clone, Copy, Debug, Eq, PartialEq
 decode::OutputInfo: Clone, Debug, Eq, PartialEq
 decode::RowMetadata: Clone, Debug, Default, PartialEq
 encode::AnimationOutputTiming: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 encode::BufferedEncode<E>: Debug, encode::RowEncodeStart
-encode::BufferedEncodeJob<J>: Debug
+encode::BufferedEncodeJob<J>: Debug, encode::RowEncodeStart
 encode::BufferedEncodeJob<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>>: encode::RowEncodeStart
 encode::BufferedEncodeJob<alloc::boxed::Box<dyn encode::DynEncodeJob>>: encode::RowEncodeStart
 encode::BufferedRowEncoder<E>: Debug, encode::RowEncoder
 encode::BufferedRowError<E>: Debug, Display, Error
 encode::CodecSetRowStart: Clone, Debug, encode::RowEncodeStart
+encode::DynOneShotAdapter: Debug, encode::Encoder
 encode::DynRowAdapter: Debug, From<alloc::boxed::Box<dyn encode::DynRowEncoder>>, encode::RowEncoder
 encode::EncodeCapabilities: Clone, Debug, Default, PartialEq
 encode::EncodeOrientation: Clone, Copy, Debug, Eq, PartialEq
@@ -3717,13 +3436,10 @@ estimate::ResourceEstimate: Clone, Copy, Debug, PartialEq
 estimate::SimdTier: Clone, Copy, Debug, Eq, Hash, PartialEq
 estimate::ThreadingInformation: Clone, Copy, Debug, PartialEq
 exif::ByteOrder: Clone, Copy, Debug, Eq, PartialEq
-exif::EntryRef<'e>: Clone, Copy, Debug, Eq, PartialEq
-exif::Exif<'a>: Clone, Debug, Default, Eq, PartialEq
+exif::ClassicTiff<'a>: Clone, Copy, Debug
 exif::ExifPolicy: Clone, Copy, Debug, Eq, PartialEq
-exif::Ifd: Clone, Copy, Debug, Eq, PartialEq
+exif::RawIfdEntry<'a>: Clone, Copy, Debug, Eq, PartialEq
 exif::Retention: Clone, Copy, Debug, Eq, PartialEq
-exif::TextEncoding: Clone, Copy, Debug, Eq, PartialEq
-f32: plane::PlaneSample
 frame::ColorClaim: Clone, Copy, Debug, Default, Eq, PartialEq
 frame::Frame: Clone, Debug
 frame::FrameGeometry: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -3732,24 +3448,16 @@ frame::FrameTiming: Clone, Copy, Debug, Default, Eq, PartialEq
 frame::MapError: Debug, Display, Error
 frame::Presentation: Clone, Copy, Debug, Default, Eq, PartialEq
 gainmap::DecodedGainMap: Debug
-gainmap::Fraction: Clone, Copy, Debug, Default, Eq, PartialEq
-gainmap::GainMapChannel: Clone, Copy, Debug, Default, PartialEq
-gainmap::GainMapDirection: Clone, Copy, Debug, Eq, PartialEq
-gainmap::GainMapInfo: Clone, Debug, PartialEq
-gainmap::GainMapIngestError: Clone, Debug, Display, Error, PartialEq
-gainmap::GainMapParams: Clone, Debug, Default, PartialEq
-gainmap::GainMapParseError: Clone, Debug, Display, Error, PartialEq
-gainmap::GainMapPresence: Clone, Debug, Default, PartialEq
+gainmap::GainMapInfo: Clone, Debug, Eq, PartialEq
+gainmap::GainMapIngestError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+gainmap::GainMapPresence: Clone, Debug, Default, Eq, PartialEq
 gainmap::GainMapRender: Clone, Copy, Debug, Default, PartialEq
 gainmap::GainMapSource: Clone, Debug
-gainmap::Iso21496Format: Clone, Copy, Debug, Eq, PartialEq
-gainmap::UFraction: Clone, Copy, Debug, Default, Eq, PartialEq
 helpers::CicpDisplay: Display
 image::Auxiliary: Clone, Debug, PartialEq
 image::AuxiliaryGrid: Clone, Copy, Debug, Default, Eq, PartialEq
 image::AuxiliaryKind: Clone, Debug, PartialEq
 image::ColorContribution: Clone, Copy, Debug, Eq, PartialEq
-image::ComponentCodePlane<'a>: Clone, Copy, Debug
 image::GeometryError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 image::ImageGeometry: Clone, Copy, Debug, Eq, PartialEq
 image::ImageInterpretation: Clone, Debug
@@ -3759,7 +3467,6 @@ image::OutputError: Debug, Display, Error
 image::Placement: Clone, Copy, Debug, Eq, PartialEq
 image::PlacementError: Debug, Display, Error
 image::PlacementOverlap: Clone, Copy, Debug, Eq, PartialEq
-image::Rect: Clone, Copy, Debug, Eq, Hash, PartialEq
 image::SourceSampleFormat: Clone, Debug, Eq, PartialEq
 image::ValueSlice<'a>: Clone, Copy, Debug
 image::Values: Debug
@@ -3805,7 +3512,6 @@ operation::FrameRouteFacts: Clone, Copy, Debug, Eq, PartialEq
 operation::FrameRouteOffer: Clone, Copy, Debug
 operation::FrameRouteState: Clone, Copy, Debug, Default, Eq, PartialEq
 operation::FrameSummary: Clone, Copy, Debug, Eq, PartialEq
-operation::ImageConversionOffer: Clone, Debug
 operation::ImageSummary: Clone, Debug
 operation::InputAcquisition: Clone, Copy, Debug, Default, Eq, PartialEq
 operation::MetadataTransfer: Clone, Copy, Debug, Eq, PartialEq
@@ -3835,21 +3541,7 @@ output_patch::OutputAccess: Clone, Copy, Debug, Eq, PartialEq
 output_patch::OutputFinish<T>: Debug, Default
 output_patch::Patch: Clone, Debug, Eq, PartialEq
 output_patch::PatchError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-plane::AlignedSamples<T>: Clone, Debug, Deref, DerefMut, plane::SampleStorage, plane::SampleStorageMut
-plane::AnyPlane<'a>: Clone, Copy, Debug
-plane::FloatEncoding: Clone, Copy, Debug, Eq, Hash, PartialEq
-plane::FloatEncodingError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-plane::LayoutError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-plane::PlanarLayout: Clone, Debug, Eq, Hash, PartialEq
-plane::PlanarSlice<'_>: Debug
-plane::PlanarSlice<'a>: Clone, Copy
-plane::Plane<C>: Clone, Copy, Debug
-plane::PlaneEncoding: Clone, Copy, Debug, Eq, Hash, PartialEq
-plane::PlaneError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-plane::PlaneRole: Clone, Copy, Debug, Eq, Hash, PartialEq
-plane::PlaneSpec: Clone, Copy, Debug, Eq, Hash, PartialEq
 resources::AllocPreference: Clone, Copy, Debug, Default, Eq, PartialEq
-resources::JobResources: Clone, Debug
 resources::LimitKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 source::AccessPattern: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 source::Acquisition: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -3860,41 +3552,34 @@ source::SliceReadAt<'_>: source::ReadAt
 source::SliceReadAt<'a>: Clone, Debug
 source::SourceAccess: Clone, Copy, Debug, Eq, Hash, PartialEq
 source::SourceError: Clone, Debug, Display, Eq, Error, PartialEq
-storage::OwnedStorage<T>: Debug
+storage::BudgetError: Debug, Display, Error
+storage::OwnedStorage<T>: Debug, zenpixels::storage::ByteStorage, zenpixels::storage::ByteStorageMut
 storage::PreparedStorage<T>: Debug
-storage::SharedStorage<T>: Clone, Debug, plane::SampleStorage
+storage::SharedStorage<T>: Clone, Debug, zenpixels::storage::ByteStorage
 storage::StorageBudget: Clone, Debug
-storage::StorageError: Debug, Display, Error
 storage::StorageReservation: Debug, Drop
 time::Rounding: Clone, Copy, Debug, Eq, Hash, PartialEq
 time::TimeBase: Clone, Copy, Debug, Eq, Hash, PartialEq
 time::Timestamp: Clone, Copy, Debug, Eq, Hash, PartialEq
-u16: plane::PlaneSample
-u8: plane::PlaneSample
 whereat::at::At<E>: errors::CategorizedError
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<C> decode::DynDecoderConfig for C where C: decode::DecoderConfig + 'static
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-impl<J> encode::RowEncodeStart for encode::BufferedEncodeJob<J> where J: encode::EncodeJob, <J as encode::EncodeJob>::Enc: encode::Encoder<Error = <J as encode::EncodeJob>::Error>
 impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::ops::function::FnOnce(&advanced::EncodeDeclaration) -> core::result::Result<R, E>, R: encode::RowEncoder, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-impl<C> encode::DynEncoderConfig for C where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: encode::RowEncoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
+impl<C> encode::DynEncoderConfig for C where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
 impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::ops::function::FnOnce(&advanced::EncodeDeclaration) -> core::result::Result<R, E>, R: encode::RowEncoder, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-impl<J> encode::RowEncodeStart for J where J: encode::EncodeJob, <J as encode::EncodeJob>::RowEnc: encode::RowEncoder
-impl<J> encode::RowEncodeStart for encode::BufferedEncodeJob<J> where J: encode::EncodeJob, <J as encode::EncodeJob>::Enc: encode::Encoder<Error = <J as encode::EncodeJob>::Error>
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<F, E> operation::OperationPolicy for F where F: core::ops::function::FnMut(operation::Question<'_>) -> core::result::Result<operation::Decision, whereat::at::At<E>>, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<F, E> operation::PolicyResolver for F where F: core::ops::function::FnMut(operation::Question<'_>) -> core::result::Result<operation::Decision, whereat::at::At<E>>, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<C> decode::DynDecoderConfig for C where C: decode::DecoderConfig + 'static
-impl<C> encode::DynEncoderConfig for C where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: encode::Encoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: encode::RowEncoder + core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::AnimationFrameEnc: encode::AnimationFrameEncoder
+impl<C> encode::DynEncoderConfig for C where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::ops::function::FnOnce(&advanced::EncodeDeclaration) -> core::result::Result<R, E>, R: encode::RowEncoder, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-impl<J> encode::RowEncodeStart for J where J: encode::EncodeJob, <J as encode::EncodeJob>::RowEnc: encode::RowEncoder
-impl<J> encode::RowEncodeStart for encode::BufferedEncodeJob<J> where J: encode::EncodeJob, <J as encode::EncodeJob>::Enc: encode::Encoder<Error = <J as encode::EncodeJob>::Error>
 
 ## auto traits
 
-231 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+208 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe
@@ -3927,6 +3612,7 @@ encode::BufferedEncodeJob<J>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindS
 encode::BufferedRowEncoder<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 encode::BufferedRowError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 encode::CodecSetRowStart: !RefUnwindSafe !UnwindSafe
+encode::DynOneShotAdapter: !RefUnwindSafe !Sync !UnwindSafe
 encode::DynRowAdapter: !RefUnwindSafe !Sync !UnwindSafe
 encode::EncodeOutput: !RefUnwindSafe !UnwindSafe
 encode::RowEncodeFn<F>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
@@ -3954,9 +3640,6 @@ operation::PreparedSendEncode: !RefUnwindSafe !Sync !UnwindSafe
 operation::Question<'a>: !RefUnwindSafe !UnwindSafe
 operation::RouteRejection: !RefUnwindSafe !UnwindSafe
 output_patch::OutputFinish<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-plane::AlignedSamples<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-plane::Plane<C>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-resources::JobResources: !RefUnwindSafe !UnwindSafe
 source::NativeBound<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 source::ReadAtShim<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 storage::OwnedStorage<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

@@ -745,12 +745,9 @@ where
             .map_or(usize::MAX, |b| usize::try_from(b).unwrap_or(usize::MAX));
         let cap = max_bytes.min(job_limit);
         let enc = job.encoder().map_err(|e| Box::new(e) as BoxedError)?;
-        let buffered = crate::buffered_row_encoder::BufferedRowEncoder::with_max_bytes(
-            enc,
-            declaration,
-            cap,
-        )
-        .map_err(|e| Box::new(e) as BoxedError)?;
+        let buffered =
+            crate::buffered_row_encoder::BufferedRowEncoder::with_max_bytes(enc, declaration, cap)
+                .map_err(|e| Box::new(e) as BoxedError)?;
         Ok(Box::new(RowEncoderShim(buffered)))
     }
 

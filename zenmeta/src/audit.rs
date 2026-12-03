@@ -3,13 +3,13 @@
 //! Audits do not filter or certify privacy. Unknown/opaque content is reported,
 //! never interpreted as harmless. EXIF entries use the borrowing iterator;
 //! XML is optional (`xmp` feature). No image pixels are touched.
+use crate::exif::Exif;
 use alloc::{
     collections::BTreeMap,
     format,
     string::{String, ToString},
     vec::Vec,
 };
-use crate::exif::Exif;
 use zencodec::exif::ByteOrder;
 
 /// An inspected field. Values use escaped text or typed numeric/hex notation.

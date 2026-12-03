@@ -226,10 +226,11 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     let bt709 = Cicp::new(1, 13, 1, false);
     let tb = TimeBase::new(1, 30).unwrap();
 
-    let full_interp = Arc::new(
-        FrameInterpretation::new(FrameGeometry::full(cw, ch), layout)
-            .with_color(ColorClaim::new(None, None, Some(bt709))),
-    );
+    let full_interp =
+        Arc::new(
+            FrameInterpretation::new(FrameGeometry::full(cw, ch), layout)
+                .with_color(ColorClaim::new(None, None, Some(bt709))),
+        );
     let full_frame = Frame::new(
         Arc::clone(&planes),
         full_interp,

@@ -12,6 +12,10 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(x.copyright(), y.copyright(), "copyright drift");
         assert_eq!(x.artist(), y.artist(), "artist drift");
         assert_eq!(x.has_gps(), y.has_gps(), "gps presence drift");
-        assert_eq!(x.has_thumbnail(), y.has_thumbnail(), "thumbnail presence drift");
+        assert_eq!(
+            x.has_thumbnail(),
+            y.has_thumbnail(),
+            "thumbnail presence drift"
+        );
     }
 });

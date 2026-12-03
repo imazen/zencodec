@@ -5,7 +5,11 @@ use libfuzzer_sys::fuzz_target;
 use zenmeta::exif::{Exif, ExifPolicy, Retention, retain};
 
 fn ret(bit: bool) -> Retention {
-    if bit { Retention::Keep } else { Retention::Discard }
+    if bit {
+        Retention::Keep
+    } else {
+        Retention::Discard
+    }
 }
 
 fuzz_target!(|data: &[u8]| {

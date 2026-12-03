@@ -12,6 +12,7 @@ import { advancedContractsPage } from './site/advanced-contracts.mjs';
 import { contractsPage } from './site/contracts.mjs';
 import { gapsPage } from './site/gaps.mjs';
 import { codeFirstPage, inlineContext } from './site/code-first.mjs';
+import { atlasPage } from './site/atlas.mjs';
 const docs = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(docs);
 const dest = path.join(docs, '_site');
@@ -149,7 +150,8 @@ await writeFile(path.join(dest,'ideal.html'),await idealPage({sha,codePanel,apiP
 await writeFile(path.join(dest,'contracts.html'),await contractsPage({sha,docs}));
 await writeFile(path.join(dest,'advanced.html'),await advancedContractsPage({sha,docs,apiPanels,flow}));
 await writeFile(path.join(dest,'gaps.html'),gapsPage({sha,apiPanels,flow,compile:await readFile(path.join(docs,'site/compile-time.html'),'utf8')}));
-for(const file of ['styles.css','app.mjs','migration.css','migration-ui.mjs','ideal.css','ideal-ui.mjs','code-first.css','code-first-ui.mjs','catalog-search.mjs']) await copyFile(path.join(docs,'site',file),path.join(dest,file));
+await writeFile(path.join(dest,'atlas.html'),atlasPage({sha}));
+for(const file of ['styles.css','app.mjs','migration.css','migration-ui.mjs','ideal.css','ideal-ui.mjs','code-first.css','code-first-ui.mjs','catalog-search.mjs','atlas.css','atlas-ui.mjs']) await copyFile(path.join(docs,'site',file),path.join(dest,file));
 await copyFile(path.join(docs,'migration-baseline.json'),path.join(dest,'migration-baseline.json'));
 await copyFile(path.join(docs,'examples/journeys.rs'),path.join(dest,'journeys.rs'));
 await copyFile(path.join(docs,'examples/jpeg_policy.rs'),path.join(dest,'jpeg_policy.rs'));

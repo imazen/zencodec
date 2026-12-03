@@ -13,12 +13,12 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use core::fmt;
 
+use crate::resources::JobResources;
 use zencodec::Pulse;
 use zencodec::advanced::FactoryRole;
 use zencodec::decode::{BoxedError, ErasedError, Input};
 use zencodec::encode::Fidelity;
 use zencodec::plane::PlanarLayout;
-use crate::resources::JobResources;
 use zencodec::source::{AccessPattern, NativeBound, SourceAccess};
 use zencodec::time::TimeBase;
 

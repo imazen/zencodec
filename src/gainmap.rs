@@ -1,8 +1,10 @@
 //! Cross-codec gain map interchange types (converged onto [`zenpixels::GainMapMetadata`]).
 //!
-//! Codec-level gain-map carriers ([`GainMapInfo`], [`GainMapPresence`],
-//! [`GainMapRender`], [`GainMapSource`], [`DecodedGainMap`]) live here using
-//! `zenpixels`' exact-rational [`GainMapMetadata`] with zero `libm` dependency.
+//! Codec-level gain-map carriers ([`crate::gainmap::GainMapInfo`],
+//! [`crate::gainmap::GainMapPresence`], [`crate::gainmap::GainMapRender`],
+//! [`crate::gainmap::GainMapSource`], [`crate::gainmap::DecodedGainMap`]) live
+//! here using `zenpixels`' exact-rational [`zenpixels::GainMapMetadata`] with
+//! zero `libm` dependency.
 //!
 //! ISO 21496-1 binary wire parsing/serialization (`parse_iso21496_fmt`,
 //! `serialize_iso21496_fmt`), UltraHDR XMP, and Apple MakerNote HDR helpers live
@@ -324,7 +326,15 @@ mod tests {
         );
         let gray8 = PixelBuf::from_bytes(vec![128; 4], 2, 2, untagged_gray8.clone()).unwrap();
         let gm = DecodedGainMap::try_new(gray8, info.clone()).unwrap();
-        assert_eq!((gm.width(), gm.height(), gm.channels(), gm.metadata.bit_depth), (2, 2, 1, 8));
+        assert_eq!(
+            (
+                gm.width(),
+                gm.height(),
+                gm.channels(),
+                gm.metadata.bit_depth
+            ),
+            (2, 2, 1, 8)
+        );
 
         // Tagged sRGB buffer must be rejected (gain map must be Untagged).
         let srgb = PixelBuf::from_bytes(vec![0; 12], 2, 2, PixelFormat::RGB8_SRGB).unwrap();

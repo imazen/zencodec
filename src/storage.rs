@@ -171,9 +171,11 @@ impl StorageBudget {
         objects: NonZeroUsize,
     ) -> Result<StorageReservation, BudgetError> {
         let obj_count = objects.get();
-        add_bounded(&self.0.objects, obj_count, self.0.max_objects).ok_or(BudgetError::Objects {
-            limit: self.0.max_objects,
-        })?;
+        add_bounded(&self.0.objects, obj_count, self.0.max_objects).ok_or(
+            BudgetError::Objects {
+                limit: self.0.max_objects,
+            },
+        )?;
         if add_bounded(&self.0.bytes, bytes, self.0.max_bytes).is_none() {
             self.0.objects.fetch_sub(obj_count, Ordering::Release);
             return Err(BudgetError::Bytes {
@@ -463,7 +465,9 @@ mod byte_storage_tests {
     fn owned_storage_backs_pixel_buf_zero_copy_and_releases_budget_on_drop() {
         let budget = StorageBudget::new(64, 2);
         let mut owned = budget.bytes(16).unwrap();
-        owned.as_mut_slice().copy_from_slice(&(0u8..16).collect::<Vec<_>>());
+        owned
+            .as_mut_slice()
+            .copy_from_slice(&(0u8..16).collect::<Vec<_>>());
         let ptr = owned.as_slice().as_ptr();
         assert_eq!(budget.reserved_bytes(), 16);
         assert_eq!(budget.reserved_objects(), 1);

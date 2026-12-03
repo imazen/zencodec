@@ -1,5 +1,5 @@
 # zenmeta public API — additions from non-default features
-# features: apple,audit,inventory,rewrite,std,xmp
+# features: apple,audit,gainmap,inventory,rewrite,std,xmp
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,55 +9,59 @@
 
 ## summary
 #
-#   pub modules                                11
-#   pub types (struct/enum/trait/alias)        37
-#   pub consts/statics                         25
-#   free functions                             31
-#   inherent methods                           97
-#   struct fields                              93
-#   enum variants                              48
-#   trait roster entries (type × trait)       101
-#   auto-trait-complete types                  34
+#   pub modules                                17
+#   pub types (struct/enum/trait/alias)        50
+#   pub consts/statics                         34
+#   free functions                             55
+#   inherent methods                          119
+#   struct fields                             128
+#   enum variants                              66
+#   re-exports                                  7
+#   trait roster entries (type × trait)       133
+#   auto-trait-complete types                  40
 #   auto-trait exceptions                       2
 #
 # per-module pub lines:
-#   (root)                            8
-#   apple                            26
+#   (root)                            9
+#   apple                            40
 #   audit                            24
 #   bplist                           11
+#   gainmap                         119
 #   ifd                             185
 #   rewrite                          21
 #   xmp                              67
 
-## items (341 lines)
+## items (444 lines)
 
 pub mod apple
+pub mod apple::compatibility
+pub fn apple::compatibility::headroom_stops(&apple::AppleHdrInfo) -> core::option::Option<f64> [also: gainmap::apple::compatibility]
 pub mod apple::tags
-pub const apple::tags::HDR_GAIN: u16
-pub const apple::tags::HDR_HEADROOM: u16
-pub const apple::tags::HDR_IMAGE_TYPE: u16
-pub struct apple::AppleHdrInfo
+pub const apple::tags::HDR_GAIN: u16 [also: gainmap::apple::tags]
+pub const apple::tags::HDR_HEADROOM: u16 [also: gainmap::apple::tags]
+pub const apple::tags::HDR_IMAGE_TYPE: u16 [also: gainmap::apple::tags]
+pub struct apple::AppleHdrInfo [also: gainmap::apple]
 pub apple::AppleHdrInfo::hdr_gain: f64
 pub apple::AppleHdrInfo::hdr_headroom: core::option::Option<f64>
 pub apple::AppleHdrInfo::hdr_image_type: core::option::Option<i32>
 pub fn apple::AppleHdrInfo::has_gain_map(&self) -> bool
 pub fn apple::AppleHdrInfo::headroom_stops(&self) -> core::option::Option<f64>
 pub fn apple::AppleHdrInfo::is_hdr(&self) -> bool
-pub struct apple::AppleMakerNote<'a>
+pub struct apple::AppleMakerNote<'a> [also: gainmap::apple]
 pub fn apple::AppleMakerNote<'a>::byte_order(&self) -> zencodec::exif::ByteOrder
 pub fn apple::AppleMakerNote<'a>::entries(&self) -> impl core::iter::traits::iterator::Iterator<Item = core::result::Result<apple::MakerNoteEntry<'a>, apple::MakerNoteEntryError>> + '_
 pub fn apple::AppleMakerNote<'a>::parse(&'a [u8]) -> core::option::Option<Self>
-pub struct apple::MakerNoteEntry<'a>
+pub struct apple::MakerNoteEntry<'a> [also: gainmap::apple]
 pub fn apple::MakerNoteEntry<'a>::count(&self) -> u32
 pub fn apple::MakerNoteEntry<'a>::kind(&self) -> u16
 pub fn apple::MakerNoteEntry<'a>::tag(&self) -> u16
 pub fn apple::MakerNoteEntry<'a>::value(&self) -> &'a [u8]
-#[non_exhaustive] pub struct apple::MakerNoteEntryError
+#[non_exhaustive] pub struct apple::MakerNoteEntryError [also: gainmap::apple]
 pub apple::MakerNoteEntryError::index: usize
 pub apple::MakerNoteEntryError::tag: core::option::Option<u16>
-pub fn apple::from_apple_headroom(&apple::AppleHdrInfo) -> core::option::Option<zencodec::gainmap::GainMapParams>
-pub fn apple::parse_apple_makernote(&[u8]) -> core::option::Option<apple::AppleHdrInfo>
-pub fn apple::parse_exif_for_apple_hdr(&[u8]) -> core::option::Option<apple::AppleHdrInfo>
+pub fn apple::from_apple_headroom(&apple::AppleHdrInfo) -> core::option::Option<zenpixels::color::GainMapMetadata> [also: gainmap::apple]
+pub fn apple::parse_apple_makernote(&[u8]) -> core::option::Option<apple::AppleHdrInfo> [also: apple::compatibility, gainmap::apple, gainmap::apple::compatibility]
+pub fn apple::parse_exif_for_apple_hdr(&[u8]) -> core::option::Option<apple::AppleHdrInfo> [also: apple::compatibility, gainmap::apple, gainmap::apple::compatibility]
 pub mod audit
 #[non_exhaustive] pub enum audit::Change<'a>
 pub audit::Change::Added(&'a audit::Entry)
@@ -95,6 +99,123 @@ pub bplist::PlistValue::Real(f64)
 pub bplist::PlistValue::String(alloc::string::String)
 pub bplist::PlistValue::Uid(u64)
 pub fn bplist::parse_bplist(&[u8]) -> core::option::Option<bplist::PlistValue>
+pub mod gainmap
+pub use gainmap::GainMapChannels
+pub use gainmap::GainMapColorSpace
+pub use gainmap::GainMapComponent
+pub use gainmap::GainMapDirection
+pub use gainmap::GainMapMetadata
+pub use gainmap::SignedFraction
+pub use gainmap::UnsignedFraction
+pub mod gainmap::apple
+pub mod gainmap::apple::compatibility
+pub mod gainmap::apple::tags
+pub gainmap::apple::AppleHdrInfo::hdr_gain: f64
+pub gainmap::apple::AppleHdrInfo::hdr_headroom: core::option::Option<f64>
+pub gainmap::apple::AppleHdrInfo::hdr_image_type: core::option::Option<i32>
+pub fn apple::AppleHdrInfo::has_gain_map(&self) -> bool
+pub fn apple::AppleHdrInfo::headroom_stops(&self) -> core::option::Option<f64>
+pub fn apple::AppleHdrInfo::is_hdr(&self) -> bool
+pub fn apple::AppleMakerNote<'a>::byte_order(&self) -> zencodec::exif::ByteOrder
+pub fn apple::AppleMakerNote<'a>::entries(&self) -> impl core::iter::traits::iterator::Iterator<Item = core::result::Result<apple::MakerNoteEntry<'a>, apple::MakerNoteEntryError>> + '_
+pub fn apple::AppleMakerNote<'a>::parse(&'a [u8]) -> core::option::Option<Self>
+pub fn apple::MakerNoteEntry<'a>::count(&self) -> u32
+pub fn apple::MakerNoteEntry<'a>::kind(&self) -> u16
+pub fn apple::MakerNoteEntry<'a>::tag(&self) -> u16
+pub fn apple::MakerNoteEntry<'a>::value(&self) -> &'a [u8]
+pub gainmap::apple::MakerNoteEntryError::index: usize
+pub gainmap::apple::MakerNoteEntryError::tag: core::option::Option<u16>
+pub mod gainmap::xmp
+#[non_exhaustive] pub enum gainmap::xmp::Strictness [also: xmp::gainmap]
+pub gainmap::xmp::Strictness::Lenient
+pub gainmap::xmp::Strictness::Strict
+#[non_exhaustive] pub enum gainmap::xmp::XmpError [also: xmp::gainmap]
+pub gainmap::xmp::XmpError::Invalid(alloc::string::String)
+pub gainmap::xmp::XmpError::LengthLimit
+pub gainmap::xmp::XmpError::LengthLimit::got: usize
+pub gainmap::xmp::XmpError::LengthLimit::max: usize
+pub gainmap::xmp::XmpError::MissingRequired
+pub gainmap::xmp::XmpError::MissingRequired::property: &'static str
+pub gainmap::xmp::XmpError::NotUltraHdr
+pub struct gainmap::xmp::ParsedGainMapXmp [also: xmp::gainmap]
+pub gainmap::xmp::ParsedGainMapXmp::gain_map_byte_len: core::option::Option<usize>
+pub gainmap::xmp::ParsedGainMapXmp::params: zenpixels::color::GainMapMetadata
+pub const gainmap::xmp::CONTAINER_NAMESPACE: &str [also: xmp::gainmap]
+pub const gainmap::xmp::HDRGM_NAMESPACE: &str [also: xmp::gainmap]
+pub const gainmap::xmp::ITEM_NAMESPACE: &str [also: xmp::gainmap]
+pub const gainmap::xmp::MAX_XMP_LENGTH: usize [also: xmp::gainmap]
+pub fn gainmap::xmp::generate_gainmap_xmp(&zenpixels::color::GainMapMetadata) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError> [also: xmp::gainmap]
+pub fn gainmap::xmp::generate_primary_xmp(usize) -> alloc::string::String [also: xmp::gainmap]
+pub fn gainmap::xmp::generate_primary_xmp_with_items(&[xmp::container::ContainerItem]) -> alloc::string::String [also: xmp::gainmap]
+pub fn gainmap::xmp::generate_xmp(&zenpixels::color::GainMapMetadata, usize) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError> [also: xmp::gainmap]
+pub fn gainmap::xmp::generate_xmp_with_items(&zenpixels::color::GainMapMetadata, &[xmp::container::ContainerItem]) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError> [also: xmp::gainmap]
+pub fn gainmap::xmp::parse_xmp(&str) -> core::result::Result<xmp::gainmap::ParsedGainMapXmp, xmp::gainmap::XmpError> [also: xmp::gainmap]
+pub fn gainmap::xmp::parse_xmp_full(&str) -> (core::option::Option<zenpixels::color::GainMapMetadata>, alloc::vec::Vec<xmp::container::ContainerItem>) [also: xmp::gainmap]
+pub fn gainmap::xmp::parse_xmp_with(&str, xmp::gainmap::Strictness) -> core::result::Result<xmp::gainmap::ParsedGainMapXmp, xmp::gainmap::XmpError> [also: xmp::gainmap]
+pub fn gainmap::xmp::validate_for_xmp(&zenpixels::color::GainMapMetadata) -> core::result::Result<(), xmp::gainmap::XmpError> [also: xmp::gainmap]
+#[non_exhaustive] pub enum gainmap::GainMapParseError
+pub gainmap::GainMapParseError::Allocation
+pub gainmap::GainMapParseError::InvalidGamma
+pub gainmap::GainMapParseError::InvalidGamma::channel: usize
+pub gainmap::GainMapParseError::InvalidGamma::value: f64
+pub gainmap::GainMapParseError::MinExceedsMax
+pub gainmap::GainMapParseError::MinExceedsMax::channel: usize
+pub gainmap::GainMapParseError::MinExceedsMax::max: f64
+pub gainmap::GainMapParseError::MinExceedsMax::min: f64
+pub gainmap::GainMapParseError::NonFiniteValue
+pub gainmap::GainMapParseError::NonFiniteValue::field: &'static str
+pub gainmap::GainMapParseError::TruncatedData
+pub gainmap::GainMapParseError::TruncatedData::actual: usize
+pub gainmap::GainMapParseError::TruncatedData::expected: usize
+pub gainmap::GainMapParseError::UnrepresentableValue
+pub gainmap::GainMapParseError::UnrepresentableValue::field: &'static str
+pub gainmap::GainMapParseError::UnsupportedVersion
+pub gainmap::GainMapParseError::UnsupportedVersion::version: u16
+pub gainmap::GainMapParseError::UrnMismatch
+pub gainmap::GainMapParseError::ZeroDenominator
+pub gainmap::GainMapParseError::ZeroDenominator::field: &'static str
+#[non_exhaustive] pub enum gainmap::Iso21496Format
+pub gainmap::Iso21496Format::AvifTmap = 1
+pub gainmap::Iso21496Format::JpegApp2BodyWithUrn = 3
+pub gainmap::Iso21496Format::JxlJhgm = 2
+pub struct gainmap::Fraction
+pub gainmap::Fraction::denominator: u32
+pub gainmap::Fraction::numerator: i32
+pub fn gainmap::Fraction::from_f64_cf(f64) -> Self
+pub fn gainmap::Fraction::is_valid(&self) -> bool
+pub fn gainmap::Fraction::to_f64(self) -> f64
+pub struct gainmap::IsoGainMapChannel
+pub gainmap::IsoGainMapChannel::alternate_offset: f64
+pub gainmap::IsoGainMapChannel::base_offset: f64
+pub gainmap::IsoGainMapChannel::gamma: f64
+pub gainmap::IsoGainMapChannel::max: f64
+pub gainmap::IsoGainMapChannel::min: f64
+#[non_exhaustive] pub struct gainmap::IsoGainMapRecord
+pub gainmap::IsoGainMapRecord::alternate_hdr_headroom: f64
+pub gainmap::IsoGainMapRecord::backward_direction: bool
+pub gainmap::IsoGainMapRecord::base_hdr_headroom: f64
+pub gainmap::IsoGainMapRecord::channels: [gainmap::IsoGainMapChannel; 3]
+pub gainmap::IsoGainMapRecord::use_base_color_space: bool
+pub fn gainmap::IsoGainMapRecord::direction(&self) -> zenpixels::color::GainMapDirection
+pub fn gainmap::IsoGainMapRecord::from_metadata(&zenpixels::color::GainMapMetadata) -> Self
+pub fn gainmap::IsoGainMapRecord::is_single_channel(&self) -> bool
+pub fn gainmap::IsoGainMapRecord::iso_channel_count(&self) -> core::option::Option<u8>
+pub fn gainmap::IsoGainMapRecord::to_metadata(&self) -> core::result::Result<zenpixels::color::GainMapMetadata, gainmap::GainMapParseError>
+pub fn gainmap::IsoGainMapRecord::validate(&self) -> core::result::Result<(), gainmap::GainMapParseError>
+pub struct gainmap::UFraction
+pub gainmap::UFraction::denominator: u32
+pub gainmap::UFraction::numerator: u32
+pub fn gainmap::UFraction::from_f64_cf(f64) -> Self
+pub fn gainmap::UFraction::is_valid(&self) -> bool
+pub fn gainmap::UFraction::to_f64(self) -> f64
+pub const gainmap::ISO_21496_1_PRIMARY_APP2_BODY: &[u8; 32]
+pub const gainmap::ISO_21496_1_URN: &[u8; 28]
+pub fn gainmap::parse_iso21496_fmt(&[u8], gainmap::Iso21496Format) -> core::result::Result<gainmap::IsoGainMapRecord, gainmap::GainMapParseError>
+pub fn gainmap::parse_iso21496_metadata(&[u8], gainmap::Iso21496Format) -> core::result::Result<zenpixels::color::GainMapMetadata, gainmap::GainMapParseError>
+pub fn gainmap::serialize_iso21496_fmt(&gainmap::IsoGainMapRecord, gainmap::Iso21496Format) -> core::result::Result<alloc::vec::Vec<u8>, gainmap::GainMapParseError>
+pub fn gainmap::serialize_iso21496_fmt_into(&gainmap::IsoGainMapRecord, gainmap::Iso21496Format, &mut alloc::vec::Vec<u8>) -> core::result::Result<(), gainmap::GainMapParseError>
+pub fn gainmap::serialize_iso21496_metadata(&zenpixels::color::GainMapMetadata, gainmap::Iso21496Format) -> core::result::Result<alloc::vec::Vec<u8>, gainmap::GainMapParseError>
+pub fn gainmap::serialize_iso21496_metadata_into(&zenpixels::color::GainMapMetadata, gainmap::Iso21496Format, &mut alloc::vec::Vec<u8>) -> core::result::Result<(), gainmap::GainMapParseError>
 pub mod ifd
 pub mod ifd::tags
 pub fn ifd::tags::tag_known(ifd::walk::Kind, u16) -> bool
@@ -328,10 +449,8 @@ pub fn xmp::container::Directory<'a>::rewrite_item_lengths(&self, &[(&str, usize
 pub fn xmp::container::generate_container_directory(&[xmp::container::ContainerItem]) -> alloc::string::String
 pub fn xmp::container::parse_container_items(&str) -> alloc::vec::Vec<xmp::container::ContainerItem>
 pub mod xmp::gainmap
-#[non_exhaustive] pub enum xmp::gainmap::Strictness
 pub xmp::gainmap::Strictness::Lenient
 pub xmp::gainmap::Strictness::Strict
-#[non_exhaustive] pub enum xmp::gainmap::XmpError
 pub xmp::gainmap::XmpError::Invalid(alloc::string::String)
 pub xmp::gainmap::XmpError::LengthLimit
 pub xmp::gainmap::XmpError::LengthLimit::got: usize
@@ -339,22 +458,8 @@ pub xmp::gainmap::XmpError::LengthLimit::max: usize
 pub xmp::gainmap::XmpError::MissingRequired
 pub xmp::gainmap::XmpError::MissingRequired::property: &'static str
 pub xmp::gainmap::XmpError::NotUltraHdr
-pub struct xmp::gainmap::ParsedGainMapXmp
 pub xmp::gainmap::ParsedGainMapXmp::gain_map_byte_len: core::option::Option<usize>
-pub xmp::gainmap::ParsedGainMapXmp::params: zencodec::gainmap::GainMapParams
-pub const xmp::gainmap::CONTAINER_NAMESPACE: &str
-pub const xmp::gainmap::HDRGM_NAMESPACE: &str
-pub const xmp::gainmap::ITEM_NAMESPACE: &str
-pub const xmp::gainmap::MAX_XMP_LENGTH: usize
-pub fn xmp::gainmap::generate_gainmap_xmp(&zencodec::gainmap::GainMapParams) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError>
-pub fn xmp::gainmap::generate_primary_xmp(usize) -> alloc::string::String
-pub fn xmp::gainmap::generate_primary_xmp_with_items(&[xmp::container::ContainerItem]) -> alloc::string::String
-pub fn xmp::gainmap::generate_xmp(&zencodec::gainmap::GainMapParams, usize) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError>
-pub fn xmp::gainmap::generate_xmp_with_items(&zencodec::gainmap::GainMapParams, &[xmp::container::ContainerItem]) -> core::result::Result<alloc::string::String, xmp::gainmap::XmpError>
-pub fn xmp::gainmap::parse_xmp(&str) -> core::result::Result<xmp::gainmap::ParsedGainMapXmp, xmp::gainmap::XmpError>
-pub fn xmp::gainmap::parse_xmp_full(&str) -> (core::option::Option<zencodec::gainmap::GainMapParams>, alloc::vec::Vec<xmp::container::ContainerItem>)
-pub fn xmp::gainmap::parse_xmp_with(&str, xmp::gainmap::Strictness) -> core::result::Result<xmp::gainmap::ParsedGainMapXmp, xmp::gainmap::XmpError>
-pub fn xmp::gainmap::validate_for_xmp(&zencodec::gainmap::GainMapParams) -> core::result::Result<(), xmp::gainmap::XmpError>
+pub xmp::gainmap::ParsedGainMapXmp::params: zenpixels::color::GainMapMetadata
 #[non_exhaustive] pub enum xmp::Error
 pub xmp::Error::Duplicate(alloc::string::String)
 pub xmp::Error::Limit
@@ -373,7 +478,7 @@ pub fn xmp::Property::name(&self) -> &str
 pub fn xmp::Property::namespace(&self) -> &str
 pub fn xmp::Property::value(&self) -> &str
 
-## trait impls (29 types)
+## trait impls (35 types)
 
 apple::AppleHdrInfo: Clone, Copy, Debug, Default, PartialEq
 apple::AppleMakerNote<'a>: Debug
@@ -384,6 +489,12 @@ audit::Entry: Clone, Debug, Eq, PartialEq
 audit::Finding: Clone, Debug, Eq, PartialEq
 audit::Report: Clone, Debug, Default, Eq, PartialEq
 bplist::PlistValue: Clone, Debug, PartialEq
+gainmap::Fraction: Clone, Copy, Debug, Default, Eq, PartialEq
+gainmap::GainMapParseError: Clone, Debug, Display, Error, PartialEq
+gainmap::Iso21496Format: Clone, Copy, Debug, Eq, PartialEq
+gainmap::IsoGainMapChannel: Clone, Copy, Debug, Default, PartialEq
+gainmap::IsoGainMapRecord: Clone, Debug, Default, PartialEq
+gainmap::UFraction: Clone, Copy, Debug, Default, Eq, PartialEq
 ifd::walk::ChunkUse: Clone, Debug, Default
 ifd::walk::DecodedChunkGeometry: Clone, Copy, Debug
 ifd::walk::Entry: Clone, Debug
@@ -401,12 +512,12 @@ xmp::Packet<'a>: Debug
 xmp::Property: Clone, Debug, Eq, PartialEq
 xmp::container::ContainerItem: Clone, Debug, Eq, PartialEq
 xmp::container::ItemSemantic: Clone, Debug, Eq, PartialEq
-xmp::gainmap::ParsedGainMapXmp: Clone, Debug, PartialEq
+xmp::gainmap::ParsedGainMapXmp: Clone, Debug, Eq, PartialEq
 xmp::gainmap::Strictness: Clone, Copy, Debug, Default, Eq, PartialEq
 xmp::gainmap::XmpError: Debug, Display, Error
 
 ## auto traits
 
-34 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+40 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 ifd::walk::Walk<'a>: !Freeze !RefUnwindSafe !Sync
 rewrite::Context<'a>: !RefUnwindSafe !Send !Sync !UnwindSafe

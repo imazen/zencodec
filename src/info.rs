@@ -1058,10 +1058,7 @@ mod tests {
             "{}",
             crate::helpers::CicpDisplay(Cicp::BT2100_PQ_YCBCR_FULL)
         );
-        assert_eq!(
-            s,
-            "BT.2020 / PQ (SMPTE ST 2084) / BT.2020 NCL (full range)"
-        );
+        assert_eq!(s, "BT.2020 / PQ (SMPTE ST 2084) / BT.2020 NCL (full range)");
     }
 
     #[test]

@@ -83,9 +83,7 @@ fn frame(data: Data, encoding: SampleEncoding, epoch: u32) -> Frame {
         .unwrap();
     let plane = match data {
         Data::AccountedU8(s) => zencodec::plane::PlaneBuf::from_external(s, 3, 2, 4, fmt).unwrap(),
-        Data::AccountedU16(s) => {
-            zencodec::plane::PlaneBuf::from_external(s, 3, 2, 8, fmt).unwrap()
-        }
+        Data::AccountedU16(s) => zencodec::plane::PlaneBuf::from_external(s, 3, 2, 8, fmt).unwrap(),
     };
     let picture = OwnedPlanes::new(vec![plane]);
     let interpretation = FrameInterpretation::new(

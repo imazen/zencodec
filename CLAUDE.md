@@ -39,40 +39,26 @@ is tracked in issue #187.
 
 Shared traits and types for zen* image codecs.
 
-## Current `zenpixels 0.5` integration notes
+## Current `zenpixels 0.5.1` integration notes
 
-- Workspace crates target `zenpixels` / `zenpixels-convert` 0.5 `main`
-  (`43d428a2`) with published `garb` and `linear-srgb` from crates.io.
-- `DecodeOutput` boxes `DecodeDetails` to stay compact (`<= 200` bytes on
-  64-bit targets).
-- `Frame::map` and `Frame::with_planar` validate geometry, plane counts,
-  `MappedPlanes::encoding`, and `FrameInterpretation::alpha_mode` upfront before
-  exposing sample slices.
-- Downstream native codec harnesses in `perf/` remain tracked for migration
-  under issues #207 and #194.
+- Workspace crates target `zenpixels` / `zenpixels-convert` 0.5.1 (`08f3753f`) with published `garb` and `linear-srgb` from crates.io.
+- `zencodec` has **zero `libm`** and **zero `kamadak-exif`** dependencies (`thumbv7em-none-eabihf` and `wasm32-wasip1` verified).
+- `zencodec::plane` is a 32-line re-export of `zenpixels` planar types (`PlanarLayout`, `PlanarView`, `PlaneBuf`, `PlaneFormat`, `PlaneRole`, `PlaneView`, `SampleStride`, `LayoutError`); `zencodec::gainmap` converges onto `zenpixels::GainMapMetadata`; `zencodec::Rect` is replaced by `zenpixels::PixelRect`.
+- `DecodeOutput` boxes `DecodeDetails` to stay compact (`<= 200` bytes on 64-bit targets).
+- `Frame::map` and `Frame::with_planar` validate geometry, plane counts, `PlaneFormat`, and `FrameInterpretation::alpha_mode` upfront using stack-allocated `[PlaneView<'_>; 4]` (zero heap alloc).
+- Downstream native codec harnesses in `perf/` remain tracked for migration under issues #207 and #194.
 
 ## Workspace Layout
 
-This repo is a Cargo workspace:
-- **`zencodec`** (root package) — the published traits/types crate.
-- **`zencodec-testkit/`** (member, unpublished) — conformance harness codec
-  crates run against their own `EncoderConfig`/`DecoderConfig`. Ships
-  `check_metadata_no_leak` (privacy), `check_cross_path_pixel_equivalence`,
-  `check_orientation_roundtrip`, and a comprehensive bidirectional
-  `check_capability_honesty`. Two in-crate codecs validate the harness: a faithful
-  `reference` (honors every capability) and a `minimal` one (declares every
-  optional capability false) for the false-direction branches, plus EXIF fixtures.
-  Build/test the whole workspace with `cargo test --workspace`; the testkit must
-  stay green and is the place to add cross-codec correctness checks.
-- **`zencodec-io/`** (member, unpublished) — drivers that run a decoder over
-  real input: `drive_from_slice` / `drive_from_read_at`, `pump_read_to_sink`,
-  `BufferedReadAt`, `FileReadAt`, `CollectSink`, `EncoderSink`, and (feature
-  `tokio`) `tokio_io::{decode_async, transcode_async, pull_decode_on_thread,
-  ChannelRowSink}`. `no_std` by default; `std` and `tokio` features.
-- **`zencodec-coroutine/`** (member, unpublished) — write an `IncrementalDecode`
-  as straight-line `async` code (`CoroutineContext` / `CoroutineDecoder`);
-  `no_std`, no runtime. Interface stays in zencodec; drivers and authoring aids
-  stay out of it. Contract: `docs/range-decoding-contract.md`.
+This repo is an 8-crate Cargo workspace (keep at 8 crates — zero new crates):
+- **`zencodec`** (root package) — the published traits/types crate; color, rotation (`ClassicTiff`), `metadata_rewrite` (261 LoC, zero deps), and `GainMapInfo`/`DecodedGainMap` stay always on.
+- **`zenmeta/`** (member, optional add-on sitting strictly ABOVE `zencodec`) — full EXIF IFD tree/serializer, `metadata::filter`, `with_copyright`/`with_artist`, ISO 21496-1 wire codec (`feature = "gainmap"`, zero `libm`), XMP (`feature = "xmp"`), auditing, Apple gain-map bridge, and container rewriters. Codecs never pull `zenmeta` into their public APIs.
+- **`zencodec-io/`** (member, unpublished) — drivers that run a decoder/encoder over real input/output: `drive_from_slice` / `drive_from_read_at`, `pump_read_to_sink`, `BufferedReadAt`, `FileReadAt`, `CollectSink`, `EncoderSink`, `row_encode`, `PolicyDecoder`, and (feature `tokio`) `tokio_io::{decode_async, transcode_async, pull_decode_on_thread, ChannelRowSink}`. `no_std` by default; `std` and `tokio` features.
+- **`zencodec-coroutine/`** (member, unpublished) — write an `IncrementalDecode` as straight-line `async` code (`CoroutineContext` / `CoroutineDecoder`); `no_std`, no runtime.
+- **`zencodec-media/`** (member, unpublished) — packet-level `VideoDecoder` / `VideoEncoder`, `Demuxer` / `Muxer`, `VideoPolicyDecoder`, `OwnedPlanes` (`Arc<[PlaneBuf]>`), and `StagedEncode` / `PreparedOutput`.
+- **`zencodec-render/`** (excluded companion crate) — canvas projection (`geometry::project`), color conversion (`zenpixels-convert`), and direct planar `VideoRenderPlan` / `VideoCapturePlan`.
+- **`zencodec-testkit/`** (member, unpublished) — conformance harness (`check_all`, `check_metadata_no_leak`, `check_cross_path_pixel_equivalence`, `check_orientation_roundtrip`, `check_capability_honesty`).
+- **`zencodec-media-testkit/`** (member, unpublished) — video/mux conformance harness (`check_frame_interchange`, toy codecs & containers).
 
 ## API Specification
 
@@ -104,15 +90,16 @@ Tiny, stable crate defining the common interface that all zen* codecs implement:
 - Traits use GATs for lifetime-parameterized Job types
 - `EncodeJob::Enc`/`AnimationFrameEnc` have NO trait bounds — codecs implement whichever
   encode approach they support (type-erased `Encoder`, animation, or both)
-- **zenpixels pixel types: use but NEVER re-export.** `PixelDescriptor`, `PixelSlice`,
-  `PixelSliceMut`, `PixelBuffer`, `PixelFormat`, `ChannelLayout`, `ChannelType`,
-  etc. are defined in `zenpixels` and used as the cross-crate interchange format.
+- **zenpixels packed pixel types: use but NEVER re-export.** `PixelFormat`, `SampleLayout`,
+  `PixelView`, `PixelViewMut`, `PixelBuf`, `PixelRect`, `ColorSpace`, etc. are
+  defined in `zenpixels` and used as the cross-crate interchange format.
   All zen crates depend on `zenpixels` directly. zencodec uses these types
   in trait signatures but must not re-export them — callers import from `zenpixels`.
-- **zenpixels color metadata types: re-export is OK.** `Cicp`,
-  `ContentLightLevel`, and `MasteringDisplay` appear in zencodec's public
-  API types. Re-exporting avoids forcing callers to add zenpixels as a
-  direct dependency just for these types.
+- **zenpixels color, gain-map, and planar types: re-export is OK.** `Cicp`,
+  `ContentLightLevel`, `MasteringDisplay`, `GainMapMetadata` / `GainMapChannel`
+  (in `zencodec::gainmap`), and planar carriers (`PlanarLayout`, `PlanarView`,
+  `PlaneBuf`, `PlaneFormat`, `PlaneRole`, `PlaneView`, in `zencodec::plane`)
+  appear directly in zencodec's public API types.
 
 ## Key Design Decisions
 

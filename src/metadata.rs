@@ -213,14 +213,14 @@ pub enum IccRetention {
     /// (sRGB / Display-P3 / BT.2020 / BT.2100…) — i.e. CICP fully describes the
     /// color. **Target-aware**: only takes effect in
     /// [`color::resolve_color_emit`](crate::color::resolve_color_emit), where the
-    /// target's CICP carrier is known. In the target-blind [`Metadata::filtered`]
+    /// target's CICP carrier is known. In the target-blind `zenmeta::metadata::filter`
     /// path it conservatively keeps the profile.
     DropIfCicpRepresentable,
     /// Drop the profile only when the target format's CICP is safe as the sole
     /// color carrier ([`EncodeCapabilities::cicp_safe_sole_carrier`](crate::encode::EncodeCapabilities::cicp_safe_sole_carrier)
     /// — JXL today) and CICP represents the color. Like
     /// [`DropIfCicpRepresentable`](Self::DropIfCicpRepresentable), this is
-    /// target-aware and keeps the profile in [`Metadata::filtered`].
+    /// target-aware and keeps the profile in `zenmeta::metadata::filter`.
     DropIfCicpSafeSoleCarrier,
 }
 
@@ -314,7 +314,7 @@ impl MetadataFields {
     }
 }
 
-/// Field-level metadata retention policy applied by [`Metadata::filtered`].
+/// Field-level metadata retention policy applied by `zenmeta::metadata::filter`.
 ///
 /// `Copy` (all variants, including `Custom(MetadataFields)`, are `Copy`) so it
 /// can be bundled by value into [`EncodePolicy`](crate::encode::EncodePolicy).
@@ -351,7 +351,8 @@ impl MetadataFields {
 ///   on a rewrite; explicit thumbnail retention can keep a JPEG thumbnail's own
 ///   embedded metadata. The publishing presets discard thumbnails entirely.
 /// - **CICP/HDR vs the pixels and any gain map** is the caller's responsibility —
-///   `filtered` cannot see the gain map; see [`Metadata::filtered`].
+///   `zenmeta::metadata::filter` cannot see the gain map; use
+///   `zenmeta::display::filter_for_gain_map` when carrying one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MetadataPolicy {
@@ -420,7 +421,7 @@ impl MetadataPolicy {
 /// `info.orientation` to the intended display orientation (the EXIF tag value if
 /// it carries the rotation, or `Identity` if it baked the pixels upright). If a
 /// decoder leaves `info.orientation` at the default `Identity` while
-/// `embedded_metadata.exif` still carries a non-identity tag, [`filtered`](Metadata::filtered) will
+/// `embedded_metadata.exif` still carries a non-identity tag, `zenmeta::metadata::filter` will
 /// reconcile the blob's tag down to `Identity` — silently discarding the rotation.
 /// (The [`with_exif`](Metadata::with_exif) builder, by contrast, syncs the field
 /// from the tag; `From` trusts the decoder.)

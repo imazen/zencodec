@@ -4,6 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { lanes } from './content.mjs';
 import { migrations } from './migration-data.mjs';
 import { improvements } from './improvements.mjs';
+import { ATLAS_LAYERS, ATLAS_SCENARIOS, ATLAS_TYPES } from './atlas.mjs';
 const root=new URL('../_site/',import.meta.url);
 const html=await readFile(new URL('journeys.html',root),'utf8');
 test('all chapter anchors, diagrams, and Rust examples survive the build',()=>{
@@ -132,6 +133,33 @@ test('caller guide leads with two-line pixel conversion and keeps implementation
  const html=await readFile(new URL('../_site/contracts.html',import.meta.url),'utf8');
  for(const text of ['codecs.decode(bytes)','codecs.encode(format'])assert.ok(html.replace(/<[^>]+>/g,'').includes(text));
  assert.ok(html.includes('href="advanced.html"'));
+ assert.ok(html.includes('href="atlas.html"'));
  assert.ok(!html.includes('native words'));
  assert.ok(!html.includes('Migration in one pass'));
+});
+
+test('interactive Type & Architecture Atlas is offline-safe, secure, and covers all 8 crates',async()=>{
+ const page=await readFile(new URL('atlas.html',root),'utf8');
+ const script=await readFile(new URL('atlas-ui.mjs',root),'utf8');
+ assert.ok(html.includes('href="atlas.html"'),'journeys nav links atlas.html');
+ const codeHtml=await readFile(new URL('code.html',root),'utf8');
+ assert.ok(codeHtml.includes('href="atlas.html"'),'code.html nav links atlas.html');
+ assert.ok(!/href="[^"\n]*migration\.html/.test(page),'atlas.html must not link migration.html');
+ const ids=[...page.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+ assert.equal(new Set(ids).size,ids.length,'atlas.html has duplicate IDs');
+ for(const [,anchor] of page.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(anchor),anchor);
+ for(const [,url] of page.matchAll(/(?:href|src)="([^"]+)"/g)) {
+   if(url.startsWith('#')||url.startsWith('https://github.com/imazen/zencodec/')||url==='data:,') continue;
+   assert.ok(!url.startsWith('http://')&&!url.startsWith('https://'),`unexpected external asset in atlas.html: ${url}`);
+   assert.ok(!url.includes('..'),url);
+   assert.ok((await stat(new URL(url,root))).isFile(),url);
+ }
+ assert.ok(!/<link[^>]+fonts\.googleapis|fonts\.gstatic/i.test(page),'no external Google Fonts');
+ assert.ok(!script.includes('eval('),'atlas-ui.mjs must not call eval(');
+ assert.ok(!script.includes('innerHTML'),'atlas-ui.mjs must not use innerHTML');
+ assert.equal(Object.keys(ATLAS_LAYERS).length,5);
+ assert.equal(ATLAS_SCENARIOS.length,6);
+ for(const item of ATLAS_TYPES) {
+   await stat(new URL(`../../${item.source}`,import.meta.url));
+ }
 });

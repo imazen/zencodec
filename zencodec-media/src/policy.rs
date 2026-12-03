@@ -213,12 +213,7 @@ impl<D: VideoDecoder, R: OperationPolicy> VideoDecoder for VideoPolicyDecoder<D,
         self.run(pulse, |decoder, resolver, report| {
             let output = decoder.receive(pulse).map_err(|e| native(e, report))?;
             if let Receive::Ready(frame) = &output {
-                match resolve_frame(
-                    frame.interpretation(),
-                    frame.timing(),
-                    resolver,
-                    pulse,
-                ) {
+                match resolve_frame(frame.interpretation(), frame.timing(), resolver, pulse) {
                     Ok(record) => report.record(record),
                     Err(error) => {
                         report.record(error.error().record());
