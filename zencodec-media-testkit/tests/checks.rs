@@ -22,7 +22,8 @@ use zencodec_media_testkit::toy::{
 };
 use zencodec_media_testkit::{
     check_animation_over_video, check_demuxer_contract, check_demuxer_seek,
-    check_muxer_output_honesty, check_video_decoder_contract, check_video_encoder_contract,
+    check_demuxer_streaming_progress, check_muxer_output_honesty, check_video_decoder_contract,
+    check_video_encoder_contract,
 };
 use zenpixels::{PixelBuf, PixelFormat};
 
@@ -516,4 +517,131 @@ fn demuxer_conformance_compares_complete_presentation_declarations() {
         .expect_err("timeline changes across input windows must be detected");
         assert!(error.detail.contains("different events"), "{error}");
     }
+}
+
+fn toy_packet_chunks(n: u32, keyint: u32) -> Vec<Vec<u8>> {
+    let mut m = ToyMuxer::new(false);
+    m.begin(&[track()], MuxHint::forward_only()).unwrap();
+    let mut chunks = Vec::new();
+    let mut header = Vec::new();
+    m.take_output(&mut header);
+    for (i, p) in simple_packets(n, keyint).into_iter().enumerate() {
+        m.write_packet(p, Some(&NoPulse)).unwrap();
+        let mut chunk = if i == 0 {
+            core::mem::take(&mut header)
+        } else {
+            Vec::new()
+        };
+        m.take_output(&mut chunk);
+        chunks.push(chunk);
+    }
+    let fin = m.finish(Some(&NoPulse)).unwrap();
+    assert!(fin.patches.is_empty());
+    if !fin.tail.is_empty() {
+        chunks.last_mut().unwrap().extend_from_slice(&fin.tail);
+    }
+    chunks
+}
+
+#[test]
+fn streaming_progress_passes_for_toy_demuxer() {
+    let raw = toy_packet_chunks(4, 2);
+    // Split packet 1 across two chunks to test both mid-packet Need and packet-boundary release.
+    let split = raw[1].len() / 2;
+    let chunks: Vec<(&[u8], usize)> = vec![
+        (&raw[0], 1),
+        (&raw[1][..split], 1),
+        (&raw[1][split..], 2),
+        (&raw[2], 3),
+        (&raw[3], 4),
+    ];
+    check_demuxer_streaming_progress(|| ToyDemuxer::new(MediaLimits::default()), &chunks).unwrap();
+}
+
+struct BufferUntilEof {
+    inner: ToyDemuxer,
+    req: [InputRequest; 1],
+}
+impl BufferUntilEof {
+    fn new() -> Self {
+        Self {
+            inner: ToyDemuxer::new(MediaLimits::default()),
+            req: [InputRequest::at_least(0, 1)],
+        }
+    }
+}
+impl Demuxer for BufferUntilEof {
+    type Error = ToyError;
+    fn step(
+        &mut self,
+        input: Input<'_>,
+        pulse: Option<&dyn zencodec::Pulse>,
+    ) -> Result<DemuxProgress, SessionError<ToyError>> {
+        if !input.reaches_end() {
+            self.req = [InputRequest::at_least(input.offset, input.bytes.len() + 1)];
+            return Ok(DemuxProgress::need(0));
+        }
+        self.inner.step(input, pulse)
+    }
+    fn requested(&self) -> &[InputRequest] {
+        &self.req
+    }
+    fn tracks(&self) -> &[TrackInfo] {
+        self.inner.tracks()
+    }
+}
+
+#[test]
+fn streaming_progress_catches_buffering_until_eof_demuxer() {
+    let raw = toy_packet_chunks(3, 2);
+    let chunks: Vec<(&[u8], usize)> = vec![(&raw[0], 1), (&raw[1], 2), (&raw[2], 3)];
+    let err = check_demuxer_streaming_progress(BufferUntilEof::new, &chunks)
+        .expect_err("a demuxer that stalls until EOF must fail open-pipe streaming check");
+    assert_eq!(err.check, "demuxer_streaming_progress");
+    assert!(
+        err.detail.contains("chunk 0") && err.detail.contains("expected at least 1"),
+        "{err}"
+    );
+}
+
+#[test]
+fn streaming_progress_truncated_open_pipe_preserves_prior_packets_and_fails_cleanly() {
+    use zencodec_media::container::DemuxEvent;
+    let raw = toy_packet_chunks(2, 1);
+    let mut dem = ToyDemuxer::new(MediaLimits::default());
+    let mut buf = raw[0].clone();
+    let mut offset = 0u64;
+    let mut packets = Vec::new();
+    let mut saw_headers = false;
+    loop {
+        let p = dem.step(Input::new(offset, &buf), Some(&NoPulse)).unwrap();
+        buf.drain(..p.consumed);
+        offset += p.consumed as u64;
+        match p.event {
+            DemuxEvent::Headers => saw_headers = true,
+            DemuxEvent::Packet(pkt) => packets.push(pkt),
+            DemuxEvent::Need => break,
+            other => panic!("unexpected event on chunk 0: {other:?}"),
+        }
+    }
+    assert!(saw_headers);
+    assert_eq!(packets.len(), 1, "packet 0 must be emitted before EOF");
+
+    // Feed a truncated half of packet 1, then signal EOF.
+    let half = raw[1].len() / 2;
+    assert!(half > 0);
+    buf.extend_from_slice(&raw[1][..half]);
+    let p = dem.step(Input::new(offset, &buf), Some(&NoPulse)).unwrap();
+    assert!(matches!(p.event, DemuxEvent::Need));
+    assert_eq!(p.consumed, 0);
+
+    let eof_res = dem.step(
+        Input::new(offset, &buf).with_total_len(offset + buf.len() as u64),
+        Some(&NoPulse),
+    );
+    assert!(matches!(
+        eof_res,
+        Err(SessionError::Codec(ToyError::Truncated))
+    ));
+    assert_eq!(packets.len(), 1);
 }

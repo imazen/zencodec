@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use enough::{Stop, StopReason};
-use zencodec::decode::{AnimationFrameDecoder, Input};
+use zencodec::decode::{AnimationFrameDecoder, Input, InputRequest};
 use zencodec::encode::AnimationFrameEncoder;
 use zencodec::how_far::NoPulse;
 use zencodec::plane::PlaneFormat;
@@ -639,6 +639,245 @@ where
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// Verify a streaming [`Demuxer`] makes incremental progress on an open
+/// sequential pipe without waiting for EOF or later chunks.
+///
+/// `chunks` splits a valid stream into sequential byte slices paired with the
+/// minimum cumulative number of [`DemuxEvent::Packet`] events that must be
+/// emitted once all chunks up to and including that point have been fed (with
+/// `total_len: None`, i.e., an open pipe whose end has not arrived).
+///
+/// Checked:
+///
+/// - Each chunk is appended to an open-pipe buffer and stepped repeatedly
+///   without revealing later chunks or EOF until `DemuxEvent::Need` within a
+///   bounded step cap.
+/// - [`DemuxEvent::Headers`] arrives before any packet, and every chunk reaches
+///   at least its required cumulative packet count before later chunks or EOF
+///   arrive (catching demuxers that buffer until EOF).
+/// - Every `Need` names a non-empty `requested()` slice that does not demand
+///   [`InputRequest::Len`].
+/// - After the final chunk, signaling EOF produces [`DemuxEvent::Done`] within
+///   bounded steps, and the full event stream matches whole-file demuxing.
+pub fn check_demuxer_streaming_progress<D, F>(mut make: F, chunks: &[(&[u8], usize)]) -> Conformance
+where
+    D: Demuxer,
+    F: FnMut() -> D,
+{
+    const CHECK: &str = "demuxer_streaming_progress";
+    if chunks.is_empty() {
+        return Err(fail(CHECK, "no chunks supplied"));
+    }
+    let total_bytes: usize = chunks.iter().map(|(c, _)| c.len()).sum();
+    if total_bytes == 0 {
+        return Err(fail(CHECK, "empty stream supplied"));
+    }
+
+    let mut dem = make();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut offset: u64 = 0;
+    let mut saw_headers = false;
+    let mut packet_count: usize = 0;
+    let mut done = false;
+    let mut streamed: Vec<Seen> = Vec::new();
+
+    for (chunk_idx, &(chunk, min_packets)) in chunks.iter().enumerate() {
+        buf.extend_from_slice(chunk);
+        let max_steps = 64usize.saturating_add(chunk.len());
+        let mut steps = 0usize;
+        loop {
+            if steps >= max_steps {
+                return Err(fail(
+                    CHECK,
+                    format!(
+                        "chunk {chunk_idx}: exceeded bounded step cap ({max_steps}) without yielding Need"
+                    ),
+                ));
+            }
+            steps += 1;
+            let p = dem
+                .step(Input::new(offset, &buf), Some(&NoPulse))
+                .map_err(|e| fail(CHECK, format!("chunk {chunk_idx}: step failed: {e:?}")))?;
+            if p.consumed > buf.len() {
+                return Err(fail(
+                    CHECK,
+                    format!(
+                        "chunk {chunk_idx}: consumed {} bytes out of {} buffered",
+                        p.consumed,
+                        buf.len()
+                    ),
+                ));
+            }
+            buf.drain(..p.consumed);
+            offset += p.consumed as u64;
+
+            match p.event {
+                DemuxEvent::Need => {
+                    let req = dem.requested();
+                    if req.is_empty() {
+                        return Err(fail(
+                            CHECK,
+                            format!("chunk {chunk_idx}: Need returned with empty requested()"),
+                        ));
+                    }
+                    if req.iter().any(|r| matches!(r, InputRequest::Len)) {
+                        return Err(fail(
+                            CHECK,
+                            format!(
+                                "chunk {chunk_idx}: streaming demuxer requested InputRequest::Len on open pipe"
+                            ),
+                        ));
+                    }
+                    if p.consumed == 0 {
+                        break;
+                    }
+                }
+                DemuxEvent::Headers => {
+                    saw_headers = true;
+                    if let Some(s) = seen(DemuxEvent::Headers, dem.tracks()) {
+                        streamed.push(s);
+                    }
+                }
+                DemuxEvent::Packet(pkt) => {
+                    if !saw_headers {
+                        return Err(fail(
+                            CHECK,
+                            format!("chunk {chunk_idx}: emitted Packet before Headers"),
+                        ));
+                    }
+                    packet_count += 1;
+                    if let Some(s) = seen(DemuxEvent::Packet(pkt), dem.tracks()) {
+                        streamed.push(s);
+                    }
+                }
+                DemuxEvent::ConfigChanged { track, epoch } => {
+                    if !saw_headers {
+                        return Err(fail(
+                            CHECK,
+                            format!("chunk {chunk_idx}: emitted ConfigChanged before Headers"),
+                        ));
+                    }
+                    if let Some(s) = seen(DemuxEvent::ConfigChanged { track, epoch }, dem.tracks())
+                    {
+                        streamed.push(s);
+                    }
+                }
+                DemuxEvent::Done => {
+                    if chunk_idx + 1 < chunks.len() {
+                        return Err(fail(
+                            CHECK,
+                            format!("chunk {chunk_idx}: emitted Done before later chunks arrived"),
+                        ));
+                    }
+                    done = true;
+                    break;
+                }
+                other => {
+                    return Err(fail(
+                        CHECK,
+                        format!("chunk {chunk_idx}: unexpected event on open pipe: {other:?}"),
+                    ));
+                }
+            }
+        }
+        if packet_count < min_packets {
+            return Err(fail(
+                CHECK,
+                format!(
+                    "chunk {chunk_idx}: expected at least {min_packets} packets before EOF/later chunks, got {packet_count}"
+                ),
+            ));
+        }
+    }
+
+    if !done {
+        let eof_max_steps = 64usize.saturating_add(buf.len());
+        let mut steps = 0usize;
+        loop {
+            if steps >= eof_max_steps {
+                return Err(fail(
+                    CHECK,
+                    format!("eof: exceeded bounded step cap ({eof_max_steps}) without Done"),
+                ));
+            }
+            steps += 1;
+            let total_len = offset + buf.len() as u64;
+            let p = dem
+                .step(
+                    Input::new(offset, &buf).with_total_len(total_len),
+                    Some(&NoPulse),
+                )
+                .map_err(|e| fail(CHECK, format!("eof: step failed: {e:?}")))?;
+            if p.consumed > buf.len() {
+                return Err(fail(
+                    CHECK,
+                    format!(
+                        "eof: consumed {} bytes out of {} remaining",
+                        p.consumed,
+                        buf.len()
+                    ),
+                ));
+            }
+            buf.drain(..p.consumed);
+            offset += p.consumed as u64;
+            match p.event {
+                DemuxEvent::Done => break,
+                DemuxEvent::Need => {
+                    if p.consumed == 0 {
+                        return Err(fail(
+                            CHECK,
+                            "eof: demuxer returned Need with 0 consumed at EOF",
+                        ));
+                    }
+                }
+                DemuxEvent::Headers => {
+                    saw_headers = true;
+                    if let Some(s) = seen(DemuxEvent::Headers, dem.tracks()) {
+                        streamed.push(s);
+                    }
+                }
+                DemuxEvent::Packet(pkt) => {
+                    if !saw_headers {
+                        return Err(fail(CHECK, "eof: emitted Packet before Headers"));
+                    }
+                    if let Some(s) = seen(DemuxEvent::Packet(pkt), dem.tracks()) {
+                        streamed.push(s);
+                    }
+                }
+                DemuxEvent::ConfigChanged { track, epoch } => {
+                    if let Some(s) = seen(DemuxEvent::ConfigChanged { track, epoch }, dem.tracks())
+                    {
+                        streamed.push(s);
+                    }
+                }
+                other => {
+                    return Err(fail(CHECK, format!("eof: unexpected event: {other:?}")));
+                }
+            }
+        }
+    }
+
+    let mut whole = Vec::with_capacity(total_bytes);
+    for (chunk, _) in chunks {
+        whole.extend_from_slice(chunk);
+    }
+    let mut ref_dem = make();
+    let mut cursor = SliceCursor::new(whole.len().max(1));
+    let want = demux_all(&mut ref_dem, |d| {
+        cursor
+            .next(&whole, &mut DemuxStage(d), Some(&NoPulse))
+            .map_err(DriveFailure::widen)
+    })
+    .map_err(|e| fail(CHECK, format!("whole-file reference demux failed: {e:?}")))?;
+    if streamed != want {
+        return Err(fail(
+            CHECK,
+            "open-pipe streamed events differed from whole-file demuxing",
+        ));
     }
     Ok(())
 }
