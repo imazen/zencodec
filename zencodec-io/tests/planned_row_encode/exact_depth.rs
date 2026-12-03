@@ -197,13 +197,17 @@ fn setup(descriptor: PixelDescriptor, height: u32, exact: Option<ExactDepth>) ->
     let mut description = Description::new(2, height, descriptor)
         .with_color_context(Arc::new(ColorContext::from_cicp(Cicp::DISPLAY_P3)));
     description.exact_depth = exact;
-    *s.description.lock().unwrap() = description;
+    *s.description.lock().unwrap_or_else(PoisonError::into_inner) = description;
     s
 }
 fn job(s: &Setup) -> ClaimJob {
     ClaimJob {
         inner: s.job(),
-        expected: s.description.lock().unwrap().exact_depth,
+        expected: s
+            .description
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .exact_depth,
     }
 }
 struct Samples {
@@ -231,7 +235,11 @@ impl Source for Samples {
             }
         }
         if self.change_after_read {
-            self.inner.description.lock().unwrap().exact_depth = None;
+            self.inner
+                .description
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .exact_depth = None;
         }
         Ok(())
     }
@@ -273,7 +281,7 @@ fn claims_reach_typed_erased_and_legacy_consumers_without_creating_a_fidelity_re
             assert_eq!(
                 s.events
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(PoisonError::into_inner)
                     .iter()
                     .filter(|e| **e == "push")
                     .count(),
@@ -321,11 +329,16 @@ fn inconsistent_claims_refuse_before_native_start_source_reads_or_publication() 
                 Some(&expected)
             );
             assert_eq!(error.error().emitted, 0);
-            assert!(s.bytes.lock().unwrap().is_empty());
+            assert!(
+                s.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
             assert!(
                 !s.events
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(PoisonError::into_inner)
                     .iter()
                     .any(|e| ["plan", "start", "read", "push", "write", "finish"].contains(e))
             );
@@ -355,7 +368,7 @@ fn false_initial_and_later_claims_never_push_a_partial_bad_strip_or_retry() {
                 assert_eq!(detail.first_row, first_bad);
                 assert_eq!(detail.claim, claim());
                 let good_strips = if first_bad == 0 { 0 } else { 2 };
-                let events = s.events.lock().unwrap();
+                let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
                 assert_eq!(events.iter().filter(|e| **e == "push").count(), good_strips);
                 assert_eq!(
                     events.iter().filter(|e| **e == "read").count(),
@@ -374,7 +387,10 @@ fn false_initial_and_later_claims_never_push_a_partial_bad_strip_or_retry() {
                 if emitted != 0 {
                     expected.extend(vec![7; good_strips * 24]);
                 }
-                assert_eq!(*s.bytes.lock().unwrap(), expected);
+                assert_eq!(
+                    *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
+                    expected
+                );
                 let records: Vec<_> = error.error().report.decisions().collect();
                 assert_eq!(records.len(), 1);
                 assert!(match records[0].selected {
@@ -406,7 +422,10 @@ fn changing_only_evidence_in_policy_or_source_read_is_terminal() {
                     PolicySet::new(),
                     Resolver(|| {
                         if !during_read {
-                            s.description.lock().unwrap().exact_depth = None;
+                            s.description
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .exact_depth = None;
                         }
                     }),
                 ),
@@ -419,8 +438,13 @@ fn changing_only_evidence_in_policy_or_source_read_is_terminal() {
                 Some(&Refusal::SourceChanged)
             );
             assert_eq!(error.error().emitted, 0);
-            assert!(s.bytes.lock().unwrap().is_empty());
-            let events = s.events.lock().unwrap();
+            assert!(
+                s.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
+            let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
             assert!(!events.contains(&"push"));
             assert!(!events.contains(&"finish"));
             assert_eq!(events.contains(&"start"), during_read);
@@ -454,7 +478,7 @@ fn raster_copies_the_claim_but_not_stride_or_rgbx_padding_into_the_verifier() {
         .unwrap();
         assert_eq!(done.emitted, 10);
         assert_eq!(
-            *s.bytes.lock().unwrap(),
+            *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
             [80, 0, 255, 0, 7, 255, 0, 255, 9, 90]
         );
     }
@@ -501,15 +525,28 @@ fn strided_u16_narrow_color_checks_full_scale_alpha_and_excludes_row_padding() {
                     1
                 );
                 assert_eq!(error.error().emitted, 0);
-                assert!(!s.events.lock().unwrap().contains(&"push"));
-                assert!(!s.events.lock().unwrap().contains(&"finish"));
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"push")
+                );
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"finish")
+                );
             } else {
                 assert_eq!(result.unwrap().emitted, 10);
                 let mut expected = vec![80];
                 expected.extend_from_slice(&bytes.0[..4]);
                 expected.extend_from_slice(&bytes.0[8..]);
                 expected.push(90);
-                assert_eq!(*s.bytes.lock().unwrap(), expected);
+                assert_eq!(
+                    *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
+                    expected
+                );
             }
         }
     }
@@ -520,8 +557,16 @@ fn live_writer_mutation_of_only_the_claim_retains_header_count_and_prevents_read
     struct MutatingWriter<'a>(&'a Setup);
     impl io::Write for MutatingWriter<'_> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.description.lock().unwrap().exact_depth = None;
-            self.0.bytes.lock().unwrap().extend_from_slice(bytes);
+            self.0
+                .description
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .exact_depth = None;
+            self.0
+                .bytes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
             Ok(bytes.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -541,12 +586,15 @@ fn live_writer_mutation_of_only_the_claim_retains_header_count_and_prevents_read
         .unwrap_err();
         assert_eq!(error.error().stage, Stage::Read);
         assert_eq!(error.error().emitted, 1);
-        assert_eq!(*s.bytes.lock().unwrap(), [80]);
+        assert_eq!(
+            *s.bytes.lock().unwrap_or_else(PoisonError::into_inner),
+            [80]
+        );
         assert_eq!(
             zencodec::find_cause::<Refusal>(&error),
             Some(&Refusal::SourceChanged)
         );
-        let events = s.events.lock().unwrap();
+        let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(!events.contains(&"read"));
         assert!(!events.contains(&"push"));
         assert!(!events.contains(&"finish"));
@@ -587,12 +635,32 @@ fn raster_false_assertion_is_checked_and_absent_evidence_does_not_ban_the_sample
                     1
                 );
                 assert_eq!(error.error().emitted, 0);
-                assert!(!s.events.lock().unwrap().contains(&"push"));
-                assert!(!s.events.lock().unwrap().contains(&"finish"));
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"push")
+                );
+                assert!(
+                    !s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"finish")
+                );
             } else {
                 assert_eq!(result.unwrap().emitted, 6);
-                assert!(s.events.lock().unwrap().contains(&"push"));
-                assert!(s.events.lock().unwrap().contains(&"finish"));
+                assert!(
+                    s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"push")
+                );
+                assert!(
+                    s.events
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&"finish")
+                );
             }
         }
     }
@@ -613,13 +681,16 @@ impl enough::Stop for DuringVerification {
         let reads = self
             .events
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|e| **e == "read")
             .count();
         if reads == 2 && self.checks.fetch_add(1, Ordering::SeqCst) == 2 {
             if self.mutate {
-                self.description.lock().unwrap().exact_depth = None;
+                self.description
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .exact_depth = None;
             } else {
                 return Err(enough::StopReason::TimedOut);
             }
@@ -665,7 +736,7 @@ fn verification_pulse_cancellation_or_claim_change_withholds_the_entire_strip() 
                         zencodec::ErrorCategory::Stopped(enough::StopReason::TimedOut)
                     );
                 }
-                let events = s.events.lock().unwrap();
+                let events = s.events.lock().unwrap_or_else(PoisonError::into_inner);
                 assert_eq!(events.iter().filter(|e| **e == "push").count(), 1);
                 assert_eq!(events.iter().filter(|e| **e == "read").count(), 2);
                 assert!(!events.contains(&"finish"));
@@ -675,7 +746,10 @@ fn verification_pulse_cancellation_or_claim_change_withholds_the_entire_strip() 
                     0
                 };
                 assert_eq!(failure.error().emitted, emitted);
-                assert_eq!(s.bytes.lock().unwrap().len(), emitted as usize);
+                assert_eq!(
+                    s.bytes.lock().unwrap_or_else(PoisonError::into_inner).len(),
+                    emitted as usize
+                );
                 assert_eq!(failure.error().report.decisions().count(), 1);
                 assert_eq!(storage.reserved_bytes(), 0);
             }
@@ -785,8 +859,18 @@ fn supported_claims_preserve_inherited_startup_refusals_without_fallback() {
                 zencodec::find_cause::<UnsupportedOperation>(&error),
                 Some(&expected)
             );
-            assert!(s.events.lock().unwrap().is_empty());
-            assert!(s.bytes.lock().unwrap().is_empty());
+            assert!(
+                s.events
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
+            assert!(
+                s.bytes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_empty()
+            );
             assert_eq!(error.error().emitted, 0);
             assert_eq!(
                 error.error().report.decisions().count(),

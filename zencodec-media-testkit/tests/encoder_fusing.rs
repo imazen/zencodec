@@ -1,5 +1,6 @@
 //! Terminal-state enforcement is independent of a backend's own error handling.
 use enough::{Stop, StopReason};
+use std::sync::PoisonError;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -58,7 +59,8 @@ impl VideoEncoder for ControlledEncoder {
             children[0].check()?;
             report.record_issue(zencodec::how_far::PlanError::Unsupported);
             report.advance(2);
-            *retained.lock().unwrap() = Some(report.share().unwrap());
+            *retained.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(report.share().unwrap());
         }
         self.inner.send(frame, pulse)
     }
@@ -245,7 +247,7 @@ fn some_retains_phase_progress_issues_and_share_after_erased_pump_and_caller_dro
     drop(pulse);
     let shared = retained
         .lock()
-        .unwrap()
+        .unwrap_or_else(PoisonError::into_inner)
         .take()
         .expect("backend retained the caller's reporting control");
     shared.advance(3);
