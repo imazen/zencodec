@@ -127,6 +127,9 @@ pub enum UnsupportedMedia {
     /// Preservation or execution of declared track presentation timelines
     /// (edit lists, priming delay, or seek pre-roll).
     PresentationTimeline,
+    /// Explicit mid-stream release of a complete, self-contained fragment or
+    /// cluster before `finish`.
+    ReadyFragmentRelease,
 }
 
 /// Every session error is terminal for the session except `Codec` errors a
