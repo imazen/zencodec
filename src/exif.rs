@@ -6,7 +6,9 @@
 //! every codec reconcile orientation (`0x0112`) and ColorSpace (`0xA001`) without pulling
 //! heavy metadata rewriting into its binary.
 
+use alloc::borrow::Cow;
 use alloc::vec::Vec;
+use whereat::{At, at};
 use zenpixels::Orientation;
 
 const EXIF_PREFIX: &[u8] = b"Exif\0\0";
@@ -14,7 +16,10 @@ const TIFF_HEADER_SIZE: usize = 8;
 const MAX_IFD_ENTRIES: u16 = 1000;
 
 const TAG_ORIENTATION: u16 = 0x0112;
+const TAG_SUB_IFDS: u16 = 0x014A;
 const TAG_EXIF_IFD: u16 = 0x8769;
+const TAG_GPS_IFD: u16 = 0x8825;
+const TAG_INTEROP_IFD: u16 = 0xA005;
 const TAG_COLOR_SPACE: u16 = 0xA001;
 
 const TIFF_SHORT: u16 = 3;
@@ -49,6 +54,24 @@ impl ByteOrder {
             Self::Little => u32::from_le_bytes(bytes),
             Self::Big => u32::from_be_bytes(bytes),
         })
+    }
+
+    #[inline]
+    pub(crate) fn write_u16(self, dst: &mut [u8], value: u16) {
+        let bytes = match self {
+            Self::Little => value.to_le_bytes(),
+            Self::Big => value.to_be_bytes(),
+        };
+        dst.copy_from_slice(&bytes);
+    }
+
+    #[inline]
+    pub(crate) fn write_u32(self, dst: &mut [u8], value: u32) {
+        let bytes = match self {
+            Self::Little => value.to_le_bytes(),
+            Self::Big => value.to_be_bytes(),
+        };
+        dst.copy_from_slice(&bytes);
     }
 }
 
@@ -261,6 +284,432 @@ pub(crate) fn set_color_space(data: &[u8], value: u16) -> Option<Vec<u8>> {
     let exif_off = tiff.exif_ifd_offset()?;
     let entry = tiff.find_entry(exif_off, TAG_COLOR_SPACE)?;
     patch_inline_int(data, &tiff, &entry, u32::from(value))
+}
+
+/// Why [`upsert_exif_orientation`](crate::helpers::upsert_exif_orientation) refused
+/// to reconcile an EXIF/TIFF blob with the requested [`Orientation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExifOrientationError {
+    /// Input is not a valid classic TIFF (magic `42`), is BigTIFF (magic `43`),
+    /// or has a truncated/out-of-bounds IFD0, next-IFD pointer, value span, or
+    /// sub-IFD pointer.
+    InvalidTiff,
+    /// IFD0 has an unsupported or ambiguous layout: duplicate Orientation (`0x0112`)
+    /// entries, a non-scalar (`count != 1`) or non-integer (`SHORT`/`LONG`)
+    /// Orientation entry, or unsorted IFD0 entries when appending a replacement IFD0.
+    UnsupportedLayout,
+    /// Rewriting would exceed the 1,000-entry IFD0 bound or classic TIFF's 32-bit
+    /// offset range.
+    LimitExceeded,
+    /// Fallible allocation failed while building the output buffer.
+    AllocationFailed,
+}
+
+impl core::fmt::Display for ExifOrientationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidTiff => "invalid or unsupported classic-TIFF EXIF blob",
+            Self::UnsupportedLayout => "unsupported or ambiguous EXIF IFD0 orientation layout",
+            Self::LimitExceeded => {
+                "EXIF IFD0 entry count or TIFF offset exceeds classic-TIFF limits"
+            }
+            Self::AllocationFailed => "failed to allocate EXIF orientation output buffer",
+        })
+    }
+}
+
+impl core::error::Error for ExifOrientationError {}
+
+impl crate::errors::CategorizedError for ExifOrientationError {
+    fn category(&self) -> crate::ErrorCategory {
+        match self {
+            Self::InvalidTiff | Self::UnsupportedLayout | Self::LimitExceeded => {
+                crate::ErrorCategory::Request(crate::errors::RequestError::Invalid(
+                    crate::errors::InvalidKind::Parameters,
+                ))
+            }
+            Self::AllocationFailed => {
+                crate::ErrorCategory::Resource(crate::errors::ResourceError::OutOfMemory)
+            }
+        }
+    }
+
+    fn codec_name(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+struct OrientSlot {
+    value_offset: usize,
+    width: usize,
+    current_value: u32,
+}
+
+fn minimal_orientation_exif(orientation: Orientation) -> Result<Vec<u8>, At<ExifOrientationError>> {
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(26)
+        .map_err(|_| at!(ExifOrientationError::AllocationFailed))?;
+    buf.extend_from_slice(b"II"); // little-endian classic TIFF
+    buf.extend_from_slice(&42u16.to_le_bytes()); // classic TIFF magic
+    buf.extend_from_slice(&8u32.to_le_bytes()); // IFD0 offset
+    buf.extend_from_slice(&1u16.to_le_bytes()); // 1 IFD0 entry
+    buf.extend_from_slice(&TAG_ORIENTATION.to_le_bytes()); // Orientation tag
+    buf.extend_from_slice(&TIFF_SHORT.to_le_bytes()); // SHORT
+    buf.extend_from_slice(&1u32.to_le_bytes()); // count = 1
+    buf.extend_from_slice(&u16::from(orientation.to_exif()).to_le_bytes()); // inline value
+    buf.extend_from_slice(&0u16.to_le_bytes()); // inline pad
+    buf.extend_from_slice(&0u32.to_le_bytes()); // next IFD offset = 0
+    Ok(buf)
+}
+
+fn validate_target_ifd(
+    tiff: &[u8],
+    order: ByteOrder,
+    offset: usize,
+    ifd0_offset: usize,
+) -> Result<(), At<ExifOrientationError>> {
+    if offset < TIFF_HEADER_SIZE || offset == ifd0_offset {
+        return Err(at!(ExifOrientationError::InvalidTiff)
+            .at_str("IFD pointer targets TIFF header or cycles to IFD0"));
+    }
+    let count = order.read_u16(tiff, offset).ok_or_else(|| {
+        at!(ExifOrientationError::InvalidTiff).at_str("IFD pointer targets past end of TIFF")
+    })?;
+    if count > MAX_IFD_ENTRIES {
+        return Err(
+            at!(ExifOrientationError::LimitExceeded).at_str("referenced IFD exceeds 1000 entries")
+        );
+    }
+    let table_end = offset
+        .checked_add(2)
+        .and_then(|s| s.checked_add(usize::from(count).checked_mul(12)?))
+        .and_then(|e| e.checked_add(4))
+        .ok_or_else(|| {
+            at!(ExifOrientationError::InvalidTiff).at_str("referenced IFD size overflow")
+        })?;
+    if table_end > tiff.len() {
+        return Err(at!(ExifOrientationError::InvalidTiff)
+            .at_str("referenced IFD extends past end of TIFF"));
+    }
+    Ok(())
+}
+
+fn validate_pre_append_ifd0(
+    tiff: &ClassicTiff<'_>,
+    entries_start: usize,
+    count: u16,
+    next_ifd_offset: u32,
+) -> Result<(), At<ExifOrientationError>> {
+    if next_ifd_offset != 0 {
+        let next_off = usize::try_from(next_ifd_offset).map_err(|_| {
+            at!(ExifOrientationError::InvalidTiff).at_str("next-IFD offset exceeds address space")
+        })?;
+        validate_target_ifd(tiff.tiff, tiff.order, next_off, tiff.ifd0_offset)?;
+    }
+
+    for i in 0..usize::from(count) {
+        let e = entries_start + i * 12;
+        let tag = tiff
+            .order
+            .read_u16(tiff.tiff, e)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+        let kind = tiff
+            .order
+            .read_u16(tiff.tiff, e + 2)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+        let elem_count = tiff
+            .order
+            .read_u32(tiff.tiff, e + 4)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+        let elem_size = classic_type_size(kind).ok_or_else(|| {
+            at!(ExifOrientationError::InvalidTiff).at_str("unknown or BigTIFF field type in IFD0")
+        })?;
+        let total = usize::try_from(elem_count)
+            .ok()
+            .and_then(|n| n.checked_mul(elem_size))
+            .ok_or_else(|| {
+                at!(ExifOrientationError::InvalidTiff).at_str("IFD0 entry byte size overflow")
+            })?;
+        let val_slice = if total <= 4 {
+            &tiff.tiff[e + 8..e + 8 + total]
+        } else {
+            let val_off = usize::try_from(
+                tiff.order
+                    .read_u32(tiff.tiff, e + 8)
+                    .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?,
+            )
+            .map_err(|_| at!(ExifOrientationError::InvalidTiff))?;
+            if val_off < TIFF_HEADER_SIZE {
+                return Err(at!(ExifOrientationError::InvalidTiff)
+                    .at_str("IFD0 out-of-line value overlaps TIFF header"));
+            }
+            let val_end = val_off
+                .checked_add(total)
+                .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+            tiff.tiff.get(val_off..val_end).ok_or_else(|| {
+                at!(ExifOrientationError::InvalidTiff)
+                    .at_str("IFD0 out-of-line value extends past end of TIFF")
+            })?
+        };
+
+        if matches!(tag, TAG_EXIF_IFD | TAG_GPS_IFD | TAG_INTEROP_IFD) {
+            if elem_count != 1 || !matches!(kind, TIFF_LONG | TIFF_IFD) {
+                return Err(at!(ExifOrientationError::InvalidTiff)
+                    .at_str("sub-IFD pointer entry is not a single LONG/IFD offset"));
+            }
+            let sub_off = usize::try_from(
+                tiff.order
+                    .read_u32(val_slice, 0)
+                    .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?,
+            )
+            .map_err(|_| at!(ExifOrientationError::InvalidTiff))?;
+            validate_target_ifd(tiff.tiff, tiff.order, sub_off, tiff.ifd0_offset)?;
+        } else if tag == TAG_SUB_IFDS {
+            if elem_count == 0 || !matches!(kind, TIFF_LONG | TIFF_IFD) {
+                return Err(at!(ExifOrientationError::InvalidTiff)
+                    .at_str("SubIFDs pointer entry is not LONG/IFD offsets"));
+            }
+            if elem_count > u32::from(MAX_IFD_ENTRIES) {
+                return Err(at!(ExifOrientationError::LimitExceeded)
+                    .at_str("SubIFDs pointer count exceeds 1000"));
+            }
+            for k in 0..elem_count as usize {
+                let sub_off = usize::try_from(
+                    tiff.order
+                        .read_u32(val_slice, k * 4)
+                        .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?,
+                )
+                .map_err(|_| at!(ExifOrientationError::InvalidTiff))?;
+                validate_target_ifd(tiff.tiff, tiff.order, sub_off, tiff.ifd0_offset)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Upsert the EXIF Orientation tag (`0x0112`) for an optional EXIF/TIFF blob.
+pub(crate) fn upsert_orientation<'a>(
+    data: Option<&'a [u8]>,
+    orientation: Orientation,
+) -> Result<Option<Cow<'a, [u8]>>, At<ExifOrientationError>> {
+    let Some(bytes) = data else {
+        return if orientation == Orientation::Identity {
+            Ok(None)
+        } else {
+            Ok(Some(Cow::Owned(minimal_orientation_exif(orientation)?)))
+        };
+    };
+
+    let tiff = ClassicTiff::parse(bytes).ok_or_else(|| {
+        at!(ExifOrientationError::InvalidTiff).at_str("invalid or non-classic TIFF header")
+    })?;
+    let count = tiff
+        .order
+        .read_u16(tiff.tiff, tiff.ifd0_offset)
+        .ok_or_else(|| {
+            at!(ExifOrientationError::InvalidTiff).at_str("IFD0 entry count out of bounds")
+        })?;
+    if count > MAX_IFD_ENTRIES {
+        return Err(
+            at!(ExifOrientationError::LimitExceeded).at_str("IFD0 entry count exceeds 1000")
+        );
+    }
+    let entries_start = tiff
+        .ifd0_offset
+        .checked_add(2)
+        .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+    let entries_end =
+        entries_start
+            .checked_add(usize::from(count).checked_mul(12).ok_or_else(|| {
+                at!(ExifOrientationError::InvalidTiff).at_str("IFD0 size overflow")
+            })?)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+    let next_ifd_end = entries_end
+        .checked_add(4)
+        .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+    let next_ifd_slice = tiff.tiff.get(entries_end..next_ifd_end).ok_or_else(|| {
+        at!(ExifOrientationError::InvalidTiff).at_str("truncated IFD0 or missing next-IFD offset")
+    })?;
+    let next_ifd_offset = tiff
+        .order
+        .read_u32(next_ifd_slice, 0)
+        .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+
+    // Scan all of IFD0 before taking any no-op, patch, or append path.
+    let mut orient_slot: Option<OrientSlot> = None;
+    let mut prev_tag: Option<u16> = None;
+    let mut is_sorted = true;
+    for i in 0..usize::from(count) {
+        let e = entries_start + i * 12;
+        let tag = tiff
+            .order
+            .read_u16(tiff.tiff, e)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+        if let Some(prev) = prev_tag
+            && tag < prev
+        {
+            is_sorted = false;
+        }
+        prev_tag = Some(tag);
+
+        if tag == TAG_ORIENTATION {
+            if orient_slot.is_some() {
+                return Err(at!(ExifOrientationError::UnsupportedLayout)
+                    .at_str("duplicate Orientation entry in IFD0"));
+            }
+            let kind = tiff
+                .order
+                .read_u16(tiff.tiff, e + 2)
+                .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+            let elem_count = tiff
+                .order
+                .read_u32(tiff.tiff, e + 4)
+                .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+            if elem_count != 1 {
+                return Err(at!(ExifOrientationError::UnsupportedLayout)
+                    .at_str("Orientation entry must have count 1"));
+            }
+            let (width, current_value) = match kind {
+                TIFF_SHORT => (
+                    2usize,
+                    u32::from(
+                        tiff.order
+                            .read_u16(tiff.tiff, e + 8)
+                            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?,
+                    ),
+                ),
+                TIFF_LONG => (
+                    4usize,
+                    tiff.order
+                        .read_u32(tiff.tiff, e + 8)
+                        .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?,
+                ),
+                _ => {
+                    return Err(at!(ExifOrientationError::UnsupportedLayout)
+                        .at_str("Orientation entry must have type SHORT or LONG"));
+                }
+            };
+            orient_slot = Some(OrientSlot {
+                value_offset: e + 8,
+                width,
+                current_value,
+            });
+        }
+    }
+
+    let want = u32::from(orientation.to_exif());
+
+    if let Some(slot) = orient_slot {
+        if slot.current_value == want {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        let off = tiff
+            .prefix_len
+            .checked_add(slot.value_offset)
+            .ok_or_else(|| at!(ExifOrientationError::LimitExceeded))?;
+        let end = off
+            .checked_add(slot.width)
+            .ok_or_else(|| at!(ExifOrientationError::LimitExceeded))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(bytes.len())
+            .map_err(|_| at!(ExifOrientationError::AllocationFailed))?;
+        out.extend_from_slice(bytes);
+        let dst = out
+            .get_mut(off..end)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+        match slot.width {
+            2 => tiff.order.write_u16(dst, want as u16),
+            4 => tiff.order.write_u32(dst, want),
+            _ => unreachable!("Orientation slot width is always 2 or 4"),
+        }
+        return Ok(Some(Cow::Owned(out)));
+    }
+
+    if orientation == Orientation::Identity {
+        return Ok(Some(Cow::Borrowed(bytes)));
+    }
+
+    // Append a word-aligned replacement IFD0 containing the new Orientation tag.
+    if !is_sorted {
+        return Err(at!(ExifOrientationError::UnsupportedLayout)
+            .at_str("IFD0 entries must be sorted by tag to append Orientation"));
+    }
+    let new_count = count
+        .checked_add(1)
+        .filter(|&n| n <= MAX_IFD_ENTRIES)
+        .ok_or_else(|| {
+            at!(ExifOrientationError::LimitExceeded)
+                .at_str("inserting Orientation would exceed 1000 IFD0 entries")
+        })?;
+
+    validate_pre_append_ifd0(&tiff, entries_start, count, next_ifd_offset)?;
+
+    let pad = usize::from(!tiff.tiff.len().is_multiple_of(2));
+    let new_ifd0_off_usize =
+        tiff.tiff.len().checked_add(pad).ok_or_else(|| {
+            at!(ExifOrientationError::LimitExceeded).at_str("TIFF offset overflow")
+        })?;
+    let new_ifd0_off = u32::try_from(new_ifd0_off_usize).map_err(|_| {
+        at!(ExifOrientationError::LimitExceeded)
+            .at_str("appended IFD0 offset exceeds classic-TIFF u32 limit")
+    })?;
+    let new_ifd_bytes = 2usize + usize::from(new_count) * 12 + 4;
+    let new_tiff_len = new_ifd0_off_usize
+        .checked_add(new_ifd_bytes)
+        .ok_or_else(|| at!(ExifOrientationError::LimitExceeded))?;
+    if u32::try_from(new_tiff_len).is_err() {
+        return Err(at!(ExifOrientationError::LimitExceeded)
+            .at_str("appended TIFF length exceeds classic-TIFF u32 limit"));
+    }
+    let out_len = tiff
+        .prefix_len
+        .checked_add(new_tiff_len)
+        .ok_or_else(|| at!(ExifOrientationError::LimitExceeded))?;
+
+    let mut orient_entry = [0u8; 12];
+    tiff.order
+        .write_u16(&mut orient_entry[0..2], TAG_ORIENTATION);
+    tiff.order.write_u16(&mut orient_entry[2..4], TIFF_SHORT);
+    tiff.order.write_u32(&mut orient_entry[4..8], 1);
+    tiff.order.write_u16(&mut orient_entry[8..10], want as u16);
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(out_len)
+        .map_err(|_| at!(ExifOrientationError::AllocationFailed))?;
+    out.extend_from_slice(bytes);
+    if pad == 1 {
+        out.push(0);
+    }
+    tiff.order.write_u32(
+        &mut out[tiff.prefix_len + 4..tiff.prefix_len + 8],
+        new_ifd0_off,
+    );
+
+    let mut count_bytes = [0u8; 2];
+    tiff.order.write_u16(&mut count_bytes, new_count);
+    out.extend_from_slice(&count_bytes);
+
+    let mut inserted = false;
+    for i in 0..usize::from(count) {
+        let e = entries_start + i * 12;
+        let tag = tiff
+            .order
+            .read_u16(tiff.tiff, e)
+            .ok_or_else(|| at!(ExifOrientationError::InvalidTiff))?;
+        if !inserted && tag > TAG_ORIENTATION {
+            out.extend_from_slice(&orient_entry);
+            inserted = true;
+        }
+        out.extend_from_slice(&tiff.tiff[e..e + 12]);
+    }
+    if !inserted {
+        out.extend_from_slice(&orient_entry);
+    }
+    out.extend_from_slice(next_ifd_slice);
+    debug_assert_eq!(out.len(), out_len);
+    Ok(Some(Cow::Owned(out)))
 }
 
 /// Keep-or-discard for a single metadata field. Explicit (no `bool`-direction

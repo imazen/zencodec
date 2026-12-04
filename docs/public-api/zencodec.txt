@@ -6,26 +6,26 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 3701 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 230 lines (230 hidden + 0 excluded-feature)
+# files: zencodec.txt 3716 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 231 lines (231 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       464
+#   pub types (struct/enum/trait/alias)       467
 #   pub consts/statics                        428
-#   free functions                            108
+#   free functions                            110
 #   inherent methods                         1212
 #   struct fields                             578
-#   enum variants                             639
+#   enum variants                             651
 #   re-exports                                 59
-#   trait roster entries (type × trait)      1208
+#   trait roster entries (type × trait)      1216
 #   conditional trait impls (verbatim)         14
-#   auto-trait-complete types                 212
+#   auto-trait-complete types                 213
 #   auto-trait exceptions                      65
 #
 # per-module pub lines:
 #   (root)                          949
-#   advanced                        286
+#   advanced                        292
 #   animation                        57
 #   collection                       96
 #   color                            30
@@ -33,10 +33,10 @@
 #   encode                          316
 #   errors                          120
 #   estimate                         49
-#   exif                             43
+#   exif                             48
 #   frame                            65
 #   gainmap                          58
-#   helpers                          15
+#   helpers                          21
 #   image                           117
 #   inventory                       121
 #   metadata_rewrite                 58
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3330 lines)
+## items (3344 lines)
 
 pub mod zencodec
 pub use At
@@ -73,6 +73,10 @@ pub mod advanced::helpers
 pub use advanced::helpers::color_primaries_name
 pub use advanced::helpers::matrix_coefficients_name
 pub use advanced::helpers::transfer_characteristics_name
+pub advanced::helpers::ExifOrientationError::AllocationFailed
+pub advanced::helpers::ExifOrientationError::InvalidTiff
+pub advanced::helpers::ExifOrientationError::LimitExceeded
+pub advanced::helpers::ExifOrientationError::UnsupportedLayout
 pub fn helpers::WholeFileIncremental<J>::new(J, &[zenpixels::color::PixelFormat]) -> Self
 pub const fn advanced::helpers::codec_spec(zenpixels::layout::SampleLayout) -> zenpixels::color::PixelFormat
 pub advanced::BoundaryAction::AdoptInterpretation
@@ -1614,6 +1618,11 @@ pub exif::ByteOrder::Big
 pub exif::ByteOrder::Little
 pub fn exif::ByteOrder::read_u16(self, &[u8], usize) -> core::option::Option<u16>
 pub fn exif::ByteOrder::read_u32(self, &[u8], usize) -> core::option::Option<u32>
+#[non_exhaustive] pub enum exif::ExifOrientationError [also: advanced::helpers, helpers]
+pub exif::ExifOrientationError::AllocationFailed
+pub exif::ExifOrientationError::InvalidTiff
+pub exif::ExifOrientationError::LimitExceeded
+pub exif::ExifOrientationError::UnsupportedLayout
 #[non_exhaustive] pub enum exif::Retention
 pub exif::Retention::Discard
 pub exif::Retention::Keep
@@ -1794,6 +1803,10 @@ pub mod helpers
 pub use helpers::color_primaries_name
 pub use helpers::matrix_coefficients_name
 pub use helpers::transfer_characteristics_name
+pub helpers::ExifOrientationError::AllocationFailed
+pub helpers::ExifOrientationError::InvalidTiff
+pub helpers::ExifOrientationError::LimitExceeded
+pub helpers::ExifOrientationError::UnsupportedLayout
 pub struct helpers::CicpDisplay(pub zenpixels::cicp::Cicp) [also: advanced::helpers]
 pub struct helpers::WholeFileIncremental<J> [also: advanced::helpers]
 pub fn helpers::WholeFileIncremental<J>::new(J, &[zenpixels::color::PixelFormat]) -> Self
@@ -1806,6 +1819,7 @@ pub fn helpers::pixel_format_for_decoded_pixels(zenpixels::layout::SampleLayout,
 pub fn helpers::resolve_color(&SourceColor, core::option::Option<&zenpixels::color::ColorSpace>) -> (zenpixels::color::Primaries, zenpixels::color::Transfer) [also: advanced::helpers]
 pub fn helpers::set_exif_color_space(&[u8], bool) -> core::option::Option<alloc::vec::Vec<u8>> [also: advanced::helpers]
 pub fn helpers::set_exif_orientation(&[u8], zenpixels::orientation::Orientation) -> core::option::Option<alloc::vec::Vec<u8>> [also: advanced::helpers]
+pub fn helpers::upsert_exif_orientation<'a>(core::option::Option<&'a [u8]>, zenpixels::orientation::Orientation) -> core::result::Result<core::option::Option<alloc::borrow::Cow<'a, [u8]>>, whereat::at::At<exif::ExifOrientationError>> [also: advanced::helpers]
 pub mod image
 #[non_exhaustive] pub enum image::AuxiliaryGrid
 pub image::AuxiliaryGrid::ColorSamples
@@ -3383,7 +3397,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (291 types)
+## trait impls (292 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3550,6 +3564,7 @@ estimate::SimdTier: Clone, Copy, Debug, Eq, Hash, PartialEq
 estimate::ThreadingInformation: Clone, Copy, Debug, PartialEq
 exif::ByteOrder: Clone, Copy, Debug, Eq, PartialEq
 exif::ClassicTiff<'a>: Clone, Copy, Debug
+exif::ExifOrientationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
 exif::ExifPolicy: Clone, Copy, Debug, Eq, PartialEq
 exif::RawIfdEntry<'a>: Clone, Copy, Debug, Eq, PartialEq
 exif::Retention: Clone, Copy, Debug, Eq, PartialEq
@@ -3693,7 +3708,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-212 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+213 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe
