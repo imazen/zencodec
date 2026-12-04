@@ -13,18 +13,20 @@ use zencodec::{
     encode::Fidelity,
     frame::{ColorClaim, Frame, FrameGeometry, FrameInterpretation, PlaneRole},
     operation::{
-        Decision, DecisionCode, FrameConversionOffer, FrameFacts, OperationPolicy, PolicyFailure,
+        Decision, DecisionCode, FrameConversionOffer, FrameSummary, OperationPolicy, PolicyFailure,
         PolicySet, Question, Selection,
     },
+    plane::PlaneBuf,
     storage::StorageBudget,
 };
-use zencodec_media::frame::{OwnedPlane, OwnedPlanes};
+use zencodec_media::frame::OwnedPlanes;
 use zenpixels::{
-    ChannelType, Cicp, PixelSliceMut,
-    plane::Plane,
-    sample::{ChromaSiting, ChromaSubsampling, CodePlane, SampleEncoding},
+    Cicp, ColorSpace, PixelFormat, PixelViewMut, PlanarView, SampleLayout, SampleType, SignalRange,
+    sample::{ChromaSiting, ChromaSubsampling, SampleEncoding},
 };
-use zenpixels_convert::ycbcr::YcbcrToRgbF32;
+use zenpixels_convert::planar::{PlanarReconstructionOptions, reconstruct_planar_into};
+
+static FLOAT_SRGB: PixelFormat = PixelFormat::new_const(SampleLayout::RGBF32, ColorSpace::SRGB);
 type Cause = Box<dyn Error + Send + Sync>;
 
 pub(crate) trait ConversionRoute {
@@ -82,7 +84,7 @@ pub(crate) fn push(
     let info = input.interpretation();
     if info.geometry != FrameGeometry::full(info.geometry.coded_width, info.geometry.coded_height)
         || !info.layout.planes().iter().map(|p| p.role()).eq([
-            PlaneRole::Luma,
+            PlaneRole::Y,
             PlaneRole::Cb,
             PlaneRole::Cr,
         ])
@@ -94,29 +96,41 @@ pub(crate) fn push(
         return Err(std::io::Error::other("unqualified conversion interpretation").into());
     }
     let mapping = input.map()?;
-    let encoding = info
+    let _encoding = info
         .uniform_code_encoding()
         .ok_or_else(|| std::io::Error::other("unqualified conversion interpretation"))?;
-    let view = |i| -> Result<CodePlane<'_>, Cause> {
-        let p = mapping
+    let plane_view = |i| -> Result<zencodec::plane::PlaneView<'_>, Cause> {
+        mapping
             .plane(i)
-            .ok_or_else(|| std::io::Error::other("missing plane"))?;
-        Ok(CodePlane::new(p, encoding)?)
+            .ok_or_else(|| std::io::Error::other("missing plane").into())
     };
-    let sub = match info.layout.subsampling() {
-        s @ (ChromaSubsampling::Yuv444 | ChromaSubsampling::Yuv422 | ChromaSubsampling::Yuv420) => {
-            s
-        }
-        _ => return Err(std::io::Error::other("unsupported sampling").into()),
-    };
-    let plan = YcbcrToRgbF32::new(
-        [view(0)?, view(1)?, view(2)?],
-        sub,
-        ChromaSiting::Center,
-        info.color
-            .resolved
-            .ok_or_else(|| std::io::Error::other("unknown color"))?,
-    )?;
+    if !matches!(
+        info.layout.subsampling(),
+        ChromaSubsampling::Yuv444 | ChromaSubsampling::Yuv422 | ChromaSubsampling::Yuv420
+    ) {
+        return Err(std::io::Error::other("unsupported sampling").into());
+    }
+    let cicp = info
+        .color
+        .resolved
+        .ok_or_else(|| std::io::Error::other("unknown color"))?;
+    let src_planes = [plane_view(0)?, plane_view(1)?, plane_view(2)?];
+    let planar = PlanarView::new_with_crop_origin(
+        info.geometry.coded_width,
+        info.geometry.coded_height,
+        (0, 0),
+        info.layout.siting(),
+        &src_planes,
+    )?
+    .with_color(ColorSpace::SRGB)
+    .with_matrix_coefficients(cicp.matrix())
+    .with_range_override(if cicp.full_range {
+        SignalRange::Full
+    } else {
+        SignalRange::Narrow
+    });
+    let recon_opts =
+        PlanarReconstructionOptions::bilinear().with_unknown_siting_fallback(ChromaSiting::Center);
     let (w, h) = (
         info.geometry.coded_width as usize,
         info.geometry.coded_height as usize,
@@ -132,23 +146,24 @@ pub(crate) fn push(
         pool.prepare_filled(count, 0u8)?,
         pool.prepare_filled(count, 0u8)?,
     ];
-    let row = pool.prepare_filled(w, [0f32; 3])?;
-    let output_encoding = SampleEncoding::new(ChannelType::U8, 8, 0).unwrap();
+    let rgb_scratch = pool.prepare_filled(w * h, [0f32; 3])?;
+    let output_encoding = SampleEncoding::new(SampleType::U8, 8, 0).unwrap();
+    let roles = [PlaneRole::G, PlaneRole::B, PlaneRole::R];
     let mut target = FrameInterpretation::new(
         info.geometry,
         uniform_layout(
-            &[PlaneRole::Green, PlaneRole::Blue, PlaneRole::Red],
+            &roles,
             ChromaSubsampling::Yuv444,
             ChromaSiting::Unknown,
             output_encoding,
         ),
     );
     target.color = ColorClaim::new(None, None, Some(Cicp::new(1, 13, 0, true)));
-    let mut offer = FrameConversionOffer::new(FrameFacts::new(&target, input.timing()));
+    let mut offer = FrameConversionOffer::new(FrameSummary::new(&target, input.timing()));
     offer.assumed_chroma_siting =
         (info.layout.siting() == ChromaSiting::Unknown).then_some(ChromaSiting::Center);
     offer.admitted_bytes =
-        planes.iter().map(|p| p.reserved_bytes()).sum::<usize>() + row.reserved_bytes();
+        planes.iter().map(|p| p.reserved_bytes()).sum::<usize>() + rgb_scratch.reserved_bytes();
     // Float conversion followed by explicit round-to-nearest U8 saturation.
     // Lossless AV1 preserves these converted codes, not the source samples.
     let output_target = Arc::new(target.clone());
@@ -156,17 +171,17 @@ pub(crate) fn push(
         executions.set(executions.get() + 1);
         let [g, b, r] = planes;
         let mut planes = [g.allocate()?, b.allocate()?, r.allocate()?];
-        let mut row = row.allocate()?;
+        let mut rgb_buf = rgb_scratch.allocate()?;
+        let mut dst = PixelViewMut::new(
+            bytemuck::cast_slice_mut(rgb_buf.as_mut_slice()),
+            w as u32,
+            h as u32,
+            w * 12,
+            &FLOAT_SRGB,
+        )?;
+        reconstruct_planar_into(&planar, &mut dst, &recon_opts)?;
         for y in 0..h {
-            let dst = PixelSliceMut::new(
-                bytemuck::cast_slice_mut(row.as_mut_slice()),
-                w as u32,
-                1,
-                w * 12,
-                plan.output_descriptor(),
-            )?;
-            plan.convert_rows(0, y, dst)?;
-            for (x, rgb) in row.as_slice().iter().enumerate() {
+            for (x, rgb) in rgb_buf.as_slice()[y * w..(y + 1) * w].iter().enumerate() {
                 for (c, channel) in [1, 2, 0].into_iter().enumerate() {
                     if !rgb[channel].is_finite() {
                         return Err(std::io::Error::other("nonfinite conversion").into());
@@ -178,10 +193,15 @@ pub(crate) fn push(
         }
         let planes = planes
             .into_iter()
-            .map(|p| Plane::new(p.freeze(), w, h, stride).map(OwnedPlane::AccountedU8))
+            .enumerate()
+            .map(|(i, p)| {
+                let fmt = plane_format(roles[i], ChromaSubsampling::Yuv444, output_encoding);
+                PlaneBuf::from_external(p.freeze(), w as u32, h as u32, stride, fmt)
+                    .map_err(|(e, _)| -> Cause { Box::new(e) })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let converted = Frame::new(
-            Arc::new(OwnedPlanes::new(planes, output_encoding)?),
+            Arc::new(OwnedPlanes::new(planes)),
             output_target,
             input.timing(),
             input.presentation(),
@@ -270,7 +290,7 @@ fn coupled_native_retiming_keeps_source_provenance_and_fixed_output_clock() {
     let mut expected = Vec::new();
     for (i, input) in inputs.iter().enumerate() {
         let mut offer =
-            FrameConversionOffer::new(FrameFacts::new(input.interpretation(), timings[i]));
+            FrameConversionOffer::new(FrameSummary::new(input.interpretation(), timings[i]));
         offer.preserves_samples = true;
         offer.preserves_extended_range = true;
         operation
@@ -343,7 +363,7 @@ fn coupled_native_changes_convert_to_one_committed_encoder_with_disclosed_losses
             assert_eq!(executions.get(), calls.get());
             assert_eq!(
                 facts.input,
-                FrameFacts::new(
+                FrameSummary::new(
                     inputs[calls.get()].interpretation(),
                     inputs[calls.get()].timing()
                 )
@@ -505,7 +525,8 @@ fn coupled_native_conversion_failure_and_target_drift_are_terminal_after_selecti
             .publish_header(|_| Ok(()), Some(&NoPulse))
             .unwrap();
         let target = inputs[0].interpretation();
-        let mut conversion = FrameConversionOffer::new(FrameFacts::new(target, inputs[1].timing()));
+        let mut conversion =
+            FrameConversionOffer::new(FrameSummary::new(target, inputs[1].timing()));
         conversion.preserves_samples = false;
         let error = operation
             .push_route(

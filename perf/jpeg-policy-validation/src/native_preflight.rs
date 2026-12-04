@@ -2,11 +2,11 @@
 //! `Encoder::begin_declared`), not a model of JPEG's output schedule. These
 //! scenarios first ran against a native patch experiment; the pinned zenjpeg
 //! now implements them natively.
-use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, Encoder, EncoderConfig, RowEncoder};
 use zencodec::output_patch::OutputAccess;
 use zenjpeg::JpegEncoderConfig;
 use zenjpeg::encoder::{ChromaSubsampling, EncoderConfig as NativeConfig, XybSubsampling};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 fn configurations() -> Vec<JpegEncoderConfig> {
     let mut configs = vec![JpegEncoderConfig::new()];
@@ -48,31 +48,23 @@ fn effective_plan_matches_native_startup_across_modes_and_geometry() {
     for config in configurations() {
         for width in [1, 17] {
             for height in [1, 15, 16, 31, 32, 33, 65] {
-                for descriptor in [PixelDescriptor::RGB8_SRGB, PixelDescriptor::GRAY8_SRGB] {
+                for descriptor in [PixelFormat::RGB8_SRGB, PixelFormat::GRAY8_SRGB] {
                     for access in [OutputAccess::Forward, OutputAccess::SeekBack] {
                         let job = config.clone().job();
-                        let declaration =
-                            EncodeDeclaration::new(width, height, descriptor).with_access(access);
+                        let declaration = EncodeDeclaration::new(width, height, descriptor.clone())
+                            .with_access(access);
                         let planned = job.plan_encode(&declaration);
-                        let declared = job.clone().encoder().unwrap().begin_declared(&declaration);
-                        let actual = job
-                            .encoder()
-                            .unwrap()
-                            .begin_output(width, height, descriptor, access);
-                        match (planned, actual, declared) {
-                            (Ok(planned), Ok(actual), Ok(declared)) => {
+                        let started = job.row_encoder(&declaration).map(|enc| enc.plan().clone());
+                        match (planned, started) {
+                            (Ok(planned), Ok(started)) => {
                                 assert_eq!(
-                                    planned.timing, actual,
-                                    "{width}x{height} {descriptor:?} {config:?}"
-                                );
-                                assert_eq!(
-                                    planned, declared,
+                                    planned, started,
                                     "{width}x{height} {descriptor:?} {config:?}"
                                 );
                             }
-                            (Err(_), Err(_), Err(_)) => {}
-                            (planned, actual, declared) => panic!(
-                                "planning/startup disagreement: {planned:?} / {actual:?} / {declared:?}; {config:?}"
+                            (Err(_), Err(_)) => {}
+                            (planned, started) => panic!(
+                                "planning/startup disagreement: {planned:?} / {started:?}; {config:?}"
                             ),
                         }
                         cells += 1;
@@ -93,7 +85,7 @@ fn planning_is_repeatable_and_does_not_change_strided_encode_bytes() {
             data[y * stride + x] = ((x * 31 + y * 17) % 256) as u8;
         }
     }
-    let pixels = || PixelSlice::new(&data, 17, 33, stride, PixelDescriptor::RGB8_SRGB).unwrap();
+    let pixels = || PixelView::new(&data, 17, 33, stride, &zenpixels::formats::RGB8_SRGB).unwrap();
     for config in configurations() {
         let expected = config
             .clone()
@@ -103,7 +95,7 @@ fn planning_is_repeatable_and_does_not_change_strided_encode_bytes() {
             .encode(pixels())
             .unwrap();
         let job = config.clone().job();
-        let declaration = EncodeDeclaration::new(17, 33, PixelDescriptor::RGB8_SRGB)
+        let declaration = EncodeDeclaration::new(17, 33, PixelFormat::RGB8_SRGB)
             .with_access(OutputAccess::Forward);
         let first = job.plan_encode(&declaration).unwrap();
         let second = job.plan_encode(&declaration).unwrap();
@@ -114,11 +106,10 @@ fn planning_is_repeatable_and_does_not_change_strided_encode_bytes() {
 }
 
 #[test]
-#[allow(deprecated)] // This control retains the legacy best-effort metadata behavior.
 fn invalid_input_limits_canvas_and_metadata_refuse_during_planning() {
     let config = JpegEncoderConfig::new();
     let declaration = |width, height| {
-        EncodeDeclaration::new(width, height, PixelDescriptor::RGB8_SRGB)
+        EncodeDeclaration::new(width, height, PixelFormat::RGB8_SRGB)
             .with_access(OutputAccess::Forward)
     };
     for (width, height) in [(0, 32), (32, 0), (u32::MAX, 2)] {
@@ -147,34 +138,57 @@ fn invalid_input_limits_canvas_and_metadata_refuse_during_planning() {
     let job = config
         .clone()
         .job()
-        .with_metadata_policy(meta, zencodec::MetadataPolicy::PreserveExact);
+        .with_unfiltered_metadata(zenmeta::metadata::filter(
+            &meta,
+            &zencodec::MetadataPolicy::PreserveExact,
+        ));
     assert!(job.plan_encode(&declaration(32, 32)).is_err());
 }
 
 #[test]
-#[allow(deprecated)] // This control retains the legacy best-effort metadata behavior.
 fn current_color_context_is_checked_before_startup() {
-    use zenpixels::{ColorContext, ColorPrimaries, TransferFunction};
+    use zenpixels::{AlphaMode, ColorSpace, RenderingIntent, SampleLayout, Transfer};
+    use zenpixels_convert::icc_profiles::SynthesizedIcc;
     let profile = crate::fixtures::profile();
-    let descriptor = PixelDescriptor::RGB8_SRGB
-        .with_transfer(TransferFunction::Unknown)
-        .with_primaries(ColorPrimaries::Unknown);
-    let job = JpegEncoderConfig::new().job().with_metadata_policy(
-        zencodec::Metadata::default().with_icc(profile.clone()),
-        zencodec::MetadataPolicy::PreserveExact,
-    );
-    let matching = ColorContext::default().with_icc(profile);
-    fn declaration(descriptor: PixelDescriptor, context: &ColorContext) -> EncodeDeclaration<'_> {
-        EncodeDeclaration::new(32, 32, descriptor)
-            .with_color(context)
-            .with_access(OutputAccess::Forward)
-    }
-    assert!(job.plan_encode(&declaration(descriptor, &matching)).is_ok());
-    for context in [
-        ColorContext::default(),
-        matching.with_cicp(zencodec::Cicp::new(1, 13, 0, true)),
-    ] {
-        assert!(job.plan_encode(&declaration(descriptor, &context)).is_err());
+    let job = JpegEncoderConfig::new()
+        .job()
+        .with_unfiltered_metadata(zenmeta::metadata::filter(
+            &zencodec::Metadata::default().with_icc(profile.clone()),
+            &zencodec::MetadataPolicy::PreserveExact,
+        ));
+    let matching = PixelFormat::new(
+        SampleLayout::RGB8,
+        ColorSpace::Icc {
+            profile: profile.into(),
+            color_channels: 3,
+            alpha: AlphaMode::None,
+            intent: RenderingIntent::default(),
+        },
+    )
+    .unwrap();
+    let bt2020_profile = match SynthesizedIcc::for_cicp(zencodec::Cicp::new(9, 13, 0, true)) {
+        SynthesizedIcc::Profile(bytes) => bytes.into_owned(),
+        other => panic!("expected an actual BT.2020 profile: {other:?}"),
+    };
+    let bt2020_icc = PixelFormat::new(
+        SampleLayout::RGB8,
+        ColorSpace::Icc {
+            profile: bt2020_profile.into(),
+            color_channels: 3,
+            alpha: AlphaMode::None,
+            intent: RenderingIntent::default(),
+        },
+    )
+    .unwrap();
+    let linear_p3 = PixelFormat::RGB8_DISPLAY_P3
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let declaration = |format: PixelFormat| {
+        EncodeDeclaration::new(32, 32, format).with_access(OutputAccess::Forward)
+    };
+    assert!(job.plan_encode(&declaration(matching)).is_ok());
+    for format in [bt2020_icc, linear_p3] {
+        assert!(job.plan_encode(&declaration(format)).is_err());
     }
 }
 
@@ -192,7 +206,7 @@ fn cancelled_planning_refuses_before_begin() {
         .with_pulse(zencodec::SharedPulse::new(
             zencodec::how_far::StopOnly::new(Cancel),
         ));
-    let declaration = EncodeDeclaration::new(32, 32, PixelDescriptor::RGB8_SRGB)
-        .with_access(OutputAccess::Forward);
+    let declaration =
+        EncodeDeclaration::new(32, 32, PixelFormat::RGB8_SRGB).with_access(OutputAccess::Forward);
     assert!(job.plan_encode(&declaration).is_err());
 }

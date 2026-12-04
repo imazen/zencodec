@@ -56,7 +56,7 @@ fn native_jxl_admission_pixel_cap_includes_canvas_before_small_layer_selection()
         .unwrap();
     output
         .with_pixels(|pixels| {
-            assert_eq!((pixels.width(), pixels.rows()), selected.stored_size);
+            assert_eq!((pixels.width(), pixels.height()), selected.stored_size);
         })
         .unwrap();
 

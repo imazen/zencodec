@@ -11,8 +11,11 @@ use zencodec::{
     image::{Row, Samples},
     operation::{CollectionStage, Decision, Decline, Question},
 };
-use zenpixels::{ColorPrimaries, Orientation, TransferFunction};
-use zenpixels_convert::{cms_moxcms::MoxCms, icc_profiles::DISPLAY_P3_V4};
+use zenpixels::{
+    AlphaMode, ChannelOrder, ColorSpace, Orientation, Primaries, RenderingIntent, SampleLayout,
+    SampleType, SignalRange, Transfer,
+};
+use zenpixels_convert::{MoxCms, icc_profiles::DISPLAY_P3_V4};
 
 #[cfg(feature = "cms_oracle")]
 #[path = "canvas_render_oracle_tests.rs"]
@@ -104,8 +107,8 @@ fn qualify_selected<C: Collection>(
         height: 2,
     };
     let calls = Cell::new(0);
-    let mut renderer = renderer(expected, Some(region));
-    let required = renderer.request.required;
+    let renderer = renderer(expected, Some(region));
+    let required = renderer.request().required.clone();
     let mut images = CheckedCollection::open(
         zencodec::SharedPulse::default(),
         |question: Question<'_>| -> Result<Decision, At<Infallible>> {
@@ -115,7 +118,7 @@ fn qualify_selected<C: Collection>(
             };
             assert_eq!(facts.orientation, Some(Orientation::Identity));
             assert_eq!(facts.geometry.region, region);
-            assert_eq!(facts.packed, Some(required));
+            assert_eq!(facts.packed.as_ref(), Some(&required));
             exact(expected, image, false);
             Ok(Decision::UsePreset)
         },
@@ -130,10 +133,19 @@ fn qualify_selected<C: Collection>(
         assert_eq!(output.report().decisions().count(), 1);
         assert_eq!(images.report().decisions().count(), i);
         drop(output);
-        assert_eq!(renderer.storage.reserved_bytes(), 0);
+        assert_eq!(renderer.storage().reserved_bytes(), 0);
     }
-    renderer.request.required = required.with_primaries(ColorPrimaries::Bt2020);
-    let failure = renderer.render_selected(&mut images, &id).unwrap_err();
+    let bad = Renderer::new(renderer.storage().clone())
+        .with_request(
+            Request::new(PixelFormat::RGBA8_SRGB)
+                .with_target(Target::Icc(Arc::from(DISPLAY_P3_V4)))
+                .with_region(Some(region))
+                .with_conversion(
+                    ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                ),
+        )
+        .with_cms(Arc::new(MoxCms));
+    let failure = bad.render_selected(&mut images, &id).unwrap_err();
     assert_eq!(failure.error().stage, CollectionStage::Transform);
     assert_eq!(
         zencodec::find_cause::<Failure>(&failure).unwrap().stage,
@@ -141,10 +153,9 @@ fn qualify_selected<C: Collection>(
     );
     assert_eq!(calls.get(), 2);
     assert!(!images.is_finished());
-    renderer.request.required = required;
     drop(renderer.render_selected(&mut images, &id).unwrap());
     assert_eq!(calls.get(), 3);
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
+    assert_eq!(renderer.storage().reserved_bytes(), 0);
 }
 
 #[test]
@@ -261,26 +272,32 @@ fn canvas_render_selected_subifd_keeps_child_color_orientation_and_identity() {
         let child = images.next(&mut children).unwrap().unwrap();
         assert_ne!(root, child);
         assert!(images.next(&mut children).unwrap().is_none());
-        let renderer = Renderer {
-            request: Request {
-                target: Target::Icc(Arc::from(DISPLAY_P3_V4)),
-                required: PixelDescriptor::RGBAF32
-                    .with_transfer(TransferFunction::Srgb)
-                    .with_primaries(ColorPrimaries::DisplayP3),
-                region: Some(Rect {
-                    x: 1,
-                    y: 1,
-                    width: 3,
-                    height: 2,
-                }),
-                conversion: ConvertOptions::retain_channels(),
-            },
-            storage: StorageBudget::new(1 << 20, 2),
-            cms: Some(&MoxCms),
-        };
+        let required = PixelFormat::new(
+            SampleLayout::try_new(SampleType::F32, ChannelOrder::Rgba).unwrap(),
+            ColorSpace::from_icc(
+                Arc::from(DISPLAY_P3_V4),
+                AlphaMode::Straight,
+                RenderingIntent::RelativeColorimetric,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let renderer = Renderer::new(StorageBudget::new(1 << 20, 2))
+            .with_request(
+                Request::new(required)
+                    .with_target(Target::Icc(Arc::from(DISPLAY_P3_V4)))
+                    .with_region(Some(Rect {
+                        x: 1,
+                        y: 1,
+                        width: 3,
+                        height: 2,
+                    }))
+                    .with_conversion(ConvertPolicy::lossless()),
+            )
+            .with_cms(Arc::new(MoxCms));
         drop(renderer.render_selected(&mut images, &child).unwrap());
         assert_eq!(seen.get(), 1);
-        assert_eq!(renderer.storage.reserved_bytes(), 0);
+        assert_eq!(renderer.storage().reserved_bytes(), 0);
     }
 }
 fn native_jxl(name: &str, view: Composition) -> ImageOutput {
@@ -295,26 +312,70 @@ fn native_jxl(name: &str, view: Composition) -> ImageOutput {
         .unwrap()
         .into_output()
 }
-fn p3_descriptor(source: &ImageOutput) -> PixelDescriptor {
+fn p3_format(source: &ImageOutput) -> PixelFormat {
     source
         .with_pixels(|p| {
-            p.descriptor()
-                .with_transfer(TransferFunction::Srgb)
-                .with_primaries(ColorPrimaries::DisplayP3)
+            let layout = if p.format().layout().order().is_cmyk_family() {
+                SampleLayout::try_new(p.format().layout().sample(), ChannelOrder::Rgb).unwrap()
+            } else {
+                p.format().layout()
+            };
+            let alpha = if layout.order().has_alpha_slot() {
+                p.format().color().alpha()
+            } else {
+                AlphaMode::None
+            };
+            PixelFormat::new(
+                layout,
+                ColorSpace::from_icc(
+                    Arc::from(DISPLAY_P3_V4),
+                    alpha,
+                    RenderingIntent::RelativeColorimetric,
+                )
+                .unwrap(),
+            )
+            .unwrap()
         })
         .unwrap()
 }
-fn renderer(source: &ImageOutput, region: Option<Rect>) -> Renderer<'static> {
-    Renderer {
-        request: Request {
-            target: Target::Icc(Arc::from(DISPLAY_P3_V4)),
-            required: p3_descriptor(source),
-            region,
-            conversion: ConvertOptions::retain_channels().with_clip_out_of_gamut(false),
-        },
-        storage: StorageBudget::new(256 * 1024 * 1024, 32),
-        cms: Some(&MoxCms),
-    }
+fn p3_named_format(source: &ImageOutput) -> PixelFormat {
+    source
+        .with_pixels(|p| {
+            let layout = if p.format().layout().order().is_cmyk_family() {
+                SampleLayout::try_new(p.format().layout().sample(), ChannelOrder::Rgb).unwrap()
+            } else {
+                p.format().layout()
+            };
+            let alpha = if layout.order().has_alpha_slot() {
+                p.format().color().alpha()
+            } else {
+                AlphaMode::None
+            };
+            PixelFormat::new(
+                layout,
+                ColorSpace::Rgb {
+                    primaries: Primaries::DisplayP3,
+                    transfer: Transfer::Srgb,
+                    range: SignalRange::Full,
+                    alpha,
+                    diffuse_white: None,
+                },
+            )
+            .unwrap()
+        })
+        .unwrap()
+}
+fn renderer(source: &ImageOutput, region: Option<Rect>) -> Renderer {
+    Renderer::new(StorageBudget::new(256 * 1024 * 1024, 32))
+        .with_request(
+            Request::new(p3_format(source))
+                .with_target(Target::Icc(Arc::from(DISPLAY_P3_V4)))
+                .with_region(region)
+                .with_conversion(
+                    ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                ),
+        )
+        .with_cms(Arc::new(MoxCms))
 }
 // Independent orientation table: this never calls the projection's D4 helpers.
 fn position(exif: u8, x: u32, y: u32, w: u32, h: u32) -> (u32, u32) {
@@ -349,7 +410,7 @@ fn exact(source: &ImageOutput, output: &ImageOutput, color: bool) {
             continue;
         }
         let bpp = match &original.samples {
-            Samples::Pixels(p) => p.descriptor().bytes_per_pixel(),
+            Samples::Pixels(p) => p.format().layout().bytes_per_pixel(),
             Samples::Values(_) => original.samples.channel_type().byte_size(),
             _ => panic!("expected scalar storage"),
         };
@@ -395,8 +456,8 @@ pub(crate) fn qualify_auxiliaries(source: &ImageOutput, region: Rect) {
         .unwrap();
     exact(source, output.output(), false);
     drop(output);
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
-    assert_eq!(renderer.storage.reserved_objects(), 0);
+    assert_eq!(renderer.storage().reserved_bytes(), 0);
+    assert_eq!(renderer.storage().reserved_objects(), 0);
 }
 
 #[derive(Debug)]
@@ -411,7 +472,7 @@ impl std::error::Error for ApplicationFailure {}
 #[test]
 fn canvas_render_traced_callback_failure_and_color_admission_are_explicit() {
     let source = native_tiff(6, false, 32);
-    let mut renderer = renderer(&source, None);
+    let renderer = renderer(&source, None);
     let failure = renderer
         .render(
             source.clone(),
@@ -425,18 +486,25 @@ fn canvas_render_traced_callback_failure_and_color_admission_are_explicit() {
     assert!(zencodec::find_cause::<ApplicationFailure>(&failure).is_some());
     assert!(zencodec::find_cause::<At<ApplicationFailure>>(&failure).is_some());
     assert!(!format!("{failure:?} {failure}").contains("private tenant"));
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
-    renderer.storage = StorageBudget::new(1 << 20, 1);
-    // The projected color occupies the first object. Replacing its unknown
-    // descriptor with the ICC-resolved descriptor needs a second owner in
-    // this candidate; that cost cannot be hidden by exceeding the pool.
-    let failure = renderer
+    assert_eq!(renderer.storage().reserved_bytes(), 0);
+    // The projected color occupies the first object. Converting Display P3 ICC
+    // to sRGB needs a second owner; that cost cannot be hidden by exceeding the pool.
+    let limited = Renderer::new(StorageBudget::new(1 << 20, 1))
+        .with_request(
+            Request::new(p3_format(&source))
+                .with_target(Target::Named(Cicp::SRGB))
+                .with_conversion(
+                    ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                ),
+        )
+        .with_cms(Arc::new(MoxCms));
+    let failure = limited
         .render(source, &mut PolicySet::new(), Some(&NoPulse))
         .unwrap_err();
     assert_eq!(failure.error().stage, Stage::Color);
-    assert!(zencodec::find_cause::<StorageError>(&failure).is_some());
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
-    assert_eq!(renderer.storage.reserved_objects(), 0);
+    assert!(zencodec::find_cause::<BudgetError>(&failure).is_some());
+    assert_eq!(limited.storage().reserved_bytes(), 0);
+    assert_eq!(limited.storage().reserved_objects(), 0);
 }
 
 #[test]
@@ -454,11 +522,23 @@ fn canvas_render_native_tiff_all_orientations_depths_and_containers() {
                         height: 2,
                     }),
                 ] {
-                    let mut renderer = renderer(&source, region);
-                    // Both current and explicit ICC targets must preserve same-profile samples.
-                    if region.is_none() {
-                        renderer.request.target = Target::Current;
-                    }
+                    let target = if region.is_none() {
+                        Target::Current
+                    } else {
+                        Target::Icc(Arc::from(DISPLAY_P3_V4))
+                    };
+                    let required = p3_format(&source);
+                    let renderer = Renderer::new(StorageBudget::new(256 * 1024 * 1024, 32))
+                        .with_request(
+                            Request::new(required.clone())
+                                .with_target(target)
+                                .with_region(region)
+                                .with_conversion(
+                                    ConvertPolicy::lossless()
+                                        .with_gamut(GamutPolicy::PreserveExtended),
+                                ),
+                        )
+                        .with_cms(Arc::new(MoxCms));
                     let mut calls = 0;
                     let output = renderer
                         .render(
@@ -468,7 +548,7 @@ fn canvas_render_native_tiff_all_orientations_depths_and_containers() {
                                 let Question::Image { image, facts, .. } = q else {
                                     panic!()
                                 };
-                                assert_eq!(facts.packed, Some(renderer.request.required));
+                                assert_eq!(facts.packed.as_ref(), Some(&required));
                                 exact(&source, image, true);
                                 Ok(Decision::UsePreset)
                             },
@@ -478,8 +558,8 @@ fn canvas_render_native_tiff_all_orientations_depths_and_containers() {
                     assert_eq!(calls, 1);
                     exact(&source, output.output(), true);
                     drop(output);
-                    assert_eq!(renderer.storage.reserved_bytes(), 0);
-                    assert_eq!(renderer.storage.reserved_objects(), 0);
+                    assert_eq!(renderer.storage().reserved_bytes(), 0);
+                    assert_eq!(renderer.storage().reserved_objects(), 0);
                 }
             }
         }
@@ -494,36 +574,53 @@ fn canvas_render_native_jxl_color_auxiliaries_and_named_profile() {
         "orientation6_rotate_90_cw.jxl",
     ] {
         let source = native_jxl(name, Composition::Composited);
-        let mut renderer = renderer(
-            &source,
-            Some(Rect {
-                x: 1,
-                y: 1,
-                width: 3,
-                height: 2,
-            }),
-        );
-        renderer.request.target = Target::Named(Cicp::DISPLAY_P3);
+        let required = p3_named_format(&source);
+        let renderer = Renderer::new(StorageBudget::new(256 * 1024 * 1024, 32))
+            .with_request(
+                Request::new(required.clone())
+                    .with_target(Target::Named(Cicp::DISPLAY_P3))
+                    .with_region(Some(Rect {
+                        x: 1,
+                        y: 1,
+                        width: 3,
+                        height: 2,
+                    }))
+                    .with_conversion(
+                        ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                    ),
+            )
+            .with_cms(Arc::new(MoxCms));
         let output = renderer
             .render(source.clone(), &mut PolicySet::new(), Some(&NoPulse))
             .unwrap();
         exact(&source, output.output(), false);
         output
             .with_pixels(|pixels| {
-                assert_eq!(pixels.descriptor(), renderer.request.required);
-                assert_eq!(pixels.color_context().unwrap().cicp, Some(Cicp::DISPLAY_P3));
-                assert_eq!(pixels.color_context().unwrap().icc, None);
+                assert_eq!(pixels.format(), &required);
+                assert_eq!(
+                    pixels.format().color().project_cicp().ok(),
+                    Some(Cicp::DISPLAY_P3)
+                );
+                assert_eq!(crate::image_items::color_icc(pixels.format().color()), None);
             })
             .unwrap();
         drop(output);
-        assert_eq!(renderer.storage.reserved_bytes(), 0);
+        assert_eq!(renderer.storage().reserved_bytes(), 0);
     }
 }
 
 #[test]
 fn canvas_render_every_stop_seam_and_refusal_drops_unpublished_storage() {
     let source = native_tiff(6, false, 32);
-    let renderer = renderer(&source, None);
+    let renderer = Renderer::new(StorageBudget::new(256 * 1024 * 1024, 32))
+        .with_request(
+            Request::new(p3_format(&source))
+                .with_target(Target::Named(Cicp::SRGB))
+                .with_conversion(
+                    ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                ),
+        )
+        .with_cms(Arc::new(MoxCms));
     let counted = CheckStop::default();
     drop(
         renderer
@@ -555,7 +652,7 @@ fn canvas_render_every_stop_seam_and_refusal_drops_unpublished_storage() {
                 codec.is_some_and(|e| e.category() == zencodec::ErrorCategory::Stopped(reason))
                     || policy.is_some_and(|e| e.stop_reason() == Some(reason))
             );
-            assert_eq!(renderer.storage.reserved_bytes(), 0);
+            assert_eq!(renderer.storage().reserved_bytes(), 0);
         }
     }
     let refused = renderer
@@ -569,7 +666,7 @@ fn canvas_render_every_stop_seam_and_refusal_drops_unpublished_storage() {
         .unwrap_err();
     assert_eq!(refused.error().stage, Stage::Publication);
     assert!(zencodec::find_cause::<Decline>(&refused).is_some());
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
+    assert_eq!(renderer.storage().reserved_bytes(), 0);
     let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         renderer.render(
             source.clone(),
@@ -580,9 +677,16 @@ fn canvas_render_every_stop_seam_and_refusal_drops_unpublished_storage() {
         )
     }));
     assert!(unwind.is_err());
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
-    let mut tiny = renderer;
-    tiny.storage = StorageBudget::new(1, 1);
+    assert_eq!(renderer.storage().reserved_bytes(), 0);
+    let tiny = Renderer::new(StorageBudget::new(1, 1))
+        .with_request(
+            Request::new(p3_format(&source))
+                .with_target(Target::Icc(Arc::from(DISPLAY_P3_V4)))
+                .with_conversion(
+                    ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                ),
+        )
+        .with_cms(Arc::new(MoxCms));
     assert_eq!(
         tiny.render(source, &mut PolicySet::new(), Some(&NoPulse))
             .unwrap_err()
@@ -590,41 +694,48 @@ fn canvas_render_every_stop_seam_and_refusal_drops_unpublished_storage() {
             .stage,
         Stage::Geometry
     );
-    assert_eq!(tiny.storage.reserved_bytes(), 0);
+    assert_eq!(tiny.storage().reserved_bytes(), 0);
 }
 
 #[test]
 fn canvas_render_refuses_wrong_color_before_projection_and_raw_layers_before_publication() {
     let source = native_tiff(1, false, 32);
-    let mut renderer = renderer(&source, None);
-    renderer.request.required = PixelDescriptor::RGBA8_SRGB;
+    let wrong = Renderer::new(StorageBudget::new(256 * 1024 * 1024, 32))
+        .with_request(
+            Request::new(PixelFormat::RGBA8_SRGB)
+                .with_target(Target::Icc(Arc::from(DISPLAY_P3_V4)))
+                .with_conversion(
+                    ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+                ),
+        )
+        .with_cms(Arc::new(MoxCms));
     let mut calls = 0;
     let mut policy = |_: Question<'_>| -> Result<Decision, At<Infallible>> {
         calls += 1;
         Ok(Decision::UsePreset)
     };
-    let error = renderer
+    let error = wrong
         .render(source, &mut policy, Some(&NoPulse))
         .unwrap_err();
     assert_eq!(error.error().stage, Stage::ColorPlan);
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
+    assert_eq!(wrong.storage().reserved_bytes(), 0);
     let raw = native_jxl(
         "multiple_layers_noise_spline.jxl",
         Composition::Uncomposited,
     );
-    renderer.request.required = p3_descriptor(&raw);
-    let error = renderer
+    let raw_renderer = renderer(&raw, None);
+    let error = raw_renderer
         .render(raw, &mut policy, Some(&NoPulse))
         .unwrap_err();
     assert_eq!(error.error().stage, Stage::Geometry);
     assert!(zencodec::find_cause::<crate::canvas_projection::Refusal>(&error).is_some());
-    assert_eq!(renderer.storage.reserved_bytes(), 0);
+    assert_eq!(raw_renderer.storage().reserved_bytes(), 0);
     assert_eq!(calls, 0);
 }
 
 #[test]
 fn canvas_render_public_default_delivers_oriented_srgb_rgba_and_retains_alpha() {
-    let renderer = Renderer::new(StorageBudget::new(1 << 20, 32)).with_cms(&MoxCms);
+    let renderer = Renderer::new(StorageBudget::new(1 << 20, 32)).with_cms(Arc::new(MoxCms));
     for exif in 1..=8 {
         let source = native_tiff(exif, exif % 2 == 0, 8);
         let before = source.clone();
@@ -647,7 +758,7 @@ fn canvas_render_public_default_delivers_oriented_srgb_rgba_and_retains_alpha() 
         );
         output
             .with_pixels(|pixels| {
-                assert_eq!(pixels.descriptor(), PixelDescriptor::RGBA8_SRGB);
+                assert_eq!(pixels.format(), &PixelFormat::RGBA8_SRGB);
                 before
                     .with_pixels(|original| {
                         for y in 0..5 {
@@ -665,6 +776,6 @@ fn canvas_render_public_default_delivers_oriented_srgb_rgba_and_retains_alpha() 
             .unwrap();
         assert_eq!(output.report().decisions().count(), 1);
         drop(output);
-        assert_eq!(renderer.storage.reserved_bytes(), 0);
+        assert_eq!(renderer.storage().reserved_bytes(), 0);
     }
 }

@@ -3,7 +3,7 @@
 #[path = "../../../docs/examples/journeys.rs"]
 mod guide;
 use std::sync::Arc;
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::PixelView;
 
 #[test]
 fn positioned_guide_keeps_the_original_source_error() {
@@ -42,7 +42,7 @@ async fn guide_preserves_strided_pixels_across_real_codec_paths() {
             data[p..p + 4].copy_from_slice(&[x as u8, y as u8, (x + y) as u8, 127]);
         }
     }
-    let pixels = PixelSlice::new(&data, w, h, stride, PixelDescriptor::RGBA8_SRGB).unwrap();
+    let pixels = PixelView::new(&data, w, h, stride, &zenpixels::formats::RGBA8_SRGB).unwrap();
     let encoded = guide::encode(pixels.clone()).unwrap();
     let bytes: Arc<[u8]> = Arc::from(encoded.data());
     let image = guide::preview(&bytes).unwrap();
@@ -54,8 +54,11 @@ async fn guide_preserves_strided_pixels_across_real_codec_paths() {
     let finish_first = guide::finish_before_write(bytes.clone()).await.unwrap();
     let finished = guide::preview(finish_first.data()).unwrap();
     for out in [&image, &limited, &preferred, &decoded, &finished] {
-        // Native QOI preserves samples but leaves descriptor transfer unknown.
-        assert_eq!(out.descriptor(), PixelDescriptor::RGBA8);
+        // Native QOI preserves RGBA8 samples.
+        assert_eq!(
+            out.pixels().format().layout(),
+            zenpixels::SampleLayout::RGBA8
+        );
         for y in 0..h {
             assert_eq!(out.pixels().row(y), pixels.row(y));
         }
@@ -68,7 +71,7 @@ async fn guide_preserves_strided_pixels_across_real_codec_paths() {
         guide::bridge(&bytes).unwrap(),
     ] {
         assert!(sink.finished());
-        let view = sink.as_pixel_slice().unwrap();
+        let view = sink.as_pixel_view().unwrap();
         for y in 0..h {
             assert_eq!(view.row(y), pixels.row(y));
         }
@@ -93,7 +96,7 @@ fn registry_conveniences_detect_both_codecs_and_preserve_samples() {
             ]);
         }
     }
-    let pixels = PixelSlice::new(&data, w, h, stride, PixelDescriptor::RGB8_SRGB).unwrap();
+    let pixels = PixelView::new(&data, w, h, stride, &zenpixels::formats::RGB8_SRGB).unwrap();
     let codecs = guide::gallery_codecs();
     for (format, encoded) in [
         (
@@ -119,7 +122,7 @@ fn registry_conveniences_detect_both_codecs_and_preserve_samples() {
         }
         let sink = guide::registered_incremental(&codecs, encoded.data()).unwrap();
         for y in 0..h {
-            assert_eq!(sink.as_pixel_slice().unwrap().row(y), pixels.row(y));
+            assert_eq!(sink.as_pixel_view().unwrap().row(y), pixels.row(y));
         }
         match guide::registered_transcode(&codecs, encoded.data()) {
             Ok(output) => {
@@ -129,14 +132,16 @@ fn registry_conveniences_detect_both_codecs_and_preserve_samples() {
                 }
             }
             Err(CodecSetError::TranscodeRequiresExplicitHandling(
-                TranscodeBarrier::PixelDescriptor,
+                TranscodeBarrier::PixelFormat,
             )) => {
                 // Correct guard behavior for this pinned adapter's unknown-transfer output.
                 // Accept a future adapter fix through the successful exact-pixel branch above.
-                assert!(!QoiEncoderConfig::supported_descriptors().contains(&image.descriptor()));
+                assert!(
+                    !QoiEncoderConfig::supported_pixel_formats().contains(image.pixels().format())
+                );
                 eprintln!(
-                    "observed {format:?} to QOI transcode descriptor barrier: {:?}",
-                    image.descriptor()
+                    "observed {format:?} to QOI transcode format barrier: {:?}",
+                    image.pixels().format()
                 );
             }
             Err(error) => panic!("unexpected registry transcode failure: {error}"),

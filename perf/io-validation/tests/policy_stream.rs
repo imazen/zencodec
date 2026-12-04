@@ -16,13 +16,13 @@ use policy_stream::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{
-    DecodeRowSink, DecoderConfig, Event, IncrementalDecode, Input, MetadataUpdate,
+    DecodeRowSink, DecoderConfig, Event, IncrementalDecode, Input, MetadataUpdate, RowStrip,
 };
-use zencodec::encode::{EncodeJob, EncoderConfig};
+use zencodec::encode::EncoderConfig;
 use zencodec::enough::{Stop, StopReason};
 use zencodec::{At, NoPulse};
 use zencodec_io::EncoderSink;
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 fn engine() -> Engine {
     Engine::new(PolicySet::default(), 32)
@@ -45,13 +45,13 @@ fn final_color(gate: &mut Gate, engine: &mut Engine) -> Receipt {
 fn real_incremental_step_has_started_the_encoder_before_metadata_observation() {
     let bytes = [31, 63, 127, 255];
     let encoded = QoiEncoderConfig::new()
-        .encode(PixelSlice::new(&bytes, 1, 1, 4, PixelDescriptor::RGBA8_SRGB).unwrap())
+        .encode(PixelView::new(&bytes, 1, 1, 4, &PixelFormat::RGBA8_SRGB).unwrap())
         .unwrap();
     let mut decoder = QoiDecoderConfig::new()
         .job()
         .into_incremental_decoder(&[])
         .unwrap();
-    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job().encoder().unwrap());
+    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job());
     assert!(sink.pending_output().is_empty());
     let progress = decoder
         .step(
@@ -73,7 +73,7 @@ fn a_late_fact_resumes_native_encoding_and_preserves_strided_pixels_exactly() {
         10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 0xa5, 0xa5, 0xa5, 0xa5, 12, 22, 32, 42,
         52, 62, 72, 82, 92, 102, 112, 122, 0xa5, 0xa5, 0xa5, 0xa5,
     ];
-    let pixels = PixelSlice::new(&raw, 3, 2, 16, PixelDescriptor::RGBA8_SRGB).unwrap();
+    let pixels = PixelView::new(&raw, 3, 2, 16, &zenpixels::formats::RGBA8_SRGB).unwrap();
     let oracle = QoiEncoderConfig::new().encode(pixels.clone()).unwrap();
     let mut gate = gate(24);
     let mut engine = engine();
@@ -131,16 +131,16 @@ fn a_late_fact_resumes_native_encoding_and_preserves_strided_pixels_exactly() {
     assert_eq!(calls, 2);
     assert_eq!(ready.action(), BoundaryAction::Adopt);
     let leases = gate.take_staged(&ready).unwrap();
-    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job().encoder().unwrap());
+    let mut sink = EncoderSink::new(QoiEncoderConfig::new().job());
     gate.before_effect(&ready).unwrap();
-    sink.begin(3, 2, PixelDescriptor::RGBA8_SRGB).unwrap();
+    sink.begin(3, 2, PixelFormat::RGBA8_SRGB).unwrap();
     gate.encoder_started(&ready).unwrap();
     let mut output = Vec::new();
     for (y, lease) in leases.into_iter().enumerate() {
         gate.before_effect(&ready).unwrap();
         {
             let mut buffer = sink
-                .provide_next_buffer(y as u32, 1, 3, PixelDescriptor::RGBA8_SRGB)
+                .provide_next_buffer(RowStrip::new(y as u32, 3, 1), &PixelFormat::RGBA8_SRGB)
                 .unwrap();
             buffer.row_mut(0).copy_from_slice(lease.bytes());
         }

@@ -29,7 +29,6 @@ fn mastering_matches(got: &MasteringDisplay, want: &MasteringDisplay) -> bool {
         && close(got.max_luminance, want.max_luminance)
         && close(got.min_luminance, want.min_luminance)
 }
-#[allow(deprecated)] // This control retains the legacy best-effort metadata behavior.
 fn encode<E>(config: &E, pixels: &TestImage, metadata: Metadata) -> Result<Vec<u8>, Failure>
 where
     E: EncoderConfig,
@@ -38,7 +37,10 @@ where
     Ok(config
         .clone()
         .job()
-        .with_metadata_policy(metadata, MetadataPolicy::PreserveExact)
+        .with_unfiltered_metadata(zenmeta::metadata::filter(
+            &metadata,
+            &MetadataPolicy::PreserveExact,
+        ))
         .encoder()?
         .encode(pixels.as_slice())?
         .into_vec())

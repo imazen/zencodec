@@ -10,10 +10,10 @@ mod default_example {
     };
     use std::{convert::Infallible, io::Write};
     use zencodec::{ImageFormat, Metadata};
-    use zenpixels::PixelSlice;
+    use zenpixels::PixelView;
 
     pub(crate) fn derivative(
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         metadata: &Metadata,
         writer: &mut impl Write,
     ) -> RunResult<Report, Infallible> {
@@ -38,7 +38,7 @@ mod custom_example {
     };
     use std::{error::Error, fmt, io::Write};
     use zencodec::{At, ImageFormat, Metadata};
-    use zenpixels::PixelSlice;
+    use zenpixels::PixelView;
 
     #[derive(Debug)]
     pub(crate) struct AccountRuleUnavailable;
@@ -50,7 +50,7 @@ mod custom_example {
     impl Error for AccountRuleUnavailable {}
 
     pub(crate) fn account_derivative(
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         metadata: &Metadata,
         writer: &mut impl Write,
         may_publish: Option<bool>,

@@ -4,17 +4,17 @@
 use crate::fixtures;
 use zencodec::{
     NoPulse,
-    encode::{DynEncoderConfig, EncodeJob, EncoderConfig},
+    encode::{DynEncoderConfig, EncoderConfig},
     operation::{OutputSchedule, PolicySet},
     storage::StorageBudget,
 };
 use zencodec_io::row_encode::{self, Options, Raster};
-use zenpixels::{ChannelType, SignalRange, sample::ExactDepth};
+use zenpixels::{SampleType, SignalRange, sample::ExactDepth};
 
 #[test]
 fn native_jpeg_claim_transport_preserves_configuration_bytes_and_decoded_samples() {
     let raw = fixtures::raw();
-    let claim = ExactDepth::new(ChannelType::U8, SignalRange::Full, 8, 8).unwrap();
+    let claim = ExactDepth::new(SampleType::U8, SignalRange::Full, 8, 8).unwrap();
     for progressive in [false, true] {
         let mut route_outputs = Vec::new();
         let config = zenjpeg::JpegEncoderConfig::new()
@@ -23,17 +23,17 @@ fn native_jpeg_claim_transport_preserves_configuration_bytes_and_decoded_samples
         for route in 0..3 {
             let mut outputs = Vec::new();
             for claimed in [false, true] {
-                let mut pixels = fixtures::pixels(&raw);
+                let pixels = fixtures::pixels(&raw);
+                let mut source = Raster::new(pixels);
                 if claimed {
-                    pixels = pixels.with_exact_depth(claim).unwrap();
+                    source = source.with_exact_depth(claim);
                 }
                 let mut output = Vec::new();
-                let source = Raster::new(pixels);
                 let policy = PolicySet::new().require_output_schedule(OutputSchedule::FinishFirst);
                 let options = Options::new(StorageBudget::new(1 << 20, 1024), 1 << 20);
                 let result = match route {
                     0 => row_encode::encode(
-                        config.clone().job().encoder().unwrap(),
+                        config.clone().job(),
                         source,
                         &mut output,
                         policy,

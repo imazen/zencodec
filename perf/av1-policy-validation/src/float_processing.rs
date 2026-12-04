@@ -1,32 +1,35 @@
 //! Exercise the actual output plan on unclipped native RGB, including row splits.
-use std::sync::Arc;
 use zencodec::{
     At,
     image::{ImageOutput, OutputError, PackedImageOwner},
     storage::{SharedStorage, StorageBudget},
 };
-use zenpixels::{Cicp, ColorOrigin, PixelDescriptor, PixelSlice, PixelSliceMut};
-use zenpixels_convert::{ConvertOptions, OutputPlan, OutputProfile};
+use zenpixels::{
+    Cicp, ColorOrigin, ColorSpace, PeakSource, PixelFormat, PixelView, PixelViewMut, SampleLayout,
+    Transfer,
+};
+use zenpixels_convert::{ConvertPolicy, GamutPolicy, OutputPlan, OutputSignaling, RowPlan};
+
+static FLOAT_SRGB: PixelFormat = PixelFormat::new_const(SampleLayout::RGBF32, ColorSpace::SRGB);
+static FLOAT_LINEAR: PixelFormat = PixelFormat::RGBF32_LINEAR;
 
 struct Processed {
     data: SharedStorage<[f32; 3]>,
     width: u32,
     rows: u32,
     stride: usize,
-    descriptor: PixelDescriptor,
-    context: Arc<zenpixels::ColorContext>,
+    format: PixelFormat,
 }
 impl PackedImageOwner for Processed {
-    fn pixels(&self) -> Result<PixelSlice<'_>, At<OutputError>> {
-        Ok(PixelSlice::new(
+    fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
+        Ok(PixelView::new(
             bytemuck::cast_slice(self.data.as_slice()),
             self.width,
             self.rows,
             self.stride * 12,
-            self.descriptor,
+            &self.format,
         )
-        .unwrap()
-        .with_color_context(self.context.clone()))
+        .unwrap())
     }
 }
 impl Processed {
@@ -59,58 +62,61 @@ pub(super) struct Measurements {
     pub max_linear: f32,
 }
 
-fn plan(source: &PixelSlice<'_>, linear: bool, clip: bool) -> OutputPlan {
-    let target = if linear { LINEAR } else { Cicp::SRGB };
-    let descriptor = if linear {
-        PixelDescriptor::RGBF32_LINEAR
+fn plan(source: &PixelView<'_>, linear: bool, clip: bool) -> OutputPlan {
+    let dst = if linear { &FLOAT_LINEAR } else { &FLOAT_SRGB };
+    let policy = ConvertPolicy::lossless().with_gamut(if clip {
+        GamutPolicy::Clip
     } else {
-        PixelDescriptor::RGBF32_LINEAR.with_transfer(zenpixels::TransferFunction::Srgb)
-    };
-    OutputPlan::new_with_descriptor(
-        source.descriptor(),
-        source.color_context().cloned(),
-        &ColorOrigin::from_cicp(Cicp::SRGB),
-        OutputProfile::Named(target),
-        descriptor,
-        &ConvertOptions::retain_channels().with_clip_out_of_gamut(clip),
-        None,
+        GamutPolicy::PreserveExtended
+    });
+    OutputPlan::build(
+        source.format(),
+        dst,
+        &policy,
+        PeakSource::Measured,
+        OutputSignaling::Auto,
     )
     .unwrap()
 }
 
-fn convert(source: PixelSlice<'_>, linear: bool, clip: bool, batch: u32) -> Processed {
-    let mut plan = plan(&source, linear, clip);
-    plan.prepare(source.width()).unwrap();
-    assert!(plan.borrow_rows(source.clone()).unwrap().is_none());
+fn convert(source: &PixelView<'_>, linear: bool, clip: bool, batch: u32) -> Processed {
+    let plan = plan(source, linear, clip);
+    assert!(!plan.is_identity());
+    let signaling = plan
+        .resolve_signaling(&ColorOrigin::from_cicp(Cicp::SRGB))
+        .unwrap();
+    assert_eq!(
+        signaling.cicp(),
+        Some(if linear { LINEAR } else { Cicp::SRGB })
+    );
+    let row_plan = plan.build_row_plan(None).unwrap();
+    let dst_format = plan.destination_format().clone();
     let stride = source.width() as usize + 3;
-    let count = stride * source.rows() as usize;
+    let count = stride * source.height() as usize;
     let pool = StorageBudget::new(count * 12, 1);
     let mut output = pool.filled(count, [f32::from_bits(SENTINEL); 3]).unwrap();
-    let mut context = None;
-    for first in (0..source.rows()).step_by(batch as usize) {
-        let rows = batch.min(source.rows() - first);
+    for first in (0..source.height()).step_by(batch as usize) {
+        let rows = batch.min(source.height() - first);
         let begin = first as usize * stride;
         let end = begin + rows as usize * stride;
-        let destination = PixelSliceMut::new(
+        let src_strip = source.sub_rows(first, rows).unwrap();
+        let mut destination = PixelViewMut::new(
             bytemuck::cast_slice_mut(&mut output.as_mut_slice()[begin..end]),
             source.width(),
             rows,
             stride * 12,
-            plan.output_descriptor(),
+            &dst_format,
         )
         .unwrap();
-        let converted = plan
-            .convert_rows(source.sub_rows(first, rows), destination)
-            .unwrap();
-        context = converted.color_context().cloned();
-        assert_eq!(converted.descriptor(), plan.output_descriptor());
+        for y in 0..rows {
+            row_plan
+                .convert_row(src_strip.row(y), destination.row_mut(y), source.width())
+                .unwrap();
+        }
+        assert_eq!(destination.format(), &dst_format);
         assert_eq!(
-            converted.color_context().unwrap().cicp,
-            plan.metadata().cicp
-        );
-        assert_eq!(
-            plan.metadata().cicp,
-            Some(if linear { LINEAR } else { Cicp::SRGB })
+            destination.format().color().project_cicp().ok(),
+            signaling.cicp()
         );
     }
     for row in output.as_slice().chunks_exact(stride) {
@@ -129,10 +135,9 @@ fn convert(source: PixelSlice<'_>, linear: bool, clip: bool, batch: u32) -> Proc
     Processed {
         data: retained,
         width: source.width(),
-        rows: source.rows(),
+        rows: source.height(),
         stride,
-        descriptor: plan.output_descriptor(),
-        context: context.unwrap(),
+        format: dst_format,
     }
 }
 
@@ -171,37 +176,33 @@ struct GammaTrace {
     restored: Vec<[f32; 3]>,
 }
 fn qualify_gamma(samples: &[[f32; 3]], width: u32, rows: u32) -> GammaTrace {
-    use zenpixels_convert::RowConverter;
-    let linear = PixelDescriptor::RGBF32_LINEAR;
-    let encoded = linear.with_transfer(zenpixels::TransferFunction::Gamma22);
-    let options = ConvertOptions::retain_channels().with_clip_out_of_gamut(false);
-    let mut encode = RowConverter::new_explicit(linear, encoded, &options).unwrap();
-    let mut decode = RowConverter::new_explicit(encoded, linear, &options).unwrap();
-    encode.prepare(width).unwrap();
-    decode.prepare(width).unwrap();
+    // zenpixels 0.5 split the 563/256 Adobe RGB curve out of literal Gamma22 into Transfer::AdobeRgb.
+    let linear = PixelFormat::RGBF32_LINEAR;
+    let encoded = linear.clone().with_transfer(Transfer::AdobeRgb).unwrap();
+    let policy = ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended);
+    let encode = RowPlan::build(&linear, &encoded, &policy, None).unwrap();
+    let decode = RowPlan::build(&encoded, &linear, &policy, None).unwrap();
     let mut gamma = vec![[0f32; 3]; samples.len()];
     let mut roundtrip = gamma.clone();
-    let stride = width as usize * 12;
-    encode
-        .convert_rows(
-            bytemuck::cast_slice(samples),
-            stride,
-            bytemuck::cast_slice_mut(&mut gamma),
-            stride,
-            width,
-            rows,
-        )
-        .unwrap();
-    decode
-        .convert_rows(
-            bytemuck::cast_slice(&gamma),
-            stride,
-            bytemuck::cast_slice_mut(&mut roundtrip),
-            stride,
-            width,
-            rows,
-        )
-        .unwrap();
+    let row_elems = width as usize;
+    for y in 0..rows as usize {
+        let start = y * row_elems;
+        let end = start + row_elems;
+        encode
+            .convert_row(
+                bytemuck::cast_slice(&samples[start..end]),
+                bytemuck::cast_slice_mut(&mut gamma[start..end]),
+                width,
+            )
+            .unwrap();
+        decode
+            .convert_row(
+                bytemuck::cast_slice(&gamma[start..end]),
+                bytemuck::cast_slice_mut(&mut roundtrip[start..end]),
+                width,
+            )
+            .unwrap();
+    }
     let mut max_error = 0f64;
     let mut max_roundtrip = 0f64;
     let mut extended = 0;
@@ -241,32 +242,33 @@ fn qualify_gamma(samples: &[[f32; 3]], width: u32, rows: u32) -> GammaTrace {
     }
 }
 
-pub(super) fn qualify(source: PixelSlice<'_>) -> Measurements {
-    let linear = convert(source.clone(), true, false, source.rows()).active();
-    assert!(ConvertOptions::retain_channels().clip_out_of_gamut);
-    let clipped = convert(source.clone(), true, true, source.rows()).active();
+pub(super) fn qualify(source: PixelView<'_>) -> Measurements {
+    let linear = convert(&source, true, false, source.height()).active();
+    assert_eq!(
+        ConvertPolicy::default().gamut,
+        GamutPolicy::PreserveExtended
+    );
+    assert_eq!(ConvertPolicy::permissive().gamut, GamutPolicy::Clip);
+    let clipped = convert(&source, true, true, source.height()).active();
     assert!(clipped.iter().flatten().all(|v| (0.0..=1.0).contains(v)));
     for batch in [1, 2, 4] {
-        let split = convert(source.clone(), true, false, batch).active();
+        let split = convert(&source, true, false, batch).active();
         assert_eq!(
             bytemuck::cast_slice::<_, u8>(&linear),
             bytemuck::cast_slice::<_, u8>(&split),
             "processing row partition must not alter samples"
         );
     }
-    let linear_view = PixelSlice::new(
+    let linear_view = PixelView::new(
         bytemuck::cast_slice(&linear),
         source.width(),
-        source.rows(),
+        source.height(),
         source.width() as usize * 12,
-        PixelDescriptor::RGBF32_LINEAR,
+        &FLOAT_LINEAR,
     )
-    .unwrap()
-    .with_color_context(std::sync::Arc::new(zenpixels::ColorContext::from_cicp(
-        LINEAR,
-    )));
-    let roundtrip = convert(linear_view, false, false, 2).active();
-    let gamma = qualify_gamma(&linear, source.width(), source.rows());
+    .unwrap();
+    let roundtrip = convert(&linear_view, false, false, 2).active();
+    let gamma = qualify_gamma(&linear, source.width(), source.height());
     let mut measurements = Measurements {
         max_linear_error: 0.0,
         max_roundtrip_error: 0.0,
@@ -281,7 +283,7 @@ pub(super) fn qualify(source: PixelSlice<'_>) -> Measurements {
         min_linear: f32::INFINITY,
         max_linear: f32::NEG_INFINITY,
     };
-    for y in 0..source.rows() {
+    for y in 0..source.height() {
         let encoded: &[[f32; 3]] = bytemuck::cast_slice(source.row(y));
         for (x, pixel) in encoded.iter().enumerate() {
             let index = y as usize * source.width() as usize + x;
@@ -320,8 +322,8 @@ pub(super) fn qualify(source: PixelSlice<'_>) -> Measurements {
 /// Adopt the actual strided processed owner, retaining source facts and timing.
 pub(super) fn qualify_output(source: &ImageOutput) -> Measurements {
     let measurements = source.with_pixels(qualify).unwrap();
-    let processed = source.with_pixels(|p| convert(p, true, false, 2)).unwrap();
-    let descriptor = processed.descriptor;
+    let processed = source.with_pixels(|p| convert(&p, true, false, 2)).unwrap();
+    let format = processed.format.clone();
     let address = processed.data.as_slice().as_ptr();
     let result = source.clone().replace_packed_color(processed).unwrap();
     assert_eq!(
@@ -332,23 +334,15 @@ pub(super) fn qualify_output(source: &ImageOutput) -> Measurements {
         result.interpretation().timing,
         source.interpretation().timing
     );
-    assert_eq!(
-        result.interpretation().presentation,
-        source.interpretation().presentation
-    );
-    assert!(Arc::ptr_eq(
-        result.source_frame().unwrap(),
-        source.source_frame().unwrap()
-    ));
     result
         .with_pixels(|p| {
             assert_eq!(p.row(0).as_ptr(), address.cast::<u8>());
-            assert_eq!(p.descriptor(), descriptor);
-            assert_eq!(p.color_context().unwrap().cicp, Some(LINEAR));
+            assert_eq!(p.format(), &format);
+            assert_eq!(p.format().color().project_cicp().ok(), Some(LINEAR));
         })
         .unwrap();
     source
-        .with_pixels(|p| assert_eq!(p.color_context().unwrap().cicp, Some(Cicp::SRGB)))
+        .with_pixels(|p| assert_eq!(p.format().color().project_cicp().ok(), Some(Cicp::SRGB)))
         .unwrap();
     measurements
 }

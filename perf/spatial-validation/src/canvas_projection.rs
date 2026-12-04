@@ -2,10 +2,10 @@
 use zencodec::{
     CodecError,
     collection::Composition,
-    image::{Auxiliary, AuxiliaryGrid, ImageGeometry, ImageOutput, Rect, Samples},
-    storage::{StorageBudget, StorageError},
+    image::{Auxiliary, AuxiliaryGrid, ImageGeometry, ImageOutput, Samples},
+    storage::StorageBudget,
 };
 pub use zencodec_render::geometry::*;
-use zenpixels::{ChannelLayout, Orientation, PixelDescriptor, TransferFunction};
+use zenpixels::{Orientation, PixelRect as Rect};
 #[path = "canvas_projection_tests.rs"]
 mod tests;

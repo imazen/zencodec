@@ -7,7 +7,7 @@ use zencodec::{
     operation::{
         Decision, DecisionCode, Decline, FrameRouteFacts, PolicyFailure, Question, Selection,
     },
-    storage::StorageError,
+    storage::BudgetError,
     time::Timestamp,
 };
 use zencodec_media::session::VideoDecoder;
@@ -57,7 +57,7 @@ fn native_stream_observed(threads: u32, mut observed: impl FnMut(&Frame, u32)) -
             }
         }
     }
-    decoder.end_input().unwrap();
+    decoder.end_input(Some(&NoPulse)).unwrap();
     loop {
         match decoder.receive(Some(&NoPulse)).unwrap() {
             Receive::Ready(frame) => {
@@ -101,7 +101,7 @@ fn epoch_route_native_changes_prepare_once_preserve_input_context_and_drain_befo
             };
             assert_eq!(
                 facts.input,
-                FrameFacts::new(interpretation, facts.input.timing)
+                FrameSummary::new(interpretation, facts.input.timing)
             );
             let choice = choices.first().unwrap();
             if let Some((previous, _)) = seen.last() {
@@ -286,7 +286,7 @@ fn epoch_route_fixed_header_refuses_same_size_interpretation_and_clock_changes()
                     assert_eq!(interpretation, incoming.interpretation().as_ref());
                     assert_eq!(
                         facts.output.previous,
-                        Some(FrameFacts::new(old.interpretation(), old.timing(),))
+                        Some(FrameSummary::new(old.interpretation(), old.timing(),))
                     );
                     assert!(facts.output.output_committed);
                     assert_eq!(choices.iter().count(), 0);
@@ -543,7 +543,7 @@ fn epoch_route_policy_error_decline_stale_choice_unwind_and_storage_failure_are_
                 zencodec::find_cause::<AppFailure>(&*result.unwrap().unwrap_err()).is_some()
             ),
             5 => assert!(
-                zencodec::find_cause::<StorageError>(&*result.unwrap().unwrap_err()).is_some()
+                zencodec::find_cause::<BudgetError>(&*result.unwrap().unwrap_err()).is_some()
             ),
             _ => {
                 let error = result.unwrap().unwrap_err();

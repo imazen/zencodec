@@ -3,6 +3,30 @@
 //! helper participates in expected-value generation.
 use super::*;
 use std::{fs, io::Write, path::Path, process::Command};
+use zenpixels::{PixelView, SampleType};
+
+fn oracle_source_arg(dir: &Path, pixels: &PixelView<'_>) -> std::ffi::OsString {
+    if let Some(icc) = crate::image_items::color_icc(pixels.format().color()) {
+        let path = dir.join("source.icc");
+        save(&path, icc);
+        return path.into_os_string();
+    }
+    if matches!(
+        pixels.format().color(),
+        zenpixels::ColorSpace::Rgb {
+            primaries: zenpixels::Primaries::Bt709,
+            transfer: zenpixels::Transfer::Srgb,
+            range: zenpixels::SignalRange::Full,
+            ..
+        }
+    ) {
+        return std::ffi::OsString::from("--srgb");
+    }
+    panic!(
+        "missing source ICC profile for oracle: {:?}",
+        pixels.format()
+    );
+}
 
 fn save(path: &Path, data: &[u8]) {
     fs::OpenOptions::new()
@@ -54,21 +78,18 @@ fn canvas_render_independent_cms_after_native_jxl_and_tiff_reconstruction() {
             }),
         );
         let mut original = Vec::new();
-        let (width, rows, channels) = source
+        let (width, rows, channels, source_arg) = source
             .with_pixels(|pixels| {
-                assert_eq!(
-                    pixels.descriptor().channel_type(),
-                    zenpixels::ChannelType::F32
-                );
-                let profile = pixels.color_context().unwrap().icc.as_ref().unwrap();
-                save(&dir.join("source.icc"), profile);
-                for y in 0..pixels.rows() {
+                assert_eq!(pixels.format().layout().sample(), SampleType::F32);
+                let source_arg = oracle_source_arg(&dir, &pixels);
+                for y in 0..pixels.height() {
                     original.extend_from_slice(pixels.row(y));
                 }
                 (
                     pixels.width(),
-                    pixels.rows(),
-                    pixels.descriptor().layout().channels(),
+                    pixels.height(),
+                    pixels.format().layout().order().channels(),
+                    source_arg,
                 )
             })
             .unwrap();
@@ -77,7 +98,7 @@ fn canvas_render_independent_cms_after_native_jxl_and_tiff_reconstruction() {
         let result = Command::new("timeout")
             .args(["--kill-after=2s", "30s"])
             .arg(&oracle)
-            .arg(dir.join("source.icc"))
+            .arg(&source_arg)
             .arg(dir.join("target.icc"))
             .arg(dir.join("source.f32"))
             .arg(dir.join("expected.f32"))
@@ -107,12 +128,12 @@ fn canvas_render_independent_cms_after_native_jxl_and_tiff_reconstruction() {
         output
             .with_pixels(|pixels| {
                 assert_eq!(
-                    pixels.color_context().unwrap().icc.as_deref(),
+                    crate::image_items::color_icc(pixels.format().color()),
                     Some(DISPLAY_P3_V4)
                 );
                 let region = output.interpretation().geometry.region;
                 let mut actual = Vec::new();
-                for y in 0..pixels.rows() {
+                for y in 0..pixels.height() {
                     actual.extend_from_slice(pixels.row(y));
                 }
                 save(&dir.join("actual.f32"), &actual);
@@ -160,12 +181,12 @@ fn canvas_render_independent_cms_after_native_jxl_and_tiff_reconstruction() {
         receipts.push(
             serde_json::json!({"source":name,"orientation":exif,"color_samples":compared,
             "max_absolute_difference":max_abs,"limit":0.0001,"changed_color_samples":changed,
-            "exact_alpha_samples":alpha,"held_output_bytes":renderer.storage.reserved_bytes(),
-            "held_output_objects":renderer.storage.reserved_objects(),
+            "exact_alpha_samples":alpha,"held_output_bytes":renderer.storage().reserved_bytes(),
+            "held_output_objects":renderer.storage().reserved_objects(),
             "oracle":String::from_utf8_lossy(&result.stdout).trim()}),
         );
         drop(output);
-        assert_eq!(renderer.storage.reserved_bytes(), 0);
+        assert_eq!(renderer.storage().reserved_bytes(), 0);
     }
     save(
         &root.join("results.json"),

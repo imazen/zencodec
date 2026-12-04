@@ -15,8 +15,9 @@ use zencodec::{
     encode::Fidelity,
     frame::{Frame, FrameGeometry, FrameInterpretation, FrameTiming},
     operation::{
-        DestinationFacts, FrameConversionOffer, FrameFacts, FrameRoute, FrameRouteOffer,
-        FrameRouteState, OperationPolicy, OperationReport, PolicySet, resolve_frame_route,
+        BoundPolicy, DestinationFacts, FrameConversionOffer, FrameRoute, FrameRouteOffer,
+        FrameRouteState, FrameSummary, OperationPolicy, OperationReport, PolicySet,
+        resolve_frame_route,
     },
     storage::StorageBudget,
     time::TimeBase,
@@ -110,13 +111,13 @@ struct State {
     packets: Vec<Packet>,
     inputs: Vec<FrameTiming>,
     segments: Vec<Segment>,
-    previous: Option<FrameFacts>,
+    previous: Option<FrameSummary>,
 }
 
 pub struct Candidate<R> {
     state: Option<State>,
     resolver: R,
-    preset: PolicySet,
+    preset: Option<PolicySet>,
     segmented: bool,
     committed: bool,
     storage: StorageBudget,
@@ -141,7 +142,7 @@ impl<R: OperationPolicy> Candidate<R> {
                 previous: None,
             }),
             resolver,
-            preset: PolicySet::new(),
+            preset: None,
             segmented,
             committed,
             storage,
@@ -150,7 +151,7 @@ impl<R: OperationPolicy> Candidate<R> {
         }
     }
     pub fn with_policy_set(mut self, preset: PolicySet) -> Self {
-        self.preset = preset;
+        self.preset = Some(preset);
         self
     }
     pub fn report(&self) -> &OperationReport {
@@ -231,7 +232,7 @@ impl<R: OperationPolicy> Candidate<R> {
             .ok_or_else(|| std::io::Error::other("terminal frame route"))?;
         check(local_stop)?;
         let (target, timing) = target;
-        if conversion.is_some_and(|c| c.encoder_input != FrameFacts::new(target, timing)) {
+        if conversion.is_some_and(|c| c.encoder_input != FrameSummary::new(target, timing)) {
             return Err(std::io::Error::other("conversion offer target mismatch").into());
         }
         let key = Key::from_input(target, timing)?;
@@ -276,15 +277,28 @@ impl<R: OperationPolicy> Candidate<R> {
         } else {
             &[]
         };
-        let choice = resolve_frame_route(
-            frame.interpretation(),
-            frame.timing(),
-            output,
-            offers,
-            &mut self.resolver,
-            self.preset,
-            stop,
-        );
+        let choice = if let Some(preset) = self.preset {
+            let mut bound = BoundPolicy::new(preset, |q: zencodec::operation::Question<'_>| {
+                self.resolver.decide(q)
+            });
+            resolve_frame_route(
+                frame.interpretation(),
+                frame.timing(),
+                output,
+                offers,
+                &mut bound,
+                stop,
+            )
+        } else {
+            resolve_frame_route(
+                frame.interpretation(),
+                frame.timing(),
+                output,
+                offers,
+                &mut self.resolver,
+                stop,
+            )
+        };
         match choice {
             Ok((0, record)) => self.report.record(record),
             Ok(_) => unreachable!("one retained prepared route"),
@@ -333,7 +347,7 @@ impl<R: OperationPolicy> Candidate<R> {
         }
         state.inputs.try_reserve(1)?;
         state.inputs.push(converted.timing());
-        state.previous = Some(FrameFacts::new(frame.interpretation(), frame.timing()));
+        state.previous = Some(FrameSummary::new(frame.interpretation(), frame.timing()));
         check(local_stop)?;
         self.state = Some(state);
         Ok(destination.expect("selected route retains destination").0)
@@ -400,7 +414,7 @@ fn finish_segment(
     check(local_stop)?;
     let mut config = native.encoder.output_config().unwrap().clone();
     config.epoch = state.segments.len().try_into()?;
-    native.encoder.end_input()?;
+    native.encoder.end_input(stop)?;
     loop {
         match native.encoder.receive(stop)? {
             Receive::Ready(packet) => stage(

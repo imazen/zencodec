@@ -5,18 +5,16 @@
 use zenbitmaps::BmpEncoderConfig;
 use zencodec::decode::ByteRange;
 use zencodec::encode::{EncodeJob, EncoderConfig};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::PixelView;
 
 fn main() {
     let data = [7u8; 16];
-    let pixels = PixelSlice::new(&data, 2, 2, 8, PixelDescriptor::RGBA8_SRGB).unwrap();
+    let pixels = PixelView::new(&data, 2, 2, 8, &zenpixels::formats::RGBA8_SRGB).unwrap();
     let direct = BmpEncoderConfig::new().encode(pixels.clone()).unwrap();
     let mut output = Vec::new();
-    let result = zencodec_io::encode_to_writer(
-        BmpEncoderConfig::new().job().encoder().unwrap(),
-        pixels,
-        &mut output,
-    );
+    let result = BmpEncoderConfig::new()
+        .job()
+        .encode_into(pixels, &mut output);
     println!(
         "bmp direct_bytes={} writer={result:?} written={}",
         direct.len(),

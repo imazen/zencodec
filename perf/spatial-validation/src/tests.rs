@@ -379,7 +379,7 @@ mod image_selection {
 
     #[test]
     fn output_policy_native_tiff_subifd_keeps_selected_samples_and_extent() {
-        use zencodec::operation::{Decision, PolicySet, Question, resolve_image};
+        use zencodec::operation::{Decision, Question, resolve_image};
         for big in [false, true] {
             for planar in [false, true] {
                 let (bytes, refs) = nested_fixture(big, planar, false);
@@ -402,10 +402,11 @@ mod image_selection {
                         assert_eq!(facts.geometry, expected_geometry);
                         assert_eq!(facts.planes, 1);
                         assert_eq!(facts.auxiliaries, 0);
-                        assert!(facts.frame.is_none());
-                        image.with_pixels(|p| assert_eq!(facts.packed, Some(p.descriptor()))).unwrap();
+                        image
+                            .with_pixels(|p| assert_eq!(facts.packed.as_ref(), Some(p.format())))
+                            .unwrap();
                         Ok(Decision::choose(choices.first().unwrap()))
-                    }, PolicySet::new(), Some(&zencodec::NoPulse)).unwrap();
+                    }, Some(&zencodec::NoPulse)).unwrap();
                 assert_eq!(outcome.report().decisions().count(), 1);
                 outcome
                     .with_pixels(|p| {
@@ -791,7 +792,7 @@ mod image_selection {
                         );
                         assert_eq!(output.interpretation().geometry.region, expected);
                         assert_eq!(
-                            output.with_pixels(|p| (p.width(), p.rows())).unwrap(),
+                            output.with_pixels(|p| (p.width(), p.height())).unwrap(),
                             (expected.width, expected.height)
                         );
                         assert_eq!(

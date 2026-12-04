@@ -5,7 +5,7 @@ use crate::{
     fixtures::*,
 };
 use zenavif::media::Av1VideoDecoder;
-use zenpixels::plane::AnyPlane;
+use zenpixels::SampleType;
 use zenpixels::sample::{ChromaSubsampling, CodePlane};
 
 #[test]
@@ -26,13 +26,14 @@ fn component_storage_native_borrows_av1_without_repacking() {
                     let original = mapped.plane(index).unwrap();
                     let encoding = code_encoding(frame.interpretation(), index);
                     let (bytes, stride_bytes) = strided_bytes(original);
-                    let original_codes = CodePlane::new(original, encoding).unwrap();
+                    let original_codes = CodePlane::from_plane_view(original, 0, encoding).unwrap();
+                    let (orig_w, orig_h) = (original.width() as usize, original.height() as usize);
                     let plane = Plane::new(
                         bytes,
                         encoding.storage(),
                         Order::Native,
-                        original.width(),
-                        original.height(),
+                        orig_w,
+                        orig_h,
                         stride_bytes,
                         encoding.storage().byte_size(),
                     )
@@ -46,9 +47,7 @@ fn component_storage_native_borrows_av1_without_repacking() {
                         1
                     };
                     let (px, py) = (1 / factor, 3 / factor);
-                    let cropped = plane
-                        .window(px, py, original.width() - px, original.height() - py)
-                        .unwrap();
+                    let cropped = plane.window(px, py, orig_w - px, orig_h - py).unwrap();
                     let axis = Axis::new((factor - 1) as i64, (2 * factor) as u64, 2).unwrap();
                     let Grid::Axes { x: gx, y: gy } = (Grid::Axes { x: axis, y: axis })
                         .rebase((px as u64, py as u64), (1, 3))
@@ -57,8 +56,8 @@ fn component_storage_native_borrows_av1_without_repacking() {
                         panic!()
                     };
                     let cropped_codes = cropped.codes(encoding).unwrap();
-                    for y in 0..original.height() - py {
-                        for x in 0..original.width() - px {
+                    for y in 0..orig_h - py {
+                        for x in 0..orig_w - px {
                             assert_eq!(
                                 cropped_codes.code(x, y).unwrap(),
                                 original_codes.code(x + px, y + py).unwrap()
@@ -72,22 +71,22 @@ fn component_storage_native_borrows_av1_without_repacking() {
                         }
                     }
                     let codes = plane.codes(encoding).unwrap();
-                    for y in 0..original.height() {
+                    for y in 0..orig_h {
                         let row = plane.row(y).unwrap();
-                        match original {
-                            AnyPlane::U8(native) => {
-                                let values = native.row(y).unwrap();
+                        match original.format().sample() {
+                            SampleType::U8 => {
+                                let values = original.row(y as u32);
                                 assert_eq!(row.typed::<u8>().unwrap().as_ptr(), values.as_ptr());
                                 assert_eq!(row.typed::<u8>().unwrap(), values);
                             }
-                            AnyPlane::U16(native) => {
-                                let values = native.row(y).unwrap();
+                            SampleType::U16 => {
+                                let values = original.row_as::<u16>(y as u32).unwrap();
                                 assert_eq!(row.typed::<u16>().unwrap().as_ptr(), values.as_ptr());
                                 assert_eq!(row.typed::<u16>().unwrap(), values);
                             }
-                            other => panic!("unexpected AV1 storage {:?}", other.channel_type()),
+                            other => panic!("unexpected AV1 storage {other:?}"),
                         }
-                        for x in 0..original.width() {
+                        for x in 0..orig_w {
                             assert_eq!(
                                 codes.code(x, y).unwrap(),
                                 original_codes.code(x, y).unwrap()

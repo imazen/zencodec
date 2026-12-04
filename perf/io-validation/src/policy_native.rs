@@ -12,7 +12,7 @@ use zencodec::{
     At, CodecSet, ImageFormat, Metadata, MetadataPolicy, NoPulse, ResourceLimits,
     encode::{EncodeJob, EncoderConfig, Fidelity},
 };
-use zenpixels::PixelSlice;
+use zenpixels::PixelView;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
@@ -72,7 +72,7 @@ impl Request {
     }
     pub fn encode(
         self,
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         metadata: &Metadata,
         writer: &mut impl Write,
     ) -> RunResult<Report, Infallible> {
@@ -81,7 +81,7 @@ impl Request {
     }
     pub fn encode_with<R: PolicyResolver + ?Sized>(
         self,
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         metadata: &Metadata,
         resolver: &mut R,
         writer: &mut impl Write,
@@ -205,7 +205,7 @@ fn select_exif<R: PolicyResolver + ?Sized>(
     let filtered = bytes.map(|b| processor.exif(b));
     let validated = matches!(filtered, None | Some(Ok(_)));
     let parsed = if validated {
-        bytes.and_then(zencodec::Exif::parse)
+        bytes.and_then(zenmeta::exif::Exif::parse)
     } else {
         None
     };
@@ -299,7 +299,7 @@ impl<W: Write> Write for CountWriter<'_, W> {
 /// no EXIF carrier; only an explicitly admissible metadata omission may proceed.
 pub(crate) fn encode<R: PolicyResolver + ?Sized>(
     request: Request,
-    pixels: PixelSlice<'_>,
+    pixels: PixelView<'_>,
     metadata: &Metadata,
     resolver: &mut R,
     writer: &mut impl Write,
@@ -362,8 +362,11 @@ pub(crate) fn encode<R: PolicyResolver + ?Sized>(
         let selected = engine
             .resolve(
                 Facts::Fidelity(FidelityFacts {
-                    alpha: pixels.descriptor().has_alpha(),
-                    bits_per_sample: (pixels.descriptor().channel_type().byte_size() * 8) as u8,
+                    alpha: matches!(
+                        pixels.format().color().alpha(),
+                        zenpixels::AlphaMode::Straight | zenpixels::AlphaMode::Premultiplied
+                    ),
+                    bits_per_sample: pixels.format().layout().sample().bits(),
                 }),
                 &fidelity,
                 requirements,

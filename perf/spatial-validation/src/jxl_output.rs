@@ -3,7 +3,7 @@ use super::{
     image_items::{ImageGeometry, Rect},
     image_output::{
         Auxiliary, AuxiliaryKind, ColorContribution, ImageInterpretation, ImageOutput,
-        SourcePrecision, Values,
+        SourceSampleFormat, Values,
     },
     jxl_items::Plane,
     tiff_region::Failure,
@@ -14,8 +14,8 @@ use zenjxl_decoder::api::{
     JxlPixelFormat,
 };
 use zenpixels::{
-    AlphaMode, ChannelLayout, ChannelType, ColorContext, ColorPrimaries, Orientation, PixelBuffer,
-    PixelBufferParts, PixelDescriptor, PixelFormat, TransferFunction,
+    AlphaMode, ChannelOrder, ColorSpace, Orientation, PixelBuf, PixelFormat, RenderingIntent,
+    SampleLayout, SampleType,
 };
 
 /// Retain native source facts without treating them as an output profile or
@@ -48,24 +48,24 @@ pub fn adopt(
     layer: Option<JxlRawLayer>,
 ) -> Result<ImageOutput, Failure> {
     let info = &source.header;
-    let layout = match format.color_type {
-        JxlColorType::Grayscale => ChannelLayout::Gray,
-        JxlColorType::GrayscaleAlpha => ChannelLayout::GrayAlpha,
-        JxlColorType::Rgb => ChannelLayout::Rgb,
-        JxlColorType::Rgba => ChannelLayout::Rgba,
-        JxlColorType::Bgra => ChannelLayout::Bgra,
-        JxlColorType::Cmyk => ChannelLayout::Cmyk,
+    let order = match format.color_type {
+        JxlColorType::Grayscale => ChannelOrder::Gray,
+        JxlColorType::GrayscaleAlpha => ChannelOrder::GrayAlpha,
+        JxlColorType::Rgb => ChannelOrder::Rgb,
+        JxlColorType::Rgba => ChannelOrder::Rgba,
+        JxlColorType::Bgra => ChannelOrder::Bgra,
+        JxlColorType::Cmyk => ChannelOrder::CmykInverted,
         JxlColorType::Bgr => return Err(Error::other("BGR interpretation is unqualified").into()),
     };
-    let alpha = if layout.has_alpha() {
+    let alpha = if order.has_alpha_slot() {
         let channel = info
             .extra_channels
             .iter()
             .find(|ec| ec.ec_type == ExtraChannel::Alpha)
             .ok_or_else(|| Error::other("output alpha has no source declaration"))?;
-        Some(alpha_mode(channel.alpha_associated))
+        alpha_mode(channel.alpha_associated)
     } else {
-        None
+        AlphaMode::None
     };
     let icc = match profile {
         JxlColorProfile::Icc(bytes) => bytes.clone(),
@@ -78,31 +78,38 @@ pub fn adopt(
         .next()
         .ok_or_else(|| Error::other("missing native color plane"))?;
     let (width, height) = (u32::try_from(color.width)?, u32::try_from(color.height)?);
-    let physical_format = if layout == ChannelLayout::Cmyk {
+    let sample_layout = SampleLayout::try_new(SampleType::F32, order).map_err(|_| {
+        Error::new(
+            std::io::ErrorKind::Unsupported,
+            "native output layout has no pixel format",
+        )
+    })?;
+    let color_space = if order.is_cmyk_family() {
         // Native JXL values have reversed ink polarity. An ICC profile alone
         // does not declare this; preserve it in the converter's format input.
-        PixelFormat::CmykF32Inverted
+        ColorSpace::Cmyk {
+            inverted: true,
+            alpha: AlphaMode::None,
+            icc: Some(Arc::<[u8]>::from(icc)),
+        }
     } else {
-        PixelFormat::from_parts(ChannelType::F32, layout, alpha).ok_or_else(|| {
-            Error::new(
-                std::io::ErrorKind::Unsupported,
-                "native output layout has no pixel format",
-            )
-        })?
+        let color_channels = if order.is_gray_family() { 1 } else { 3 };
+        ColorSpace::Icc {
+            profile: Arc::<[u8]>::from(icc),
+            color_channels,
+            alpha,
+            intent: RenderingIntent::RelativeColorimetric,
+        }
     };
-    let descriptor = PixelDescriptor::from_pixel_format(physical_format)
-        .with_alpha(alpha)
-        .with_transfer(TransferFunction::Unknown)
-        .with_primaries(ColorPrimaries::Unknown);
-    let mut parts = PixelBufferParts::new(
+    let pixel_format = PixelFormat::new(sample_layout, color_space)?;
+    let pixels = PixelBuf::from_storage_parts(
         zenpixels::PixelStorage::from(color.bytes),
+        0,
         width,
         height,
         color.stride,
-        descriptor,
-    );
-    parts.color_context = Some(Arc::new(ColorContext::from_icc(Arc::<[u8]>::from(icc))));
-    let pixels = PixelBuffer::try_from_parts(parts).map_err(|e| e.without_buffer())?;
+        pixel_format,
+    )?;
     let mut extras = Vec::new();
     extras.try_reserve_exact(info.extra_channels.len())?;
     if source.extra_details.len() != info.extra_channels.len() {
@@ -142,15 +149,15 @@ pub fn adopt(
             Auxiliary {
                 kind,
                 name: ec.name.clone(),
-                source_precision: match details.bit_depth {
-                    JxlBitDepth::Int { bits_per_sample } => SourcePrecision::Integer {
+                source_sample_format: match details.bit_depth {
+                    JxlBitDepth::Int { bits_per_sample } => SourceSampleFormat::Integer {
                         bits: bits_per_sample,
                         signed: false,
                     },
                     JxlBitDepth::Float {
                         bits_per_sample,
                         exponent_bits_per_sample,
-                    } => SourcePrecision::Float {
+                    } => SourceSampleFormat::Float {
                         bits: bits_per_sample,
                         exponent_bits: exponent_bits_per_sample,
                     },
@@ -162,7 +169,7 @@ pub fn adopt(
                 u32::try_from(plane.width)?,
                 u32::try_from(plane.height)?,
                 plane.stride,
-                ChannelType::F32,
+                SampleType::F32,
             )?,
         ));
     }

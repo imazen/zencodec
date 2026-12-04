@@ -142,31 +142,39 @@ fn qualify<C: colortype::ColorType>(
                     );
                     let allocation = output.bytes.as_ptr();
                     let raster = output.into_pixels().unwrap();
-                    let pixels = raster.pixels.as_slice();
+                    let pixels = raster.pixels.as_view();
                     assert_eq!(pixels.as_strided_bytes().as_ptr(), allocation);
                     assert_eq!(pixels.width(), region.width);
-                    assert_eq!(pixels.rows(), region.height);
+                    assert_eq!(pixels.height(), region.height);
                     assert_eq!(pixels.as_contiguous_bytes().unwrap(), expected);
                     assert_eq!(
                         raster.orientation,
                         zenpixels::Orientation::from_exif(orientation.try_into().unwrap()).unwrap()
                     );
-                    assert_eq!(
-                        pixels.descriptor().transfer(),
-                        zenpixels::TransferFunction::Unknown
-                    );
-                    assert_eq!(
-                        pixels.descriptor().primaries,
-                        zenpixels::ColorPrimaries::Unknown
-                    );
-                    let mut copy = zenpixels_convert::RowConverter::new(
-                        pixels.descriptor(),
-                        pixels.descriptor(),
+                    match pixels.format().color() {
+                        zenpixels::ColorSpace::Rgb {
+                            primaries,
+                            transfer,
+                            ..
+                        } => {
+                            assert_eq!(*transfer, zenpixels::Transfer::Unknown);
+                            assert_eq!(*primaries, zenpixels::Primaries::Unknown);
+                        }
+                        zenpixels::ColorSpace::Gray { transfer, .. } => {
+                            assert_eq!(*transfer, zenpixels::Transfer::Unknown);
+                        }
+                        other => panic!("unexpected untagged TIFF color space: {other:?}"),
+                    }
+                    let copy = zenpixels_convert::RowPlan::build(
+                        pixels.format(),
+                        pixels.format(),
+                        &zenpixels_convert::ConvertPolicy::lossless(),
+                        None,
                     )
                     .unwrap();
-                    let mut row = vec![0xa5; pixels.stride() + 13];
-                    for y in 0..pixels.rows() {
-                        copy.try_convert_row(pixels.row(y), &mut row, pixels.width())
+                    let mut row = vec![0xa5; pixels.stride_bytes() + 13];
+                    for y in 0..pixels.height() {
+                        copy.convert_row(pixels.row(y), &mut row, pixels.width())
                             .unwrap();
                         assert_eq!(&row[..pixels.row(y).len()], pixels.row(y));
                         assert_eq!(&row[pixels.row(y).len()..], &[0xa5; 13]);
@@ -182,7 +190,6 @@ fn qualify<C: colortype::ColorType>(
                     assert_eq!(mapped.plane_count(), 1);
                     let plane = mapped.plane(0).unwrap().unwrap();
                     assert_eq!(plane.meaning, &crate::image_output::Meaning::Color);
-                    assert!(plane.samples.code_encoding().is_none());
                     assert_eq!(plane.samples.stride_bytes(), region.width as usize * bpp);
                     assert!(mapped.plane(1).unwrap().is_none());
                 }

@@ -1,7 +1,7 @@
 //! Planning must describe the effective job, not its underlying native template.
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 use zenjpeg::JpegEncoderConfig;
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 #[test]
 fn native_template_plan_does_not_describe_adapter_streaming_overrides() {
@@ -14,16 +14,11 @@ fn native_template_plan_does_not_describe_adapter_streaming_overrides() {
             format!("{:?}", original.inner().resolve_plan(64, height)),
             format!("{:?}", preferred.inner().resolve_plan(64, height)),
         );
-        let mut ordinary = original.job().encoder().unwrap();
-        let mut sequential = preferred.job().encoder().unwrap();
-        let ordinary = ordinary
-            .begin(64, height, PixelDescriptor::RGB8_SRGB)
-            .unwrap();
-        let sequential = sequential
-            .begin(64, height, PixelDescriptor::RGB8_SRGB)
-            .unwrap();
-        assert!(!ordinary.streams());
-        assert_eq!(sequential.streams(), height > 31);
+        let decl = EncodeDeclaration::new(64, height, PixelFormat::RGB8_SRGB);
+        let ordinary = original.job().row_encoder(&decl).unwrap();
+        let sequential = preferred.job().row_encoder(&decl).unwrap();
+        assert!(!ordinary.plan().timing.streams());
+        assert_eq!(sequential.plan().timing.streams(), height > 31);
     }
 }
 
@@ -37,13 +32,9 @@ fn explicit_native_and_progressive_settings_override_streaming_preference() {
     // caller only inspects it. The output planner must retain this provenance.
     let _ = explicit_native.inner_mut();
     let explicit_native = explicit_native.with_prefer_streaming(true);
+    let decl = EncodeDeclaration::new(64, 64, PixelFormat::RGB8_SRGB);
     for config in [explicit_progressive, explicit_native] {
-        let mut encoder = config.job().encoder().unwrap();
-        assert!(
-            !encoder
-                .begin(64, 64, PixelDescriptor::RGB8_SRGB)
-                .unwrap()
-                .streams()
-        );
+        let encoder = config.job().row_encoder(&decl).unwrap();
+        assert!(!encoder.plan().timing.streams());
     }
 }

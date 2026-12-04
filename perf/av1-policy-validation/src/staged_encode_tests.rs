@@ -3,7 +3,9 @@ use std::{cell::Cell, rc::Rc};
 use zencodec::frame::Frame;
 use zencodec::{
     At,
-    operation::{Decision, Decline, FrameConversionOffer, FrameFacts, PolicySet, Question},
+    operation::{
+        BoundPolicy, Decision, Decline, FrameConversionOffer, FrameSummary, PolicySet, Question,
+    },
     storage::StorageBudget,
 };
 use zencodec_media::session::{Receive, SendStatus};
@@ -47,8 +49,11 @@ impl VideoEncoder for OwnedEncoder {
             other => other,
         })
     }
-    fn end_input(&mut self) -> Result<(), SessionError<Self::Error>> {
-        self.native.end_input()
+    fn end_input(
+        &mut self,
+        stop: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<Self::Error>> {
+        self.native.end_input(stop)
     }
     fn output_config(&self) -> Option<&CodecConfig> {
         self.native.output_config()
@@ -136,7 +141,7 @@ fn staged_native_owned_pipeline_drops_encoder_before_writer_and_preserves_pixels
             } else {
                 let target = input.interpretation().clone();
                 let conversion =
-                    FrameConversionOffer::new(FrameFacts::new(&target, input.timing()));
+                    FrameConversionOffer::new(FrameSummary::new(&target, input.timing()));
                 let executions = Cell::new(0);
                 operation
                     .push_converted(
@@ -235,7 +240,7 @@ fn staged_native_refusal_conversion_drift_and_unwind_never_publish_or_resume() {
         .unwrap();
         let input = frame(&settings(8, ChromaSubsampling::Yuv420, false), 0);
         let target = input.interpretation().clone();
-        let conversion = FrameConversionOffer::new(FrameFacts::new(&target, input.timing()));
+        let conversion = FrameConversionOffer::new(FrameSummary::new(&target, input.timing()));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             operation.push_converted(
                 input.clone(),
@@ -339,44 +344,44 @@ fn staged_native_changing_ycbcr_converts_to_fixed_rgb_before_owned_output() {
                 calls: writes.clone(),
                 fail: false,
             }),
-            |q: Question<'_>| -> Result<Decision, At<std::convert::Infallible>> {
-                let Question::FrameRoute { facts, choices, .. } = q else {
-                    panic!()
-                };
-                let i = calls.get();
-                assert_eq!(executions.get(), i);
-                assert_eq!(
-                    facts.input,
-                    FrameFacts::new(inputs[i].interpretation(), inputs[i].timing())
-                );
-                assert!(!facts.output.output_committed);
-                let choice = choices.first().unwrap();
-                let offer = choice.value();
-                assert!(offer.destination.unwrap().exact_timing);
-                assert_eq!(offer.fidelity, Some(zencodec::encode::Fidelity::Lossless));
-                let conversion = offer.conversion.unwrap();
-                assert!(!conversion.preserves_samples);
-                assert!(!conversion.preserves_extended_range);
-                assert_eq!(
-                    conversion.encoder_input.color.resolved,
-                    Some(zenpixels::Cicp::new(1, 13, 0, true))
-                );
-                assert_eq!(
-                    conversion.admitted_bytes,
-                    converted.reserved_bytes() - retained.get()
-                );
-                calls.set(i + 1);
-                Ok(Decision::UsePreset)
-            },
+            BoundPolicy::new(
+                PolicySet::new()
+                    .allow_assumed_chroma_siting(true)
+                    .require_extended_range(require_range),
+                |q: Question<'_>| -> Result<Decision, At<std::convert::Infallible>> {
+                    let Question::FrameRoute { facts, choices, .. } = q else {
+                        panic!()
+                    };
+                    let i = calls.get();
+                    assert_eq!(executions.get(), i);
+                    assert_eq!(
+                        facts.input,
+                        FrameSummary::new(inputs[i].interpretation(), inputs[i].timing())
+                    );
+                    assert!(!facts.output.output_committed);
+                    let choice = choices.first().unwrap();
+                    let offer = choice.value();
+                    assert!(offer.destination.unwrap().exact_timing);
+                    assert_eq!(offer.fidelity, Some(zencodec::encode::Fidelity::Lossless));
+                    let conversion = offer.conversion.unwrap();
+                    assert!(!conversion.preserves_samples);
+                    assert!(!conversion.preserves_extended_range);
+                    assert_eq!(
+                        conversion.encoder_input.color.resolved,
+                        Some(zenpixels::Cicp::new(1, 13, 0, true))
+                    );
+                    assert_eq!(
+                        conversion.admitted_bytes,
+                        converted.reserved_bytes() - retained.get()
+                    );
+                    calls.set(i + 1);
+                    Ok(Decision::UsePreset)
+                },
+            ),
             encoded.clone(),
             Some(&NoPulse),
         )
-        .unwrap()
-        .with_policy_set(
-            PolicySet::new()
-                .allow_assumed_chroma_siting(true)
-                .require_extended_range(require_range),
-        );
+        .unwrap();
         let mut expected = Vec::new();
         for input in &inputs {
             let result = coupled_route::push(
@@ -558,7 +563,7 @@ fn staged_native_disk_spool_preserves_output_and_refuses_before_destination_effe
                         Some(&zencodec_media::staging::Refusal::Bytes)
                     ),
                     "replay_cap" => assert!(
-                        zencodec::find_cause::<zencodec::storage::StorageError>(&error).is_some()
+                        zencodec::find_cause::<zencodec::storage::BudgetError>(&error).is_some()
                     ),
                     "readonly" => assert!(zencodec::find_cause::<io::Error>(&error).is_some()),
                     _ => unreachable!(),

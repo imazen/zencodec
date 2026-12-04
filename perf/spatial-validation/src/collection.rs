@@ -207,9 +207,13 @@ fn raw_collection_guide_uses_the_same_checked_consumer_call() {
         .output()
         .with_pixels(|p| {
             assert_eq!(
-                p.descriptor().format,
-                zenpixels::PixelFormat::CmykF32Inverted
-            )
+                p.format().layout().order(),
+                zenpixels::ChannelOrder::CmykInverted
+            );
+            assert!(matches!(
+                p.format().color(),
+                zenpixels::ColorSpace::Cmyk { inverted: true, .. }
+            ));
         })
         .unwrap();
     assert_eq!(

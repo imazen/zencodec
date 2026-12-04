@@ -1,13 +1,13 @@
 use crate::{
     image_items::Composition,
     image_output::{
-        AuxiliaryKind, ColorContribution, ImageOutput, Meaning, Row, Samples, SourcePrecision,
+        AuxiliaryKind, ColorContribution, ImageOutput, Meaning, Row, Samples, SourceSampleFormat,
     },
     jxl_items::{JxlItems, sequential},
     jxl_tests::fixture,
 };
 use zenjxl_decoder::api::{JxlDecoder, JxlDecoderOptions, ProcessingResult};
-use zenpixels::{AlphaMode, ChannelType, Orientation};
+use zenpixels::{AlphaMode, Orientation, SampleType};
 
 pub(crate) fn expected_output(data: &[u8]) -> Vec<Vec<crate::jxl_items::Plane>> {
     let mut input = data;
@@ -64,12 +64,11 @@ pub(crate) fn mapped_planes(image: &ImageOutput) -> Vec<crate::jxl_items::Plane>
             let stride = plane.samples.stride_bytes();
             let (channels, bytes) = match plane.samples {
                 Samples::Pixels(p) => (
-                    p.descriptor().layout().channels(),
+                    p.format().layout().order().channels(),
                     p.as_strided_bytes().to_vec(),
                 ),
                 Samples::Values(v) => (1, v.as_strided_bytes().to_vec()),
-                Samples::Codes(_) => panic!("JXL f32 output became unsigned codes"),
-                Samples::Float { .. } => panic!("JXL f32 output became component floats"),
+                _ => panic!("unexpected JXL sample variant"),
             };
             crate::jxl_items::Plane {
                 width,
@@ -170,8 +169,7 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
                 plane.samples.dimensions(),
                 (expected.width, expected.height)
             );
-            assert_eq!(plane.samples.channel_type(), ChannelType::F32);
-            assert!(plane.samples.code_encoding().is_none());
+            assert_eq!(plane.samples.channel_type(), SampleType::F32);
             assert_eq!(
                 plane.samples.stride_bytes(),
                 expected.width * expected.channels * 4 + expected_channels * 4
@@ -193,20 +191,20 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
                 let Samples::Pixels(pixels) = plane.samples else {
                     panic!("color plane is not a pixel view")
                 };
-                assert!(pixels.color_context().unwrap().icc.is_some());
-                if pixels.descriptor().layout().has_alpha() {
+                assert!(crate::image_items::color_icc(pixels.format().color()).is_some());
+                if pixels.format().layout().order().has_alpha_slot() {
                     let alpha = info
                         .extra_channels
                         .iter()
                         .find(|c| c.ec_type == zenjxl_decoder::api::ExtraChannel::Alpha)
                         .unwrap();
                     assert_eq!(
-                        pixels.descriptor().alpha(),
-                        Some(if alpha.alpha_associated {
+                        pixels.format().color().alpha(),
+                        if alpha.alpha_associated {
                             AlphaMode::Premultiplied
                         } else {
                             AlphaMode::Straight
-                        })
+                        }
                     );
                 }
             } else {
@@ -251,8 +249,8 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
                     "{name}: common role disagrees with libjxl"
                 );
                 assert_eq!(
-                    role.source_precision,
-                    SourcePrecision::Integer {
+                    role.source_sample_format,
+                    SourceSampleFormat::Integer {
                         bits: facts[2],
                         signed: false
                     }
@@ -261,8 +259,8 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
                 assert_eq!(role.source_dim_shift, facts[3]);
                 assert_eq!(role.name, native.name);
                 assert_eq!(
-                    role.source_precision,
-                    SourcePrecision::Integer {
+                    role.source_sample_format,
+                    SourceSampleFormat::Integer {
                         bits: native.bits_per_sample,
                         signed: false
                     }
@@ -280,14 +278,18 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
 fn check_color(image: &ImageOutput, expected: &crate::jxl_items::Plane) {
     image
         .with_pixels(|pixels| {
-            let mut converter =
-                zenpixels_convert::RowConverter::new(pixels.descriptor(), pixels.descriptor())
-                    .unwrap();
-            let bytes = pixels.width() as usize * pixels.descriptor().bytes_per_pixel();
+            let converter = zenpixels_convert::RowPlan::build(
+                pixels.format(),
+                pixels.format(),
+                &zenpixels_convert::ConvertPolicy::lossless(),
+                None,
+            )
+            .unwrap();
+            let bytes = pixels.width() as usize * pixels.format().layout().bytes_per_pixel();
             let mut row = vec![0xa5; bytes + 13];
-            for y in 0..pixels.rows() {
+            for y in 0..pixels.height() {
                 converter
-                    .try_convert_row(pixels.row(y), &mut row, pixels.width())
+                    .convert_row(pixels.row(y), &mut row, pixels.width())
                     .unwrap();
                 assert_eq!(
                     &row[..bytes],
@@ -442,8 +444,8 @@ fn output_jxl_source_facts_survive_with_independent_hdr_precision_and_display() 
         );
         image
             .with_pixels(|pixels| {
-                assert_eq!(pixels.descriptor().channel_type(), ChannelType::F32);
-                assert!(pixels.color_context().unwrap().icc.is_some());
+                assert_eq!(pixels.format().layout().sample(), SampleType::F32);
+                assert!(crate::image_items::color_icc(pixels.format().color()).is_some());
             })
             .unwrap();
         // A consumer's mutable copy cannot strip facts from the owned output.
@@ -470,8 +472,8 @@ fn output_rejects_geometry_and_interpretation_that_disagree_with_packed_samples(
         image_items::{ImageGeometry, Rect},
         image_output::{GeometryError, ImageInterpretation, OutputError},
     };
-    use zenpixels::{PixelBuffer, PixelDescriptor};
-    let pixels = || PixelBuffer::from_vec(vec![17; 6], 2, 1, PixelDescriptor::RGB8).unwrap();
+    use zenpixels::{PixelBuf, PixelFormat};
+    let pixels = || PixelBuf::from_bytes(vec![17; 6], 2, 1, PixelFormat::RGB8_SRGB).unwrap();
     let geometry = ImageGeometry {
         canvas_width: 10,
         canvas_height: 8,
@@ -531,7 +533,7 @@ fn output_rejects_geometry_and_interpretation_that_disagree_with_packed_samples(
 #[test]
 fn output_policy_native_spot_decision_uses_actual_applied_effects() {
     use zencodec::operation::{
-        Decision, DecisionCode, DecisionContext, Decline, PolicySet, Question, resolve_image,
+        Decision, DecisionCode, DecisionContext, Decline, Question, resolve_image,
     };
     let data = fixture("conformance_test_images/spot.jxl");
     let mut collection = JxlItems::open(&data, Composition::Composited, 8).unwrap();
@@ -555,7 +557,7 @@ fn output_policy_native_spot_decision_uses_actual_applied_effects() {
                 } else {
                     Ok(Decision::choose(choices.first().unwrap()))
                 }
-            }, PolicySet::new(), Some(&zencodec::NoPulse));
+            }, Some(&zencodec::NoPulse));
         if render {
             let error = result.unwrap_err();
             assert_eq!(error.error().record().code, DecisionCode::Declined);

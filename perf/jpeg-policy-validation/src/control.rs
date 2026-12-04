@@ -15,27 +15,25 @@ use std::{
 use zencodec::{
     At, CodecError, OrientationHint,
     decode::*,
-    operation::{Decision, Decline, PolicySet, Question},
+    operation::{BoundPolicy, Decision, Decline, PolicySet, Question},
     source::{AccessPattern, SliceReadAt},
+    storage::{BudgetError, StorageBudget},
 };
 use zencodec_coroutine::{CoroutineDecoder, CoroutineError};
-use zencodec_io::{
-    CollectSink, DriveOptions, PolicyDecoder, drive_from_read_at, drive_from_slice,
-    storage::{StorageBudget, StorageError},
-};
+use zencodec_io::{CollectSink, DriveOptions, PolicyDecoder, drive_from_read_at, drive_from_slice};
 use zenjpeg::{JpegDecoderConfig, container::metadata::JpegMetadata};
-use zenpixels::{PixelDescriptor, PixelSliceMut};
+use zenpixels::{PixelFormat, PixelViewMut};
 
 #[test]
 fn registered_native_jpeg_stays_suspended_while_an_adapter_prepares_its_destination() {
-    use zencodec::{CodecSet, NoPulse, operation::DecodeRequest};
+    use zencodec::{CodecSet, NoPulse, operation::DecodeOptions};
     use zencodec_io::{ControlledEvent, ControlledStepper, ReadAtCursor, Yield};
     let codecs = CodecSet::new().with_decoder(JpegDecoderConfig::new());
     for progressive in [false, true] {
         let bytes = fixtures::fixture(progressive, fixtures::Placement::Header);
-        let expected = DecodeRequest::new().decode(&codecs, &bytes).unwrap();
+        let expected = DecodeOptions::new().decode(&codecs, &bytes).unwrap();
         let budget = StorageBudget::new(64 * 1024, 4);
-        let native = DecodeRequest::new()
+        let native = DecodeOptions::new()
             .start_controlled(&codecs, budget.clone())
             .unwrap();
         let mut source = SliceReadAt::new(&bytes);
@@ -66,20 +64,20 @@ fn registered_native_jpeg_stays_suspended_while_an_adapter_prepares_its_destinat
                     );
                     if boundary.facts().state == InterpretationState::Final {
                         assert_eq!(
-                            stage.output_descriptor(),
-                            Some(expected.pixels().descriptor())
+                            stage.output_pixel_format(),
+                            Some(expected.pixels().format().clone())
                         );
                         assert!(stage.info().unwrap().source_color.icc_profile.is_some());
                         assert_eq!(budget.reserved_objects(), 3, "no native row staging yet");
                     }
+                    let id = boundary.id();
                     let (action, _) = zencodec::operation::resolve_boundary(
                         boundary,
                         &mut PolicySet::new(),
-                        PolicySet::new(),
                         Some(&NoPulse),
                     )
                     .unwrap();
-                    stage.resume(boundary.id(), action, Some(&NoPulse)).unwrap();
+                    stage.resume(id, action, Some(&NoPulse)).unwrap();
                     assert_eq!(stage.sink().begin, 0, "resume does not do native work");
                 }
                 Yield::Finished(ControlledEvent::Decode(Event::Done(_))) => break,
@@ -92,8 +90,8 @@ fn registered_native_jpeg_stays_suspended_while_an_adapter_prepares_its_destinat
             [InterpretationState::Provisional, InterpretationState::Final]
         );
         assert_eq!((budget.reserved_bytes(), budget.reserved_objects()), (0, 0));
-        let got = stage.sink().pixels.as_pixel_slice().unwrap();
-        for y in 0..got.rows() {
+        let got = stage.sink().pixels.as_pixel_view().unwrap();
+        for y in 0..got.height() {
             assert_eq!(got.row(y), expected.pixels().row(y));
         }
     }
@@ -101,15 +99,16 @@ fn registered_native_jpeg_stays_suspended_while_an_adapter_prepares_its_destinat
 
 #[test]
 fn registered_native_controlled_jpeg_matches_the_same_stored_request() {
-    use zencodec::{CodecSet, operation::DecodeRequest};
+    use zencodec::{CodecSet, operation::DecodeOptions};
     let codecs = CodecSet::new().with_decoder(JpegDecoderConfig::new());
     for progressive in [false, true] {
         for bytes in [
             fixtures::base(progressive),
             fixtures::fixture(progressive, fixtures::Placement::Header),
         ] {
-            let direct = DecodeRequest::new().decode(&codecs, &bytes).unwrap();
-            let request = DecodeRequest::new().with_output(direct.pixels().descriptor());
+            let direct = DecodeOptions::new().decode(&codecs, &bytes).unwrap();
+            let request =
+                DecodeOptions::new().require_pixel_format(direct.pixels().format().clone());
             assert!(!fixtures::oracle(&bytes).is_empty());
             for positioned in [false, true] {
                 let budget = StorageBudget::new(64 * 1024, 4);
@@ -128,13 +127,13 @@ fn registered_native_controlled_jpeg_matches_the_same_stored_request() {
                 } else {
                     drive_from_slice(&mut session, &bytes, &mut sink, None, 7).unwrap();
                 }
-                let pixels = sink.pixels.as_pixel_slice().unwrap();
-                assert_eq!(pixels.descriptor(), direct.pixels().descriptor());
+                let pixels = sink.pixels.as_pixel_view().unwrap();
+                assert_eq!(pixels.format(), direct.pixels().format());
                 assert_eq!(
-                    (pixels.width(), pixels.rows()),
+                    (pixels.width(), pixels.height()),
                     (direct.width(), direct.height())
                 );
-                for y in 0..pixels.rows() {
+                for y in 0..pixels.height() {
                     assert_eq!(pixels.row(y), direct.pixels().row(y));
                 }
                 assert_eq!((sink.begin, sink.finish), (1, 1));
@@ -142,7 +141,7 @@ fn registered_native_controlled_jpeg_matches_the_same_stored_request() {
                     .report()
                     .decisions()
                     .map(|d| {
-                        let zencodec::operation::DecisionContext::Boundary(facts) = d.context
+                        let zencodec::operation::DecisionContext::Boundary(ref facts) = d.context
                         else {
                             panic!("unexpected native decision domain")
                         };
@@ -164,7 +163,7 @@ fn registered_native_controlled_jpeg_matches_the_same_stored_request() {
 fn registered_native_refusal_preserves_reason_without_output_or_owned_storage() {
     use zencodec::{
         CodecSet,
-        operation::{DecisionContext, DecodeRequest},
+        operation::{DecisionContext, DecodeOptions},
     };
     let codecs = CodecSet::new().with_decoder(JpegDecoderConfig::new());
     for progressive in [false, true] {
@@ -175,7 +174,7 @@ fn registered_native_refusal_preserves_reason_without_output_or_owned_storage() 
         ] {
             let bytes = fixtures::fixture(progressive, placement);
             let budget = StorageBudget::new(64 * 1024, 4);
-            let native = DecodeRequest::new()
+            let native = DecodeOptions::new()
                 .start_controlled(&codecs, budget.clone())
                 .unwrap();
             let mut session = PolicyDecoder::new(native, PolicySet::new());
@@ -183,7 +182,7 @@ fn registered_native_refusal_preserves_reason_without_output_or_owned_storage() 
             let error = drive_from_slice(&mut session, &bytes, &mut sink, None, 13).unwrap_err();
             assert!(zencodec::find_cause::<zencodec::operation::PolicyFailure>(&error).is_some());
             let record = session.report().decisions().last().unwrap();
-            let DecisionContext::Boundary(facts) = record.context else {
+            let DecisionContext::Boundary(ref facts) = record.context else {
                 panic!()
             };
             assert_eq!(
@@ -198,12 +197,11 @@ fn registered_native_refusal_preserves_reason_without_output_or_owned_storage() 
 }
 
 #[test]
-#[allow(deprecated)] // Preserve the legacy-placement regression during migration.
 fn native_final_boundary_cannot_bypass_unproven_preset_requirements() {
     use zencodec::{
         CodecSet,
         operation::{
-            DecisionCode, DecisionContext, DecodeRequest, MetadataTransfer, OutputSchedule,
+            DecisionCode, DecisionContext, DecodeOptions, MetadataTransfer, OutputSchedule,
         },
     };
     let codecs = CodecSet::new().with_decoder(JpegDecoderConfig::new());
@@ -221,7 +219,7 @@ fn native_final_boundary_cannot_bypass_unproven_preset_requirements() {
         for preset in requirements {
             for delegated in [false, true] {
                 let budget = StorageBudget::new(64 * 1024, 4);
-                let native = DecodeRequest::new()
+                let native = DecodeOptions::new()
                     .start_controlled(&codecs, budget.clone())
                     .unwrap();
                 let mut direct = preset;
@@ -232,7 +230,7 @@ fn native_final_boundary_cannot_bypass_unproven_preset_requirements() {
                         zencodec::operation::OperationPolicy::decide(&mut direct, q)
                     }
                 };
-                let mut session = PolicyDecoder::new(native, resolver).with_policy_set(preset);
+                let mut session = PolicyDecoder::new(native, BoundPolicy::new(preset, resolver));
                 let mut sink = Sink::default();
                 let result = drive_from_slice(&mut session, &bytes, &mut sink, None, 13);
                 assert!(result.is_err(), "unproven preset accepted: {preset:?}");
@@ -254,7 +252,7 @@ fn native_final_boundary_cannot_bypass_unproven_preset_requirements() {
                 assert_eq!(records.len(), 2, "discovery must remain permitted");
                 assert_eq!(records[0].code, DecisionCode::Selected);
                 assert_eq!(records[1].code, DecisionCode::Declined);
-                let DecisionContext::Boundary(facts) = records[1].context else {
+                let DecisionContext::Boundary(ref facts) = records[1].context else {
                     panic!()
                 };
                 assert_eq!(facts.state, InterpretationState::Final);
@@ -273,7 +271,7 @@ fn native_final_boundary_cannot_bypass_unproven_preset_requirements() {
 #[derive(Debug)]
 enum Error {
     Coroutine(CoroutineError),
-    Storage(StorageError),
+    Storage(BudgetError),
     Native(At<CodecError>),
 }
 impl fmt::Display for Error {
@@ -299,8 +297,8 @@ impl From<CoroutineError> for Error {
         Self::Coroutine(e)
     }
 }
-impl From<StorageError> for Error {
-    fn from(e: StorageError) -> Self {
+impl From<BudgetError> for Error {
+    fn from(e: BudgetError) -> Self {
         Self::Storage(e)
     }
 }
@@ -323,19 +321,17 @@ struct Sink {
     finish: usize,
 }
 impl DecodeRowSink for Sink {
-    fn begin(&mut self, w: u32, h: u32, d: PixelDescriptor) -> Result<(), SinkError> {
+    fn begin(&mut self, w: u32, h: u32, d: PixelFormat) -> Result<(), SinkError> {
         self.begin += 1;
         self.pixels.begin(w, h, d)
     }
     fn provide_next_buffer(
         &mut self,
-        y: u32,
-        h: u32,
-        w: u32,
-        d: PixelDescriptor,
-    ) -> Result<PixelSliceMut<'_>, SinkError> {
+        strip: RowStrip,
+        d: &PixelFormat,
+    ) -> Result<PixelViewMut<'_>, SinkError> {
         self.rows += 1;
-        self.pixels.provide_next_buffer(y, h, w, d)
+        self.pixels.provide_next_buffer(strip, d)
     }
     fn finish(&mut self) -> Result<(), SinkError> {
         self.finish += 1;
@@ -354,7 +350,7 @@ fn configured_decoder(
 ) -> Box<DynControlledDecoder> {
     let storage = budget.clone();
     let init = move |mut ctx: zencodec_coroutine::CoroutineContext| async move {
-        let len = usize::try_from(ctx.len().await?).map_err(|_| StorageError::SizeOverflow)?;
+        let len = usize::try_from(ctx.len().await?).map_err(|_| BudgetError::SizeOverflow)?;
         let mut input = budget.bytes(len)?;
         for (i, chunk) in input.as_mut_slice().chunks_mut(4096).enumerate() {
             ctx.read_exact_at((i * 4096) as u64, chunk).await?;
@@ -380,11 +376,11 @@ fn configured_decoder(
             JpegMetadata::parse(bytes).is_ok_and(|m| m.icc_profile().is_ok());
         let qualified = complete_header_profile && header.source_color == full.source_color;
         ctx.set_info(full);
-        ctx.set_output_descriptor(output.native_format);
+        ctx.set_output_pixel_format(output.native_format.clone());
         ctx.interpretation(InterpretationFacts::new(
             output.width,
             output.height,
-            Some(output.native_format),
+            Some(output.native_format.clone()),
             if qualified {
                 InterpretationState::Final
             } else {
@@ -470,7 +466,7 @@ fn native_jpeg_only_starts_after_final_policy_and_matches_direct_pixels() {
                 assert_eq!(decoder.report().decisions().count(), 2);
                 for y in 0..fixtures::HEIGHT {
                     assert_eq!(
-                        sink.pixels.as_pixel_slice().unwrap().row(y),
+                        sink.pixels.as_pixel_view().unwrap().row(y),
                         direct.pixels().row(y)
                     );
                 }
@@ -529,7 +525,7 @@ fn native_jpeg_runs_with_shared_input_and_row_admission() {
                 result.unwrap();
                 for y in 0..fixtures::HEIGHT {
                     assert_eq!(
-                        sink.pixels.as_pixel_slice().unwrap().row(y),
+                        sink.pixels.as_pixel_view().unwrap().row(y),
                         direct.pixels().row(y)
                     );
                 }
@@ -577,7 +573,6 @@ fn native_late_or_incomplete_profiles_refuse_before_decoder_and_sink_effects() {
 }
 
 #[test]
-#[allow(deprecated)] // Preserve the legacy-placement regression during migration.
 fn native_input_admission_and_policy_decline_precede_affected_work() {
     let bytes = fixtures::base(true);
     for too_small in [true, false] {
@@ -586,12 +581,14 @@ fn native_input_admission_and_policy_decline_precede_affected_work() {
         let mut resolver = |_q: Question<'_>| -> Result<Decision, At<Infallible>> {
             Ok(Decision::decline(Decline::ApplicationRule))
         };
-        let mut decoder = PolicyDecoder::new(decoder(budget.clone(), work.clone()), &mut resolver)
-            .with_policy_set(PolicySet::new());
+        let mut decoder = PolicyDecoder::new(
+            decoder(budget.clone(), work.clone()),
+            BoundPolicy::new(PolicySet::new(), &mut resolver),
+        );
         let mut sink = Sink::default();
         let error = drive_from_slice(&mut decoder, &bytes, &mut sink, None, 23).unwrap_err();
         if too_small {
-            assert!(zencodec::find_cause::<StorageError>(&error).is_some());
+            assert!(zencodec::find_cause::<BudgetError>(&error).is_some());
         }
         assert_eq!(work.constructors.load(Ordering::SeqCst), 0);
         assert_eq!((sink.begin, sink.rows, sink.finish), (0, 0, 0));
@@ -635,54 +632,42 @@ fn native_waiting_input_is_released_after_callback_unwind_and_native_failure() {
 }
 
 #[test]
-#[allow(deprecated)] // Both entry requirement locations must precede native polling.
 fn workspace_requirement_refuses_before_native_discovery() {
-    use zencodec::operation::{
-        BoundPolicy, PolicyRequirement, RequirementEvidence, UnmetRequirements,
-    };
-    for legacy in [false, true] {
-        for limit in [0, u64::MAX] {
-            let budget = StorageBudget::new(64 * 1024, 4);
-            let work = Arc::new(Work::default());
-            let native = decoder(budget.clone(), work.clone());
-            let required = PolicySet::new().with_workspace_limit(limit);
-            let binding = BoundPolicy::new(
-                if legacy { PolicySet::new() } else { required },
-                |_: Question<'_>| -> Result<Decision, At<Infallible>> {
-                    panic!("unqualified workspace must refuse before callback")
-                },
-            );
-            let mut session = PolicyDecoder::new(native, binding).with_policy_set(if legacy {
-                required
-            } else {
-                PolicySet::new()
-            });
-            let mut sink = Sink::default();
-            let error = session.step(Input::empty(), &mut sink, None).unwrap_err();
-            let unmet = zencodec::find_cause::<UnmetRequirements>(&error).unwrap();
-            assert_eq!(
-                unmet.iter().collect::<Vec<_>>(),
-                [(PolicyRequirement::Workspace, RequirementEvidence::Unknown)]
-            );
-            assert_eq!(session.report().decisions().count(), 0);
-            assert_eq!(work.constructors.load(Ordering::SeqCst), 0);
-            assert_eq!(work.batches.load(Ordering::SeqCst), 0);
-            assert_eq!((sink.begin, sink.rows, sink.finish), (0, 0, 0));
-            assert_eq!((budget.reserved_bytes(), budget.reserved_objects()), (0, 0));
-            assert!(matches!(
-                session.step(Input::empty(), &mut sink, None),
-                Err(StepError::Finished)
-            ));
-        }
+    use zencodec::operation::{PolicyRequirement, RequirementEvidence, UnmetRequirements};
+    for limit in [0, u64::MAX] {
+        let budget = StorageBudget::new(64 * 1024, 4);
+        let work = Arc::new(Work::default());
+        let native = decoder(budget.clone(), work.clone());
+        let required = PolicySet::new().with_workspace_limit(limit);
+        let binding = BoundPolicy::new(
+            required,
+            |_: Question<'_>| -> Result<Decision, At<Infallible>> {
+                panic!("unqualified workspace must refuse before callback")
+            },
+        );
+        let mut session = PolicyDecoder::new(native, binding);
+        let mut sink = Sink::default();
+        let error = session.step(Input::empty(), &mut sink, None).unwrap_err();
+        let unmet = zencodec::find_cause::<UnmetRequirements>(&error).unwrap();
+        assert_eq!(
+            unmet.iter().collect::<Vec<_>>(),
+            [(PolicyRequirement::Workspace, RequirementEvidence::Unknown)]
+        );
+        assert_eq!(session.report().decisions().count(), 0);
+        assert_eq!(work.constructors.load(Ordering::SeqCst), 0);
+        assert_eq!(work.batches.load(Ordering::SeqCst), 0);
+        assert_eq!((sink.begin, sink.rows, sink.finish), (0, 0, 0));
+        assert_eq!((budget.reserved_bytes(), budget.reserved_objects()), (0, 0));
+        assert!(matches!(
+            session.step(Input::empty(), &mut sink, None),
+            Err(StepError::Finished)
+        ));
     }
 }
 
 #[test]
-#[allow(deprecated)] // Preserve compatibility controls for the no-pulse constructor.
 fn factory_admission_precedes_native_construction_and_retains_errors() {
-    use zencodec::operation::{
-        BoundPolicy, PolicyRequirement, RequirementEvidence, UnmetRequirements,
-    };
+    use zencodec::operation::{PolicyRequirement, RequirementEvidence, UnmetRequirements};
     for limit in [0, u64::MAX] {
         let budget = StorageBudget::new(64 * 1024, 4);
         let work = Arc::new(Work::default());
@@ -693,12 +678,13 @@ fn factory_admission_precedes_native_construction_and_retains_errors() {
                 panic!("admission must precede callback")
             },
         );
-        let result = PolicyDecoder::try_from_factory(
+        let result = PolicyDecoder::try_new(
             || -> Result<_, Infallible> {
                 calls.set(calls.get() + 1);
                 Ok(decoder(budget.clone(), work.clone()))
             },
             policy,
+            None,
         );
         let error = result
             .err()
@@ -714,7 +700,7 @@ fn factory_admission_precedes_native_construction_and_retains_errors() {
         );
     }
     let calls = std::cell::Cell::new(0);
-    let result = PolicyDecoder::<Box<DynControlledDecoder>, _>::try_from_factory(
+    let result = PolicyDecoder::<Box<DynControlledDecoder>, _>::try_new(
         || {
             calls.set(calls.get() + 1);
             Err(std::io::Error::new(
@@ -723,6 +709,7 @@ fn factory_admission_precedes_native_construction_and_retains_errors() {
             ))
         },
         PolicySet::new(),
+        None,
     );
     let error = result.err().expect("original factory failure");
     assert_eq!(calls.get(), 1);
@@ -732,15 +719,14 @@ fn factory_admission_precedes_native_construction_and_retains_errors() {
 }
 
 #[test]
-#[allow(deprecated)] // Preserve the original admission composition control.
 fn factory_keeps_metadata_requirements_pending_for_native_boundaries() {
-    use zencodec::operation::{BoundPolicy, MetadataTransfer, PolicyFailure};
+    use zencodec::operation::{MetadataTransfer, PolicyFailure};
     let bytes = fixtures::fixture(false, fixtures::Placement::Header);
     let budget = StorageBudget::new(64 * 1024, 4);
     let work = Arc::new(Work::default());
     let mut factory_calls = 0;
     let mut decisions = 0;
-    let mut session = PolicyDecoder::try_from_factory(
+    let mut session = PolicyDecoder::try_new(
         || -> Result<_, Infallible> {
             factory_calls += 1;
             Ok(decoder(budget.clone(), work.clone()))
@@ -752,6 +738,7 @@ fn factory_keeps_metadata_requirements_pending_for_native_boundaries() {
                 Ok(Decision::UsePreset)
             },
         ),
+        None,
     )
     .unwrap();
     assert_eq!(factory_calls, 1);

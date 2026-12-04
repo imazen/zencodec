@@ -3,11 +3,11 @@ use crate::fixtures;
 use std::borrow::Cow;
 use zencodec::{
     CodecSet,
-    decode::{Decode, DecodeJob, DecoderConfig},
-    operation::{DecodeRequest, OperationError},
+    decode::{Decode, DecodeJob, DecoderConfig, RowStrip},
+    operation::{DecodeOptions, OperationError},
 };
 use zenjpeg::JpegDecoderConfig;
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 #[test]
 fn negotiated_output_must_not_be_rejected_by_native_prediction() {
@@ -18,21 +18,21 @@ fn negotiated_output_must_not_be_rejected_by_native_prediction() {
         bytes.extend_from_slice(&base[2..]);
         let config = JpegDecoderConfig::new();
         let predicted = config.clone().job().output_info(&bytes).unwrap();
-        let requested = PixelDescriptor::RGBA8_SRGB;
+        let requested = PixelFormat::RGBA8_SRGB;
         assert_ne!(predicted.native_format, requested);
         let expected = config
             .clone()
             .job()
-            .decoder(Cow::Borrowed(&bytes), &[requested])
+            .decoder(Cow::Borrowed(&bytes), std::slice::from_ref(&requested))
             .unwrap()
             .decode()
             .unwrap();
         let codecs = CodecSet::new().with_decoder(config);
-        let actual = DecodeRequest::new()
-            .with_output(requested)
+        let actual = DecodeOptions::new()
+            .require_pixel_format(requested.clone())
             .decode(&codecs, &bytes)
             .unwrap();
-        assert_eq!(actual.pixels().descriptor(), requested);
+        assert_eq!(actual.pixels().format(), &requested);
         assert_eq!(actual.metadata(), expected.metadata());
         assert_eq!(actual.info().orientation, expected.info().orientation);
         assert_eq!(actual.width(), expected.width());
@@ -47,15 +47,15 @@ fn negotiated_output_must_not_be_rejected_by_native_prediction() {
 fn required_output_keeps_final_check_when_native_falls_back() {
     let bytes = fixtures::base(false);
     let codecs = CodecSet::new().with_decoder(JpegDecoderConfig::new());
-    let requested = PixelDescriptor::RGB16_SRGB;
-    let error = DecodeRequest::new()
-        .with_output(requested)
+    let requested = PixelFormat::RGBF16_LINEAR;
+    let error = DecodeOptions::new()
+        .require_pixel_format(requested.clone())
         .decode(&codecs, &bytes)
         .unwrap_err();
     assert!(matches!(
         zencodec::find_cause::<OperationError>(&error),
-        Some(OperationError::OutputDescriptor { requested: got, actual })
-            if *got == requested && *actual != requested
+        Some(OperationError::OutputPixelFormat { requested: got, actual })
+            if **got == requested && **actual != requested
     ));
 }
 
@@ -67,33 +67,33 @@ fn required_native_layouts_preserve_samples_and_metadata_across_scan_modes() {
         bytes.extend(fixtures::descriptive());
         bytes.extend_from_slice(&base[2..]);
         for requested in [
-            PixelDescriptor::RGB8_SRGB,
-            PixelDescriptor::RGBA8_SRGB,
-            PixelDescriptor::BGRA8_SRGB,
-            PixelDescriptor::RGBX8_SRGB,
-            PixelDescriptor::BGRX8_SRGB,
-            PixelDescriptor::RGBF32_LINEAR,
-            PixelDescriptor::RGBAF32_LINEAR,
+            PixelFormat::RGB8_SRGB,
+            PixelFormat::RGBA8_SRGB,
+            PixelFormat::BGRA8_SRGB,
+            PixelFormat::RGBX8_SRGB,
+            PixelFormat::BGRX8_SRGB,
+            PixelFormat::RGBF32_LINEAR,
+            PixelFormat::RGBAF32_LINEAR,
         ] {
             let config = JpegDecoderConfig::new();
             let expected = config
                 .clone()
                 .job()
-                .decoder(Cow::Borrowed(&bytes), &[requested])
+                .decoder(Cow::Borrowed(&bytes), std::slice::from_ref(&requested))
                 .unwrap()
                 .decode()
                 .unwrap();
             assert_eq!(
-                expected.pixels().descriptor(),
-                requested,
+                expected.pixels().format(),
+                &requested,
                 "native output differs: progressive={progressive}, requested={requested:?}"
             );
             let codecs = CodecSet::new().with_decoder(config);
-            let actual = DecodeRequest::new()
-                .with_output(requested)
+            let actual = DecodeOptions::new()
+                .require_pixel_format(requested.clone())
                 .decode(&codecs, &bytes)
                 .unwrap();
-            assert_eq!(actual.pixels().descriptor(), requested);
+            assert_eq!(actual.pixels().format(), &requested);
             assert_eq!(actual.metadata(), expected.metadata());
             assert_eq!(actual.info().orientation, expected.info().orientation);
             assert_eq!(
@@ -112,10 +112,10 @@ fn ranked_native_output_does_not_promote_a_later_float_preference() {
     for progressive in [false, true] {
         let bytes = fixtures::base(progressive);
         for preferred in [
-            [PixelDescriptor::RGB8_SRGB, PixelDescriptor::RGBF32_LINEAR],
-            [PixelDescriptor::RGBA8_SRGB, PixelDescriptor::RGBAF32_LINEAR],
-            [PixelDescriptor::RGBF32_LINEAR, PixelDescriptor::RGB8_SRGB],
-            [PixelDescriptor::RGBAF32_LINEAR, PixelDescriptor::RGBA8_SRGB],
+            [PixelFormat::RGB8_SRGB, PixelFormat::RGBF32_LINEAR],
+            [PixelFormat::RGBA8_SRGB, PixelFormat::RGBAF32_LINEAR],
+            [PixelFormat::RGBF32_LINEAR, PixelFormat::RGB8_SRGB],
+            [PixelFormat::RGBAF32_LINEAR, PixelFormat::RGBA8_SRGB],
         ] {
             let config = JpegDecoderConfig::new();
             let expected = config
@@ -125,13 +125,13 @@ fn ranked_native_output_does_not_promote_a_later_float_preference() {
                 .unwrap()
                 .decode()
                 .unwrap();
-            let actual = DecodeRequest::new()
-                .preferring_output(preferred.to_vec())
+            let actual = DecodeOptions::new()
+                .prefer_pixel_formats(preferred.to_vec())
                 .decode(&CodecSet::new().with_decoder(config), &bytes)
                 .unwrap();
             assert_eq!(
-                actual.pixels().descriptor(),
-                expected.pixels().descriptor(),
+                actual.pixels().format(),
+                expected.pixels().format(),
                 "progressive={progressive}, preferred={preferred:?}"
             );
             assert_eq!(actual.metadata(), expected.metadata());
@@ -151,7 +151,7 @@ fn native_owned_result_split_preserves_pixels_metadata_and_all_extras() {
         bytes.extend_from_slice(&base[2..]);
         let output = JpegDecoderConfig::new()
             .job()
-            .decoder(Cow::Borrowed(&bytes), &[PixelDescriptor::RGBA8_SRGB])
+            .decoder(Cow::Borrowed(&bytes), &[PixelFormat::RGBA8_SRGB])
             .unwrap()
             .decode()
             .unwrap();
@@ -161,7 +161,7 @@ fn native_owned_result_split_preserves_pixels_metadata_and_all_extras() {
         let extras = output.extras::<zenjpeg::decoder::DecodedExtras>().unwrap() as *const _;
         let count = output.extensions().len();
         let (buffer, details) = output.into_parts();
-        assert_eq!(buffer.as_slice().row(0).as_ptr(), pixels);
+        assert_eq!(buffer.as_view().row(0).as_ptr(), pixels);
         assert_eq!(details.info.metadata(), metadata);
         assert_eq!(
             details.source_encoding.as_deref().unwrap() as *const _ as *const (),
@@ -206,16 +206,16 @@ impl zencodec::decode::IncrementalDecode for OwnedResultRows {
         let info = zencodec::decode::OutputInfo::full_decode(
             output.width(),
             output.height(),
-            output.descriptor(),
+            output.pixels().format().clone(),
         );
         let (pixels, details) = output.into_parts();
-        sink.begin(info.width, info.height, info.native_format)
+        sink.begin(info.width, info.height, info.native_format.clone())
             .map_err(StepError::Sink)?;
         for y in 0..info.height {
-            sink.provide_next_buffer(y, 1, info.width, info.native_format)
+            sink.provide_next_buffer(RowStrip::new(y, info.width, 1), &info.native_format)
                 .map_err(StepError::Sink)?
                 .row_mut(0)
-                .copy_from_slice(pixels.as_slice().row(y));
+                .copy_from_slice(pixels.as_view().row(y));
         }
         sink.finish().map_err(StepError::Sink)?;
         self.details = Some(details);
@@ -239,7 +239,7 @@ fn native_owned_details_survive_terminal_erasure_and_row_delivery() {
         let bytes = fixtures::base(progressive);
         let output = JpegDecoderConfig::new()
             .job()
-            .decoder(Cow::Borrowed(&bytes), &[PixelDescriptor::RGBA8_SRGB])
+            .decoder(Cow::Borrowed(&bytes), &[PixelFormat::RGBA8_SRGB])
             .unwrap()
             .decode()
             .unwrap();
@@ -262,7 +262,7 @@ fn native_owned_details_survive_terminal_erasure_and_row_delivery() {
             source
         );
         for (y, row) in expected.iter().enumerate() {
-            assert_eq!(sink.as_pixel_slice().unwrap().row(y as u32), row);
+            assert_eq!(sink.as_pixel_view().unwrap().row(y as u32), row);
         }
         assert!(decoder.take_details().is_none());
     }
@@ -283,7 +283,7 @@ fn native_controlled_completion_retains_descriptive_metadata_and_extras() {
         let direct = config
             .clone()
             .job()
-            .decoder(Cow::Borrowed(&bytes), &[PixelDescriptor::RGBA8_SRGB])
+            .decoder(Cow::Borrowed(&bytes), &[PixelFormat::RGBA8_SRGB])
             .unwrap()
             .decode()
             .unwrap();
@@ -292,8 +292,8 @@ fn native_controlled_completion_retains_descriptive_metadata_and_extras() {
         let mut session = PolicyDecoder::try_new(
             || {
                 factory_calls += 1;
-                DecodeRequest::new()
-                    .with_output(PixelDescriptor::RGBA8_SRGB)
+                DecodeOptions::new()
+                    .require_pixel_format(PixelFormat::RGBA8_SRGB)
                     .start_controlled(&codecs, StorageBudget::new(1 << 20, 4))
             },
             PolicySet::new(),
@@ -328,7 +328,7 @@ fn native_controlled_completion_retains_descriptive_metadata_and_extras() {
         );
         assert_eq!(output.pixels().as_strided_bytes().as_ptr(), storage);
         assert_eq!(output.metadata(), direct.metadata());
-        assert_eq!(output.pixels().descriptor(), direct.pixels().descriptor());
+        assert_eq!(output.pixels().format(), direct.pixels().format());
         for y in 0..direct.height() {
             assert_eq!(output.pixels().row(y), direct.pixels().row(y));
         }
@@ -345,15 +345,15 @@ fn required_profile_tagged_layout_is_negotiated_without_losing_channels() {
         ] {
             let bytes = fixtures::fixture(progressive, placement);
             for preference in [
-                PixelDescriptor::RGBA8_SRGB,
-                PixelDescriptor::BGRA8_SRGB,
-                PixelDescriptor::RGBX8_SRGB,
-                PixelDescriptor::BGRX8_SRGB,
-                PixelDescriptor::RGBAF32_LINEAR,
+                PixelFormat::RGBA8_SRGB,
+                PixelFormat::BGRA8_SRGB,
+                PixelFormat::RGBX8_SRGB,
+                PixelFormat::BGRX8_SRGB,
+                PixelFormat::RGBAF32_LINEAR,
             ] {
                 let expected = JpegDecoderConfig::new()
                     .job()
-                    .decoder(Cow::Borrowed(&bytes), &[preference])
+                    .decoder(Cow::Borrowed(&bytes), std::slice::from_ref(&preference))
                     .unwrap()
                     .decode()
                     .unwrap();
@@ -362,16 +362,16 @@ fn required_profile_tagged_layout_is_negotiated_without_losing_channels() {
                     Some(fixtures::profile().as_slice()),
                     "native output must retain the complete profile at {placement:?}",
                 );
-                let required = expected.pixels().descriptor();
+                let required = expected.pixels().format().clone();
                 assert_ne!(
                     required, preference,
                     "fixture must change color interpretation"
                 );
                 let codecs = CodecSet::new().with_decoder(JpegDecoderConfig::new());
-                let actual = DecodeRequest::new().with_output(required)
+                let actual = DecodeOptions::new().require_pixel_format(required.clone())
                     .decode(&codecs, &bytes)
                     .unwrap_or_else(|e| panic!("progressive={progressive}, placement={placement:?}, preference={preference:?}, required={required:?}: {e}"));
-                assert_eq!(actual.pixels().descriptor(), required);
+                assert_eq!(actual.pixels().format(), &required);
                 assert_eq!(actual.metadata(), expected.metadata());
                 for row in 0..actual.height() {
                     assert_eq!(actual.pixels().row(row), expected.pixels().row(row));
@@ -392,25 +392,25 @@ fn prepared_native_output_matches_execution_and_unknown_routes_remain_usable() {
         ] {
             let bytes = fixtures::fixture(progressive, placement);
             for requested in [
-                PixelDescriptor::RGB8_SRGB,
-                PixelDescriptor::RGBA8_SRGB,
-                PixelDescriptor::BGRA8_SRGB,
-                PixelDescriptor::RGBX8_SRGB,
-                PixelDescriptor::BGRX8_SRGB,
-                PixelDescriptor::RGBF32_LINEAR,
-                PixelDescriptor::RGBAF32_LINEAR,
+                PixelFormat::RGB8_SRGB,
+                PixelFormat::RGBA8_SRGB,
+                PixelFormat::BGRA8_SRGB,
+                PixelFormat::RGBX8_SRGB,
+                PixelFormat::BGRX8_SRGB,
+                PixelFormat::RGBF32_LINEAR,
+                PixelFormat::RGBAF32_LINEAR,
             ] {
                 let mut decoder = JpegDecoderConfig::new()
                     .job()
-                    .decoder(Cow::Borrowed(&bytes), &[requested])
+                    .decoder(Cow::Borrowed(&bytes), std::slice::from_ref(&requested))
                     .unwrap();
                 let prepared = decoder
                     .prepare_output()
                     .unwrap()
                     .expect("qualified ordinary route");
-                assert_eq!(decoder.prepare_output().unwrap(), Some(prepared));
+                assert_eq!(decoder.prepare_output().unwrap(), Some(prepared.clone()));
                 let decoded = decoder.decode().unwrap();
-                assert_eq!(decoded.pixels().descriptor(), prepared);
+                assert_eq!(decoded.pixels().format(), &prepared);
                 let direct = JpegDecoderConfig::new()
                     .job()
                     .decoder(Cow::Borrowed(&bytes), &[requested])

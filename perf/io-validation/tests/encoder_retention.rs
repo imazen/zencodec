@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::task::{Context, Poll};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
-use zencodec::UnsupportedOperation;
 use zencodec::decode::DecoderConfig;
-use zencodec::encode::{EncodeJob, EncodeOutput, Encoder, EncoderConfig, OutputTiming};
+use zencodec::encode::{
+    EncodeDeclaration, EncodeOutput, EncodePlan, EncoderConfig, RowEncodeStart, RowEncoder,
+};
+use zencodec::output_patch::OutputFinish;
 use zencodec_io::tokio_io::{BytesSource, Inline, decode_async, transcode_async};
 use zencodec_io::{DriveOptions, EncoderSink};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 #[derive(Default)]
 struct State {
@@ -24,33 +26,47 @@ struct State {
     writer_open: AtomicBool,
 }
 
-struct Retaining<E> {
-    inner: E,
+struct RetainingJob<J> {
+    inner: J,
+    retain: bool,
+    state: Arc<State>,
+}
+
+struct RetainingRow<R> {
+    inner: R,
     retain: bool,
     raw: Vec<u8>,
     state: Arc<State>,
 }
-impl<E: Encoder> Encoder for Retaining<E> {
-    type Error = E::Error;
-    fn reject(op: UnsupportedOperation) -> Self::Error {
-        E::reject(op)
+
+impl<J: RowEncodeStart> RowEncodeStart for RetainingJob<J> {
+    type RowEnc = RetainingRow<J::RowEnc>;
+    type Error = J::Error;
+    fn start(self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
+        let inner = self.inner.start(declaration)?;
+        self.state
+            .streaming
+            .store(inner.plan().timing.streams(), SeqCst);
+        Ok(RetainingRow {
+            inner,
+            retain: self.retain,
+            raw: Vec::new(),
+            state: self.state,
+        })
     }
-    fn encode(self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
-        self.inner.encode(pixels)
+}
+
+impl<R: RowEncoder> RowEncoder for RetainingRow<R> {
+    type Error = R::Error;
+    fn reject(op: zencodec::UnsupportedOperation) -> Self::Error {
+        R::reject(op)
     }
-    fn begin(
-        &mut self,
-        width: u32,
-        height: u32,
-        descriptor: PixelDescriptor,
-    ) -> Result<OutputTiming, Self::Error> {
-        let timing = self.inner.begin(width, height, descriptor)?;
-        self.state.streaming.store(timing.streams(), SeqCst);
-        Ok(timing)
+    fn plan(&self) -> &EncodePlan {
+        self.inner.plan()
     }
-    fn push_rows(&mut self, pixels: PixelSlice<'_>) -> Result<(), Self::Error> {
+    fn push_rows(&mut self, pixels: PixelView<'_>) -> Result<(), Self::Error> {
         if self.retain {
-            for y in 0..pixels.rows() {
+            for y in 0..pixels.height() {
                 self.raw.extend_from_slice(pixels.row(y));
             }
             self.state.raw_bytes.store(self.raw.len(), SeqCst);
@@ -65,6 +81,13 @@ impl<E: Encoder> Encoder for Retaining<E> {
     }
     fn consume_output(&mut self, n: usize) {
         self.inner.consume_output(n);
+    }
+    fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        let output = self.inner.finish_output()?;
+        drop(self.raw);
+        self.state.raw_bytes.store(0, SeqCst);
+        self.state.finalized.store(true, SeqCst);
+        Ok(output)
     }
     fn finish(self) -> Result<EncodeOutput, Self::Error> {
         let output = self.inner.finish()?;
@@ -108,7 +131,7 @@ impl AsyncWrite for GateWriter {
 fn fixture() -> Arc<[u8]> {
     let raw = [32, 64, 128, 255].repeat(512 * 512);
     QoiEncoderConfig::new()
-        .encode(PixelSlice::new(&raw, 512, 512, 2048, PixelDescriptor::RGBA8_SRGB).unwrap())
+        .encode(PixelView::new(&raw, 512, 512, 2048, &PixelFormat::RGBA8_SRGB).unwrap())
         .unwrap()
         .data()
         .into()
@@ -123,7 +146,7 @@ async fn production_work_quotas_preserve_native_qoi_bytes() {
             .job()
             .into_incremental_decoder(&[])
             .unwrap();
-        let encoder = QoiEncoderConfig::new().job().encoder().unwrap();
+        let encoder = QoiEncoderConfig::new().job();
         let mut source = BytesSource(encoded.clone());
         let mut output = Vec::new();
         let options = DriveOptions::default()
@@ -151,10 +174,9 @@ async fn production_work_quotas_preserve_native_qoi_bytes() {
 
 async fn observe(encoded: Arc<[u8]>, retain: bool, finish_first: bool) -> (Arc<State>, GateWriter) {
     let state = Arc::new(State::default());
-    let encoder = Retaining {
-        inner: QoiEncoderConfig::new().job().encoder().unwrap(),
+    let encoder = RetainingJob {
+        inner: QoiEncoderConfig::new().job(),
         retain,
-        raw: Vec::new(),
         state: state.clone(),
     };
     let decoder = QoiDecoderConfig::new()

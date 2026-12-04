@@ -12,43 +12,75 @@ use std::{
 use zencodec::enough::{Stop, StopReason};
 use zencodec::{
     UnsupportedOperation,
-    encode::{EncodeJob, EncodeOutput, Encoder, EncoderConfig, OutputTiming},
-    operation::{OutputSchedule, PolicySet},
+    encode::{
+        EncodeDeclaration, EncodeOutput, EncodePlan, EncoderConfig, RowEncodeStart, RowEncoder,
+    },
+    operation::{BoundPolicy, OutputSchedule, PolicySet},
+    output_patch::OutputFinish,
     storage::StorageBudget,
 };
 use zencodec_io::row_encode::{self, Description, Options, Refusal, Source, Stage};
-use zenpixels::{PixelDescriptor, PixelSlice, PixelSliceMut};
+use zenpixels::{PixelFormat, PixelView, PixelViewMut};
 
-struct Native<E: Encoder> {
-    inner: Option<E>,
+struct Native<J: RowEncodeStart> {
+    inner: Option<J>,
     live: Rc<Cell<bool>>,
-    expected_context: Option<Arc<zenpixels::ColorContext>>,
+    expected_format: Option<PixelFormat>,
 }
-impl<E: Encoder> Drop for Native<E> {
+struct NativeRow<R: RowEncoder> {
+    inner: Option<R>,
+    live: Rc<Cell<bool>>,
+    expected_format: Option<PixelFormat>,
+}
+impl<J: RowEncodeStart> Drop for Native<J> {
+    fn drop(&mut self) {
+        if self.inner.is_some() {
+            self.live.set(false);
+        }
+    }
+}
+impl<R: RowEncoder> Drop for NativeRow<R> {
     fn drop(&mut self) {
         self.live.set(false);
     }
 }
-impl<E: Encoder> Encoder for Native<E> {
-    type Error = E::Error;
+impl<J: RowEncodeStart> RowEncodeStart for Native<J> {
+    type RowEnc = NativeRow<J::RowEnc>;
+    type Error = J::Error;
+    fn start(mut self, declaration: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
+        let inner = self.inner.take().unwrap().start(declaration)?;
+        Ok(NativeRow {
+            inner: Some(inner),
+            live: self.live.clone(),
+            expected_format: self.expected_format.take(),
+        })
+    }
+}
+impl<R: RowEncoder> RowEncoder for NativeRow<R> {
+    type Error = R::Error;
     fn reject(op: UnsupportedOperation) -> Self::Error {
-        E::reject(op)
+        R::reject(op)
     }
-    fn encode(mut self, pixels: PixelSlice<'_>) -> Result<EncodeOutput, Self::Error> {
-        self.inner.take().unwrap().encode(pixels)
+    fn plan(&self) -> &EncodePlan {
+        self.inner.as_ref().unwrap().plan()
     }
-    fn begin(&mut self, w: u32, h: u32, d: PixelDescriptor) -> Result<OutputTiming, Self::Error> {
-        self.inner.as_mut().unwrap().begin(w, h, d)
-    }
-    fn push_rows(&mut self, p: PixelSlice<'_>) -> Result<(), Self::Error> {
-        assert_eq!(p.color_context(), self.expected_context.as_ref());
+    fn push_rows(&mut self, p: PixelView<'_>) -> Result<(), Self::Error> {
+        if let Some(expected) = &self.expected_format {
+            assert_eq!(p.format(), expected);
+        }
         self.inner.as_mut().unwrap().push_rows(p)
+    }
+    fn preferred_strip_height(&self) -> u32 {
+        self.inner.as_ref().unwrap().preferred_strip_height()
     }
     fn pending_output(&self) -> &[u8] {
         self.inner.as_ref().unwrap().pending_output()
     }
     fn consume_output(&mut self, n: usize) {
         self.inner.as_mut().unwrap().consume_output(n)
+    }
+    fn finish_output(mut self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+        self.inner.take().unwrap().finish_output()
     }
     fn finish(mut self) -> Result<EncodeOutput, Self::Error> {
         self.inner.take().unwrap().finish()
@@ -83,13 +115,13 @@ impl Source for Rows {
         Description::new(
             fixtures::WIDTH + u32::from(self.changed),
             fixtures::HEIGHT,
-            PixelDescriptor::RGB8_SRGB,
+            PixelFormat::RGB8_SRGB,
         )
     }
     fn read_rows(
         &mut self,
         first: u32,
-        mut rows: PixelSliceMut<'_>,
+        mut rows: PixelViewMut<'_>,
         _: Option<&dyn zencodec::Pulse>,
     ) -> io::Result<()> {
         assert_eq!(first, self.calls.get());
@@ -107,7 +139,7 @@ impl Source for Rows {
                 _ => {}
             }
         }
-        for y in 0..rows.rows() {
+        for y in 0..rows.height() {
             for b in rows.row_mut(y) {
                 self.random ^= self.random << 13;
                 self.random ^= self.random >> 17;
@@ -115,7 +147,7 @@ impl Source for Rows {
                 *b = self.random as u8;
             }
         }
-        self.calls.set(first + rows.rows());
+        self.calls.set(first + rows.height());
         Ok(())
     }
 }
@@ -163,9 +195,9 @@ fn public_row_driver_native_schedules_preserve_pixels_owners_and_failure_context
             let stop = Cancel(flag.clone());
             let config = fixtures::config(false, false);
             let native = Native {
-                inner: Some(config.clone().job().encoder().unwrap()),
+                inner: Some(config.clone().job()),
                 live: enc_live.clone(),
-                expected_context: None,
+                expected_format: None,
             };
             let source = Rows {
                 live: src_live.clone(),
@@ -245,7 +277,7 @@ fn public_row_driver_native_schedules_preserve_pixels_owners_and_failure_context
                         );
                     }
                     "budget" => assert!(
-                        zencodec::find_cause::<zencodec::storage::StorageError>(&error).is_some()
+                        zencodec::find_cause::<zencodec::storage::BudgetError>(&error).is_some()
                     ),
                     "limit" => assert_eq!(
                         zencodec::find_cause::<Refusal>(&error),
@@ -262,7 +294,6 @@ fn public_row_driver_native_schedules_preserve_pixels_owners_and_failure_context
 }
 
 #[test]
-#[allow(deprecated)] // Preserve the legacy-placement regression during migration.
 fn public_row_driver_raster_adapter_preserves_strides_and_never_substitutes_schedule() {
     use row_encode::Raster;
     use zencodec::operation::{Decision, OutputSource, Question};
@@ -275,19 +306,21 @@ fn public_row_driver_raster_adapter_preserves_strides_and_never_substitutes_sche
                 let mut asked = 0;
                 let policy = PolicySet::new().require_output_schedule(schedule);
                 let result = row_encode::encode(
-                    config.clone().job().encoder().unwrap(),
+                    config.clone().job(),
                     Raster::new(fixtures::pixels(&raw)),
                     &mut bytes,
-                    |q: Question<'_>| -> Result<Decision, zencodec::At<std::convert::Infallible>> {
-                        asked += 1;
-                        let Question::OutputSchedule { facts, .. } = q else {
-                            panic!()
-                        };
-                        assert_eq!(facts.source, OutputSource::BorrowedRaster);
-                        Ok(Decision::UsePreset)
-                    },
-                    Options::new(StorageBudget::new(1 << 20, 1024), 1 << 20)
-                        .with_policy_set(policy),
+                    BoundPolicy::new(
+                        policy,
+                        |q: Question<'_>| -> Result<Decision, zencodec::At<std::convert::Infallible>> {
+                            asked += 1;
+                            let Question::OutputSchedule { facts, .. } = q else {
+                                panic!()
+                            };
+                            assert_eq!(facts.source, OutputSource::BorrowedRaster);
+                            Ok(Decision::UsePreset)
+                        },
+                    ),
+                    Options::new(StorageBudget::new(1 << 20, 1024), 1 << 20),
                     Some(&zencodec::how_far::NoPulse),
                 );
                 if schedule == OutputSchedule::Live && (progressive || optimized) {
@@ -308,14 +341,14 @@ fn public_row_driver_raster_adapter_preserves_strides_and_never_substitutes_sche
 #[test]
 fn public_row_driver_preserves_attached_color_context_on_every_native_push() {
     let raw = fixtures::raw();
-    let context = Arc::new(zenpixels::ColorContext::from_cicp(zencodec::Cicp::SRGB));
-    let pixels = fixtures::pixels(&raw).with_color_context(context.clone());
+    let format = PixelFormat::RGB8_SRGB;
+    let pixels = fixtures::pixels(&raw);
     let config = fixtures::config(false, false);
     let live = Rc::new(Cell::new(true));
     let native = Native {
-        inner: Some(config.job().encoder().unwrap()),
+        inner: Some(config.job()),
         live: live.clone(),
-        expected_context: Some(context),
+        expected_format: Some(format),
     };
     let mut bytes = Vec::new();
     row_encode::encode(
@@ -338,9 +371,9 @@ fn public_row_driver_staging_admission_failure_releases_owners_before_any_output
     let calls = Rc::new(Cell::new(0));
     let flag = Arc::new(AtomicBool::new(false));
     let native = Native {
-        inner: Some(fixtures::config(false, false).job().encoder().unwrap()),
+        inner: Some(fixtures::config(false, false).job()),
         live: enc_live.clone(),
-        expected_context: None,
+        expected_format: None,
     };
     let source = Rows {
         live: src_live.clone(),
@@ -366,7 +399,7 @@ fn public_row_driver_staging_admission_failure_releases_owners_before_any_output
         calls.get() > 0,
         "this must exercise compressed staging, not initial row admission"
     );
-    assert!(zencodec::find_cause::<zencodec::storage::StorageError>(&error).is_some());
+    assert!(zencodec::find_cause::<zencodec::storage::BudgetError>(&error).is_some());
     assert_eq!(error.error().report.decisions().count(), 1);
     assert!(bytes.is_empty());
     assert_eq!(budget.reserved_bytes(), 0);
@@ -375,7 +408,6 @@ fn public_row_driver_staging_admission_failure_releases_owners_before_any_output
 }
 
 #[test]
-#[allow(deprecated)] // Preserve the legacy-placement regression during migration.
 fn public_row_driver_revalidates_source_across_policy_and_writer_callbacks() {
     use zencodec::operation::{Decision, OutputSource, Question};
     struct Changed {
@@ -390,12 +422,10 @@ fn public_row_driver_revalidates_source_across_policy_and_writer_callbacks() {
             let mut desc = Description::new(
                 fixtures::WIDTH + u32::from(changed && self.mode == "width"),
                 fixtures::HEIGHT,
-                PixelDescriptor::RGB8_SRGB,
+                PixelFormat::RGB8_SRGB,
             );
             if changed && self.mode == "context" {
-                desc = desc.with_color_context(Arc::new(zenpixels::ColorContext::from_cicp(
-                    zencodec::Cicp::SRGB,
-                )));
+                desc = desc.with_color(zenpixels::ColorSpace::DISPLAY_P3).unwrap();
             }
             desc
         }
@@ -409,7 +439,7 @@ fn public_row_driver_revalidates_source_across_policy_and_writer_callbacks() {
         fn read_rows(
             &mut self,
             _: u32,
-            _: PixelSliceMut<'_>,
+            _: PixelViewMut<'_>,
             _: Option<&dyn zencodec::Pulse>,
         ) -> io::Result<()> {
             self.reads.set(self.reads.get() + 1);
@@ -445,9 +475,9 @@ fn public_row_driver_revalidates_source_across_policy_and_writer_callbacks() {
         let live = Rc::new(Cell::new(true));
         let mut bytes = Vec::new();
         let native = Native {
-            inner: Some(fixtures::config(false, false).job().encoder().unwrap()),
+            inner: Some(fixtures::config(false, false).job()),
             live: live.clone(),
-            expected_context: None,
+            expected_format: None,
         };
         let error = row_encode::encode(
             native,
@@ -461,14 +491,16 @@ fn public_row_driver_revalidates_source_across_policy_and_writer_callbacks() {
                 changed: changed.clone(),
                 mutate: phase == "writer",
             },
-            |_: Question<'_>| -> Result<Decision, zencodec::At<std::convert::Infallible>> {
-                if phase == "policy" {
-                    changed.set(true);
-                }
-                Ok(Decision::UsePreset)
-            },
-            Options::new(StorageBudget::new(1 << 20, 1024), 1 << 20)
-                .with_policy_set(PolicySet::new().require_output_schedule(OutputSchedule::Live)),
+            BoundPolicy::new(
+                PolicySet::new().require_output_schedule(OutputSchedule::Live),
+                |_: Question<'_>| -> Result<Decision, zencodec::At<std::convert::Infallible>> {
+                    if phase == "policy" {
+                        changed.set(true);
+                    }
+                    Ok(Decision::UsePreset)
+                },
+            ),
+            Options::new(StorageBudget::new(1 << 20, 1024), 1 << 20),
             Some(&zencodec::how_far::NoPulse),
         )
         .unwrap_err();
@@ -544,9 +576,9 @@ fn public_row_driver_disk_staging_preserves_pixels_prefix_policy_and_failure_eff
                 let mut bytes = Vec::new();
                 let result = row_encode::encode(
                     Native {
-                        inner: Some(config.clone().job().encoder().unwrap()),
+                        inner: Some(config.clone().job()),
                         live: enc_live.clone(),
-                        expected_context: None,
+                        expected_format: None,
                     },
                     Rows {
                         live: src_live.clone(),

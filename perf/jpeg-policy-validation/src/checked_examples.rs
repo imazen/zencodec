@@ -92,7 +92,7 @@ fn public_guide_executes_all_transport_and_policy_recipes() {
 
 #[test]
 fn public_guide_required_density_survives_or_refuses_before_encoding() {
-    use zencodec::{Resolution, ResolutionError, ResolutionUnit};
+    use zencodec::{Resolution, ResolutionUnit, errors::ResolutionError};
     let codecs = guide::gallery_codecs();
     let source = fixtures::fixture(false, fixtures::Placement::Header);
     let preview = guide::preview(&codecs, &source).unwrap();

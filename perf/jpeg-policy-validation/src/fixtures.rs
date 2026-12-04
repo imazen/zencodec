@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use zencodec::encode::EncoderConfig;
 use zenjpeg::JpegEncoderConfig;
 use zenjpeg::container::{MarkerKind, marker};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::PixelView;
 
 pub const WIDTH: u32 = 97;
 pub const HEIGHT: u32 = 65;
@@ -23,8 +23,8 @@ pub fn raw() -> Vec<u8> {
     }
     bytes
 }
-pub fn pixels(bytes: &[u8]) -> PixelSlice<'_> {
-    PixelSlice::new(bytes, WIDTH, HEIGHT, STRIDE, PixelDescriptor::RGB8_SRGB).unwrap()
+pub fn pixels(bytes: &[u8]) -> PixelView<'_> {
+    PixelView::new(bytes, WIDTH, HEIGHT, STRIDE, &zenpixels::formats::RGB8_SRGB).unwrap()
 }
 pub fn config(progressive: bool, optimized: bool) -> JpegEncoderConfig {
     JpegEncoderConfig::new()
@@ -40,8 +40,8 @@ pub fn base(progressive: bool) -> Vec<u8> {
         .to_vec()
 }
 pub fn profile() -> Vec<u8> {
-    use zenpixels_convert::icc_profiles::{SynthesizedIcc, synthesize_icc_for_cicp};
-    match synthesize_icc_for_cicp(zencodec::Cicp::new(12, 13, 0, true)) {
+    use zenpixels_convert::icc_profiles::SynthesizedIcc;
+    match SynthesizedIcc::for_cicp(zencodec::Cicp::new(12, 13, 0, true)) {
         SynthesizedIcc::Profile(bytes) => bytes.into_owned(),
         other => panic!("expected an actual Display P3 profile: {other:?}"),
     }
@@ -62,10 +62,10 @@ pub fn icc_part(profile: &[u8], part: u8, total: u8) -> Vec<u8> {
     segment(0xe2, &payload)
 }
 pub fn descriptive() -> Vec<u8> {
-    let mut exif = zencodec::exif::Exif::new(zencodec::exif::TextEncoding::Ascii);
+    let mut exif = zenmeta::exif::Exif::new(zenmeta::exif::TextEncoding::Ascii);
     exif.set_orientation(zencodec::Orientation::Rotate90);
     exif.set_artist(core::str::from_utf8(PRIVATE).unwrap());
-    let tiff = zenmeta::exif::serialize(&exif);
+    let tiff = exif.to_bytes();
     let mut payload = b"Exif\0\0".to_vec();
     payload.extend_from_slice(&tiff);
     let mut bytes = segment(0xe1, &payload);
