@@ -16,7 +16,7 @@ retained-output-bench = ["retained-output", "dep:zenbench"]
 native-preflight = []
 
 [dependencies]
-zenbench = { version = "0.1.11", optional = true }
+zenbench = { version = "0.1.12", optional = true }
 zencodec = { path = "../..", version = ">=0.2.0, <0.4.0", features = ["std"] }
 zencodec-io = { path = "../../zencodec-io", features = ["std"] }
 zencodec-coroutine = { path = "../../zencodec-coroutine", version = "0.1.0" }

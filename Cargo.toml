@@ -68,7 +68,7 @@ almost-enough = { version = "0.4.4", default-features = false, features = ["allo
 zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["gainmap", "icc-db"] }
 zenmeta = { path = "zenmeta", features = ["gainmap", "audit", "xmp", "apple", "inventory", "rewrite"] }
 tokio = { version = "1", features = ["rt", "io-util", "macros"] }
-zenbench = "0.1.8"
+zenbench = "0.1.12"
 thiserror = "2"
 walkdir = "2.5.0"
 rayon = "1.10.0"

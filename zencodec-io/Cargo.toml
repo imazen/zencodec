@@ -31,7 +31,7 @@ zencodec-coroutine = { path = "../zencodec-coroutine" }
 enough = "0.4.4"
 almost-enough = "0.4.4"
 
-zenbench = "0.1.11"
+zenbench = "0.1.12"
 
 [[test]]
 name = "drivers"

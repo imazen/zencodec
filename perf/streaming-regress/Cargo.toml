@@ -16,7 +16,7 @@ exclude = ["vendor"]
 [dependencies]
 zencodec = { version = "0.1.27", default-features = false, features = ["std"] }
 zenpixels = { version = "0.2.16", default-features = false }
-zenbench = "0.1.9"
+zenbench = "0.1.12"
 
 zenjpeg_old = { package = "zenjpeg", git = "https://github.com/imazen/zenjpeg", rev = "48f83c407160a56487780709034096c9af3a00b5", default-features = false, features = ["zencodec"] }
 zenjpeg_new = { package = "zenjpeg", git = "https://github.com/imazen/zenjpeg", rev = "cb449477391f1dfbe332c72bbc8d91ca088a4037", default-features = false, features = ["zencodec"] }
