@@ -906,13 +906,20 @@ pub trait DynEncoderConfig: Send + Sync {
     /// config.
     ///
     /// Default applies checked [`EncodeParams::fidelity`](crate::encode::EncodeParams::fidelity)
-    /// via [`try_fidelity_job`](Self::try_fidelity_job) (or
-    /// [`dyn_job`](Self::dyn_job) when unset); blanket implementations over
-    /// [`EncoderConfig`] apply every field in `params`.
+    /// via [`try_fidelity_job`](Self::try_fidelity_job) (rejecting constrained
+    /// [`EncodeParams::decode_complexity`](crate::encode::EncodeParams::decode_complexity));
+    /// blanket implementations over [`EncoderConfig`] apply every field in
+    /// `params`.
     fn dyn_job_with(
         &self,
         params: &crate::encode::EncodeParams,
     ) -> Result<Box<dyn DynEncodeJob + 'static>, BoxedError> {
+        if params
+            .decode_complexity()
+            .is_some_and(|c| c != crate::encode::DecodeComplexity::Unconstrained)
+        {
+            return Err(Box::new(crate::encode::DecodeComplexityError::Unsupported));
+        }
         match params.fidelity() {
             Some(target) => self
                 .try_fidelity_job(target)
@@ -925,11 +932,11 @@ pub trait DynEncoderConfig: Send + Sync {
     /// `compute` with per-request [`EncodeParams`](crate::encode::EncodeParams)
     /// applied to a clone of this config.
     ///
-    /// Default checks any requested fidelity via
-    /// [`check_fidelity_target`](Self::check_fidelity_target) and delegates to
-    /// [`estimate_encode_resources`](Self::estimate_encode_resources); blanket
-    /// implementations over [`EncoderConfig`] estimate against the configured
-    /// clone so effort, fidelity, and streaming settings affect the estimate.
+    /// Default checks any requested fidelity / decode complexity and delegates
+    /// to [`estimate_encode_resources`](Self::estimate_encode_resources);
+    /// blanket implementations over [`EncoderConfig`] estimate against the
+    /// configured clone so effort, fidelity, and streaming settings affect the
+    /// estimate.
     fn estimate_encode_resources_with(
         &self,
         params: &crate::encode::EncodeParams,
@@ -939,6 +946,12 @@ pub trait DynEncoderConfig: Send + Sync {
         if let Some(target) = params.fidelity() {
             self.check_fidelity_target(target)
                 .map_err(|e| Box::new(e) as BoxedError)?;
+        }
+        if params
+            .decode_complexity()
+            .is_some_and(|c| c != crate::encode::DecodeComplexity::Unconstrained)
+        {
+            return Err(Box::new(crate::encode::DecodeComplexityError::Unsupported));
         }
         Ok(self.estimate_encode_resources(image, compute))
     }
@@ -998,9 +1011,7 @@ where
         &self,
         params: &crate::encode::EncodeParams,
     ) -> Result<Box<dyn DynEncodeJob + 'static>, BoxedError> {
-        let config = params
-            .apply(self.clone())
-            .map_err(|e| Box::new(e) as BoxedError)?;
+        let config = params.apply(self.clone())?;
         Ok(Box::new(EncodeJobShim::new(config.job())))
     }
 
@@ -1010,9 +1021,7 @@ where
         image: &ImageCharacteristics,
         compute: &ComputeEnvironment,
     ) -> Result<ResourceEstimate, BoxedError> {
-        let config = params
-            .apply(self.clone())
-            .map_err(|e| Box::new(e) as BoxedError)?;
+        let config = params.apply(self.clone())?;
         Ok(EncoderConfig::estimate_encode_resources(
             &config, image, compute,
         ))

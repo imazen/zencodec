@@ -6,32 +6,32 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 3703 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 230 lines (230 hidden + 0 excluded-feature)
+# files: zencodec.txt 3721 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 232 lines (232 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       464
-#   pub consts/statics                        430
+#   pub types (struct/enum/trait/alias)       466
+#   pub consts/statics                        432
 #   free functions                            108
-#   inherent methods                         1212
+#   inherent methods                         1216
 #   struct fields                             578
-#   enum variants                             639
+#   enum variants                             647
 #   re-exports                                 59
-#   trait roster entries (type × trait)      1208
+#   trait roster entries (type × trait)      1225
 #   conditional trait impls (verbatim)         14
-#   auto-trait-complete types                 212
+#   auto-trait-complete types                 214
 #   auto-trait exceptions                      65
 #
 # per-module pub lines:
-#   (root)                          951
+#   (root)                          954
 #   advanced                        286
 #   animation                        57
 #   collection                       96
 #   color                            30
 #   decode                          329
-#   encode                          316
-#   errors                          120
+#   encode                          326
+#   errors                          121
 #   estimate                         49
 #   exif                             43
 #   frame                            65
@@ -43,14 +43,14 @@
 #   operation                       316
 #   output_patch                     16
 #   plane                            12
-#   prelude                         264
+#   prelude                         266
 #   resources                        69
 #   sample                           10
 #   source                           56
 #   storage                          40
 #   time                             22
 
-## items (3332 lines)
+## items (3348 lines)
 
 pub mod zencodec
 pub use At
@@ -1019,6 +1019,14 @@ pub encode::BufferedRowError::Unsupported(UnsupportedOperation)
 pub encode::BufferedRowError::WidthMismatch
 pub encode::BufferedRowError::WidthMismatch::actual: u32
 pub encode::BufferedRowError::WidthMismatch::expected: u32
+#[non_exhaustive] pub enum encode::DecodeComplexity
+pub encode::DecodeComplexity::Balanced
+pub encode::DecodeComplexity::Fast
+pub encode::DecodeComplexity::Fastest
+pub encode::DecodeComplexity::Normal
+pub encode::DecodeComplexity::Unconstrained
+#[non_exhaustive] pub enum encode::DecodeComplexityError
+pub encode::DecodeComplexityError::Unsupported
 #[non_exhaustive] pub enum encode::EncodeOrientation
 pub encode::EncodeOrientation::Bake
 pub encode::EncodeOrientation::PreserveStored
@@ -1200,13 +1208,15 @@ pub fn encode::EncodeOutput::with_extras<T: core::any::Any + core::marker::Send 
 pub fn encode::EncodeOutput::with_mime_type(self, &'static str) -> Self
 #[non_exhaustive] pub struct encode::EncodeParams
 pub const fn encode::EncodeParams::alpha_quality(&self) -> core::option::Option<f32>
-pub fn encode::EncodeParams::apply<C: encode::EncoderConfig>(&self, C) -> core::result::Result<C, encode::FidelityTargetError>
+pub fn encode::EncodeParams::apply<C: encode::EncoderConfig>(&self, C) -> core::result::Result<C, encode::BoxedError>
+pub const fn encode::EncodeParams::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
 pub const fn encode::EncodeParams::fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub const fn encode::EncodeParams::generic_effort(&self) -> core::option::Option<i32>
 pub const fn encode::EncodeParams::is_empty(&self) -> bool
 pub const fn encode::EncodeParams::new() -> Self
 pub const fn encode::EncodeParams::prefer_streaming(&self) -> core::option::Option<bool>
 pub const fn encode::EncodeParams::with_alpha_quality(self, f32) -> Self
+pub const fn encode::EncodeParams::with_decode_complexity(self, encode::DecodeComplexity) -> Self
 pub const fn encode::EncodeParams::with_fidelity(self, encode::Fidelity) -> Self
 pub const fn encode::EncodeParams::with_generic_effort(self, i32) -> Self
 pub const fn encode::EncodeParams::with_prefer_streaming(self, bool) -> Self
@@ -1385,6 +1395,7 @@ pub type encode::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
 pub fn encode::EncoderConfig::alpha_quality(&self) -> core::option::Option<f32>
 pub fn encode::EncoderConfig::capabilities() -> &'static encode::EncodeCapabilities
 pub fn encode::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
+pub fn encode::EncoderConfig::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
 pub fn encode::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn encode::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::EncoderConfig::format() -> ImageFormat
@@ -1394,6 +1405,7 @@ pub fn encode::EncoderConfig::prefers_streaming(&self) -> core::option::Option<b
 pub fn encode::EncoderConfig::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub fn encode::EncoderConfig::select_fidelity(&self, &[encode::Fidelity]) -> core::result::Result<(usize, Self), encode::FidelitySelectionError>
 pub fn encode::EncoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn encode::EncoderConfig::try_with_decode_complexity(self, encode::DecodeComplexity) -> core::result::Result<Self, encode::DecodeComplexityError>
 pub fn encode::EncoderConfig::try_with_fidelity(self, encode::Fidelity) -> core::result::Result<Self, encode::FidelityTargetError>
 pub fn encode::EncoderConfig::with_alpha_quality(self, f32) -> Self
 pub fn encode::EncoderConfig::with_fidelity(self, encode::Fidelity) -> Self
@@ -1508,6 +1520,7 @@ pub errors::UnsupportedImageKind::Type
 pub errors::UnsupportedOperation::AnimationDecode
 pub errors::UnsupportedOperation::AnimationEncode
 pub errors::UnsupportedOperation::AnimationTiming
+pub errors::UnsupportedOperation::DecodeComplexity
 pub errors::UnsupportedOperation::DecodePolicy
 pub errors::UnsupportedOperation::EncodeOrientation
 pub errors::UnsupportedOperation::EncodePlanning
@@ -2712,6 +2725,7 @@ pub type prelude::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
 pub fn prelude::EncoderConfig::alpha_quality(&self) -> core::option::Option<f32>
 pub fn prelude::EncoderConfig::capabilities() -> &'static encode::EncodeCapabilities
 pub fn prelude::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
+pub fn prelude::EncoderConfig::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
 pub fn prelude::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn prelude::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::EncoderConfig::format() -> ImageFormat
@@ -2721,6 +2735,7 @@ pub fn prelude::EncoderConfig::prefers_streaming(&self) -> core::option::Option<
 pub fn prelude::EncoderConfig::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub fn prelude::EncoderConfig::select_fidelity(&self, &[encode::Fidelity]) -> core::result::Result<(usize, Self), encode::FidelitySelectionError>
 pub fn prelude::EncoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn prelude::EncoderConfig::try_with_decode_complexity(self, encode::DecodeComplexity) -> core::result::Result<Self, encode::DecodeComplexityError>
 pub fn prelude::EncoderConfig::try_with_fidelity(self, encode::Fidelity) -> core::result::Result<Self, encode::FidelityTargetError>
 pub fn prelude::EncoderConfig::with_alpha_quality(self, f32) -> Self
 pub fn prelude::EncoderConfig::with_fidelity(self, encode::Fidelity) -> Self
@@ -3144,6 +3159,7 @@ pub TranscodeBarrier::Sequence
 pub UnsupportedOperation::AnimationDecode
 pub UnsupportedOperation::AnimationEncode
 pub UnsupportedOperation::AnimationTiming
+pub UnsupportedOperation::DecodeComplexity
 pub UnsupportedOperation::DecodePolicy
 pub UnsupportedOperation::EncodeOrientation
 pub UnsupportedOperation::EncodePlanning
@@ -3385,7 +3401,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (291 types)
+## trait impls (293 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3518,6 +3534,8 @@ encode::BufferedEncodeJob<alloc::boxed::Box<dyn encode::DynEncodeJob>>: encode::
 encode::BufferedRowEncoder<E>: Debug, encode::RowEncoder
 encode::BufferedRowError<E>: Debug, Display, Error
 encode::CodecSetRowStart: Clone, Debug, encode::RowEncodeStart
+encode::DecodeComplexity: Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd
+encode::DecodeComplexityError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
 encode::DynOneShotAdapter: Debug, encode::Encoder
 encode::DynRowAdapter: Debug, From<alloc::boxed::Box<dyn encode::DynRowEncoder>>, encode::RowEncoder
 encode::EncodeCapabilities: Clone, Debug, Default, PartialEq
@@ -3695,7 +3713,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-212 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+214 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe

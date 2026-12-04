@@ -2,6 +2,7 @@
 
 use alloc::boxed::Box;
 
+use crate::decode_complexity::{DecodeComplexity, DecodeComplexityError};
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
 use crate::fidelity::Fidelity;
 use crate::format::ImageFormat;
@@ -25,19 +26,22 @@ use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 /// Lets type-erased callers ([`DynEncoderConfig::dyn_job_with`](crate::encode::DynEncoderConfig::dyn_job_with),
 /// [`CodecSet::encode_job_with_params`](crate::CodecSet::encode_job_with_params),
 /// [`CodecSetRowStart::with_params`](crate::encode::CodecSetRowStart::with_params))
-/// override universal knobs (`fidelity`, `generic_effort`, `alpha_quality`,
-/// `prefer_streaming`) per request without downcasting or cloning a whole
-/// [`CodecSet`](crate::CodecSet).
+/// override universal knobs (`fidelity`, `generic_effort`, `decode_complexity`,
+/// `alpha_quality`, `prefer_streaming`) per request without downcasting or
+/// cloning a whole [`CodecSet`](crate::CodecSet).
 ///
 /// Any field left `None` inherits the registered template's setting. When
-/// [`fidelity`](Self::fidelity) is `Some`, it is applied through
-/// [`EncoderConfig::try_with_fidelity`] so unsupported or silently-substituted
-/// targets return a [`FidelityTargetError`](crate::encode::FidelityTargetError).
+/// [`fidelity`](Self::fidelity) or
+/// [`decode_complexity`](Self::decode_complexity) is `Some`, it is applied
+/// through [`EncoderConfig::try_with_fidelity`] /
+/// [`EncoderConfig::try_with_decode_complexity`] so unsupported targets fail
+/// explicitly.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct EncodeParams {
     fidelity: Option<Fidelity>,
     effort: Option<i32>,
+    decode_complexity: Option<DecodeComplexity>,
     alpha_quality: Option<f32>,
     prefer_streaming: Option<bool>,
 }
@@ -49,6 +53,7 @@ impl EncodeParams {
         Self {
             fidelity: None,
             effort: None,
+            decode_complexity: None,
             alpha_quality: None,
             prefer_streaming: None,
         }
@@ -65,6 +70,13 @@ impl EncodeParams {
     #[inline]
     pub const fn with_generic_effort(mut self, effort: i32) -> Self {
         self.effort = Some(effort);
+        self
+    }
+
+    /// Set the checked target [`DecodeComplexity`] for this request.
+    #[inline]
+    pub const fn with_decode_complexity(mut self, complexity: DecodeComplexity) -> Self {
+        self.decode_complexity = Some(complexity);
         self
     }
 
@@ -94,6 +106,12 @@ impl EncodeParams {
         self.effort
     }
 
+    /// Configured [`DecodeComplexity`] override, if any.
+    #[inline]
+    pub const fn decode_complexity(&self) -> Option<DecodeComplexity> {
+        self.decode_complexity
+    }
+
     /// Configured independent alpha quality override, if any.
     #[inline]
     pub const fn alpha_quality(&self) -> Option<f32> {
@@ -111,24 +129,29 @@ impl EncodeParams {
     pub const fn is_empty(&self) -> bool {
         self.fidelity.is_none()
             && self.effort.is_none()
+            && self.decode_complexity.is_none()
             && self.alpha_quality.is_none()
             && self.prefer_streaming.is_none()
     }
 
     /// Apply every configured override to `config`.
     ///
-    /// Applies checked [`fidelity`](Self::fidelity) first (so an explicit
-    /// `alpha_quality` overrides any fidelity-derived default), followed by
-    /// `generic_effort`, `alpha_quality`, and `prefer_streaming`.
-    pub fn apply<C: EncoderConfig>(
-        &self,
-        mut config: C,
-    ) -> Result<C, crate::encode::FidelityTargetError> {
+    /// Applies checked [`fidelity`](Self::fidelity) first, followed by
+    /// `generic_effort`, checked [`decode_complexity`](Self::decode_complexity),
+    /// `alpha_quality`, and `prefer_streaming`.
+    pub fn apply<C: EncoderConfig>(&self, mut config: C) -> Result<C, BoxedError> {
         if let Some(fidelity) = self.fidelity {
-            config = config.try_with_fidelity(fidelity)?;
+            config = config
+                .try_with_fidelity(fidelity)
+                .map_err(|e| alloc::boxed::Box::new(e) as BoxedError)?;
         }
         if let Some(effort) = self.effort {
             config = config.with_generic_effort(effort);
+        }
+        if let Some(complexity) = self.decode_complexity {
+            config = config
+                .try_with_decode_complexity(complexity)
+                .map_err(|e| alloc::boxed::Box::new(e) as BoxedError)?;
         }
         if let Some(alpha_quality) = self.alpha_quality {
             config = config.with_alpha_quality(alpha_quality);
@@ -310,6 +333,34 @@ pub trait EncoderConfig: Clone + Send + Sync {
 
     /// Current alpha quality value, or `None` if unsupported.
     fn alpha_quality(&self) -> Option<f32> {
+        None
+    }
+
+    /// Configure target [`DecodeComplexity`], rejecting unsupported tiers with
+    /// [`DecodeComplexityError::Unsupported`].
+    ///
+    /// Orthogonal to encode effort, [`Fidelity`],
+    /// [`with_prefer_streaming`](Self::with_prefer_streaming), and
+    /// [`ResourceLimits::threading`](crate::ResourceLimits::threading).
+    ///
+    /// The default accepts [`DecodeComplexity::Unconstrained`] as a no-op and
+    /// rejects constrained tiers (`Fastest`, `Fast`, `Balanced`, `Normal`) with
+    /// [`DecodeComplexityError::Unsupported`]. Image- or format-dependent
+    /// incompatibilities may also fail at encode time with
+    /// [`UnsupportedOperation::DecodeComplexity`].
+    fn try_with_decode_complexity(
+        self,
+        complexity: DecodeComplexity,
+    ) -> Result<Self, DecodeComplexityError> {
+        if complexity == DecodeComplexity::Unconstrained {
+            Ok(self)
+        } else {
+            Err(DecodeComplexityError::Unsupported)
+        }
+    }
+
+    /// Configured [`DecodeComplexity`] tier, or `None` if unsupported/unreported.
+    fn decode_complexity(&self) -> Option<DecodeComplexity> {
         None
     }
 

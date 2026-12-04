@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           93
-#   trait roster entries (type × trait)       137
+#   trait roster entries (type × trait)       139
 #
 # per-module pub lines:
 #   (root)                            7
@@ -129,7 +129,7 @@ pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (137 types)
+## trait impls (139 types)
 
 ErrorCategory: TrivialClone
 IccRetention: TrivialClone
@@ -184,6 +184,8 @@ decode::FormatSelection<'a>: TrivialClone
 decode::FrameCompletion: TrivialClone
 decode::MetadataUpdate: TrivialClone
 encode::AnimationOutputTiming: TrivialClone
+encode::DecodeComplexity: TrivialClone
+encode::DecodeComplexityError: TrivialClone
 encode::EncodeOrientation: TrivialClone
 encode::EncodePolicy: TrivialClone
 encode::Fidelity: TrivialClone

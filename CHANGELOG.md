@@ -94,6 +94,14 @@
 
 ### Added
 
+- `zencodec::encode::DecodeComplexity` (ordered 5-tier enum: `Fastest`, `Fast`,
+  `Balanced`, `Normal`, `Unconstrained`), `UnsupportedOperation::DecodeComplexity`,
+  `DecodeComplexityError::Unsupported` (implementing `CategorizedError`),
+  additive defaulted methods on `EncoderConfig` (`try_with_decode_complexity`,
+  `decode_complexity`), `EncodeParams` (`with_decode_complexity`,
+  `decode_complexity`), and documented fail-closed `ResourceLimits` interaction
+  rules; parallel chunking is intentionally deferred to a separate axis (#229).
+
 - Testkit `check_metadata_retained` compares required resolved metadata against
   completed output inspection, without capability exemptions or payload logging.
 

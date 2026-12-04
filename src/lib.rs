@@ -52,6 +52,7 @@ mod buffered_row_encoder;
 mod capabilities;
 pub mod collection;
 pub mod color;
+mod decode_complexity;
 mod detect;
 mod encode_plan;
 mod encode_pull;
@@ -220,6 +221,7 @@ pub mod encode {
 
     // Types
     pub use crate::capabilities::EncodeCapabilities;
+    pub use crate::decode_complexity::{DecodeComplexity, DecodeComplexityError};
     pub use crate::encode_plan::{
         ColorCarriers, EncodeDeclaration, EncodePlan, EncodePlanError, InputRequirement,
         InputRetention, OrientationPlan, OutputPhase, SourcePasses,

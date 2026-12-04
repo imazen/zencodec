@@ -68,6 +68,8 @@ pub enum UnsupportedOperation {
     EncodeOrientation,
     /// Required retention of policy-filtered encode metadata.
     MetadataRetention,
+    /// Requested decode-complexity tier is not supported by this encoder.
+    DecodeComplexity,
 }
 
 impl UnsupportedOperation {
@@ -93,6 +95,7 @@ impl UnsupportedOperation {
             Self::EncodePlanning => "encode_planning",
             Self::EncodeOrientation => "encode_orientation",
             Self::MetadataRetention => "metadata_retention",
+            Self::DecodeComplexity => "decode_complexity",
         }
     }
 }
@@ -417,7 +420,8 @@ impl EncodeCapabilities {
             | UnsupportedOperation::PixelFormat
             | UnsupportedOperation::IncrementalDecode
             | UnsupportedOperation::SeekableDecode
-            | UnsupportedOperation::EncodePlanning => false,
+            | UnsupportedOperation::EncodePlanning
+            | UnsupportedOperation::DecodeComplexity => false,
         }
     }
 
@@ -912,7 +916,8 @@ impl DecodeCapabilities {
             | UnsupportedOperation::FinishPatches
             | UnsupportedOperation::AnimationEncode
             | UnsupportedOperation::GainMapEncode
-            | UnsupportedOperation::PixelFormat => false,
+            | UnsupportedOperation::PixelFormat
+            | UnsupportedOperation::DecodeComplexity => false,
         }
     }
 

@@ -1043,6 +1043,8 @@ trait EncoderConfig: Clone + Send + Sync {
     fn with_lossless(self, lossless: bool) -> Self;       // default: self
     fn with_alpha_quality(self, quality: f32) -> Self;    // default: self
     fn with_prefer_streaming(self, prefer: bool) -> Self; // default: self
+    fn try_with_decode_complexity(self, complexity: DecodeComplexity) -> Result<Self, DecodeComplexityError>;
+    fn decode_complexity(&self) -> Option<DecodeComplexity>; // default: None
     fn generic_quality(&self) -> Option<f32>;   // default: None
     fn generic_effort(&self) -> Option<i32>;    // default: None
     fn is_lossless(&self) -> Option<bool>;      // default: None

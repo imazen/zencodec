@@ -150,7 +150,7 @@ where
     ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
         let config = params
             .apply((*self.0).clone())
-            .map_err(|error| CodecSetError::Codec(Box::new(error)))?;
+            .map_err(CodecSetError::Codec)?;
         Ok(crate::traits::erase_send_job(config.job()))
     }
 }
