@@ -6,33 +6,33 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 3703 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 230 lines (230 hidden + 0 excluded-feature)
+# files: zencodec.txt 4022 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 248 lines (248 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       464
-#   pub consts/statics                        430
-#   free functions                            108
-#   inherent methods                         1212
-#   struct fields                             578
-#   enum variants                             639
+#   pub types (struct/enum/trait/alias)       487
+#   pub consts/statics                        515
+#   free functions                            115
+#   inherent methods                         1312
+#   struct fields                             600
+#   enum variants                             694
 #   re-exports                                 59
-#   trait roster entries (type × trait)      1208
+#   trait roster entries (type × trait)      1327
 #   conditional trait impls (verbatim)         14
-#   auto-trait-complete types                 212
-#   auto-trait exceptions                      65
+#   auto-trait-complete types                 229
+#   auto-trait exceptions                      70
 #
 # per-module pub lines:
-#   (root)                          951
+#   (root)                         1028
 #   advanced                        286
 #   animation                        57
 #   collection                       96
 #   color                            30
 #   decode                          329
-#   encode                          316
-#   errors                          120
-#   estimate                         49
+#   encode                          499
+#   errors                          122
+#   estimate                         61
 #   exif                             43
 #   frame                            65
 #   gainmap                          58
@@ -43,14 +43,14 @@
 #   operation                       316
 #   output_patch                     16
 #   plane                            12
-#   prelude                         264
+#   prelude                         282
 #   resources                        69
 #   sample                           10
 #   source                           56
 #   storage                          40
 #   time                             22
 
-## items (3332 lines)
+## items (3624 lines)
 
 pub mod zencodec
 pub use At
@@ -1019,9 +1019,74 @@ pub encode::BufferedRowError::Unsupported(UnsupportedOperation)
 pub encode::BufferedRowError::WidthMismatch
 pub encode::BufferedRowError::WidthMismatch::actual: u32
 pub encode::BufferedRowError::WidthMismatch::expected: u32
+#[non_exhaustive] pub enum encode::ConflictPolicy
+pub encode::ConflictPolicy::PreferCustom
+pub encode::ConflictPolicy::PreferStandard
+pub encode::ConflictPolicy::SnapToSupported
+pub encode::ConflictPolicy::Strict
+pub fn encode::ConflictPolicy::extract_custom<P: encode::CustomCodecParams + 'static>(self, &encode::EncodeParams) -> core::result::Result<(core::option::Option<&P>, core::option::Option<encode::ResolutionAdjustment>), encode::CustomParamsError>
+pub fn encode::ConflictPolicy::resolve_conflict(self, encode::ResolutionAxis, &'static str, &'static str) -> core::result::Result<(encode::ConflictResolution, encode::ResolutionAdjustment), encode::CustomParamsError>
+pub enum encode::ConflictResolution
+pub encode::ConflictResolution::UseCustom
+pub encode::ConflictResolution::UseStandard
+#[non_exhaustive] pub enum encode::CustomParamsError
+pub encode::CustomParamsError::Conflict
+pub encode::CustomParamsError::Conflict::axis: encode::ResolutionAxis
+pub encode::CustomParamsError::Conflict::detail: &'static str
+pub encode::CustomParamsError::ForeignType
+pub encode::CustomParamsError::ForeignType::actual_type: &'static str
+#[non_exhaustive] pub enum encode::DecodeComplexity
+pub encode::DecodeComplexity::Fast
+pub encode::DecodeComplexity::Fastest
+pub encode::DecodeComplexity::Normal
+pub encode::DecodeComplexity::Unconstrained
+pub const encode::DecodeComplexity::ALL: &'static [Self]
+pub fn encode::DecodeComplexity::snap_to_supported(self, &[encode::DecodeComplexityOption]) -> core::option::Option<&encode::DecodeComplexityOption>
+#[non_exhaustive] pub enum encode::DecodeComplexityError
+pub encode::DecodeComplexityError::Unsupported
+#[non_exhaustive] pub enum encode::Effort
+pub encode::Effort::Adaptive(f32)
+pub encode::Effort::CodecSpecific(i32)
+pub encode::Effort::Fixed(f32)
+pub encode::Effort::Work(encode::WorkBudget)
+pub const encode::Effort::ADAPTIVE_REFERENCE_PIXELS: u64
+pub const encode::Effort::ADAPTIVE_STEP_PER_QUADRUPLE: f32
+pub const encode::Effort::ARCHIVAL: Self
+pub const encode::Effort::BALANCED: Self
+pub const encode::Effort::FAST: Self
+pub const encode::Effort::FASTEST: Self
+pub const encode::Effort::HIGH: Self
+pub const encode::Effort::MAX_PRACTICAL: Self
+pub const fn encode::Effort::adaptive(f32) -> Self
+pub fn encode::Effort::adaptive_level_for_image(f32, &estimate::ImageCharacteristics) -> f32
+pub fn encode::Effort::adaptive_level_for_pixels(f32, u64) -> f32
+pub const fn encode::Effort::adaptive_percent(u16) -> Self
+pub const fn encode::Effort::codec_specific(i32) -> Self
+pub const fn encode::Effort::fixed(f32) -> Self
+pub const fn encode::Effort::fixed_percent(u16) -> Self
+pub fn encode::Effort::map_level_to_range(f32, [i32; 2]) -> i32
+pub fn encode::Effort::normalize_from_range(i32, [i32; 2]) -> f32
+pub fn encode::Effort::validate(self) -> core::result::Result<(), encode::EffortError>
+pub const fn encode::Effort::work(u64) -> Self
+pub const fn encode::Effort::work_per_megapixel(u64) -> Self
+#[non_exhaustive] pub enum encode::EffortError
+pub encode::EffortError::InvalidValue
+pub encode::EffortError::Unsupported
 #[non_exhaustive] pub enum encode::EncodeOrientation
 pub encode::EncodeOrientation::Bake
 pub encode::EncodeOrientation::PreserveStored
+#[non_exhaustive] pub enum encode::EncodeParamsError
+pub encode::EncodeParamsError::Codec(encode::BoxedError)
+pub encode::EncodeParamsError::Custom(encode::CustomParamsError)
+pub encode::EncodeParamsError::DecodeComplexity(encode::DecodeComplexityError)
+pub encode::EncodeParamsError::Effort(encode::EffortError)
+pub encode::EncodeParamsError::Fidelity(encode::FidelityTargetError)
+pub encode::EncodeParamsError::InvalidValue
+pub encode::EncodeParamsError::InvalidValue::axis: encode::ResolutionAxis
+pub encode::EncodeParamsError::InvalidValue::detail: &'static str
+pub encode::EncodeParamsError::UnsupportedKnob
+pub encode::EncodeParamsError::UnsupportedKnob::axis: encode::ResolutionAxis
+pub encode::EncodeParamsError::UnsupportedKnob::detail: &'static str
 #[non_exhaustive] pub enum encode::EncodePlanError [also: advanced]
 pub encode::EncodePlanError::Changed
 pub encode::EncodePlanError::DestinationAccess
@@ -1070,13 +1135,53 @@ pub encode::LossyTarget::CodecSpecificQuality(f32)
 #[non_exhaustive] pub enum encode::OutputPhase [also: advanced]
 pub encode::OutputPhase::AnyPass
 pub encode::OutputPhase::FinalPass
+#[non_exhaustive] pub enum encode::ParamsRejectionStage
+pub encode::ParamsRejectionStage::Apply
+pub encode::ParamsRejectionStage::Estimate
+pub encode::ParamsRejectionStage::Limits
+pub encode::ParamsRejectionStage::Plan
+pub encode::ParamsRejectionStage::Resolve
+#[non_exhaustive] pub enum encode::ParamsSelectionError
+pub encode::ParamsSelectionError::Empty
+pub encode::ParamsSelectionError::Rejected(alloc::vec::Vec<encode::ParamsRejection>)
 #[non_exhaustive] pub enum encode::PullProgress [also: advanced]
 pub encode::PullProgress::Done
 pub encode::PullProgress::Filled
+#[non_exhaustive] pub enum encode::ResolutionAdjustment
+pub encode::ResolutionAdjustment::Clamped
+pub encode::ResolutionAdjustment::Clamped::axis: encode::ResolutionAxis
+pub encode::ResolutionAdjustment::Clamped::detail: &'static str
+pub encode::ResolutionAdjustment::CustomOverridden
+pub encode::ResolutionAdjustment::CustomOverridden::axis: encode::ResolutionAxis
+pub encode::ResolutionAdjustment::CustomOverridden::detail: &'static str
+pub encode::ResolutionAdjustment::CustomOverridden::field: &'static str
+pub encode::ResolutionAdjustment::IgnoredForeignCustom
+pub encode::ResolutionAdjustment::IgnoredForeignCustom::actual_type: &'static str
+pub encode::ResolutionAdjustment::IgnoredUnsupported
+pub encode::ResolutionAdjustment::IgnoredUnsupported::axis: encode::ResolutionAxis
+pub encode::ResolutionAdjustment::IgnoredUnsupported::detail: &'static str
+pub encode::ResolutionAdjustment::Snapped
+pub encode::ResolutionAdjustment::Snapped::axis: encode::ResolutionAxis
+pub encode::ResolutionAdjustment::Snapped::detail: &'static str
+pub encode::ResolutionAdjustment::StandardOverridden
+pub encode::ResolutionAdjustment::StandardOverridden::axis: encode::ResolutionAxis
+pub encode::ResolutionAdjustment::StandardOverridden::detail: &'static str
+pub const fn encode::ResolutionAdjustment::axis(&self) -> core::option::Option<encode::ResolutionAxis>
+#[non_exhaustive] pub enum encode::ResolutionAxis
+pub encode::ResolutionAxis::AlphaQuality
+pub encode::ResolutionAxis::Custom
+pub encode::ResolutionAxis::DecodeComplexity
+pub encode::ResolutionAxis::Effort
+pub encode::ResolutionAxis::Fidelity
+pub encode::ResolutionAxis::Streaming
 #[non_exhaustive] pub enum encode::StartedRowError
 pub encode::StartedRowError::Color(whereat::at::At<zenpixels::color::ColorError>)
 pub encode::StartedRowError::ExactDepth(zenpixels::sample::exact::ExactDepthError)
 pub encode::StartedRowError::Plan(advanced::EncodePlanError)
+#[non_exhaustive] pub enum encode::WorkBudget
+pub encode::WorkBudget::PerImage(u64)
+pub encode::WorkBudget::PerMegapixel(u64)
+pub fn encode::WorkBudget::budget_for_image(self, &estimate::ImageCharacteristics) -> u64
 pub struct encode::AnimationOutputTiming
 pub const encode::AnimationOutputTiming::AT_FINISH: Self
 pub const fn encode::AnimationOutputTiming::lag_frames(&self) -> core::option::Option<u32>
@@ -1093,18 +1198,45 @@ pub fn encode::BufferedRowEncoder<E>::new(E, &advanced::EncodeDeclaration) -> co
 pub const fn encode::BufferedRowEncoder<E>::rows_pushed(&self) -> u32
 pub fn encode::BufferedRowEncoder<E>::with_max_bytes(E, &advanced::EncodeDeclaration, usize) -> core::result::Result<Self, encode::BufferedRowError<<E as encode::Encoder>::Error>>
 pub struct encode::CodecSetRowStart
-pub const fn encode::CodecSetRowStart::with_alpha_quality(self, f32) -> Self
+pub fn encode::CodecSetRowStart::with_alpha_quality(self, f32) -> Self
 pub const fn encode::CodecSetRowStart::with_buffered_fallback(self, bool) -> Self
-pub const fn encode::CodecSetRowStart::with_fidelity(self, encode::Fidelity) -> Self
-pub const fn encode::CodecSetRowStart::with_generic_effort(self, i32) -> Self
+pub fn encode::CodecSetRowStart::with_decode_complexity(self, encode::DecodeComplexity) -> Self
+pub fn encode::CodecSetRowStart::with_effort(self, encode::Effort) -> Self
+pub fn encode::CodecSetRowStart::with_fidelity(self, encode::Fidelity) -> Self
+pub fn encode::CodecSetRowStart::with_generic_effort(self, i32) -> Self
 pub const fn encode::CodecSetRowStart::with_max_buffered_bytes(self, usize) -> Self
-pub const fn encode::CodecSetRowStart::with_params(self, encode::EncodeParams) -> Self
-pub const fn encode::CodecSetRowStart::with_prefer_streaming(self, bool) -> Self
+pub fn encode::CodecSetRowStart::with_params(self, encode::EncodeParams) -> Self
+pub fn encode::CodecSetRowStart::with_prefer_streaming(self, bool) -> Self
 pub fn encode::CodecSetRowStart::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 #[non_exhaustive] pub struct encode::ColorCarriers [also: advanced]
 pub encode::ColorCarriers::cicp: core::option::Option<zenpixels::cicp::Cicp>
 pub encode::ColorCarriers::icc: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub fn advanced::ColorCarriers::new(core::option::Option<alloc::rcs::arc::Arc<[u8]>>, core::option::Option<zenpixels::cicp::Cicp>) -> Self
+#[non_exhaustive] pub struct encode::DecodeComplexityOption
+pub const encode::DecodeComplexityOption::BASELINE_JPEG_COST: f32
+pub const fn encode::DecodeComplexityOption::aliases(&self) -> encode::DecodeComplexitySet
+pub fn encode::DecodeComplexityOption::decode_cost(&self) -> core::option::Option<f32>
+pub const fn encode::DecodeComplexityOption::default_combined(&'static str) -> Self
+pub const fn encode::DecodeComplexityOption::label(&self) -> &'static str
+pub const fn encode::DecodeComplexityOption::matches(&self, encode::DecodeComplexity) -> bool
+pub const fn encode::DecodeComplexityOption::native_level(&self) -> core::option::Option<i32>
+pub const fn encode::DecodeComplexityOption::new(encode::DecodeComplexity, &'static str) -> Self
+pub const fn encode::DecodeComplexityOption::tier(&self) -> encode::DecodeComplexity
+pub const fn encode::DecodeComplexityOption::with_alias(self, encode::DecodeComplexity) -> Self
+pub const fn encode::DecodeComplexityOption::with_aliases(self, encode::DecodeComplexitySet) -> Self
+pub const fn encode::DecodeComplexityOption::with_decode_cost(self, f32) -> Self
+pub const fn encode::DecodeComplexityOption::with_native_level(self, i32) -> Self
+pub struct encode::DecodeComplexitySet(_)
+pub const encode::DecodeComplexitySet::ALL: Self
+pub const encode::DecodeComplexitySet::EMPTY: Self
+pub const encode::DecodeComplexitySet::NORMAL_AND_UNCONSTRAINED: Self
+pub const fn encode::DecodeComplexitySet::contains(self, encode::DecodeComplexity) -> bool
+pub const fn encode::DecodeComplexitySet::from_tier(encode::DecodeComplexity) -> Self
+pub const fn encode::DecodeComplexitySet::is_empty(self) -> bool
+pub fn encode::DecodeComplexitySet::iter(self) -> impl core::iter::traits::iterator::Iterator<Item = encode::DecodeComplexity>
+pub const fn encode::DecodeComplexitySet::len(self) -> usize
+pub const fn encode::DecodeComplexitySet::union(self, Self) -> Self
+pub const fn encode::DecodeComplexitySet::with(self, encode::DecodeComplexity) -> Self
 pub struct encode::DynOneShotAdapter(pub alloc::boxed::Box<dyn encode::DynEncoder>)
 pub fn encode::DynOneShotAdapter::into_inner(self) -> alloc::boxed::Box<dyn encode::DynEncoder>
 pub fn encode::DynOneShotAdapter::new(alloc::boxed::Box<dyn encode::DynEncoder>) -> Self
@@ -1113,6 +1245,28 @@ pub fn encode::DynRowAdapter::as_dyn(&self) -> &dyn encode::DynRowEncoder
 pub fn encode::DynRowAdapter::as_dyn_mut(&mut self) -> &mut dyn encode::DynRowEncoder
 pub fn encode::DynRowAdapter::into_inner(self) -> alloc::boxed::Box<dyn encode::DynRowEncoder>
 pub fn encode::DynRowAdapter::new(alloc::boxed::Box<dyn encode::DynRowEncoder>) -> Self
+#[non_exhaustive] pub struct encode::EffortStep
+pub const fn encode::EffortStep::effort(&self) -> encode::Effort
+pub const fn encode::EffortStep::is_archival(&self) -> bool
+pub const fn encode::EffortStep::label(&self) -> &'static str
+pub const fn encode::EffortStep::native_effort(&self) -> core::option::Option<i32>
+pub const fn encode::EffortStep::new(encode::Effort, &'static str) -> Self
+pub const fn encode::EffortStep::with_archival(self, bool) -> Self
+pub const fn encode::EffortStep::with_native_effort(self, i32) -> Self
+#[non_exhaustive] pub struct encode::EffortSupport
+pub const fn encode::EffortSupport::from_static(&'static [encode::EffortStep]) -> Self
+pub fn encode::EffortSupport::is_supported(&self) -> bool
+pub const fn encode::EffortSupport::max_fixed(&self) -> core::option::Option<f32>
+pub const fn encode::EffortSupport::native_range(&self) -> core::option::Option<[i32; 2]>
+pub fn encode::EffortSupport::new(impl core::convert::Into<alloc::borrow::Cow<'static, [encode::EffortStep]>>) -> Self
+pub fn encode::EffortSupport::steps(&self) -> &[encode::EffortStep]
+pub const fn encode::EffortSupport::supports_adaptive(&self) -> bool
+pub const fn encode::EffortSupport::supports_work_budget(&self) -> bool
+pub const fn encode::EffortSupport::unsupported() -> Self
+pub const fn encode::EffortSupport::with_adaptive(self, bool) -> Self
+pub const fn encode::EffortSupport::with_max_fixed(self, core::option::Option<f32>) -> Self
+pub const fn encode::EffortSupport::with_native_range(self, [i32; 2]) -> Self
+pub const fn encode::EffortSupport::with_work_budget(self, bool) -> Self
 #[non_exhaustive] pub struct encode::EncodeCapabilities
 pub const encode::EncodeCapabilities::EMPTY: Self
 pub const fn encode::EncodeCapabilities::animation(&self) -> bool
@@ -1200,13 +1354,24 @@ pub fn encode::EncodeOutput::with_extras<T: core::any::Any + core::marker::Send 
 pub fn encode::EncodeOutput::with_mime_type(self, &'static str) -> Self
 #[non_exhaustive] pub struct encode::EncodeParams
 pub const fn encode::EncodeParams::alpha_quality(&self) -> core::option::Option<f32>
-pub fn encode::EncodeParams::apply<C: encode::EncoderConfig>(&self, C) -> core::result::Result<C, encode::FidelityTargetError>
+pub fn encode::EncodeParams::apply<C: encode::EncoderConfig>(&self, C) -> core::result::Result<C, encode::EncodeParamsError>
+pub const fn encode::EncodeParams::conflict_policy(&self) -> encode::ConflictPolicy
+pub fn encode::EncodeParams::custom(&self) -> core::option::Option<&dyn encode::CustomCodecParams>
+pub fn encode::EncodeParams::custom_arc(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn encode::CustomCodecParams>>
+pub fn encode::EncodeParams::custom_as<P: encode::CustomCodecParams + 'static>(&self) -> core::option::Option<&P>
+pub const fn encode::EncodeParams::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
+pub const fn encode::EncodeParams::effort(&self) -> core::option::Option<encode::Effort>
 pub const fn encode::EncodeParams::fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub const fn encode::EncodeParams::generic_effort(&self) -> core::option::Option<i32>
 pub const fn encode::EncodeParams::is_empty(&self) -> bool
 pub const fn encode::EncodeParams::new() -> Self
 pub const fn encode::EncodeParams::prefer_streaming(&self) -> core::option::Option<bool>
 pub const fn encode::EncodeParams::with_alpha_quality(self, f32) -> Self
+pub const fn encode::EncodeParams::with_conflict_policy(self, encode::ConflictPolicy) -> Self
+pub fn encode::EncodeParams::with_custom<P: encode::CustomCodecParams + 'static>(self, P) -> Self
+pub fn encode::EncodeParams::with_custom_arc(self, alloc::rcs::arc::Arc<dyn encode::CustomCodecParams>) -> Self
+pub const fn encode::EncodeParams::with_decode_complexity(self, encode::DecodeComplexity) -> Self
+pub const fn encode::EncodeParams::with_effort(self, encode::Effort) -> Self
 pub const fn encode::EncodeParams::with_fidelity(self, encode::Fidelity) -> Self
 pub const fn encode::EncodeParams::with_generic_effort(self, i32) -> Self
 pub const fn encode::EncodeParams::with_prefer_streaming(self, bool) -> Self
@@ -1232,6 +1397,50 @@ pub const fn encode::EncodePolicy::with_strict(self, bool) -> Self
 pub encode::FidelityRejection::index: usize
 pub encode::FidelityRejection::reason: encode::FidelityTargetError
 pub encode::FidelityRejection::target: encode::Fidelity
+#[non_exhaustive] pub struct encode::OperatingPoint
+pub fn encode::OperatingPoint::adjustments(&self) -> &[encode::ResolutionAdjustment]
+pub fn encode::OperatingPoint::apply_to_params(&self, &encode::EncodeParams) -> encode::EncodeParams
+pub fn encode::OperatingPoint::collapses_with(&self, &Self) -> bool
+pub fn encode::OperatingPoint::decode_cost(&self) -> core::option::Option<f32>
+pub const fn encode::OperatingPoint::effective_decode_complexity(&self) -> encode::DecodeComplexity
+pub const fn encode::OperatingPoint::effective_decode_level(&self) -> core::option::Option<i32>
+pub const fn encode::OperatingPoint::effective_effort(&self) -> core::option::Option<encode::Effort>
+pub const fn encode::OperatingPoint::effective_fidelity(&self) -> core::option::Option<encode::Fidelity>
+pub const fn encode::OperatingPoint::effective_native_effort(&self) -> core::option::Option<i32>
+pub fn encode::OperatingPoint::is_exact(&self) -> bool
+pub const fn encode::OperatingPoint::new(encode::DecodeComplexity) -> Self
+pub fn encode::OperatingPoint::relative_file_size(&self) -> core::option::Option<f32>
+pub const fn encode::OperatingPoint::requested_decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
+pub const fn encode::OperatingPoint::requested_effort(&self) -> core::option::Option<encode::Effort>
+pub const fn encode::OperatingPoint::requested_fidelity(&self) -> core::option::Option<encode::Fidelity>
+pub fn encode::OperatingPoint::resolved_custom(&self) -> core::option::Option<&dyn encode::CustomCodecParams>
+pub fn encode::OperatingPoint::resolved_custom_arc(&self) -> core::option::Option<&alloc::rcs::arc::Arc<dyn encode::CustomCodecParams>>
+pub fn encode::OperatingPoint::resolved_custom_as<P: encode::CustomCodecParams + 'static>(&self) -> core::option::Option<&P>
+pub const fn encode::OperatingPoint::resolved_fingerprint(&self) -> core::option::Option<u64>
+pub fn encode::OperatingPoint::with_adjustment(self, encode::ResolutionAdjustment) -> Self
+pub fn encode::OperatingPoint::with_adjustments(self, alloc::vec::Vec<encode::ResolutionAdjustment>) -> Self
+pub const fn encode::OperatingPoint::with_decode_cost(self, f32) -> Self
+pub const fn encode::OperatingPoint::with_effective_decode_level(self, i32) -> Self
+pub const fn encode::OperatingPoint::with_effective_effort(self, encode::Effort) -> Self
+pub const fn encode::OperatingPoint::with_effective_fidelity(self, encode::Fidelity) -> Self
+pub const fn encode::OperatingPoint::with_effective_native_effort(self, i32) -> Self
+pub const fn encode::OperatingPoint::with_relative_file_size(self, f32) -> Self
+pub const fn encode::OperatingPoint::with_requested_decode_complexity(self, encode::DecodeComplexity) -> Self
+pub const fn encode::OperatingPoint::with_requested_effort(self, encode::Effort) -> Self
+pub const fn encode::OperatingPoint::with_requested_fidelity(self, encode::Fidelity) -> Self
+pub fn encode::OperatingPoint::with_resolved_custom<P: encode::CustomCodecParams + 'static>(self, P) -> Self
+pub fn encode::OperatingPoint::with_resolved_custom_arc(self, alloc::rcs::arc::Arc<dyn encode::CustomCodecParams>) -> Self
+pub const fn encode::OperatingPoint::with_resolved_fingerprint(self, u64) -> Self
+#[non_exhaustive] pub struct encode::OperatingPointCandidate
+pub fn encode::OperatingPointCandidate::collapsed_pairs(&self) -> &[(core::option::Option<encode::Effort>, encode::DecodeComplexity)]
+pub const fn encode::OperatingPointCandidate::decode_complexity(&self) -> encode::DecodeComplexity
+pub const fn encode::OperatingPointCandidate::effort(&self) -> core::option::Option<encode::Effort>
+pub const fn encode::OperatingPointCandidate::estimate(&self) -> &estimate::ResourceEstimate
+pub fn encode::OperatingPointCandidate::fits_limits(&self) -> bool
+pub fn encode::OperatingPointCandidate::limit_check(&self) -> core::result::Result<(), &LimitExceeded>
+pub const fn encode::OperatingPointCandidate::memory_limit_verified(&self) -> bool
+pub const fn encode::OperatingPointCandidate::operating_point(&self) -> &encode::OperatingPoint
+pub fn encode::OperatingPointCandidate::plan(&self) -> core::option::Option<core::result::Result<&advanced::EncodePlan, &(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>>
 #[non_exhaustive] pub struct encode::OrientationPlan [also: advanced]
 pub encode::OrientationPlan::applied: zenpixels::orientation::Orientation
 pub encode::OrientationPlan::input: zenpixels::orientation::Orientation
@@ -1253,6 +1462,23 @@ pub fn encode::OutputBuffer::vec_mut(&mut self) -> &mut alloc::vec::Vec<u8>
 pub fn encode::OutputBuffer::with_capacity(usize) -> Self
 pub struct encode::OutputTiming [also: advanced]
 pub const advanced::OutputTiming::AT_FINISH: Self
+#[non_exhaustive] pub struct encode::ParamsRejection
+pub encode::ParamsRejection::index: usize
+pub encode::ParamsRejection::reason: encode::BoxedError
+pub encode::ParamsRejection::stage: encode::ParamsRejectionStage
+pub fn encode::ParamsRejection::encode_params_error(&self) -> core::option::Option<&encode::EncodeParamsError>
+pub fn encode::ParamsRejection::limit_exceeded(&self) -> core::option::Option<&LimitExceeded>
+#[non_exhaustive] pub struct encode::ParamsSelection<C>
+pub fn encode::ParamsSelection<core::option::Option<alloc::boxed::Box<dyn encode::DynEncoderConfig>>>::configured(&self) -> core::option::Option<&dyn encode::DynEncoderConfig>
+pub fn encode::ParamsSelection<core::option::Option<alloc::boxed::Box<dyn encode::DynEncoderConfig>>>::into_configured(self) -> core::option::Option<alloc::boxed::Box<dyn encode::DynEncoderConfig>>
+pub fn encode::ParamsSelection<core::option::Option<alloc::boxed::Box<dyn encode::DynEncoderConfig>>>::into_job(self, &dyn encode::DynEncoderConfig, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, encode::EncodeParamsError>
+pub const fn encode::ParamsSelection<C>::candidate(&self) -> &encode::OperatingPointCandidate
+pub const fn encode::ParamsSelection<C>::config(&self) -> &C
+pub const fn encode::ParamsSelection<C>::index(&self) -> usize
+pub fn encode::ParamsSelection<C>::into_config(self) -> C
+pub fn encode::ParamsSelection<C>::into_parts(self) -> (usize, C, encode::OperatingPointCandidate, alloc::vec::Vec<encode::ParamsRejection>)
+pub const fn encode::ParamsSelection<C>::operating_point(&self) -> &encode::OperatingPoint
+pub fn encode::ParamsSelection<C>::prior_rejections(&self) -> &[encode::ParamsRejection]
 #[non_exhaustive] pub struct encode::RowDemand<'a> [also: advanced]
 pub encode::RowDemand::final_pass: bool
 pub encode::RowDemand::first: u32
@@ -1277,6 +1503,10 @@ pub fn encode::AnimationFrameEncoder::push_frame(&mut self, zenpixels::buffer::P
 pub fn encode::AnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn encode::AnimationFrameEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn encode::AnimationFrameEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
+pub trait encode::CustomCodecParams: core::any::Any + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + core::fmt::Debug
+pub fn encode::CustomCodecParams::dyn_eq(&self, &dyn encode::CustomCodecParams) -> bool
+pub fn encode::CustomCodecParams::format(&self) -> ImageFormat
+pub fn encode::CustomCodecParams::type_name(&self) -> &'static str
 pub trait encode::DynAnimationFrameEncoder: core::marker::Send [also: prelude]
 pub fn encode::DynAnimationFrameEncoder::as_any(&self) -> &dyn core::any::Any
 pub fn encode::DynAnimationFrameEncoder::as_any_mut(&mut self) -> &mut dyn core::any::Any
@@ -1319,10 +1549,16 @@ pub fn encode::DynEncoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn encode::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeCapabilities
 pub fn encode::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
 pub fn encode::DynEncoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>
-pub fn encode::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::BoxedError>
+pub fn encode::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::EncodeParamsError>
+pub fn encode::DynEncoderConfig::dyn_supported_decode_complexities(&self) -> alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>
+pub fn encode::DynEncoderConfig::dyn_supported_decode_complexities_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>, encode::EncodeParamsError>
+pub fn encode::DynEncoderConfig::dyn_supported_efforts(&self) -> encode::EffortSupport
+pub fn encode::DynEncoderConfig::dyn_supported_efforts_with(&self, &encode::EncodeParams) -> core::result::Result<encode::EffortSupport, encode::EncodeParamsError>
+pub fn encode::DynEncoderConfig::dyn_with_params(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
-pub fn encode::DynEncoderConfig::estimate_encode_resources_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, encode::BoxedError>
+pub fn encode::DynEncoderConfig::estimate_encode_resources_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::format(&self) -> ImageFormat
+pub fn encode::DynEncoderConfig::resolve_operating_point_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics) -> core::result::Result<encode::OperatingPoint, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::select_fidelity_job(&self, &[encode::Fidelity]) -> core::result::Result<(usize, alloc::boxed::Box<dyn encode::DynEncodeJob>), encode::FidelitySelectionError>
 pub fn encode::DynEncoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
 pub fn encode::DynEncoderConfig::try_fidelity_job(&self, encode::Fidelity) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, encode::FidelityTargetError>
@@ -1384,7 +1620,12 @@ pub type encode::EncoderConfig::Error: core::error::Error + core::marker::Send +
 pub type encode::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
 pub fn encode::EncoderConfig::alpha_quality(&self) -> core::option::Option<f32>
 pub fn encode::EncoderConfig::capabilities() -> &'static encode::EncodeCapabilities
+pub fn encode::EncoderConfig::check_decode_complexity(&self, encode::DecodeComplexity) -> core::result::Result<(), encode::DecodeComplexityError>
+pub fn encode::EncoderConfig::check_effort(&self, encode::Effort) -> core::result::Result<(), encode::EffortError>
 pub fn encode::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
+pub fn encode::EncoderConfig::check_params(&self, &encode::EncodeParams) -> core::result::Result<(), encode::EncodeParamsError>
+pub fn encode::EncoderConfig::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
+pub fn encode::EncoderConfig::effort(&self) -> core::option::Option<encode::Effort>
 pub fn encode::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn encode::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::EncoderConfig::format() -> ImageFormat
@@ -1393,8 +1634,15 @@ pub fn encode::EncoderConfig::job(self) -> Self::Job
 pub fn encode::EncoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn encode::EncoderConfig::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub fn encode::EncoderConfig::select_fidelity(&self, &[encode::Fidelity]) -> core::result::Result<(usize, Self), encode::FidelitySelectionError>
+pub fn encode::EncoderConfig::supported_decode_complexities(&self) -> alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>
+pub fn encode::EncoderConfig::supported_efforts(&self) -> encode::EffortSupport
 pub fn encode::EncoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn encode::EncoderConfig::try_resolve_operating_point(&self, &estimate::ImageCharacteristics) -> core::result::Result<encode::OperatingPoint, encode::EncodeParamsError>
+pub fn encode::EncoderConfig::try_resolve_operating_point_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics) -> core::result::Result<encode::OperatingPoint, encode::EncodeParamsError>
+pub fn encode::EncoderConfig::try_with_decode_complexity(self, encode::DecodeComplexity) -> core::result::Result<Self, encode::DecodeComplexityError>
+pub fn encode::EncoderConfig::try_with_effort(self, encode::Effort) -> core::result::Result<Self, encode::EffortError>
 pub fn encode::EncoderConfig::try_with_fidelity(self, encode::Fidelity) -> core::result::Result<Self, encode::FidelityTargetError>
+pub fn encode::EncoderConfig::try_with_params(self, &encode::EncodeParams) -> core::result::Result<Self, encode::EncodeParamsError>
 pub fn encode::EncoderConfig::with_alpha_quality(self, f32) -> Self
 pub fn encode::EncoderConfig::with_fidelity(self, encode::Fidelity) -> Self
 pub fn encode::EncoderConfig::with_generic_effort(self, i32) -> Self
@@ -1418,6 +1666,13 @@ pub fn encode::RowEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn encode::RowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn encode::best_encode_format(zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat]) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn encode::best_encode_layout(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat]) -> core::option::Option<zenpixels::color::PixelFormat>
+pub fn encode::custom_params_eq<P: encode::CustomCodecParams + core::cmp::PartialEq + 'static>(&P, &dyn encode::CustomCodecParams) -> bool
+pub fn encode::enumerate_dyn_operating_points(&dyn encode::DynEncoderConfig, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> alloc::vec::Vec<encode::OperatingPointCandidate>
+pub fn encode::enumerate_dyn_operating_points_with(&dyn encode::DynEncoderConfig, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<alloc::vec::Vec<encode::OperatingPointCandidate>, encode::EncodeParamsError>
+pub fn encode::enumerate_operating_points<C: encode::EncoderConfig>(&C, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> alloc::vec::Vec<encode::OperatingPointCandidate>
+pub fn encode::enumerate_operating_points_with<C: encode::EncoderConfig>(&C, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<alloc::vec::Vec<encode::OperatingPointCandidate>, encode::EncodeParamsError>
+pub fn encode::select_dyn_encode_params(&dyn encode::DynEncoderConfig, &[encode::EncodeParams], &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<encode::ParamsSelection<core::option::Option<alloc::boxed::Box<dyn encode::DynEncoderConfig>>>, encode::ParamsSelectionError>
+pub fn encode::select_encode_params<C: encode::EncoderConfig>(&C, &[encode::EncodeParams], &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<encode::ParamsSelection<C>, encode::ParamsSelectionError>
 pub mod errors
 pub errors::ErrorCategory::Image(errors::ImageError)
 pub errors::ErrorCategory::Internal(errors::InternalKind)
@@ -1508,7 +1763,9 @@ pub errors::UnsupportedImageKind::Type
 pub errors::UnsupportedOperation::AnimationDecode
 pub errors::UnsupportedOperation::AnimationEncode
 pub errors::UnsupportedOperation::AnimationTiming
+pub errors::UnsupportedOperation::DecodeComplexity
 pub errors::UnsupportedOperation::DecodePolicy
+pub errors::UnsupportedOperation::Effort
 pub errors::UnsupportedOperation::EncodeOrientation
 pub errors::UnsupportedOperation::EncodePlanning
 pub errors::UnsupportedOperation::EncodePolicy
@@ -1560,6 +1817,11 @@ pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'stat
 pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)::limit_exceeded(&self) -> core::option::Option<&LimitExceeded> [also: (root)]
 pub fn (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation> [also: (root)]
 pub mod estimate
+#[non_exhaustive] pub enum estimate::ContentClass
+pub estimate::ContentClass::Graphic
+pub estimate::ContentClass::Mixed
+pub estimate::ContentClass::Photo
+pub estimate::ContentClass::Text
 #[non_exhaustive] pub enum estimate::SimdTier
 pub estimate::SimdTier::CurrentHost
 pub estimate::SimdTier::Neon
@@ -1579,13 +1841,20 @@ pub fn estimate::ComputeEnvironment::with_available_ram_bytes(self, u64) -> Self
 pub fn estimate::ComputeEnvironment::with_cores(self, usize) -> Self
 pub fn estimate::ComputeEnvironment::with_simd_tier(self, estimate::SimdTier) -> Self
 #[non_exhaustive] pub struct estimate::ImageCharacteristics
+pub fn estimate::ImageCharacteristics::analysis<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&self) -> core::option::Option<&T>
+pub fn estimate::ImageCharacteristics::analysis_arc<T: core::any::Any + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + 'static>(&self) -> core::option::Option<alloc::rcs::arc::Arc<T>>
+pub fn estimate::ImageCharacteristics::content_class(&self) -> core::option::Option<estimate::ContentClass>
 pub fn estimate::ImageCharacteristics::frame_count(&self) -> u32
+pub fn estimate::ImageCharacteristics::has_analysis(&self) -> bool
 pub fn estimate::ImageCharacteristics::height(&self) -> u32
 pub fn estimate::ImageCharacteristics::new(u32, u32, zenpixels::color::PixelFormat) -> Self
 pub fn estimate::ImageCharacteristics::pixel_format(&self) -> &zenpixels::color::PixelFormat
 pub fn estimate::ImageCharacteristics::pixels(&self) -> u64
 pub fn estimate::ImageCharacteristics::uncompressed_frame_bytes(&self) -> u64
 pub fn estimate::ImageCharacteristics::width(&self) -> u32
+pub fn estimate::ImageCharacteristics::with_analysis<T: core::any::Any + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + 'static>(self, T) -> Self
+pub fn estimate::ImageCharacteristics::with_analysis_arc<T: core::any::Any + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + 'static>(self, alloc::rcs::arc::Arc<T>) -> Self
+pub fn estimate::ImageCharacteristics::with_content_class(self, estimate::ContentClass) -> Self
 pub fn estimate::ImageCharacteristics::with_frame_count(self, u32) -> Self
 #[non_exhaustive] pub struct estimate::ResourceEstimate
 pub fn estimate::ResourceEstimate::at_cores(&self, usize) -> Self
@@ -2650,10 +2919,16 @@ pub fn prelude::DynEncoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn prelude::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeCapabilities
 pub fn prelude::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
 pub fn prelude::DynEncoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>
-pub fn prelude::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::BoxedError>
+pub fn prelude::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::EncodeParamsError>
+pub fn prelude::DynEncoderConfig::dyn_supported_decode_complexities(&self) -> alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>
+pub fn prelude::DynEncoderConfig::dyn_supported_decode_complexities_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>, encode::EncodeParamsError>
+pub fn prelude::DynEncoderConfig::dyn_supported_efforts(&self) -> encode::EffortSupport
+pub fn prelude::DynEncoderConfig::dyn_supported_efforts_with(&self, &encode::EncodeParams) -> core::result::Result<encode::EffortSupport, encode::EncodeParamsError>
+pub fn prelude::DynEncoderConfig::dyn_with_params(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
-pub fn prelude::DynEncoderConfig::estimate_encode_resources_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, encode::BoxedError>
+pub fn prelude::DynEncoderConfig::estimate_encode_resources_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::format(&self) -> ImageFormat
+pub fn prelude::DynEncoderConfig::resolve_operating_point_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics) -> core::result::Result<encode::OperatingPoint, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::select_fidelity_job(&self, &[encode::Fidelity]) -> core::result::Result<(usize, alloc::boxed::Box<dyn encode::DynEncodeJob>), encode::FidelitySelectionError>
 pub fn prelude::DynEncoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
 pub fn prelude::DynEncoderConfig::try_fidelity_job(&self, encode::Fidelity) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, encode::FidelityTargetError>
@@ -2711,7 +2986,12 @@ pub type prelude::EncoderConfig::Error: core::error::Error + core::marker::Send 
 pub type prelude::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
 pub fn prelude::EncoderConfig::alpha_quality(&self) -> core::option::Option<f32>
 pub fn prelude::EncoderConfig::capabilities() -> &'static encode::EncodeCapabilities
+pub fn prelude::EncoderConfig::check_decode_complexity(&self, encode::DecodeComplexity) -> core::result::Result<(), encode::DecodeComplexityError>
+pub fn prelude::EncoderConfig::check_effort(&self, encode::Effort) -> core::result::Result<(), encode::EffortError>
 pub fn prelude::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
+pub fn prelude::EncoderConfig::check_params(&self, &encode::EncodeParams) -> core::result::Result<(), encode::EncodeParamsError>
+pub fn prelude::EncoderConfig::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
+pub fn prelude::EncoderConfig::effort(&self) -> core::option::Option<encode::Effort>
 pub fn prelude::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn prelude::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::EncoderConfig::format() -> ImageFormat
@@ -2720,8 +3000,15 @@ pub fn prelude::EncoderConfig::job(self) -> Self::Job
 pub fn prelude::EncoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn prelude::EncoderConfig::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub fn prelude::EncoderConfig::select_fidelity(&self, &[encode::Fidelity]) -> core::result::Result<(usize, Self), encode::FidelitySelectionError>
+pub fn prelude::EncoderConfig::supported_decode_complexities(&self) -> alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>
+pub fn prelude::EncoderConfig::supported_efforts(&self) -> encode::EffortSupport
 pub fn prelude::EncoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn prelude::EncoderConfig::try_resolve_operating_point(&self, &estimate::ImageCharacteristics) -> core::result::Result<encode::OperatingPoint, encode::EncodeParamsError>
+pub fn prelude::EncoderConfig::try_resolve_operating_point_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics) -> core::result::Result<encode::OperatingPoint, encode::EncodeParamsError>
+pub fn prelude::EncoderConfig::try_with_decode_complexity(self, encode::DecodeComplexity) -> core::result::Result<Self, encode::DecodeComplexityError>
+pub fn prelude::EncoderConfig::try_with_effort(self, encode::Effort) -> core::result::Result<Self, encode::EffortError>
 pub fn prelude::EncoderConfig::try_with_fidelity(self, encode::Fidelity) -> core::result::Result<Self, encode::FidelityTargetError>
+pub fn prelude::EncoderConfig::try_with_params(self, &encode::EncodeParams) -> core::result::Result<Self, encode::EncodeParamsError>
 pub fn prelude::EncoderConfig::with_alpha_quality(self, f32) -> Self
 pub fn prelude::EncoderConfig::with_fidelity(self, encode::Fidelity) -> Self
 pub fn prelude::EncoderConfig::with_generic_effort(self, i32) -> Self
@@ -3144,7 +3431,9 @@ pub TranscodeBarrier::Sequence
 pub UnsupportedOperation::AnimationDecode
 pub UnsupportedOperation::AnimationEncode
 pub UnsupportedOperation::AnimationTiming
+pub UnsupportedOperation::DecodeComplexity
 pub UnsupportedOperation::DecodePolicy
+pub UnsupportedOperation::Effort
 pub UnsupportedOperation::EncodeOrientation
 pub UnsupportedOperation::EncodePlanning
 pub UnsupportedOperation::EncodePolicy
@@ -3185,7 +3474,9 @@ pub fn CodecSet::detect(&self, &[u8]) -> core::option::Option<ImageFormat>
 pub fn CodecSet::encodable_formats(&self) -> impl core::iter::traits::iterator::Iterator<Item = ImageFormat> + '_
 pub fn CodecSet::encode(&self, ImageFormat, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::encode_job(&self, ImageFormat) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
+pub fn CodecSet::encode_job_from(&self, &dyn encode::DynEncoderConfig, core::option::Option<&encode::EncodeParams>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
 pub fn CodecSet::encode_job_send(&self, ImageFormat) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
+pub fn CodecSet::encode_job_send_for_factory(&self, &dyn advanced::ImageEncodeFactory, core::option::Option<&encode::EncodeParams>) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
 pub fn CodecSet::encode_job_send_with(&self, ImageFormat, encode::Fidelity) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
 pub fn CodecSet::encode_job_send_with_params(&self, ImageFormat, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
 pub fn CodecSet::encode_job_with(&self, ImageFormat, encode::Fidelity) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
@@ -3215,6 +3506,7 @@ pub fn CodecSet::row_start(&self, ImageFormat) -> encode::CodecSetRowStart
 pub fn CodecSet::row_start_or_buffered(&self, ImageFormat) -> encode::CodecSetRowStart
 pub fn CodecSet::streaming_decoder<'a>(&'a self, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynStreamingDecoder + 'a)>, CodecSetError>
 pub fn CodecSet::transcode(&self, &[u8], ImageFormat, encode::Fidelity, MetadataPolicy, color::ColorEmitPolicy) -> core::result::Result<encode::EncodeOutput, CodecSetError>
+pub fn CodecSet::transcode_with_params(&self, &[u8], ImageFormat, &encode::EncodeParams, MetadataPolicy, color::ColorEmitPolicy) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::with_decode_policy(self, decode::DecodePolicy) -> Self
 pub fn CodecSet::with_decoder(self, impl decode::DecoderConfig + 'static) -> Self
 pub fn CodecSet::with_encode_policy(self, encode::EncodePolicy) -> Self
@@ -3385,7 +3677,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (291 types)
+## trait impls (313 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3518,22 +3810,43 @@ encode::BufferedEncodeJob<alloc::boxed::Box<dyn encode::DynEncodeJob>>: encode::
 encode::BufferedRowEncoder<E>: Debug, encode::RowEncoder
 encode::BufferedRowError<E>: Debug, Display, Error
 encode::CodecSetRowStart: Clone, Debug, encode::RowEncodeStart
+encode::ConflictPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+encode::ConflictResolution: Clone, Copy, Debug, Eq, Hash, PartialEq
+encode::CustomParamsError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+encode::DecodeComplexity: Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd
+encode::DecodeComplexityError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+encode::DecodeComplexityOption: Clone, Copy, Debug, PartialEq
+encode::DecodeComplexitySet: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 encode::DynOneShotAdapter: Debug, encode::Encoder
 encode::DynRowAdapter: Debug, From<alloc::boxed::Box<dyn encode::DynRowEncoder>>, encode::RowEncoder
+encode::Effort: Clone, Copy, Debug, PartialEq
+encode::EffortError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+encode::EffortStep: Clone, Copy, Debug, PartialEq
+encode::EffortSupport: Clone, Debug, Default, PartialEq
 encode::EncodeCapabilities: Clone, Debug, Default, PartialEq
 encode::EncodeOrientation: Clone, Copy, Debug, Eq, PartialEq
 encode::EncodeOutput: AsRef<[u8]>, Clone, Debug, Eq, PartialEq
 encode::EncodeParams: Clone, Debug, Default, PartialEq
+encode::EncodeParamsError: Debug, Display, Error, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Sync + core::marker::Send)>>, From<encode::CustomParamsError>, From<encode::DecodeComplexityError>, From<encode::EffortError>, From<encode::FidelityTargetError>, errors::CategorizedError
 encode::EncodePolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 encode::Fidelity: Clone, Copy, Debug, PartialEq
 encode::FidelityRejection: Clone, Copy, Debug, PartialEq
 encode::FidelitySelectionError: Clone, Debug, Display, Error, PartialEq
 encode::FidelityTargetError: Clone, Copy, Debug, Display, Error, PartialEq
 encode::LossyTarget: Clone, Copy, Debug, PartialEq
+encode::OperatingPoint: Clone, Debug, PartialEq
+encode::OperatingPointCandidate: Clone, Debug
 encode::OutputBuffer: Clone, Debug, Default, Eq, PartialEq
+encode::ParamsRejection: Debug
+encode::ParamsRejectionStage: Clone, Copy, Debug, Eq, Hash, PartialEq
+encode::ParamsSelection<C>: Debug
+encode::ParamsSelectionError: Debug, Display, Error
+encode::ResolutionAdjustment: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+encode::ResolutionAxis: Clone, Copy, Debug, Eq, Hash, PartialEq
 encode::RowEncodeFn<F>: Debug
 encode::StartedRowEncoder<R>: Debug, encode::RowEncodeStart
 encode::StartedRowError: Debug, Display, Error
+encode::WorkBudget: Clone, Copy, Debug, Eq, Hash, PartialEq
 enough::reason::StopReason: errors::CategorizedError
 errors::CodecIoKind: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 errors::ImageError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
@@ -3546,6 +3859,7 @@ errors::ResourceError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 errors::StreamOffset: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
 errors::UnsupportedImageKind: Clone, Copy, Debug, Eq, Hash, PartialEq
 estimate::ComputeEnvironment: Clone, Copy, Debug, Default, Eq, PartialEq
+estimate::ContentClass: Clone, Copy, Debug, Eq, Hash, PartialEq
 estimate::ImageCharacteristics: Clone, Debug, Eq, PartialEq
 estimate::ResourceEstimate: Clone, Copy, Debug, PartialEq
 estimate::SimdTier: Clone, Copy, Debug, Eq, Hash, PartialEq
@@ -3695,7 +4009,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-212 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+229 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe
@@ -3731,6 +4045,11 @@ encode::CodecSetRowStart: !RefUnwindSafe !UnwindSafe
 encode::DynOneShotAdapter: !RefUnwindSafe !Sync !UnwindSafe
 encode::DynRowAdapter: !RefUnwindSafe !Sync !UnwindSafe
 encode::EncodeOutput: !RefUnwindSafe !UnwindSafe
+encode::EncodeParamsError: !RefUnwindSafe !UnwindSafe
+encode::OperatingPointCandidate: !RefUnwindSafe !UnwindSafe
+encode::ParamsRejection: !RefUnwindSafe !UnwindSafe
+encode::ParamsSelection<C>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+encode::ParamsSelectionError: !RefUnwindSafe !UnwindSafe
 encode::RowEncodeFn<F>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 encode::StartedRowEncoder<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 encode::StartedRowError: !RefUnwindSafe !UnwindSafe

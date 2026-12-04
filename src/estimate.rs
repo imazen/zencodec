@@ -29,6 +29,10 @@
 //! which there is no further speedup), and [`ResourceEstimate::at_cores`] folds
 //! it in.
 
+use alloc::sync::Arc;
+use core::any::Any;
+use core::fmt;
+use core::panic::RefUnwindSafe;
 use zenpixels::PixelFormat;
 
 /// The SIMD instruction tier a codec will dispatch to.
@@ -177,19 +181,69 @@ impl Default for ComputeEnvironment {
     }
 }
 
+/// Coarse image content classification hint for resource and file-size
+/// estimation (e.g. from caller knowledge or an image analyzer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ContentClass {
+    /// Natural photographic content (continuous tones, sensor grain/noise).
+    Photo,
+    /// Flat graphics, illustrations, UI screenshots, sharp edges, large solid regions.
+    Graphic,
+    /// Text-heavy / document / high-contrast glyph content.
+    Text,
+    /// Mixed photographic and graphic/UI regions.
+    Mixed,
+}
+
 /// Characteristics of the image being encoded/decoded.
 ///
-/// Sealed and growable. Carries the dimensions and pixel format today; future
-/// fields (content class, animation frame count overrides, HDR tier depth) are
-/// additive.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Sealed and growable. Carries dimensions, pixel format, optional frame
+/// count, optional coarse [`ContentClass`], and an optional zero-dependency
+/// type-erased analysis payload (such as a shared `Arc<zenanalyze_api::OwnedOffer>`
+/// handed from an inter-codec router down to per-codec pickers without
+/// re-analyzing the image or coupling `zencodec` to any analyzer crate).
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct ImageCharacteristics {
     width: u32,
     height: u32,
     descriptor: PixelFormat,
     frame_count: u32,
+    content_class: Option<ContentClass>,
+    analysis: Option<Arc<dyn Any + Send + Sync + RefUnwindSafe>>,
 }
+
+impl fmt::Debug for ImageCharacteristics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImageCharacteristics")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("descriptor", &self.descriptor)
+            .field("frame_count", &self.frame_count)
+            .field("content_class", &self.content_class)
+            .field("has_analysis", &self.analysis.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for ImageCharacteristics {
+    fn eq(&self, other: &Self) -> bool {
+        let analysis_eq = match (&self.analysis, &other.analysis) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        self.width == other.width
+            && self.height == other.height
+            && self.descriptor == other.descriptor
+            && self.frame_count == other.frame_count
+            && self.content_class == other.content_class
+            && analysis_eq
+    }
+}
+
+impl Eq for ImageCharacteristics {}
 
 impl ImageCharacteristics {
     /// A still image of `width` × `height` with the given pixel format.
@@ -200,6 +254,8 @@ impl ImageCharacteristics {
             height,
             descriptor: pixel_format,
             frame_count: 1,
+            content_class: None,
+            analysis: None,
         }
     }
 
@@ -208,6 +264,67 @@ impl ImageCharacteristics {
     pub fn with_frame_count(mut self, frames: u32) -> Self {
         self.frame_count = frames.max(1);
         self
+    }
+
+    /// Attach a coarse [`ContentClass`] hint so codecs with analysis-aware
+    /// cost/savings models can refine [`ResourceEstimate`] and
+    /// [`OperatingPoint::relative_file_size`](crate::encode::OperatingPoint::relative_file_size).
+    #[must_use]
+    pub fn with_content_class(mut self, content_class: ContentClass) -> Self {
+        self.content_class = Some(content_class);
+        self
+    }
+
+    /// Attach an immutable, type-erased image analysis payload (for example a
+    /// `zenanalyze_api::OwnedOffer`) so codecs and intra-codec pickers can
+    /// reuse a single upstream analysis pass without re-scanning pixels or
+    /// coupling `zencodec` to an analyzer crate.
+    ///
+    /// Equality on [`ImageCharacteristics`] compares attached analysis
+    /// payloads by shared [`Arc`] identity ([`Arc::ptr_eq`]).
+    #[must_use]
+    pub fn with_analysis<T: Any + Send + Sync + RefUnwindSafe + 'static>(
+        mut self,
+        analysis: T,
+    ) -> Self {
+        self.analysis = Some(Arc::new(analysis));
+        self
+    }
+
+    /// Attach an already-shared analysis payload by [`Arc`] so multiple codecs
+    /// or routers reuse the exact same allocation with zero copies.
+    #[must_use]
+    pub fn with_analysis_arc<T: Any + Send + Sync + RefUnwindSafe + 'static>(
+        mut self,
+        analysis: Arc<T>,
+    ) -> Self {
+        self.analysis = Some(analysis);
+        self
+    }
+
+    /// Downcast the attached analysis payload to a concrete type `T`, if present
+    /// and matching `T`.
+    #[must_use]
+    pub fn analysis<T: Any + Send + Sync + 'static>(&self) -> Option<&T> {
+        self.analysis
+            .as_deref()
+            .and_then(|a| (a as &dyn Any).downcast_ref::<T>())
+    }
+
+    /// Clone and downcast the attached analysis [`Arc`] to `Arc<T>` with zero
+    /// deep copies, so codecs can retain shared analysis buffers (such as a
+    /// `zenanalyze_api::OwnedOffer`) inside resolved config/custom state.
+    #[must_use]
+    pub fn analysis_arc<T: Any + Send + Sync + RefUnwindSafe + 'static>(&self) -> Option<Arc<T>> {
+        let cloned = Arc::clone(self.analysis.as_ref()?);
+        let any_arc: Arc<dyn Any + Send + Sync> = cloned;
+        any_arc.downcast::<T>().ok()
+    }
+
+    /// Whether an erased image analysis payload is attached.
+    #[must_use]
+    pub fn has_analysis(&self) -> bool {
+        self.analysis.is_some()
     }
 
     /// Image width in pixels.
@@ -232,6 +349,12 @@ impl ImageCharacteristics {
     #[must_use]
     pub fn frame_count(&self) -> u32 {
         self.frame_count
+    }
+
+    /// Optional coarse [`ContentClass`] hint, if provided by the caller.
+    #[must_use]
+    pub fn content_class(&self) -> Option<ContentClass> {
+        self.content_class
     }
 
     /// Pixel count (`width * height`).

@@ -185,6 +185,28 @@ impl ThreadingPolicy {
 /// Codecs enforce what they can — not all codecs support all limit types.
 /// Use the `check_*` methods for caller-side validation before decode/encode.
 ///
+/// # Output contract vs limits
+///
+/// `ResourceLimits` bounds execution resources without silently altering the
+/// caller's requested bitstream contract:
+/// 1. **Byte-neutral adaptation** (fewer worker threads with fixed tiles,
+///    streaming scratch, or fallible allocations) may adapt silently to stay
+///    within limits.
+/// 2. **Output-changing conflicts fail closed:** if honoring
+///    `max_memory_bytes` or `max_output_bytes` would require lowering
+///    [`Fidelity`](crate::encode::Fidelity), downgrading deterministic
+///    [`Effort`](crate::encode::Effort), or dropping checked
+///    [`DecodeComplexity`](crate::encode::DecodeComplexity), codecs must refuse
+///    with [`LimitExceeded`] rather than silently altering output semantics.
+/// 3. **`threading` governs execution only:** [`ThreadingPolicy`] controls how
+///    many threads run now, independently of bitstream
+///    [`DecodeComplexity`](crate::encode::DecodeComplexity).
+///
+/// Callers can check which `(Effort, DecodeComplexity)` operating points fit
+/// within `ResourceLimits` (and inspect estimate / `EncodePlan` resequencing
+/// differences) upfront via
+/// [`enumerate_operating_points`](crate::encode::enumerate_operating_points).
+///
 /// # Example
 ///
 /// ```

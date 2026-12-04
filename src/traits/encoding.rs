@@ -1,10 +1,21 @@
 //! Encoder configuration and encode jobs.
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 
+use crate::decode_complexity::{
+    DEFAULT_DECODE_COMPLEXITY_OPTIONS, DecodeComplexity, DecodeComplexityError,
+    DecodeComplexityOption,
+};
+use crate::effort::{Effort, EffortError, EffortSupport};
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
 use crate::fidelity::Fidelity;
 use crate::format::ImageFormat;
+use crate::operating_point::{
+    ConflictPolicy, CustomCodecParams, CustomParamsError, EncodeParamsError, OperatingPoint,
+    ResolutionAdjustment, ResolutionAxis,
+};
 use crate::{EncodeCapabilities, EncodeOutput, Metadata, ResourceLimits, UnsupportedOperation};
 use zenpixels::{PixelFormat, PixelView};
 
@@ -22,35 +33,61 @@ use super::encoder::{AnimationFrameEncoder, Encoder, RowEncoder};
 /// Codec-agnostic per-request encoding parameters applied to a cloned
 /// [`EncoderConfig`] before creating a job.
 ///
-/// Lets type-erased callers ([`DynEncoderConfig::dyn_job_with`](crate::encode::DynEncoderConfig::dyn_job_with),
-/// [`CodecSet::encode_job_with_params`](crate::CodecSet::encode_job_with_params),
-/// [`CodecSetRowStart::with_params`](crate::encode::CodecSetRowStart::with_params))
-/// override universal knobs (`fidelity`, `generic_effort`, `alpha_quality`,
-/// `prefer_streaming`) per request without downcasting or cloning a whole
-/// [`CodecSet`](crate::CodecSet).
+/// Carries a curated standard **superset** (`fidelity`, `generic_effort`,
+/// `effort`, `decode_complexity`, `alpha_quality`, `prefer_streaming`), an
+/// optional erased codec-specific [`CustomCodecParams`] patch, and an explicit
+/// [`ConflictPolicy`] (`Strict` by default, or `PreferStandard`,
+/// `PreferCustom`, `SnapToSupported`).
 ///
-/// Any field left `None` inherits the registered template's setting. When
-/// [`fidelity`](Self::fidelity) is `Some`, it is applied through
-/// [`EncoderConfig::try_with_fidelity`] so unsupported or silently-substituted
-/// targets return a [`FidelityTargetError`](crate::encode::FidelityTargetError).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Any field left `None` inherits the registered template's setting. Applying
+/// via [`apply`](Self::apply) delegates to
+/// [`EncoderConfig::try_with_params`] so codecs can resolve multi-knob combos
+/// and custom flags atomically without order dependence.
+#[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct EncodeParams {
     fidelity: Option<Fidelity>,
     effort: Option<i32>,
+    effort_request: Option<Effort>,
+    decode_complexity: Option<DecodeComplexity>,
     alpha_quality: Option<f32>,
     prefer_streaming: Option<bool>,
+    custom: Option<Arc<dyn CustomCodecParams>>,
+    conflict_policy: ConflictPolicy,
+}
+
+impl PartialEq for EncodeParams {
+    fn eq(&self, other: &Self) -> bool {
+        let custom_eq = match (&self.custom, &other.custom) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.dyn_eq(b.as_ref()),
+            _ => false,
+        };
+        self.fidelity == other.fidelity
+            && self.effort == other.effort
+            && self.effort_request == other.effort_request
+            && self.decode_complexity == other.decode_complexity
+            && self.alpha_quality == other.alpha_quality
+            && self.prefer_streaming == other.prefer_streaming
+            && self.conflict_policy == other.conflict_policy
+            && custom_eq
+    }
 }
 
 impl EncodeParams {
-    /// Empty parameter overrides (inherits every setting from the template).
+    /// Empty parameter overrides (inherits every setting from the template,
+    /// with [`ConflictPolicy::Strict`]).
     #[inline]
     pub const fn new() -> Self {
         Self {
             fidelity: None,
             effort: None,
+            effort_request: None,
+            decode_complexity: None,
             alpha_quality: None,
             prefer_streaming: None,
+            custom: None,
+            conflict_policy: ConflictPolicy::Strict,
         }
     }
 
@@ -68,6 +105,20 @@ impl EncodeParams {
         self
     }
 
+    /// Set the checked algebraic [`Effort`] target for this request.
+    #[inline]
+    pub const fn with_effort(mut self, effort: Effort) -> Self {
+        self.effort_request = Some(effort);
+        self
+    }
+
+    /// Set the checked target [`DecodeComplexity`] for this request.
+    #[inline]
+    pub const fn with_decode_complexity(mut self, complexity: DecodeComplexity) -> Self {
+        self.decode_complexity = Some(complexity);
+        self
+    }
+
     /// Set independent alpha quality (`0.0..=100.0`) for this request.
     #[inline]
     pub const fn with_alpha_quality(mut self, quality: f32) -> Self {
@@ -79,6 +130,28 @@ impl EncodeParams {
     #[inline]
     pub const fn with_prefer_streaming(mut self, prefer: bool) -> Self {
         self.prefer_streaming = Some(prefer);
+        self
+    }
+
+    /// Attach a codec-specific [`CustomCodecParams`] patch to this request.
+    #[inline]
+    pub fn with_custom<P: CustomCodecParams + 'static>(mut self, custom: P) -> Self {
+        self.custom = Some(Arc::new(custom));
+        self
+    }
+
+    /// Attach an already-shared [`CustomCodecParams`] patch to this request.
+    #[inline]
+    pub fn with_custom_arc(mut self, custom: Arc<dyn CustomCodecParams>) -> Self {
+        self.custom = Some(custom);
+        self
+    }
+
+    /// Set how conflicts, unsupported superset knobs, and out-of-range
+    /// effort/decode requests should be resolved (default: [`ConflictPolicy::Strict`]).
+    #[inline]
+    pub const fn with_conflict_policy(mut self, policy: ConflictPolicy) -> Self {
+        self.conflict_policy = policy;
         self
     }
 
@@ -94,6 +167,18 @@ impl EncodeParams {
         self.effort
     }
 
+    /// Configured algebraic [`Effort`] override, if any.
+    #[inline]
+    pub const fn effort(&self) -> Option<Effort> {
+        self.effort_request
+    }
+
+    /// Configured [`DecodeComplexity`] override, if any.
+    #[inline]
+    pub const fn decode_complexity(&self) -> Option<DecodeComplexity> {
+        self.decode_complexity
+    }
+
     /// Configured independent alpha quality override, if any.
     #[inline]
     pub const fn alpha_quality(&self) -> Option<f32> {
@@ -106,37 +191,93 @@ impl EncodeParams {
         self.prefer_streaming
     }
 
-    /// Whether no overrides are set.
+    /// Attached codec-specific [`CustomCodecParams`] patch, if any.
+    #[inline]
+    pub fn custom(&self) -> Option<&dyn CustomCodecParams> {
+        self.custom.as_deref()
+    }
+
+    /// Attached [`Arc<dyn CustomCodecParams>`], if any.
+    #[inline]
+    pub fn custom_arc(&self) -> Option<&Arc<dyn CustomCodecParams>> {
+        self.custom.as_ref()
+    }
+
+    /// Downcast the attached [`CustomCodecParams`] patch to a concrete codec type `P`.
+    #[inline]
+    pub fn custom_as<P: CustomCodecParams + 'static>(&self) -> Option<&P> {
+        self.custom
+            .as_deref()
+            .and_then(|c| (c as &dyn core::any::Any).downcast_ref::<P>())
+    }
+
+    /// Configured [`ConflictPolicy`] (default: [`ConflictPolicy::Strict`]).
+    #[inline]
+    pub const fn conflict_policy(&self) -> ConflictPolicy {
+        self.conflict_policy
+    }
+
+    /// Whether no overrides (standard or custom) are set.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.fidelity.is_none()
             && self.effort.is_none()
+            && self.effort_request.is_none()
+            && self.decode_complexity.is_none()
             && self.alpha_quality.is_none()
             && self.prefer_streaming.is_none()
+            && self.custom.is_none()
     }
 
-    /// Apply every configured override to `config`.
-    ///
-    /// Applies checked [`fidelity`](Self::fidelity) first (so an explicit
-    /// `alpha_quality` overrides any fidelity-derived default), followed by
-    /// `generic_effort`, `alpha_quality`, and `prefer_streaming`.
-    pub fn apply<C: EncoderConfig>(
-        &self,
-        mut config: C,
-    ) -> Result<C, crate::encode::FidelityTargetError> {
-        if let Some(fidelity) = self.fidelity {
-            config = config.try_with_fidelity(fidelity)?;
+    /// Atomically apply every configured override (standard superset,
+    /// optional [`CustomCodecParams`], and [`ConflictPolicy`]) to `config`
+    /// via [`EncoderConfig::try_with_params`].
+    pub fn apply<C: EncoderConfig>(&self, config: C) -> Result<C, EncodeParamsError> {
+        config.try_with_params(self)
+    }
+}
+
+/// Default safe `SnapToSupported` effort snapping for [`EncoderConfig::try_with_params`].
+///
+/// Snaps only `Fixed` / `Adaptive` requests onto advertised bounds or steps;
+/// never invents a fallback for deterministic `Work` budgets or opaque
+/// `CodecSpecific` integers.
+fn snap_effort_default(effort: Effort, support: &EffortSupport) -> Option<Effort> {
+    match effort {
+        Effort::Fixed(level) => {
+            if let Some(max_fixed) = support.max_fixed()
+                && level > max_fixed
+            {
+                return Some(Effort::Fixed(max_fixed));
+            }
+            let fixed_steps = support.steps().iter().filter_map(|s| match s.effort() {
+                Effort::Fixed(l) => Some(l),
+                _ => None,
+            });
+            let best_le = fixed_steps
+                .clone()
+                .filter(|&l| l <= level)
+                .fold(None::<f32>, |acc, l| Some(acc.map_or(l, |a| a.max(l))));
+            let chosen = best_le.or_else(|| {
+                fixed_steps.fold(None::<f32>, |acc, l| Some(acc.map_or(l, |a| a.min(l))))
+            });
+            chosen.map(Effort::Fixed)
         }
-        if let Some(effort) = self.effort {
-            config = config.with_generic_effort(effort);
+        Effort::Adaptive(base) => {
+            let clamped = support.max_fixed().map_or(base, |m| base.min(m));
+            if support.supports_adaptive() {
+                if (clamped - base).abs() > 1e-6 {
+                    Some(Effort::Adaptive(clamped))
+                } else {
+                    None
+                }
+            } else if support.max_fixed().is_some() {
+                Some(Effort::Fixed(clamped))
+            } else {
+                snap_effort_default(Effort::Fixed(clamped), support)
+            }
         }
-        if let Some(alpha_quality) = self.alpha_quality {
-            config = config.with_alpha_quality(alpha_quality);
-        }
-        if let Some(prefer) = self.prefer_streaming {
-            config = config.with_prefer_streaming(prefer);
-        }
-        Ok(config)
+        Effort::Work(_) | Effort::CodecSpecific(_) => None,
     }
 }
 
@@ -184,7 +325,11 @@ pub trait EncoderConfig: Clone + Send + Sync {
     /// Set encoding effort (higher = slower, better compression).
     ///
     /// "Generic" because this is the codec-agnostic effort knob. Individual
-    /// codecs may also have format-specific effort/speed methods.
+    /// codecs may also have format-specific effort/speed methods, and
+    /// [`try_with_effort`](EncoderConfig::try_with_effort) offers an algebraic
+    /// request ([`Effort`]) covering open-ended fixed levels (including
+    /// `> 1.0` archival tiers), size-adaptive scaling, and deterministic
+    /// work budgets.
     ///
     /// Each codec maps this to its internal effort/speed scale.
     ///
@@ -242,6 +387,440 @@ pub trait EncoderConfig: Clone + Send + Sync {
     /// Current generic effort value, or `None` if the codec has no effort tuning.
     fn generic_effort(&self) -> Option<i32> {
         None
+    }
+
+    /// Configure encode [`Effort`] (`Fixed`, `Adaptive`, `Work`, or
+    /// `CodecSpecific`), rejecting invalid values with
+    /// [`EffortError::InvalidValue`] and unsupported values or modes with
+    /// [`EffortError::Unsupported`].
+    ///
+    /// The default bridges `Fixed(0.0..=1.0)` onto
+    /// [`with_generic_effort`](Self::with_generic_effort) using
+    /// [`EncodeCapabilities::effort_range`](crate::encode::EncodeCapabilities::effort_range)
+    /// and [`Effort::map_level_to_range`], rejecting `Fixed(> 1.0)`,
+    /// `Adaptive`, `Work`, `CodecSpecific` (whose native scale/polarity can
+    /// differ from legacy `generic_effort`), and codecs with
+    /// `effort_range() == None`. Codecs override this to support native
+    /// `CodecSpecific`, archival `> 1.0`, `Adaptive`, or calibrated `Work`.
+    /// Image- or encoder-time unsupported combinations may also fail at encode
+    /// time with [`UnsupportedOperation::Effort`].
+    fn try_with_effort(self, effort: Effort) -> Result<Self, EffortError> {
+        effort.validate()?;
+        let Some(range) = Self::capabilities().effort_range() else {
+            return Err(EffortError::Unsupported);
+        };
+        match effort {
+            Effort::Fixed(level) if level <= 1.0 => {
+                let mapped = Effort::map_level_to_range(level, range);
+                let updated = self.with_generic_effort(mapped);
+                if updated.generic_effort() != Some(mapped) {
+                    return Err(EffortError::Unsupported);
+                }
+                Ok(updated)
+            }
+            _ => Err(EffortError::Unsupported),
+        }
+    }
+
+    /// Probe whether `effort` is accepted without consuming `self`.
+    fn check_effort(&self, effort: Effort) -> Result<(), EffortError> {
+        self.clone().try_with_effort(effort).map(|_| ())
+    }
+
+    /// Configured [`Effort`] request, or `None` if unsupported/unreported.
+    ///
+    /// Native codecs override this alongside [`try_with_effort`](Self::try_with_effort).
+    /// To inspect the resolved geometry-aware native effort (e.g. for
+    /// [`Effort::Adaptive`]), call
+    /// [`try_resolve_operating_point`](Self::try_resolve_operating_point).
+    fn effort(&self) -> Option<Effort> {
+        None
+    }
+
+    /// Discrete curated effort stops and mode capabilities supported by this
+    /// current configuration.
+    ///
+    /// Because this is queried on `&self`, codecs should shrink or collapse the
+    /// advertised stops when active settings (e.g. lossless mode, active
+    /// backend, or [`DecodeComplexity::Fastest`]) disable or collapse effort
+    /// knobs.
+    fn supported_efforts(&self) -> EffortSupport {
+        if Self::capabilities().effort_range().is_some() {
+            EffortSupport::unsupported().with_max_fixed(Some(1.0))
+        } else {
+            EffortSupport::unsupported()
+        }
+    }
+
+    /// Configure target [`DecodeComplexity`], rejecting unsupported tiers with
+    /// [`DecodeComplexityError::Unsupported`].
+    ///
+    /// Orthogonal to encode [`Effort`], [`Fidelity`],
+    /// [`with_prefer_streaming`](Self::with_prefer_streaming), and
+    /// [`ResourceLimits::threading`](crate::ResourceLimits::threading).
+    ///
+    /// The default accepts both [`DecodeComplexity::Normal`] and
+    /// [`DecodeComplexity::Unconstrained`] as a combined no-op (matching
+    /// [`supported_decode_complexities`](Self::supported_decode_complexities))
+    /// and rejects faster tiers (`Fast`, `Fastest`) with
+    /// [`DecodeComplexityError::Unsupported`]. Image- or mode-dependent
+    /// incompatibilities may also fail at encode time with
+    /// [`UnsupportedOperation::DecodeComplexity`].
+    fn try_with_decode_complexity(
+        self,
+        complexity: DecodeComplexity,
+    ) -> Result<Self, DecodeComplexityError> {
+        match complexity {
+            DecodeComplexity::Normal | DecodeComplexity::Unconstrained => Ok(self),
+            _ => Err(DecodeComplexityError::Unsupported),
+        }
+    }
+
+    /// Probe whether `complexity` is accepted without consuming `self`.
+    fn check_decode_complexity(
+        &self,
+        complexity: DecodeComplexity,
+    ) -> Result<(), DecodeComplexityError> {
+        self.clone()
+            .try_with_decode_complexity(complexity)
+            .map(|_| ())
+    }
+
+    /// Configured [`DecodeComplexity`] tier, or `None` if unsupported/unreported.
+    fn decode_complexity(&self) -> Option<DecodeComplexity> {
+        None
+    }
+
+    /// Distinct [`DecodeComplexityOption`] entries supported by this current
+    /// configuration, ordered fastest to unconstrained.
+    ///
+    /// When `Normal` and `Unconstrained` collapse to identical output, codecs
+    /// emit one option whose [`DecodeComplexityOption::aliases`] includes both
+    /// tiers (and attach an optional cross-codec
+    /// [`decode_cost`](DecodeComplexityOption::decode_cost) relative to
+    /// baseline 8-bit 4:2:0 JPEG = `1.0`). Because this runs on `&self`,
+    /// options shrink automatically when active fidelity or effort already
+    /// disables slower decode tools.
+    fn supported_decode_complexities(&self) -> Cow<'static, [DecodeComplexityOption]> {
+        Cow::Borrowed(&DEFAULT_DECODE_COMPLEXITY_OPTIONS)
+    }
+
+    /// Atomically apply an [`EncodeParams`] patch (standard superset, optional
+    /// [`CustomCodecParams`], and [`ConflictPolicy`]) to this configuration.
+    ///
+    /// Codecs with cross-axis interactions (such as switching `Lossy + Fast` →
+    /// `Lossless + Unconstrained`, resolving `CustomCodecParams` conflicts, or
+    /// recording exact [`ResolutionAdjustment`](crate::encode::ResolutionAdjustment)s)
+    /// override this to validate the combined final state in one transaction.
+    ///
+    /// The default implementation enforces [`EncodeParams::conflict_policy`]:
+    /// - Rejects unrecognized [`CustomCodecParams`] under `Strict` / `PreferCustom`
+    ///   with [`CustomParamsError::ForeignType`], and ignores them under
+    ///   `PreferStandard` / `SnapToSupported`.
+    /// - Keeps checked [`Fidelity`] strictly validated via `try_with_fidelity`
+    ///   (never silently downgrading `Lossless` or unsupported fidelity via
+    ///   best-effort `with_fidelity`).
+    /// - Rejects dual effort (`generic_effort` + algebraic `effort`) under
+    ///   `Strict` with [`CustomParamsError::Conflict`]; under other policies
+    ///   algebraic `effort` takes precedence.
+    /// - Under `SnapToSupported`, clamps/snaps out-of-range `Effort::Fixed` /
+    ///   `Effort::Adaptive` onto supported bounds/stops and snaps
+    ///   [`DecodeComplexity`] via [`DecodeComplexity::snap_to_supported`].
+    ///   Returns the original error if the snapped retry still fails, and keeps
+    ///   unsupported `Effort::Work` / `Effort::CodecSpecific` rejected unless
+    ///   the codec overrides this method.
+    /// - Validates `alpha_quality` (must be finite and in `0.0..=100.0`) and
+    ///   under [`ConflictPolicy::Strict`] rejects codecs that ignore it with
+    ///   [`EncodeParamsError::UnsupportedKnob`]; under other policies records
+    ///   [`ResolutionAdjustment::IgnoredUnsupported`](crate::encode::ResolutionAdjustment::IgnoredUnsupported)
+    ///   during [`try_resolve_operating_point_with`](Self::try_resolve_operating_point_with).
+    /// - Keeps `prefer_streaming` advisory under all policies (reported via
+    ///   [`ResolutionAdjustment::IgnoredUnsupported`](crate::encode::ResolutionAdjustment::IgnoredUnsupported)
+    ///   when the codec has no streaming choice).
+    fn try_with_params(mut self, params: &EncodeParams) -> Result<Self, EncodeParamsError> {
+        let policy = params.conflict_policy();
+        if let Some(custom) = params.custom()
+            && matches!(
+                policy,
+                ConflictPolicy::Strict | ConflictPolicy::PreferCustom
+            )
+        {
+            return Err(EncodeParamsError::Custom(CustomParamsError::ForeignType {
+                actual_type: custom.type_name(),
+            }));
+        }
+
+        if let Some(fidelity) = params.fidelity() {
+            self = self.try_with_fidelity(fidelity)?;
+        }
+
+        if params.generic_effort().is_some() && params.effort().is_some() {
+            if policy == ConflictPolicy::Strict {
+                return Err(EncodeParamsError::Custom(CustomParamsError::Conflict {
+                    axis: ResolutionAxis::Effort,
+                    detail: "cannot set both generic_effort and algebraic effort under Strict",
+                }));
+            }
+        } else if let Some(effort) = params.generic_effort() {
+            self = self.with_generic_effort(effort);
+        }
+
+        if let Some(effort) = params.effort() {
+            effort.validate()?;
+            match self.clone().try_with_effort(effort) {
+                Ok(c) => self = c,
+                Err(EffortError::Unsupported) if policy == ConflictPolicy::SnapToSupported => {
+                    let support = self.supported_efforts();
+                    let snapped = snap_effort_default(effort, &support);
+                    if let Some(candidate) = snapped
+                        && let Ok(c) = self.clone().try_with_effort(candidate)
+                    {
+                        self = c;
+                    } else {
+                        return Err(EncodeParamsError::Effort(EffortError::Unsupported));
+                    }
+                }
+                Err(e) => return Err(EncodeParamsError::Effort(e)),
+            }
+        }
+
+        if let Some(complexity) = params.decode_complexity() {
+            match self.clone().try_with_decode_complexity(complexity) {
+                Ok(c) => self = c,
+                Err(DecodeComplexityError::Unsupported)
+                    if policy == ConflictPolicy::SnapToSupported =>
+                {
+                    let opts = self.supported_decode_complexities();
+                    if let Some(opt) = complexity.snap_to_supported(&opts)
+                        && let Ok(c) = self.clone().try_with_decode_complexity(opt.tier())
+                    {
+                        self = c;
+                    } else {
+                        return Err(EncodeParamsError::DecodeComplexity(
+                            DecodeComplexityError::Unsupported,
+                        ));
+                    }
+                }
+                Err(e) => return Err(EncodeParamsError::DecodeComplexity(e)),
+            }
+        }
+
+        if let Some(alpha_quality) = params.alpha_quality() {
+            if !alpha_quality.is_finite() || !(0.0..=100.0).contains(&alpha_quality) {
+                return Err(EncodeParamsError::InvalidValue {
+                    axis: ResolutionAxis::AlphaQuality,
+                    detail: "alpha_quality must be finite and in 0.0..=100.0",
+                });
+            }
+            self = self.with_alpha_quality(alpha_quality);
+            if self.alpha_quality().is_none() && policy == ConflictPolicy::Strict {
+                return Err(EncodeParamsError::UnsupportedKnob {
+                    axis: ResolutionAxis::AlphaQuality,
+                    detail: "codec does not support independent alpha quality",
+                });
+            }
+        }
+        if let Some(prefer) = params.prefer_streaming() {
+            self = self.with_prefer_streaming(prefer);
+        }
+        Ok(self)
+    }
+
+    /// Probe whether `params` is accepted without consuming `self`.
+    fn check_params(&self, params: &EncodeParams) -> Result<(), EncodeParamsError> {
+        self.clone().try_with_params(params).map(|_| ())
+    }
+
+    /// Atomically apply `params` to a clone of `self` and resolve its effective
+    /// [`OperatingPoint`] for `image` in one transaction — concrete counterpart
+    /// of [`DynEncoderConfig::resolve_operating_point_with`](crate::encode::DynEncoderConfig::resolve_operating_point_with).
+    ///
+    /// Preserves the caller's original `requested_*` axes from `params` and
+    /// supplements per-axis [`ResolutionAdjustment`](crate::encode::ResolutionAdjustment)s
+    /// (foreign custom ignored, effort snapped/clamped, decode complexity
+    /// snapped, dual effort overridden, or ignored/changed advisory
+    /// `alpha_quality` / `prefer_streaming`) for any axis not already annotated
+    /// by the codec's [`try_resolve_operating_point`](Self::try_resolve_operating_point).
+    fn try_resolve_operating_point_with(
+        &self,
+        params: &EncodeParams,
+        image: &ImageCharacteristics,
+    ) -> Result<OperatingPoint, EncodeParamsError> {
+        let configured = self.clone().try_with_params(params)?;
+        let mut point = configured.try_resolve_operating_point(image)?;
+
+        if let Some(req_fidelity) = params.fidelity()
+            && point.requested_fidelity().is_none()
+        {
+            point = point.with_requested_fidelity(req_fidelity);
+        }
+        if let Some(req_effort) = params.effort() {
+            point = point.with_requested_effort(req_effort);
+        }
+        if let Some(req_dcx) = params.decode_complexity() {
+            point = point.with_requested_decode_complexity(req_dcx);
+        }
+
+        let has_axis = |adjs: &[ResolutionAdjustment], axis: ResolutionAxis| {
+            adjs.iter().any(|a| a.axis() == Some(axis))
+        };
+
+        if let Some(custom) = params.custom()
+            && point.resolved_custom().is_none()
+            && !has_axis(point.adjustments(), ResolutionAxis::Custom)
+        {
+            point = point.with_adjustment(ResolutionAdjustment::IgnoredForeignCustom {
+                actual_type: custom.type_name(),
+            });
+        }
+        if params.generic_effort().is_some()
+            && params.effort().is_some()
+            && !has_axis(point.adjustments(), ResolutionAxis::Effort)
+        {
+            point = point.with_adjustment(ResolutionAdjustment::StandardOverridden {
+                axis: ResolutionAxis::Effort,
+                detail: "algebraic effort took precedence over generic_effort",
+            });
+        }
+        if let Some(req_effort) = params.effort()
+            && !has_axis(point.adjustments(), ResolutionAxis::Effort)
+        {
+            let effective = point.effective_effort().or_else(|| configured.effort());
+            match (req_effort, effective) {
+                (Effort::Fixed(req_l), Some(Effort::Fixed(eff_l))) if req_l != eff_l => {
+                    point = point.with_adjustment(ResolutionAdjustment::Clamped {
+                        axis: ResolutionAxis::Effort,
+                        detail: "fixed effort clamped/snapped to supported effort bound",
+                    });
+                }
+                (Effort::Adaptive(_), Some(Effort::Fixed(_))) => {
+                    if !configured.supported_efforts().supports_adaptive() {
+                        point = point.with_adjustment(ResolutionAdjustment::Snapped {
+                            axis: ResolutionAxis::Effort,
+                            detail: "adaptive effort snapped to fixed effort",
+                        });
+                    }
+                }
+                (Effort::Adaptive(req_b), Some(Effort::Adaptive(eff_b))) if req_b != eff_b => {
+                    point = point.with_adjustment(ResolutionAdjustment::Clamped {
+                        axis: ResolutionAxis::Effort,
+                        detail: "adaptive base effort clamped to supported maximum",
+                    });
+                }
+                _ => {}
+            }
+        }
+        if let Some(req_dcx) = params.decode_complexity()
+            && !has_axis(point.adjustments(), ResolutionAxis::DecodeComplexity)
+        {
+            let eff_dcx = point.effective_decode_complexity();
+            let opts = configured.supported_decode_complexities();
+            let aliased = opts
+                .iter()
+                .any(|o| o.tier() == eff_dcx && o.matches(req_dcx));
+            if req_dcx != eff_dcx && !aliased {
+                point = point.with_adjustment(ResolutionAdjustment::Snapped {
+                    axis: ResolutionAxis::DecodeComplexity,
+                    detail: "decode complexity snapped to closest supported tier",
+                });
+            }
+        }
+        if let Some(req_alpha) = params.alpha_quality()
+            && !has_axis(point.adjustments(), ResolutionAxis::AlphaQuality)
+        {
+            match configured.alpha_quality() {
+                None => {
+                    point = point.with_adjustment(ResolutionAdjustment::IgnoredUnsupported {
+                        axis: ResolutionAxis::AlphaQuality,
+                        detail: "codec does not support independent alpha quality",
+                    });
+                }
+                Some(eff_alpha) if eff_alpha != req_alpha => {
+                    point = point.with_adjustment(ResolutionAdjustment::Clamped {
+                        axis: ResolutionAxis::AlphaQuality,
+                        detail: "independent alpha quality adjusted by codec",
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(req_stream) = params.prefer_streaming()
+            && !has_axis(point.adjustments(), ResolutionAxis::Streaming)
+        {
+            match configured.prefers_streaming() {
+                None => {
+                    point = point.with_adjustment(ResolutionAdjustment::IgnoredUnsupported {
+                        axis: ResolutionAxis::Streaming,
+                        detail: "codec has no configurable streaming preference",
+                    });
+                }
+                Some(eff_stream) if eff_stream != req_stream => {
+                    point = point.with_adjustment(ResolutionAdjustment::StandardOverridden {
+                        axis: ResolutionAxis::Streaming,
+                        detail: "streaming preference overridden by codec configuration",
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+
+        Ok(point)
+    }
+
+    /// Resolve the effective [`OperatingPoint`] (`resolved_fingerprint`,
+    /// snapped `effective_*` axes, `decode_cost`, `relative_file_size`,
+    /// `resolved_custom`, and `adjustments`) for this configuration and `image`.
+    ///
+    /// Returns `Err` when the combined configuration is incompatible with
+    /// `image` (for example an adaptive request on an unsupported mode or a
+    /// deferred native pin conflict).
+    ///
+    /// The default leaves [`OperatingPoint::resolved_fingerprint`] as **`None`**
+    /// (row-safe: never falsely deduplicates unverified native state). Codecs
+    /// override this to compute `Some(fingerprint)` through the exact same
+    /// resolver the encoder runs.
+    fn try_resolve_operating_point(
+        &self,
+        _image: &ImageCharacteristics,
+    ) -> Result<OperatingPoint, EncodeParamsError> {
+        let requested_dcx = self.decode_complexity();
+        let lookup_dcx = requested_dcx.unwrap_or(DecodeComplexity::Unconstrained);
+        let options = self.supported_decode_complexities();
+        let matched = options
+            .iter()
+            .find(|opt| opt.tier() == lookup_dcx)
+            .or_else(|| options.iter().find(|opt| opt.matches(lookup_dcx)));
+        let effective_dcx = matched.map_or(lookup_dcx, DecodeComplexityOption::tier);
+        let mut point = OperatingPoint::new(effective_dcx);
+        if let Some(req_dcx) = requested_dcx {
+            point = point.with_requested_decode_complexity(req_dcx);
+        }
+        if let Some(fidelity) = self.resolved_target_fidelity() {
+            point = point
+                .with_requested_fidelity(fidelity)
+                .with_effective_fidelity(fidelity);
+        }
+        if let Some(effort) = self.effort() {
+            point = point.with_requested_effort(effort);
+            if matches!(effort, Effort::Fixed(_) | Effort::CodecSpecific(_)) {
+                point = point.with_effective_effort(effort);
+            }
+        } else if let Some(native) = self.generic_effort()
+            && let Some(range) = Self::capabilities().effort_range()
+        {
+            let norm = Effort::normalize_from_range(native, range);
+            point = point.with_effective_effort(Effort::Fixed(norm));
+        }
+        if let Some(native) = self.generic_effort() {
+            point = point.with_effective_native_effort(native);
+        }
+        if let Some(level) = matched.and_then(DecodeComplexityOption::native_level) {
+            point = point.with_effective_decode_level(level);
+        }
+        if let Some(cost) = matched.and_then(DecodeComplexityOption::decode_cost) {
+            point = point.with_decode_cost(cost);
+        }
+        Ok(point)
     }
 
     /// Set the encode [`Fidelity`] — a lossy [`LossyTarget`](crate::encode::LossyTarget) or lossless.

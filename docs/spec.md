@@ -1040,6 +1040,18 @@ trait EncoderConfig: Clone + Send + Sync {
     // Universal knobs (default no-op, codec overrides what it supports)
     fn with_generic_quality(self, quality: f32) -> Self;  // default: self
     fn with_generic_effort(self, effort: i32) -> Self;    // default: self
+    fn try_with_effort(self, effort: Effort) -> Result<Self, EffortError>;
+    fn check_effort(&self, effort: Effort) -> Result<(), EffortError>;
+    fn effort(&self) -> Option<Effort>;                  // default: None
+    fn supported_efforts(&self) -> EffortSupport;
+    fn try_with_decode_complexity(self, complexity: DecodeComplexity) -> Result<Self, DecodeComplexityError>;
+    fn check_decode_complexity(&self, complexity: DecodeComplexity) -> Result<(), DecodeComplexityError>;
+    fn decode_complexity(&self) -> Option<DecodeComplexity>; // default: None
+    fn supported_decode_complexities(&self) -> Cow<'static, [DecodeComplexityOption]>;
+    fn try_with_params(self, params: &EncodeParams) -> Result<Self, EncodeParamsError>;
+    fn check_params(&self, params: &EncodeParams) -> Result<(), EncodeParamsError>;
+    fn try_resolve_operating_point(&self, image: &ImageCharacteristics) -> Result<OperatingPoint, EncodeParamsError>;
+    fn try_resolve_operating_point_with(&self, params: &EncodeParams, image: &ImageCharacteristics) -> Result<OperatingPoint, EncodeParamsError>;
     fn with_lossless(self, lossless: bool) -> Self;       // default: self
     fn with_alpha_quality(self, quality: f32) -> Self;    // default: self
     fn with_prefer_streaming(self, prefer: bool) -> Self; // default: self
@@ -1510,6 +1522,12 @@ trait DynEncoderConfig: Send + Sync {
     fn format(&self) -> ImageFormat;
     fn supported_descriptors(&self) -> &'static [PixelDescriptor];
     fn capabilities(&self) -> &'static EncodeCapabilities;
+    fn dyn_with_params(&self, params: &EncodeParams) -> Result<Box<dyn DynEncoderConfig>, EncodeParamsError>;
+    fn dyn_supported_efforts(&self) -> EffortSupport;
+    fn dyn_supported_efforts_with(&self, params: &EncodeParams) -> Result<EffortSupport, EncodeParamsError>;
+    fn dyn_supported_decode_complexities(&self) -> Cow<'static, [DecodeComplexityOption]>;
+    fn dyn_supported_decode_complexities_with(&self, params: &EncodeParams) -> Result<Cow<'static, [DecodeComplexityOption]>, EncodeParamsError>;
+    fn resolve_operating_point_with(&self, params: &EncodeParams, image: &ImageCharacteristics) -> Result<OperatingPoint, EncodeParamsError>;
     fn dyn_job(&self) -> Box<dyn DynEncodeJob + 'static>;
 }
 

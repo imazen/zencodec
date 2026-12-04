@@ -68,6 +68,10 @@ pub enum UnsupportedOperation {
     EncodeOrientation,
     /// Required retention of policy-filtered encode metadata.
     MetadataRetention,
+    /// Requested encode effort value or mode is not supported by this encoder.
+    Effort,
+    /// Requested decode-complexity tier is not supported by this encoder.
+    DecodeComplexity,
 }
 
 impl UnsupportedOperation {
@@ -93,6 +97,8 @@ impl UnsupportedOperation {
             Self::EncodePlanning => "encode_planning",
             Self::EncodeOrientation => "encode_orientation",
             Self::MetadataRetention => "metadata_retention",
+            Self::Effort => "effort",
+            Self::DecodeComplexity => "decode_complexity",
         }
     }
 }
@@ -417,7 +423,9 @@ impl EncodeCapabilities {
             | UnsupportedOperation::PixelFormat
             | UnsupportedOperation::IncrementalDecode
             | UnsupportedOperation::SeekableDecode
-            | UnsupportedOperation::EncodePlanning => false,
+            | UnsupportedOperation::EncodePlanning
+            | UnsupportedOperation::Effort
+            | UnsupportedOperation::DecodeComplexity => false,
         }
     }
 
@@ -554,7 +562,15 @@ impl EncodeCapabilities {
         self
     }
 
-    /// Set the meaningful effort range `[min, max]`.
+    /// Set the meaningful legacy effort range `[min, max]` (`min <= max`,
+    /// where higher = slower / better compression) for
+    /// [`EncoderConfig::with_generic_effort`](crate::encode::EncoderConfig::with_generic_effort).
+    ///
+    /// Codecs whose native speed scale is inverted (e.g. AV1 `10..=0` where
+    /// lower = slower) either invert inside `with_generic_effort` or override
+    /// [`EncoderConfig::try_with_effort`](crate::encode::EncoderConfig::try_with_effort)
+    /// using [`Effort::map_level_to_range`](crate::encode::Effort::map_level_to_range)
+    /// and [`Effort::normalize_from_range`](crate::encode::Effort::normalize_from_range).
     pub const fn with_effort_range(mut self, min: i32, max: i32) -> Self {
         assert!(min <= max, "effort range: min must be <= max");
         self.effort_range = Some([min, max]);
@@ -912,7 +928,9 @@ impl DecodeCapabilities {
             | UnsupportedOperation::FinishPatches
             | UnsupportedOperation::AnimationEncode
             | UnsupportedOperation::GainMapEncode
-            | UnsupportedOperation::PixelFormat => false,
+            | UnsupportedOperation::PixelFormat
+            | UnsupportedOperation::Effort
+            | UnsupportedOperation::DecodeComplexity => false,
         }
     }
 
