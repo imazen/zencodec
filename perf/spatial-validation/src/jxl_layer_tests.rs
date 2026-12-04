@@ -299,23 +299,43 @@ fn raw_collection_native_samples_and_owner_bound_policy_match_independent_layers
             image
                 .with_pixels(|pixels| {
                     assert_eq!(
-                        pixels.descriptor().layout(),
+                        pixels.format().layout().order(),
                         if black.is_some() {
-                            zenpixels::ChannelLayout::Cmyk
+                            zenpixels::ChannelOrder::CmykInverted
                         } else {
-                            zenpixels::ChannelLayout::Rgba
+                            zenpixels::ChannelOrder::Rgba
                         }
                     );
-                    assert!(pixels.color_context().is_some());
+                    assert!(crate::image_items::color_icc(pixels.format().color()).is_some());
                     if black.is_some() {
-                        assert_eq!(
-                            pixels.descriptor().format,
-                            zenpixels::PixelFormat::CmykF32Inverted
-                        );
+                        assert!(matches!(
+                            pixels.format().color(),
+                            zenpixels::ColorSpace::Cmyk {
+                                inverted: true,
+                                icc: Some(_),
+                                ..
+                            }
+                        ));
+                        let non_inverted = zenpixels::PixelFormat::new(
+                            zenpixels::SampleLayout::try_new(
+                                zenpixels::SampleType::F32,
+                                zenpixels::ChannelOrder::Cmyk,
+                            )
+                            .unwrap(),
+                            zenpixels::ColorSpace::Cmyk {
+                                inverted: false,
+                                alpha: zenpixels::AlphaMode::None,
+                                icc: crate::image_items::color_icc(pixels.format().color())
+                                    .map(std::sync::Arc::from),
+                            },
+                        )
+                        .unwrap();
                         assert!(
-                            zenpixels_convert::RowConverter::new(
-                                pixels.descriptor(),
-                                zenpixels::PixelFormat::CmykF32.descriptor()
+                            zenpixels_convert::RowPlan::build(
+                                pixels.format(),
+                                &non_inverted,
+                                &zenpixels_convert::ConvertPolicy::lossless(),
+                                None,
                             )
                             .is_err(),
                             "no silent polarity conversion"

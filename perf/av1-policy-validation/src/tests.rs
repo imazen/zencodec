@@ -13,13 +13,13 @@ use zenavif::media::{Av1SessionError, Av1VideoDecoder};
 use zencodec::how_far::NoPulse;
 use zencodec::{
     At,
-    operation::{Decision, DecisionCode, Decline, FrameFacts, PolicySet, Question},
+    operation::{Decision, DecisionCode, Decline, FrameSummary, PolicySet, Question},
     time::{TimeBase, Timestamp},
 };
 use zencodec_media::{
     frame::{Frame, Picture},
     packet::Packet,
-    policy::{PolicyDecoder, Stage},
+    policy::{Stage, VideoPolicyDecoder},
     session::{CodecConfig, Receive, SendStatus, SessionError, VideoDecoder, VideoStreamInfo},
     track::{CodecId, VideoTrackInfo},
 };
@@ -72,11 +72,17 @@ impl VideoDecoder for Watched {
         }
         Ok(output)
     }
-    fn end_input(&mut self) -> Result<(), SessionError<Self::Error>> {
-        self.decoder.end_input()
+    fn end_input(
+        &mut self,
+        stop: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<Self::Error>> {
+        self.decoder.end_input(stop)
     }
-    fn reset(&mut self) -> Result<(), SessionError<Self::Error>> {
-        self.decoder.reset()
+    fn reset(
+        &mut self,
+        stop: Option<&dyn zencodec::Pulse>,
+    ) -> Result<(), SessionError<Self::Error>> {
+        self.decoder.reset(stop)
     }
     fn stream_info(&self) -> Option<&VideoStreamInfo> {
         self.decoder.stream_info()
@@ -120,7 +126,7 @@ fn approved_native_frames_reencode_exactly_under_independent_decoder() {
             for picture_bytes in [None, Some(1024 * 1024)] {
                 let (native, observed) = watched_with_limit(4, picture_bytes);
                 let mut seen = Vec::new();
-                let mut decoder = PolicyDecoder::new(
+                let mut decoder = VideoPolicyDecoder::new(
                     native,
                     |question: Question<'_>| -> Result<Decision, At<Infallible>> {
                         let Question::Frame {
@@ -146,7 +152,7 @@ fn approved_native_frames_reencode_exactly_under_independent_decoder() {
                                 .eq(input.layout.planes().iter().map(|p| p.role()))
                         );
                         assert_eq!(interpretation.color.bitstream, Some(s.color));
-                        seen.push(FrameFacts::new(interpretation, timing));
+                        seen.push(FrameSummary::new(interpretation, timing));
                         Ok(Decision::choose(choices.first().unwrap()))
                     },
                 );
@@ -162,7 +168,7 @@ fn approved_native_frames_reencode_exactly_under_independent_decoder() {
                     assert_eq!(samples(output), samples(input));
                     assert_eq!(output.timing().pts, input.timing().pts);
                 }
-                decoder.reset().unwrap();
+                decoder.reset(Some(&NoPulse)).unwrap();
                 drop(decoder);
                 assert!(observed.dropped.load(Ordering::SeqCst));
                 assert_eq!(seen.len(), inputs.len());
@@ -203,7 +209,7 @@ fn queued_native_epochs_present_original_facts_to_policy() {
     for threads in [1, 4] {
         let (native, _) = watched(threads);
         let mut seen = Vec::new();
-        let mut decoder = PolicyDecoder::new(
+        let mut decoder = VideoPolicyDecoder::new(
             native,
             |question: Question<'_>| -> Result<Decision, At<Infallible>> {
                 let Question::Frame {
@@ -214,7 +220,7 @@ fn queued_native_epochs_present_original_facts_to_policy() {
                 else {
                     panic!("expected frame decision")
                 };
-                seen.push(FrameFacts::new(interpretation, timing));
+                seen.push(FrameSummary::new(interpretation, timing));
                 Ok(Decision::UsePreset)
             },
         );
@@ -240,7 +246,7 @@ fn queued_native_epochs_present_original_facts_to_policy() {
         decoder
             .configure(&base.clone().with_epoch(99), Some(&NoPulse))
             .unwrap();
-        decoder.end_input().unwrap();
+        decoder.end_input(Some(&NoPulse)).unwrap();
         loop {
             match decoder.receive(Some(&NoPulse)).unwrap() {
                 Receive::Ready(frame) => outputs.push(frame),
@@ -277,7 +283,7 @@ fn one_native_packet_with_multiple_presentations_asks_for_each() {
         .with_input_offset(1234);
     let mut seen = 0;
     let (native, _) = watched(4);
-    let mut decoder = PolicyDecoder::new(
+    let mut decoder = VideoPolicyDecoder::new(
         native,
         |question: Question<'_>| -> Result<Decision, At<Infallible>> {
             let Question::Frame { timing, .. } = question else {
@@ -336,7 +342,7 @@ fn native_refusal_stale_choice_error_cancel_and_unwind_release_held_picture() {
         let (native, observed) = watched(4);
         let stop = Cancel(AtomicBool::new(false));
         let mut token = None;
-        let mut decoder = PolicyDecoder::new(
+        let mut decoder = VideoPolicyDecoder::new(
             native,
             |question: Question<'_>| -> Result<Decision, At<TenantError>> {
                 let Question::Frame { choices, .. } = question else {
@@ -372,7 +378,7 @@ fn native_refusal_stale_choice_error_cancel_and_unwind_release_held_picture() {
                 SendStatus::Accepted
             );
         }
-        decoder.end_input().unwrap();
+        decoder.end_input(Some(&NoPulse)).unwrap();
         let Receive::Ready(old) = decoder
             .receive(Some(&zencodec::how_far::StopOnly::borrowed(&stop)))
             .unwrap()
@@ -409,7 +415,10 @@ fn native_refusal_stale_choice_error_cancel_and_unwind_release_held_picture() {
             decoder.receive(Some(&NoPulse)),
             Err(SessionError::Finished)
         ));
-        assert!(matches!(decoder.reset(), Err(SessionError::Finished)));
+        assert!(matches!(
+            decoder.reset(Some(&NoPulse)),
+            Err(SessionError::Finished)
+        ));
         let pictures = observed.pictures.lock().unwrap();
         assert_eq!(pictures.len(), 2);
         assert!(Arc::ptr_eq(old.picture(), &pictures[0].upgrade().unwrap()));
@@ -442,10 +451,15 @@ fn native_error_keeps_rav1d_whereat_trace_through_policy_and_erasure() {
         ));
     }
     let (native, observed) = watched(1);
-    check(&mut PolicyDecoder::new(native, PolicySet::new()), &observed);
+    check(
+        &mut VideoPolicyDecoder::new(native, PolicySet::new()),
+        &observed,
+    );
     let (native, observed) = watched(1);
-    let mut erased =
-        zencodec_media::session::erase_video_decoder(PolicyDecoder::new(native, PolicySet::new()));
+    let mut erased = zencodec_media::session::erase_video_decoder(VideoPolicyDecoder::new(
+        native,
+        PolicySet::new(),
+    ));
     check(&mut *erased, &observed);
 }
 
@@ -480,7 +494,7 @@ fn guide_default_and_midstream_preview_rule_execute_on_native_frames() {
             assert_eq!(samples(&frame), samples(&inputs[0]));
         }
     }
-    preview.end_input().unwrap();
+    preview.end_input(Some(&NoPulse)).unwrap();
     let error = preview.receive(Some(&NoPulse)).unwrap_err();
     assert!(cause::<At<crate::checked_video::PreviewTransfer>>(&error).frame_count() > 0);
     assert!(preview.is_failed());
@@ -520,7 +534,7 @@ fn guide_native_storage_refusal_precedes_publication_and_keeps_native_cause() {
 
     for threads in [1, 4] {
         let (native, observed) = watched_with_limit(threads, Some(0));
-        let mut decoder = PolicyDecoder::new(
+        let mut decoder = VideoPolicyDecoder::new(
             native,
             |_question: Question<'_>| -> Result<Decision, At<Infallible>> {
                 panic!("publication policy ran despite native storage refusal")
@@ -538,7 +552,7 @@ fn native_factory_workspace_admission_precedes_rav1d_construction() {
     use std::sync::atomic::AtomicUsize;
     for strict in [false, true] {
         let calls = AtomicUsize::new(0);
-        let result = PolicyDecoder::try_new(
+        let result = VideoPolicyDecoder::try_new(
             || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Av1VideoDecoder::with_settings(rav1d_safe::Settings::default())

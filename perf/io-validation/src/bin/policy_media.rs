@@ -219,11 +219,11 @@ mod tests {
         let config = CodecConfig::new(codec, time).with_video(VideoTrackInfo::new(2, 2));
         decoder.configure(&config, Some(&NoPulse)).unwrap();
         decoder.send(&mut first, Some(&NoPulse)).unwrap();
-        decoder.end_input().unwrap();
+        decoder.end_input(Some(&NoPulse)).unwrap();
         let Receive::Ready(retained) = decoder.receive(Some(&NoPulse)).unwrap() else {
             panic!()
         };
-        decoder.reset().unwrap();
+        decoder.reset(Some(&NoPulse)).unwrap();
         decoder
             .configure(&config.with_epoch(1), Some(&NoPulse))
             .unwrap();
@@ -245,10 +245,7 @@ mod tests {
         assert!(next_selection.applies(1, &next));
         drop(decoder);
         assert_eq!(retained.interpretation().config_epoch, 0);
-        assert_eq!(
-            retained.map().unwrap().plane(0).unwrap().code(1, 1),
-            Some(9)
-        );
+        assert_eq!(retained.map().unwrap().plane(0).unwrap().row(1)[1], 9);
         assert_eq!(engine.records().count(), 2);
     }
 

@@ -5,14 +5,14 @@ use crate::fixtures::*;
 use std::sync::Arc;
 use zenavif::{media::Av1VideoDecoder, yuv_convert::*};
 use zencodec::frame::{
-    Crop, Frame, FrameInterpretation, FrameTiming, MappedPlanes, PlaneRole, Presentation,
+    Frame, FrameInterpretation, FrameTiming, MappedPlanes, PlaneRole, Presentation,
 };
 use zencodec::how_far::NoPulse;
-use zencodec_media::frame::{OwnedPlane, OwnedPlanes};
+use zencodec::plane::{PlanarLayout, PlaneBuf, PlaneFormat, PlaneView, SampleStride};
+use zencodec::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
+use zencodec_media::frame::OwnedPlanes;
 use zencodec_media::session::VideoDecoder;
-use zenpixels::plane::{AnyPlane, PlanarLayout, PlaneBuf, PlaneEncoding, PlaneSpec};
-use zenpixels::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
-use zenpixels::{ChannelType, Cicp};
+use zenpixels::{Cicp, PixelRect, SampleType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SitingChoice {
@@ -49,10 +49,10 @@ pub(super) fn mapped_plane<'a>(
     index: usize,
     dimensions: (u32, u32),
     encoding: SampleEncoding,
-) -> Result<AnyPlane<'a>, Refusal> {
+) -> Result<PlaneView<'a>, Refusal> {
     let plane = mapped.plane(index).ok_or(Refusal::Mapping)?;
-    if (plane.width(), plane.height()) != (dimensions.0 as usize, dimensions.1 as usize)
-        || mapped.encoding(index) != Some(PlaneEncoding::Code(encoding))
+    if (plane.width(), plane.height()) != dimensions
+        || plane.format().sample_encoding() != Some(encoding)
     {
         return Err(Refusal::Mapping);
     }
@@ -61,18 +61,23 @@ pub(super) fn mapped_plane<'a>(
 
 /// Padding is not a sample: only active words of row `y` are inspected.
 pub(super) fn row_is_canonical(
-    plane: AnyPlane<'_>,
+    plane: PlaneView<'_>,
     y: usize,
     encoding: SampleEncoding,
 ) -> Result<bool, Refusal> {
     let max = ((1u32 << encoding.code_bits()) - 1) as u16;
-    match plane {
-        AnyPlane::U8(p) => {
-            let row = p.row(y).ok_or(Refusal::Mapping)?;
+    if y >= plane.height() as usize {
+        return Err(Refusal::Mapping);
+    }
+    match plane.format().sample() {
+        SampleType::U8 => {
+            let row = plane.row(y as u32);
             Ok(row.iter().all(|v| u16::from(*v) <= max))
         }
-        AnyPlane::U16(p) => {
-            let row = p.row(y).ok_or(Refusal::Mapping)?;
+        SampleType::U16 => {
+            let row = plane
+                .row_as::<u16>(y as u32)
+                .map_err(|_| Refusal::Mapping)?;
             Ok(row.iter().all(|v| *v <= max))
         }
         _ => Err(Refusal::Mapping),
@@ -84,12 +89,12 @@ fn checked_plane<'a>(
     index: usize,
     dimensions: (u32, u32),
     encoding: SampleEncoding,
-) -> Result<AnyPlane<'a>, Refusal> {
+) -> Result<PlaneView<'a>, Refusal> {
     let plane = mapped_plane(mapped, index, dimensions, encoding)?;
     // Inspect active words before any destination write. A general normalizing
     // bridge could accept shifted/masked words later; this borrowed native path
     // must never pass them to an LSB-only kernel.
-    for y in 0..plane.height() {
+    for y in 0..plane.height() as usize {
         if !row_is_canonical(plane, y, encoding)? {
             return Err(Refusal::Sample);
         }
@@ -115,7 +120,7 @@ pub(super) fn conversion_facts(
         || color.transfer_characteristics != 13
         || color.matrix_coefficients != 1
         || !info.layout.planes().iter().map(|p| p.role()).eq([
-            PlaneRole::Luma,
+            PlaneRole::Y,
             PlaneRole::Cb,
             PlaneRole::Cr,
         ])
@@ -132,9 +137,9 @@ pub(super) fn conversion_facts(
         || encoding.bit_shift() != 0
         || encoding.storage()
             != if bits == 8 {
-                ChannelType::U8
+                SampleType::U8
             } else {
-                ChannelType::U16
+                SampleType::U16
             }
     {
         return Err(Refusal::Encoding);
@@ -168,7 +173,7 @@ pub(super) fn conversion_facts(
         timing: frame.timing(),
         presentation: frame.presentation(),
         assumed_center,
-        output_encoding: SampleEncoding::new(ChannelType::U16, 16, 0).unwrap(),
+        output_encoding: SampleEncoding::new(SampleType::U16, 16, 0).unwrap(),
     })
 }
 
@@ -211,7 +216,7 @@ fn convert(
     let plane = |index| {
         let dimensions = info
             .layout
-            .plane_size(index, geometry.coded_width, geometry.coded_height)
+            .plane_dimensions(index, geometry.coded_width, geometry.coded_height)
             .ok_or(Refusal::Interpretation)?;
         checked_plane(mapped.as_ref(), index, dimensions, encoding)
     };
@@ -224,50 +229,166 @@ fn convert(
     };
     let count = rows_per_strip.min(crop.height as usize);
     let scratch_len = width.checked_mul(count).ok_or(Refusal::Allocation)?;
-    macro_rules! convert_words {
-        ($kind:ident, $f420:ident, $f422:ident, $f444:ident $(, $depth:expr)?) => {{
-            let [AnyPlane::$kind(y), AnyPlane::$kind(u), AnyPlane::$kind(v)] = planes else {
-                return Err(Refusal::Mapping);
-            };
-            let [ys, us, vs] = [y.stride(), u.stride(), v.stride()];
-            let [y, u, v] = [y.into_strided_samples(), u.into_strided_samples(), v.into_strided_samples()];
-            let mut scratch = Vec::new();
-            scratch.try_reserve_exact(scratch_len).map_err(|_| Refusal::Allocation)?;
-            scratch.resize(scratch_len, Default::default());
-            for start in (0..crop.height as usize).step_by(count) {
-                let rows = count.min(crop.height as usize - start);
-                let y_start = crop.y as usize + start;
-                match info.layout.subsampling() {
-                    ChromaSubsampling::Yuv420 => $f420(y, ys, u, us, v, vs, width, height, y_start, rows, range, YuvMatrix::Bt709, $($depth,)? &mut scratch),
-                    ChromaSubsampling::Yuv422 => $f422(y, ys, u, us, v, vs, width, y_start, rows, range, YuvMatrix::Bt709, $($depth,)? &mut scratch),
-                    ChromaSubsampling::Yuv444 => $f444(y, ys, u, us, v, vs, width, y_start, rows, range, YuvMatrix::Bt709, $($depth,)? &mut scratch),
-                    _ => unreachable!(),
-                }
-                for row in 0..rows {
-                    let src = &scratch[row * width + crop.x as usize..][..crop.width as usize];
-                    let dst = &mut destination[(start + row) * stride..][..crop.width as usize];
-                    for (out, pixel) in dst.iter_mut().zip(src) {
-                        *out = [widen(pixel.r, bits), widen(pixel.g, bits), widen(pixel.b, bits)];
-                    }
+    if bits == 8 {
+        if planes.iter().any(|p| p.format().sample() != SampleType::U8) {
+            return Err(Refusal::Mapping);
+        }
+        let [ys, us, vs] = [
+            planes[0].stride_bytes(),
+            planes[1].stride_bytes(),
+            planes[2].stride_bytes(),
+        ];
+        let [y, u, v] = [planes[0].data(), planes[1].data(), planes[2].data()];
+        let mut scratch = Vec::new();
+        scratch
+            .try_reserve_exact(scratch_len)
+            .map_err(|_| Refusal::Allocation)?;
+        scratch.resize(scratch_len, Default::default());
+        for start in (0..crop.height as usize).step_by(count) {
+            let rows = count.min(crop.height as usize - start);
+            let y_start = crop.y as usize + start;
+            match info.layout.subsampling() {
+                ChromaSubsampling::Yuv420 => yuv420_to_rgb8_strip(
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                    width,
+                    height,
+                    y_start,
+                    rows,
+                    range,
+                    YuvMatrix::Bt709,
+                    &mut scratch,
+                ),
+                ChromaSubsampling::Yuv422 => yuv422_to_rgb8_strip(
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                    width,
+                    y_start,
+                    rows,
+                    range,
+                    YuvMatrix::Bt709,
+                    &mut scratch,
+                ),
+                ChromaSubsampling::Yuv444 => yuv444_to_rgb8_strip(
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                    width,
+                    y_start,
+                    rows,
+                    range,
+                    YuvMatrix::Bt709,
+                    &mut scratch,
+                ),
+                _ => unreachable!(),
+            }
+            for row in 0..rows {
+                let src = &scratch[row * width + crop.x as usize..][..crop.width as usize];
+                let dst = &mut destination[(start + row) * stride..][..crop.width as usize];
+                for (out, pixel) in dst.iter_mut().zip(src) {
+                    *out = [
+                        widen(pixel.r, bits),
+                        widen(pixel.g, bits),
+                        widen(pixel.b, bits),
+                    ];
                 }
             }
-        }};
-    }
-    if bits == 8 {
-        convert_words!(
-            U8,
-            yuv420_to_rgb8_strip,
-            yuv422_to_rgb8_strip,
-            yuv444_to_rgb8_strip
-        );
+        }
     } else {
-        convert_words!(
-            U16,
-            yuv420_to_rgb16_strip,
-            yuv422_to_rgb16_strip,
-            yuv444_to_rgb16_strip,
-            bits
-        );
+        if planes
+            .iter()
+            .any(|p| p.format().sample() != SampleType::U16 || !p.stride_bytes().is_multiple_of(2))
+        {
+            return Err(Refusal::Mapping);
+        }
+        let [ys, us, vs] = [
+            planes[0].stride_bytes() / 2,
+            planes[1].stride_bytes() / 2,
+            planes[2].stride_bytes() / 2,
+        ];
+        let y: &[u16] = bytemuck::try_cast_slice(planes[0].data()).map_err(|_| Refusal::Mapping)?;
+        let u: &[u16] = bytemuck::try_cast_slice(planes[1].data()).map_err(|_| Refusal::Mapping)?;
+        let v: &[u16] = bytemuck::try_cast_slice(planes[2].data()).map_err(|_| Refusal::Mapping)?;
+        let mut scratch = Vec::new();
+        scratch
+            .try_reserve_exact(scratch_len)
+            .map_err(|_| Refusal::Allocation)?;
+        scratch.resize(scratch_len, Default::default());
+        for start in (0..crop.height as usize).step_by(count) {
+            let rows = count.min(crop.height as usize - start);
+            let y_start = crop.y as usize + start;
+            match info.layout.subsampling() {
+                ChromaSubsampling::Yuv420 => yuv420_to_rgb16_strip(
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                    width,
+                    height,
+                    y_start,
+                    rows,
+                    range,
+                    YuvMatrix::Bt709,
+                    bits,
+                    &mut scratch,
+                ),
+                ChromaSubsampling::Yuv422 => yuv422_to_rgb16_strip(
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                    width,
+                    y_start,
+                    rows,
+                    range,
+                    YuvMatrix::Bt709,
+                    bits,
+                    &mut scratch,
+                ),
+                ChromaSubsampling::Yuv444 => yuv444_to_rgb16_strip(
+                    y,
+                    ys,
+                    u,
+                    us,
+                    v,
+                    vs,
+                    width,
+                    y_start,
+                    rows,
+                    range,
+                    YuvMatrix::Bt709,
+                    bits,
+                    &mut scratch,
+                ),
+                _ => unreachable!(),
+            }
+            for row in 0..rows {
+                let src = &scratch[row * width + crop.x as usize..][..crop.width as usize];
+                let dst = &mut destination[(start + row) * stride..][..crop.width as usize];
+                for (out, pixel) in dst.iter_mut().zip(src) {
+                    *out = [
+                        widen(pixel.r, bits),
+                        widen(pixel.g, bits),
+                        widen(pixel.b, bits),
+                    ];
+                }
+            }
+        }
     }
     Ok(facts)
 }
@@ -275,20 +396,21 @@ fn convert(
 /// Relabel through the validated layout; the picture's samples do not change.
 fn relayout(
     info: &mut FrameInterpretation,
-    edit: impl FnOnce(&mut Vec<PlaneSpec>, &mut ChromaSiting),
+    edit: impl FnOnce(&mut Vec<PlaneFormat>, &mut ChromaSiting),
 ) {
     let mut planes = info.layout.planes().to_vec();
     let mut siting = info.layout.siting();
     edit(&mut planes, &mut siting);
-    info.layout = PlanarLayout::new(planes, info.layout.subsampling(), siting).unwrap();
+    info.layout = PlanarLayout::new(&planes, info.layout.subsampling(), siting).unwrap();
 }
 fn with_siting(info: &mut FrameInterpretation, siting: ChromaSiting) {
     relayout(info, |_, current| *current = siting);
 }
 fn with_encoding(info: &mut FrameInterpretation, encoding: SampleEncoding) {
+    let sub = info.layout.subsampling();
     relayout(info, |planes, _| {
         for plane in planes {
-            *plane = PlaneSpec::new(plane.role(), PlaneEncoding::Code(encoding));
+            *plane = plane_format(plane.role(), sub, encoding);
         }
     });
 }
@@ -339,7 +461,7 @@ fn planar_native_borrowed_rows_and_odd_crops_match_full_conversion() {
                 std::fs::write(comparison.join("rgb-layout.json"), format!(
                     "{{\"width\":{},\"height\":{},\"frames\":{},\"bits\":{bits},\"subsampling\":\"{sub:?}\",\"full_range\":{full}}}\n",
                     s.width, s.height, frames.len())).unwrap();
-                decoder.reset().unwrap();
+                decoder.reset(Some(&NoPulse)).unwrap();
                 drop(decoder);
                 for (index, (native, input)) in frames.into_iter().zip(inputs).enumerate() {
                     assert_eq!(samples(&native), samples(&input));
@@ -416,13 +538,13 @@ fn planar_native_borrowed_rows_and_odd_crops_match_full_conversion() {
                     assert_eq!(padded_source_rgb, full_rgb);
                     for crop in [
                         native.interpretation().geometry.crop,
-                        Crop {
+                        PixelRect {
                             x: 1,
                             y: 1,
                             width: s.width - 2,
                             height: s.height - 2,
                         },
-                        Crop {
+                        PixelRect {
                             x: s.width - 1,
                             y: s.height - 1,
                             width: 1,
@@ -516,13 +638,10 @@ fn planar_unqualified_interpretations_refuse_before_writing() {
     let centered = reinterpret(&base, |i| with_siting(i, ChromaSiting::Center));
     for frame in [
         reinterpret(&centered, |i| {
-            with_encoding(i, SampleEncoding::new(ChannelType::U16, 10, 6).unwrap())
+            with_encoding(i, SampleEncoding::new(SampleType::U16, 10, 6).unwrap())
         }),
         reinterpret(&centered, |i| {
-            with_encoding(
-                i,
-                SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap(),
-            )
+            with_encoding(i, SampleEncoding::new(SampleType::U8, 8, 0).unwrap())
         }),
     ] {
         let shift = frame
@@ -569,19 +688,19 @@ fn planar_unqualified_interpretations_refuse_before_writing() {
         );
     }
     for crop in [
-        Crop {
+        PixelRect {
             x: u32::MAX,
             y: 0,
             width: 2,
             height: 1,
         },
-        Crop {
+        PixelRect {
             x: 16,
             y: 0,
             width: 2,
             height: 1,
         },
-        Crop {
+        PixelRect {
             x: 0,
             y: 0,
             width: 0,
@@ -656,25 +775,31 @@ fn planar_rejects_noncanonical_active_words_but_not_padding() {
     let mapped = source.map().unwrap();
     let mut planes = Vec::new();
     for p in 0..3 {
-        let AnyPlane::U16(plane) = mapped.plane(p).unwrap() else {
-            unreachable!()
-        };
-        let stride = plane.width() + 3;
-        let mut words = vec![0xffff; stride * plane.height()];
-        for y in 0..plane.height() {
-            let row = plane.row(y).unwrap();
+        let plane = mapped.plane(p).unwrap();
+        assert_eq!(plane.format().sample(), SampleType::U16);
+        let (pw, ph) = (plane.width() as usize, plane.height() as usize);
+        let stride = pw + 3;
+        let mut words = vec![0xffff; stride * ph];
+        for y in 0..ph {
+            let row = plane.row_as::<u16>(y as u32).unwrap();
             words[y * stride..][..row.len()].copy_from_slice(row);
         }
         if p == 2 {
-            words[(plane.height() - 1) * stride + plane.width() - 1] = 1024;
+            words[(ph - 1) * stride + pw - 1] = 1024;
         }
-        planes.push(OwnedPlane::U16(
-            PlaneBuf::new(words, plane.width(), plane.height(), stride).unwrap(),
-        ));
+        planes.push(
+            PlaneBuf::from_samples_strided(
+                words,
+                plane.width(),
+                plane.height(),
+                SampleStride(stride),
+                plane.format(),
+            )
+            .unwrap(),
+        );
     }
-    let encoding = source.interpretation().uniform_code_encoding().unwrap();
     let bad = Frame::new(
-        Arc::new(OwnedPlanes::new(planes, encoding).unwrap()),
+        Arc::new(OwnedPlanes::new(planes)),
         Arc::clone(source.interpretation()),
         source.timing(),
         source.presentation(),
@@ -731,28 +856,26 @@ fn planar_native_signalled_siting_cannot_be_overridden_by_unknown_fallback() {
 fn qualify_packed_publication(native: &Frame, expected: &[[u16; 3]]) {
     use zencodec::{
         At,
-        image::{ImageOutput, OutputError, PackedImageOwner},
-        operation::{Decision, PolicySet, Question, resolve_image},
+        image::{ImageGeometry, ImageInterpretation, ImageOutput, OutputError, PackedImageOwner},
+        operation::{Decision, Question, resolve_image},
         storage::{SharedStorage, StorageBudget},
     };
-    use zenpixels::{ColorContext, Orientation, PixelDescriptor, PixelSlice};
+    use zenpixels::{Orientation, PixelFormat, PixelView};
     struct Owner {
         data: SharedStorage<[u16; 3]>,
         width: u32,
         height: u32,
         stride: usize,
-        color: Arc<ColorContext>,
     }
     impl PackedImageOwner for Owner {
-        fn pixels(&self) -> Result<PixelSlice<'_>, At<OutputError>> {
-            PixelSlice::new(
+        fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
+            PixelView::new(
                 bytemuck::cast_slice(self.data.as_slice()),
                 self.width,
                 self.height,
                 self.stride * 6,
-                PixelDescriptor::RGB16_SRGB,
+                &zenpixels::formats::RGB16_SRGB,
             )
-            .map(|p| p.with_color_context(self.color.clone()))
             .map_err(|e| {
                 At::wrap(OutputError::Mapping(zencodec::frame::MapError::Backend(
                     Box::new(e),
@@ -760,7 +883,8 @@ fn qualify_packed_publication(native: &Frame, expected: &[[u16; 3]]) {
             })
         }
     }
-    let crop = native.interpretation().geometry.crop;
+    let geometry = native.interpretation().geometry;
+    let crop = geometry.crop;
     let stride = crop.width as usize + 5;
     let pool = StorageBudget::new(stride * crop.height as usize * 6, 1);
     let mut data = pool
@@ -780,10 +904,15 @@ fn qualify_packed_publication(native: &Frame, expected: &[[u16; 3]]) {
         width: crop.width,
         height: crop.height,
         stride,
-        color: Arc::new(ColorContext::from_cicp(Cicp::SRGB)),
     };
-    let image =
-        ImageOutput::from_frame_pixels(native.clone(), owner, Orientation::Identity).unwrap();
+    let image_geometry = ImageGeometry {
+        canvas_width: geometry.coded_width,
+        canvas_height: geometry.coded_height,
+        region: crop,
+    };
+    let mut interp = ImageInterpretation::packed(image_geometry, Orientation::Identity);
+    interp.timing = Some(native.timing());
+    let image = ImageOutput::from_packed_owner(owner, Vec::new(), interp).unwrap();
     let calls = std::cell::Cell::new(0);
     let image = resolve_image(
         image,
@@ -796,19 +925,13 @@ fn qualify_packed_publication(native: &Frame, expected: &[[u16; 3]]) {
             else {
                 panic!()
             };
-            assert!(current.frame.is_none());
-            assert_eq!(
-                current.source_frame.unwrap().encoding,
-                Some(facts.source.uniform_code_encoding().unwrap())
-            );
+            assert_eq!(current.geometry, image_geometry);
             assert_eq!(current.timing, Some(facts.timing));
-            assert_eq!(current.presentation, Some(facts.presentation));
-            assert_eq!(current.packed, Some(PixelDescriptor::RGB16_SRGB));
-            assert!(Arc::ptr_eq(image.source_frame().unwrap(), &facts.source));
+            assert_eq!(current.packed, Some(PixelFormat::RGB16_SRGB));
             image
                 .with_pixels(|p| {
                     assert_eq!(p.row(0).as_ptr() as usize, address);
-                    assert_eq!(p.color_context().unwrap().cicp, Some(Cicp::SRGB));
+                    assert_eq!(p.format().color().project_cicp().ok(), Some(Cicp::SRGB));
                     for y in 0..crop.height as usize {
                         assert_eq!(
                             p.row(y as u32),
@@ -825,7 +948,6 @@ fn qualify_packed_publication(native: &Frame, expected: &[[u16; 3]]) {
             calls.set(calls.get() + 1);
             Ok(Decision::UsePreset)
         },
-        PolicySet::new(),
         Some(&NoPulse),
     )
     .unwrap()

@@ -118,7 +118,7 @@ mod native_codec {
     use zencodec::decode::DecoderConfig;
     use zencodec::encode::EncoderConfig;
     use zencodec_io::{CollectSink, DriveOptions, drive_from_read_at};
-    use zenpixels::{PixelDescriptor, PixelSlice};
+    use zenpixels::PixelView;
 
     #[test]
     fn real_codec_requests_run_through_the_reused_transport() {
@@ -134,7 +134,7 @@ mod native_codec {
                 ]);
             }
         }
-        let pixels = PixelSlice::new(&raw, w, h, stride, PixelDescriptor::RGBA8_SRGB).unwrap();
+        let pixels = PixelView::new(&raw, w, h, stride, &zenpixels::formats::RGBA8_SRGB).unwrap();
         let bytes = QoiEncoderConfig::new().encode(pixels.clone()).unwrap();
         for rtt in [0.0, 160.0] {
             for cache in [0, 131072] {
@@ -174,8 +174,8 @@ mod native_codec {
                     )
                     .unwrap();
                     assert!(sink.finished());
-                    let out = sink.as_pixel_slice().unwrap();
-                    assert_eq!(out.descriptor(), PixelDescriptor::RGBA8);
+                    let out = sink.as_pixel_view().unwrap();
+                    assert_eq!(out.format().layout(), zenpixels::SampleLayout::RGBA8);
                     for y in 0..h {
                         assert_eq!(out.row(y), pixels.row(y));
                     }

@@ -14,11 +14,11 @@ zenpixels = ">=0.5.0, <0.6.0"
 zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false }
 enough = "0.4.4"
 bytemuck = "1.25.2"
-zenavif = { git = "https://github.com/imazen/zenavif", rev = "94116d266299f347cfd10a75d440a5bc3b598d2c", features = ["media-encode", "_dev"] }
-rav1d-safe = { git = "https://github.com/imazen/rav1d-safe", rev = "b19aec6561204ff310250bf2bc1b2c6faa42c3b5", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
-zenmp4 = { git = "https://github.com/imazen/zenavif", rev = "94116d266299f347cfd10a75d440a5bc3b598d2c", version = "0.1.0" }
-zenivf = { git = "https://github.com/imazen/zenextras", rev = "403d46b9973a58b212def0602f4dd8cdee9560dc", version = "0.1.0" }
-zenwebm = { git = "https://github.com/imazen/zenextras", rev = "403d46b9973a58b212def0602f4dd8cdee9560dc", version = "0.1.0" }
+zenavif = { git = "https://github.com/imazen/zenavif", rev = "a23110ac040e79cbcc7315ceb3faac0d38954374", features = ["media-encode", "_dev"] }
+rav1d-safe = { git = "https://github.com/imazen/rav1d-safe", rev = "1c1377c44136770483af55770088a68f54bc87cd", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+zenmp4 = { git = "https://github.com/imazen/zenavif", rev = "a23110ac040e79cbcc7315ceb3faac0d38954374", version = "0.1.0" }
+zenivf = { git = "https://github.com/imazen/zenextras", rev = "d046a011d29ea1e8db2d95620844117ae35e2ace", version = "0.1.0" }
+zenwebm = { git = "https://github.com/imazen/zenextras", rev = "d046a011d29ea1e8db2d95620844117ae35e2ace", version = "0.1.0" }
 
 [patch.crates-io]
 # Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
@@ -26,9 +26,9 @@ zencodec-io = { path = "../../zencodec-io" }
 zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
 zencodec = { path = "../.." }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
-ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "7e9d296c9e037e626234c9f0e8673d48278f83f0" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
+ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "fc0e81a94765e8cd18bcc081ba960323e04486d0" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }

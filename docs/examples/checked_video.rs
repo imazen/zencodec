@@ -5,11 +5,11 @@ mod ordinary {
     // EXAMPLE: checked_video
     use zenavif::media::Av1VideoDecoder;
     use zencodec::operation::PolicySet;
-    use zencodec_media::policy::{Error, PolicyDecoder};
+    use zencodec_media::policy::{Error, VideoPolicyDecoder};
 
-    pub fn open_video() -> Result<PolicyDecoder<Av1VideoDecoder, PolicySet>, Error> {
+    pub fn open_video() -> Result<VideoPolicyDecoder<Av1VideoDecoder, PolicySet>, Error> {
         // ANCHOR: checked_video
-        let decoder = PolicyDecoder::try_new(Av1VideoDecoder::new, PolicySet::new(), None)?;
+        let decoder = VideoPolicyDecoder::try_new(Av1VideoDecoder::new, PolicySet::new(), None)?;
         // END: checked_video
         // Configure and drive it through VideoDecoder; None adds no per-call Pulse.
         // Every receive checks policy before returning a native Frame.
@@ -23,16 +23,16 @@ mod storage {
     // EXAMPLE: checked_video_storage
     use zenavif::media::{Av1SessionError, Av1VideoDecoder};
     use zencodec::operation::PolicySet;
-    use zencodec_media::policy::PolicyDecoder;
+    use zencodec_media::policy::VideoPolicyDecoder;
 
     pub fn open_video_with_picture_limit(
         picture_bytes: usize,
-    ) -> Result<PolicyDecoder<Av1VideoDecoder, PolicySet>, Av1SessionError> {
+    ) -> Result<VideoPolicyDecoder<Av1VideoDecoder, PolicySet>, Av1SessionError> {
         // ANCHOR: checked_video_storage
         let mut settings = rav1d_safe::Settings::default();
         settings.max_picture_bytes = Some(picture_bytes);
         let native = Av1VideoDecoder::with_settings(settings)?;
-        let decoder = PolicyDecoder::new(native, PolicySet::new());
+        let decoder = VideoPolicyDecoder::new(native, PolicySet::new());
         // END: checked_video_storage
         // Native admission precedes reconstruction. Policy precedes publication.
         // The allowance follows retained frames, including after decoder drop.
@@ -50,7 +50,7 @@ mod tenant {
         At,
         operation::{Decision, OperationPolicy, Question},
     };
-    use zencodec_media::policy::PolicyDecoder;
+    use zencodec_media::policy::VideoPolicyDecoder;
 
     #[derive(Debug)]
     pub struct PreviewTransfer;
@@ -62,7 +62,7 @@ mod tenant {
     impl core::error::Error for PreviewTransfer {}
 
     pub fn open_preview() -> Result<
-        PolicyDecoder<Av1VideoDecoder, impl OperationPolicy<Error = PreviewTransfer>>,
+        VideoPolicyDecoder<Av1VideoDecoder, impl OperationPolicy<Error = PreviewTransfer>>,
         Av1SessionError,
     > {
         let native = Av1VideoDecoder::new()?;
@@ -79,7 +79,7 @@ mod tenant {
             }
             Ok(Decision::UsePreset)
         };
-        let decoder = PolicyDecoder::new(native, policy);
+        let decoder = VideoPolicyDecoder::new(native, policy);
         // END: checked_video_rule
         // This gate does not convert YUV/GBR, tone-map or prove a RAM bound.
         // The renderer must still validate its complete conversion route.

@@ -1,12 +1,14 @@
 use crate::{fixtures, pixel_guide};
 use zencodec::{CodecSet, Orientation};
 use zenjpeg::JpegDecoderConfig;
-use zenpixels::{ColorContext, PixelDescriptor, PixelSlice, TransferFunction};
+use zenpixels::{
+    AlphaMode, ColorSpace, PixelFormat, PixelView, RenderingIntent, SampleLayout, Transfer,
+};
 
 #[test]
 fn stored_requests_execute_native_jpeg_templates_without_changing_bytes_or_pixels() {
     use zencodec::encode::EncoderConfig;
-    use zencodec::operation::{DecodeRequest, EncodeRequest};
+    use zencodec::operation::{DecodeOptions, EncodeOptions};
     for progressive in [false, true] {
         let config = fixtures::config(progressive, true);
         let raw = fixtures::raw();
@@ -14,13 +16,13 @@ fn stored_requests_execute_native_jpeg_templates_without_changing_bytes_or_pixel
         let codecs = CodecSet::new()
             .with_encoder(config)
             .with_decoder(JpegDecoderConfig::new());
-        let encoded = EncodeRequest::new(zencodec::ImageFormat::Jpeg)
+        let encoded = EncodeOptions::new(zencodec::ImageFormat::Jpeg)
             .encode(&codecs, fixtures::pixels(&raw))
             .unwrap();
         assert_eq!(encoded.data(), direct.data());
         let direct_pixels = codecs.decode(encoded.data()).unwrap();
-        let decoded = DecodeRequest::new()
-            .with_output(PixelDescriptor::RGB8_SRGB)
+        let decoded = DecodeOptions::new()
+            .require_pixel_format(PixelFormat::RGB8_SRGB)
             .decode(&codecs, encoded.data())
             .unwrap();
         for y in 0..fixtures::HEIGHT {
@@ -39,7 +41,7 @@ fn production_resolver_selects_native_jpeg_jobs_and_preserves_direct_output() {
     use zencodec::{
         At, ImageFormat,
         encode::{EncoderConfig, Fidelity, FidelityTargetError},
-        operation::{Decision, EncodeRequest, Question, Selection},
+        operation::{Decision, EncodeOptions, Question, Selection},
     };
     for progressive in [false, true] {
         let config = fixtures::config(progressive, true);
@@ -50,7 +52,7 @@ fn production_resolver_selects_native_jpeg_jobs_and_preserves_direct_output() {
             Fidelity::codec_quality(35.0),
             Fidelity::codec_quality(80.0),
         ];
-        let request = EncodeRequest::new(ImageFormat::Jpeg).preferring_fidelity(targets.to_vec());
+        let request = EncodeOptions::new(ImageFormat::Jpeg).prefer_fidelities(targets.to_vec());
         for index in [1, 2] {
             let mut calls = 0;
             let actual = request
@@ -104,6 +106,7 @@ fn production_resolver_selects_native_jpeg_jobs_and_preserves_direct_output() {
                 .next()
                 .unwrap()
                 .selected
+                .as_ref()
                 .unwrap()
             else {
                 panic!()
@@ -112,8 +115,8 @@ fn production_resolver_selects_native_jpeg_jobs_and_preserves_direct_output() {
             assert_eq!(selected.preference_index, index);
             assert_eq!(calls, 1);
         }
-        let error = EncodeRequest::new(ImageFormat::Jpeg)
-            .with_fidelity(Fidelity::Lossless)
+        let error = EncodeOptions::new(ImageFormat::Jpeg)
+            .require_fidelity(Fidelity::Lossless)
             .encode(&set, fixtures::pixels(&raw))
             .unwrap_err();
         assert!(matches!(
@@ -125,8 +128,12 @@ fn production_resolver_selects_native_jpeg_jobs_and_preserves_direct_output() {
 
 #[test]
 fn finishing_native_jpeg_does_not_release_the_callers_admitted_raster() {
-    use zencodec::{ImageFormat, encode::EncoderConfig, operation::EncodeRequest};
-    use zencodec_io::storage::{StorageBudget, StorageError};
+    use zencodec::{
+        ImageFormat,
+        encode::EncoderConfig,
+        operation::EncodeOptions,
+        storage::{BudgetError, StorageBudget},
+    };
     let original = fixtures::raw();
     let budget = StorageBudget::new(original.len(), 1);
     let mut owned = budget.bytes(original.len()).unwrap();
@@ -137,7 +144,7 @@ fn finishing_native_jpeg_does_not_release_the_callers_admitted_raster() {
         .encode(fixtures::pixels(&original))
         .unwrap();
     let codecs = CodecSet::new().with_encoder(fixtures::config(true, true));
-    let encoded = EncodeRequest::new(ImageFormat::Jpeg)
+    let encoded = EncodeOptions::new(ImageFormat::Jpeg)
         .encode(&codecs, fixtures::pixels(shared.as_slice()))
         .unwrap();
     assert_eq!(encoded.data(), expected.data());
@@ -148,7 +155,7 @@ fn finishing_native_jpeg_does_not_release_the_callers_admitted_raster() {
     assert_eq!(budget.reserved_bytes(), original.len());
     assert!(matches!(
         budget.bytes(1),
-        Err(StorageError::Objects { limit: 1 })
+        Err(BudgetError::Objects { limit: 1 })
     ));
     drop(shared);
     assert_eq!(budget.reserved_bytes(), original.len());
@@ -168,8 +175,8 @@ fn migration_display_conversion_keeps_pixels_and_residual_orientation() {
         let (converted, orientation) = pixel_guide::decode_for_display(&source).unwrap();
         assert_eq!(orientation, Orientation::Rotate90);
         assert_eq!(orientation, native.info().orientation);
-        assert_eq!(converted.descriptor(), PixelDescriptor::BGRA8_SRGB);
-        assert_eq!(native.pixels().descriptor(), PixelDescriptor::RGB8_SRGB);
+        assert_eq!(converted.format(), &PixelFormat::BGRA8_SRGB);
+        assert_eq!(native.pixels().format(), &PixelFormat::RGB8_SRGB);
         assert_eq!(
             (converted.width(), converted.height()),
             (fixtures::WIDTH, fixtures::HEIGHT)
@@ -181,7 +188,7 @@ fn migration_display_conversion_keeps_pixels_and_residual_orientation() {
                 .as_chunks::<3>()
                 .0
                 .iter()
-                .zip(converted.as_slice().row(y).as_chunks::<4>().0.iter())
+                .zip(converted.as_view().row(y).as_chunks::<4>().0.iter())
             {
                 assert_eq!(bgra, &[rgb[2], rgb[1], rgb[0], 255]);
             }
@@ -211,11 +218,11 @@ fn framebuffer(stride: usize, trim_last: bool) -> Vec<u8> {
 #[test]
 fn migration_framebuffer_conversion_supports_stride_and_trimmed_final_padding() {
     let dense = framebuffer(28, false);
-    let dense_view = PixelSlice::new(&dense, 7, 5, 28, PixelDescriptor::BGRA8_SRGB).unwrap();
+    let dense_view = PixelView::new(&dense, 7, 5, 28, &zenpixels::formats::BGRA8_SRGB).unwrap();
     let expected = pixel_guide::encode_framebuffer(dense_view).unwrap();
     for (stride, trim) in [(28, false), (40, false), (40, true)] {
         let data = framebuffer(stride, trim);
-        let view = PixelSlice::new(&data, 7, 5, stride, PixelDescriptor::BGRA8_SRGB).unwrap();
+        let view = PixelView::new(&data, 7, 5, stride, &zenpixels::formats::BGRA8_SRGB).unwrap();
         let rgb = pixel_guide::rgb_for_jpeg(view.clone()).unwrap();
         for y in 0..5 {
             for (input, output) in view
@@ -223,7 +230,7 @@ fn migration_framebuffer_conversion_supports_stride_and_trimmed_final_padding() 
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .zip(rgb.as_slice().row(y).as_chunks::<3>().0.iter())
+                .zip(rgb.as_view().row(y).as_chunks::<3>().0.iter())
             {
                 assert_eq!(output, &[input[2], input[1], input[0]]);
             }
@@ -241,25 +248,35 @@ fn migration_framebuffer_conversion_supports_stride_and_trimmed_final_padding() 
 fn migration_framebuffer_refuses_transparency_and_unresolved_color() {
     let mut data = framebuffer(40, true);
     data[4 * 40 + 6 * 4 + 3] = 254;
-    let view = PixelSlice::new(&data, 7, 5, 40, PixelDescriptor::BGRA8_SRGB).unwrap();
+    let view = PixelView::new(&data, 7, 5, 40, &zenpixels::formats::BGRA8_SRGB).unwrap();
     let error = pixel_guide::encode_framebuffer(view).unwrap_err();
     assert!(
         error
-            .downcast_ref::<zenpixels_convert::At<zenpixels_convert::ConvertError>>()
+            .downcast_ref::<zencodec::At<zenpixels_convert::ConvertError>>()
             .is_some()
     );
     data[4 * 40 + 6 * 4 + 3] = 255;
-    let unknown = PixelDescriptor::BGRA8_SRGB.with_transfer(TransferFunction::Unknown);
-    let view = PixelSlice::new(&data, 7, 5, 40, unknown).unwrap();
+    let unknown = PixelFormat::BGRA8_SRGB
+        .with_transfer(Transfer::Unknown)
+        .unwrap();
+    let view = PixelView::new(&data, 7, 5, 40, &unknown).unwrap();
     assert!(
         pixel_guide::encode_framebuffer(view)
             .unwrap_err()
             .downcast_ref::<pixel_guide::ExpectedSrgbFramebuffer>()
             .is_some()
     );
-    let view = PixelSlice::new(&data, 7, 5, 40, PixelDescriptor::BGRA8_SRGB)
-        .unwrap()
-        .with_color_context(std::sync::Arc::new(ColorContext::default()));
+    let icc_format = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::Icc {
+            profile: fixtures::profile().into(),
+            color_channels: 3,
+            alpha: AlphaMode::Straight,
+            intent: RenderingIntent::default(),
+        },
+    )
+    .unwrap();
+    let view = PixelView::new(&data, 7, 5, 40, &icc_format).unwrap();
     assert!(
         pixel_guide::encode_framebuffer(view)
             .unwrap_err()

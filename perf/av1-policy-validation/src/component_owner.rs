@@ -3,9 +3,15 @@ use crate::{component_grid::Grid, component_storage::Plane};
 use std::{boxed::Box, cell::Cell, error::Error as StdError, fmt, sync::Arc};
 use zencodec::{
     frame::{FrameTiming, Presentation},
-    image::Meaning,
+    plane::PlaneRole,
 };
-use zenpixels::{ChannelType, ColorContext, PixelDescriptor, PixelSlice, sample::SampleEncoding};
+use zenpixels::{PixelFormat, PixelView, SampleType, sample::SampleEncoding};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OwnerMeaning {
+    Color,
+    Component(PlaneRole),
+}
 
 type Cause = Box<dyn StdError + Send + Sync>;
 pub(crate) enum Error {
@@ -45,24 +51,23 @@ impl StdError for Error {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Representation {
     Packed {
-        descriptor: PixelDescriptor,
-        color: Option<Arc<ColorContext>>,
+        format: PixelFormat,
     },
     Component {
-        channel: ChannelType,
+        channel: SampleType,
         encoding: Option<SampleEncoding>,
         grid: Grid,
     },
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Spec {
-    pub meaning: Meaning,
+    pub meaning: OwnerMeaning,
     pub dimensions: (usize, usize),
     pub representation: Representation,
 }
 
 pub(crate) enum Samples<'a> {
-    Packed(PixelSlice<'a>),
+    Packed(PixelView<'a>),
     Component {
         plane: Plane<'a>,
         encoding: Option<SampleEncoding>,
@@ -72,14 +77,9 @@ pub(crate) enum Samples<'a> {
 impl Samples<'_> {
     fn agrees(&self, expected: &Spec) -> bool {
         match (self, &expected.representation) {
-            (Self::Packed(p), Representation::Packed { descriptor, color }) => {
-                (p.width() as usize, p.rows() as usize) == expected.dimensions
-                    && p.descriptor() == *descriptor
-                    && match (p.color_context(), color.as_ref()) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
-                        _ => false,
-                    }
+            (Self::Packed(p), Representation::Packed { format }) => {
+                (p.width() as usize, p.height() as usize) == expected.dimensions
+                    && p.format() == format
             }
             (
                 Self::Component {
@@ -151,7 +151,7 @@ impl Image {
     }
 }
 pub(crate) struct CheckedPlane<'a> {
-    pub meaning: &'a Meaning,
+    pub meaning: &'a OwnerMeaning,
     pub samples: Samples<'a>,
 }
 pub(crate) struct CheckedMap<'a> {

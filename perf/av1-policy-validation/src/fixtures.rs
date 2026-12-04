@@ -1,21 +1,17 @@
 //! Native frame and IVF helpers adapted from zenavif ea055f7d's
 //! tests/media_session.rs and examples/media_ivf.rs. Test artifacts only.
 use std::{path::Path, process::Command, sync::Arc};
-use zenpixels::plane::{AnyPlane, PlanarLayout, PlaneBuf, PlaneEncoding, PlaneSpec};
-use zenpixels::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
-
 use zenavif::media::{Av1EncodeSettings, Av1VideoEncoder};
 use zencodec::how_far::NoPulse;
+use zencodec::plane::{PlanarLayout, PlaneBuf, PlaneFormat, PlaneRole, PlaneView, SampleStride};
+use zencodec::sample::{ChromaSiting, ChromaSubsampling, SampleEncoding};
 use zencodec::time::{TimeBase, Timestamp};
 use zencodec_media::{
-    frame::{
-        Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlane, OwnedPlanes, PlaneRole,
-        Presentation,
-    },
+    frame::{Frame, FrameGeometry, FrameInterpretation, FrameTiming, OwnedPlanes, Presentation},
     packet::Packet,
     session::{CodecConfig, Receive, SendStatus, SessionError, VideoDecoder, VideoEncoder},
 };
-use zenpixels::{ChannelType, Cicp};
+use zenpixels::{BitPacking, Cicp, SampleType};
 
 pub const TB: TimeBase = TimeBase::MILLIS;
 
@@ -30,6 +26,36 @@ pub fn settings(bits: u8, sub: ChromaSubsampling, identity: bool) -> Av1EncodeSe
         .with_threads(1)
 }
 
+pub fn plane_format(
+    role: PlaneRole,
+    sub: ChromaSubsampling,
+    encoding: SampleEncoding,
+) -> PlaneFormat {
+    let storage = encoding.storage();
+    let packing = if encoding.bit_shift() == 0 && encoding.code_bits() == storage.bits() {
+        BitPacking::Full
+    } else if encoding.bit_shift() == 0 {
+        BitPacking::lsb(encoding.code_bits()).unwrap()
+    } else if encoding.code_bits() + encoding.bit_shift() == storage.bits() {
+        BitPacking::msb(encoding.code_bits()).unwrap()
+    } else {
+        BitPacking::shifted(encoding.code_bits(), encoding.bit_shift()).unwrap()
+    };
+    let fmt = PlaneFormat::new(role, storage)
+        .try_with_packing(packing)
+        .unwrap();
+    if role.is_chroma() {
+        match sub {
+            ChromaSubsampling::Yuv420 => fmt.with_subsampling_420(),
+            ChromaSubsampling::Yuv422 => fmt.with_subsampling_422(),
+            ChromaSubsampling::Yuv444 | ChromaSubsampling::Mono => fmt,
+            other => panic!("unsupported subsampling {other:?}"),
+        }
+    } else {
+        fmt
+    }
+}
+
 /// One integer encoding across `roles`, checked by the shared layout.
 pub fn uniform_layout(
     roles: &[PlaneRole],
@@ -37,31 +63,23 @@ pub fn uniform_layout(
     siting: ChromaSiting,
     encoding: SampleEncoding,
 ) -> PlanarLayout {
-    let planes = roles
+    let planes: Vec<_> = roles
         .iter()
-        .map(|&role| PlaneSpec::new(role, PlaneEncoding::Code(encoding)))
+        .map(|&role| plane_format(role, sub, encoding))
         .collect();
-    PlanarLayout::new(planes, sub, siting).unwrap()
+    PlanarLayout::new(&planes, sub, siting).unwrap()
 }
 
 /// Integer encoding the held layout gives plane `index`.
 pub fn code_encoding(info: &FrameInterpretation, index: usize) -> SampleEncoding {
-    match info.layout.planes()[index].encoding() {
-        PlaneEncoding::Code(encoding) => encoding,
-        other => panic!("AV1 plane {index} is not integer coded: {other:?}"),
-    }
+    info.layout.planes()[index]
+        .sample_encoding()
+        .unwrap_or_else(|| panic!("AV1 plane {index} is not integer coded"))
 }
 
 /// Borrowed storage bytes and byte stride, for the byte-level model comparison.
-pub fn strided_bytes(plane: AnyPlane<'_>) -> (&[u8], usize) {
-    match plane {
-        AnyPlane::U8(p) => (p.into_strided_samples(), p.stride()),
-        AnyPlane::U16(p) => (
-            bytemuck::cast_slice(p.into_strided_samples()),
-            p.stride() * 2,
-        ),
-        other => panic!("unexpected AV1 storage {:?}", other.channel_type()),
-    }
+pub fn strided_bytes(plane: PlaneView<'_>) -> (&[u8], usize) {
+    (plane.data(), plane.stride_bytes())
 }
 
 pub fn frame(s: &Av1EncodeSettings, index: usize) -> Frame {
@@ -77,6 +95,23 @@ pub fn frame(s: &Av1EncodeSettings, index: usize) -> Frame {
         ChromaSubsampling::Yuv444 => vec![(w, h); 3],
         other => panic!("unsupported test layout {other:?}"),
     };
+    let encoding = SampleEncoding::new(
+        if s.bit_depth == 8 {
+            SampleType::U8
+        } else {
+            SampleType::U16
+        },
+        s.bit_depth,
+        0,
+    )
+    .unwrap();
+    let roles = if s.subsampling == ChromaSubsampling::Mono {
+        vec![PlaneRole::Y]
+    } else if s.color.matrix_coefficients == 0 {
+        vec![PlaneRole::G, PlaneRole::B, PlaneRole::R]
+    } else {
+        vec![PlaneRole::Y, PlaneRole::Cb, PlaneRole::Cr]
+    };
     let mask = (1u32 << s.bit_depth) - 1;
     let planes = dims
         .into_iter()
@@ -90,38 +125,36 @@ pub fn frame(s: &Av1EncodeSettings, index: usize) -> Frame {
                     words[y * stride + x] = ((seed.wrapping_mul(997) ^ (seed >> 2)) & mask) as u16;
                 }
             }
+            let fmt = plane_format(roles[c], s.subsampling, encoding);
             if s.bit_depth == 8 {
                 let words: Vec<u8> = words.into_iter().map(|v| v as u8).collect();
-                OwnedPlane::U8(PlaneBuf::new(words, width, height, stride).unwrap())
+                PlaneBuf::from_samples_strided(
+                    words,
+                    width as u32,
+                    height as u32,
+                    SampleStride(stride),
+                    fmt,
+                )
+                .unwrap()
             } else {
-                OwnedPlane::U16(PlaneBuf::new(words, width, height, stride).unwrap())
+                PlaneBuf::from_samples_strided(
+                    words,
+                    width as u32,
+                    height as u32,
+                    SampleStride(stride),
+                    fmt,
+                )
+                .unwrap()
             }
         })
         .collect();
-    let encoding = SampleEncoding::new(
-        if s.bit_depth == 8 {
-            ChannelType::U8
-        } else {
-            ChannelType::U16
-        },
-        s.bit_depth,
-        0,
-    )
-    .unwrap();
-    let roles = if s.subsampling == ChromaSubsampling::Mono {
-        vec![PlaneRole::Luma]
-    } else if s.color.matrix_coefficients == 0 {
-        vec![PlaneRole::Green, PlaneRole::Blue, PlaneRole::Red]
-    } else {
-        vec![PlaneRole::Luma, PlaneRole::Cb, PlaneRole::Cr]
-    };
     let mut interpretation = FrameInterpretation::new(
         FrameGeometry::full(s.width, s.height),
         uniform_layout(&roles, s.subsampling, s.siting, encoding),
     );
     interpretation.color = zencodec::frame::ColorClaim::new(None, None, Some(s.color));
     Frame::new(
-        Arc::new(OwnedPlanes::new(planes, encoding).unwrap()),
+        Arc::new(OwnedPlanes::new(planes)),
         Arc::new(interpretation),
         FrameTiming::at(Timestamp::new(index as i64 * 40, TB)).with_duration_ticks(40),
         Presentation::default(),
@@ -143,7 +176,7 @@ pub fn encode(settings: Av1EncodeSettings, frames: &[Frame]) -> (CodecConfig, Ve
             packets.push(packet);
         }
     }
-    encoder.end_input().unwrap();
+    encoder.end_input(Some(&NoPulse)).unwrap();
     loop {
         match encoder.receive(Some(&NoPulse)).unwrap() {
             Receive::Ready(packet) => packets.push(packet),
@@ -174,7 +207,7 @@ pub fn decode<D: VideoDecoder>(
             outputs.push(frame);
         }
     }
-    decoder.end_input()?;
+    decoder.end_input(stop)?;
     loop {
         match decoder.receive(stop)? {
             Receive::Ready(frame) => outputs.push(frame),
@@ -189,13 +222,21 @@ pub fn samples(frame: &Frame) -> Vec<u8> {
     let mapping = frame.map().unwrap();
     let mut bytes = Vec::new();
     for c in 0..mapping.plane_count() {
-        match mapping.plane(c).unwrap() {
-            AnyPlane::U8(plane) => plane.rows().for_each(|row| bytes.extend_from_slice(row)),
-            AnyPlane::U16(plane) => plane
-                .rows()
-                .flatten()
-                .for_each(|word| bytes.extend_from_slice(&word.to_le_bytes())),
-            other => panic!("unexpected AV1 storage {:?}", other.channel_type()),
+        let plane = mapping.plane(c).unwrap();
+        match plane.format().sample() {
+            SampleType::U8 => {
+                for y in 0..plane.height() {
+                    bytes.extend_from_slice(plane.row(y));
+                }
+            }
+            SampleType::U16 => {
+                for y in 0..plane.height() {
+                    for word in plane.row_as::<u16>(y).unwrap() {
+                        bytes.extend_from_slice(&word.to_le_bytes());
+                    }
+                }
+            }
+            other => panic!("unexpected AV1 storage {other:?}"),
         }
     }
     bytes

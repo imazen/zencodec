@@ -26,7 +26,9 @@ int main(int argc, char **argv) {
   if (!width || !height || (channels != 3 && channels != 4) ||
       (uint64_t)width * height * channels * sizeof(float) > 256 * 1024 * 1024)
     return 3;
-  cmsHPROFILE source = cmsOpenProfileFromFile(argv[1], "r");
+  cmsHPROFILE source = !strcmp(argv[1], "--srgb")
+      ? cmsCreate_sRGBProfile()
+      : cmsOpenProfileFromFile(argv[1], "r");
   cmsHPROFILE target = cmsOpenProfileFromFile(argv[2], "r");
   if (!source || !target || cmsGetColorSpace(source) != cmsSigRgbData ||
       cmsGetColorSpace(target) != cmsSigRgbData) return 4;

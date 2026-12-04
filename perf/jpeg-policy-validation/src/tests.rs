@@ -4,13 +4,13 @@ use zencodec::decode::{
     Decode, DecodeJob, DecodeRowSink, DecoderConfig, Event, IncrementalDecode, Input, InputRequest,
     Progress, StepError, StreamingDecode,
 };
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 use zencodec::metadata_rewrite::{Action as RewriteAction, RewriteRequest};
 use zencodec::{ImageInfo, MetadataPolicy, NoPulse, OrientationHint};
 use zencodec_io::{CollectSink, DriveOptions, drive_from_read_at, drive_from_slice};
 use zenjpeg::JpegDecoderConfig;
 use zenjpeg::container::marker;
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 use crate::{policy, policy_disclosure};
 #[path = "../../io-validation/src/transport_model.rs"]
@@ -51,7 +51,7 @@ impl<D: IncrementalDecode> IncrementalDecode for Observed<D> {
             let info = self.inner.info().expect("metadata event has a snapshot");
             let metadata = info.metadata();
             self.metadata.push(Snapshot {
-                supplied: input.bytes.len(),
+                supplied: input.end() as usize,
                 orientation: info.orientation,
                 icc: metadata.icc_profile.as_ref().map_or(0, |v| v.len()),
                 xmp: metadata.xmp.as_ref().map_or(0, |v| v.len()),
@@ -59,7 +59,7 @@ impl<D: IncrementalDecode> IncrementalDecode for Observed<D> {
         }
         if matches!(progress.event, Event::Rows { .. }) {
             self.row_inputs
-                .push((input.bytes.len(), input.reaches_end()));
+                .push((input.end() as usize, input.reaches_end()));
         }
         Ok(progress)
     }
@@ -69,8 +69,8 @@ impl<D: IncrementalDecode> IncrementalDecode for Observed<D> {
     fn info(&self) -> Option<&ImageInfo> {
         self.inner.info()
     }
-    fn output_descriptor(&self) -> Option<PixelDescriptor> {
-        self.inner.output_descriptor()
+    fn output_pixel_format(&self) -> Option<PixelFormat> {
+        self.inner.output_pixel_format()
     }
 }
 
@@ -81,10 +81,9 @@ fn encoder_output_timing_depends_on_configuration_and_rows_remain_bit_exact() {
         let cfg = config(progressive, optimized);
         let oracle_encode = cfg.clone().encode(pixels(&raw)).unwrap();
         for strip in [1, 7, 16] {
-            let mut encoder = cfg.clone().job().encoder().unwrap();
-            let timing = encoder
-                .begin(WIDTH, HEIGHT, PixelDescriptor::RGB8_SRGB)
-                .unwrap();
+            let decl = EncodeDeclaration::new(WIDTH, HEIGHT, PixelFormat::RGB8_SRGB);
+            let mut encoder = cfg.clone().job().row_encoder(&decl).unwrap();
+            let timing = encoder.plan().timing;
             assert_eq!(timing.streams(), !progressive && !optimized);
             let mut output = Vec::new();
             encoder.take_output(&mut output);
@@ -92,12 +91,12 @@ fn encoder_output_timing_depends_on_configuration_and_rows_remain_bit_exact() {
             let mut y = 0;
             while y < HEIGHT {
                 let rows = strip.min(HEIGHT - y);
-                let view = zenpixels::PixelSlice::new(
+                let view = zenpixels::PixelView::new(
                     &raw[y as usize * STRIDE..],
                     WIDTH,
                     rows,
                     STRIDE,
-                    PixelDescriptor::RGB8_SRGB,
+                    &zenpixels::formats::RGB8_SRGB,
                 )
                 .unwrap();
                 encoder.push_rows(view).unwrap();
@@ -190,13 +189,43 @@ fn late_metadata_exercises_whole_file_incremental_pixels_and_snapshot_completene
                     .unwrap()
                     .decode()
                     .unwrap();
-                let mut observed = Observed::new(
+                let mut native_observed = Observed::new(
                     JpegDecoderConfig::new()
                         .job()
                         .with_orientation(orient)
                         .dyn_incremental_decoder(&[])
                         .unwrap(),
                 );
+                let mut native_sink = CollectSink::new();
+                let (native_output, _) =
+                    drive_from_slice(&mut native_observed, &source, &mut native_sink, None, 7)
+                        .unwrap();
+                assert!(native_sink.finished());
+                assert_eq!(
+                    (native_output.width, native_output.height),
+                    (buffered.width(), buffered.height())
+                );
+                let pixels = buffered.pixels();
+                for y in 0..pixels.height() {
+                    assert_eq!(
+                        native_sink.as_pixel_view().unwrap().row(y),
+                        pixels.row(y),
+                        "native {progressive}/{placement:?}/{orient:?}/row{y}"
+                    );
+                }
+                assert!(
+                    native_observed
+                        .row_inputs
+                        .iter()
+                        .all(|(n, eof)| *n == source.len() && *eof)
+                );
+
+                let mut observed = Observed::new(zencodec::decode::erase_incremental(
+                    zencodec::helpers::WholeFileIncremental::new(
+                        JpegDecoderConfig::new().job().with_orientation(orient),
+                        &[],
+                    ),
+                ));
                 let mut sink = CollectSink::new();
                 let (output, _) =
                     drive_from_slice(&mut observed, &source, &mut sink, None, 7).unwrap();
@@ -205,10 +234,9 @@ fn late_metadata_exercises_whole_file_incremental_pixels_and_snapshot_completene
                     (output.width, output.height),
                     (buffered.width(), buffered.height())
                 );
-                let pixels = buffered.pixels();
-                for y in 0..pixels.rows() {
+                for y in 0..pixels.height() {
                     assert_eq!(
-                        sink.as_pixel_slice().unwrap().row(y),
+                        sink.as_pixel_view().unwrap().row(y),
                         pixels.row(y),
                         "{progressive}/{placement:?}/{orient:?}/row{y}"
                     );
@@ -262,10 +290,10 @@ fn native_row_reader_uses_post_scan_orientation_and_agrees_with_buffered_pixels(
             let mut row = 0;
             while let Some((y_start, pixels)) = stream.next_batch().unwrap() {
                 assert_eq!(y_start, row);
-                for y in 0..pixels.rows() {
+                for y in 0..pixels.height() {
                     assert_eq!(pixels.row(y), buffered.pixels().row(row + y));
                 }
-                row += pixels.rows();
+                row += pixels.height();
             }
             assert_eq!(row, buffered.height());
         }
@@ -385,7 +413,7 @@ fn real_jpeg_requests_run_over_the_reused_imi_model_without_pixel_changes() {
             );
             for y in 0..sink.height() {
                 assert_eq!(
-                    sink.as_pixel_slice().unwrap().row(y),
+                    sink.as_pixel_view().unwrap().row(y),
                     expected.pixels().row(y)
                 );
             }
@@ -396,8 +424,8 @@ fn real_jpeg_requests_run_over_the_reused_imi_model_without_pixel_changes() {
                 data.transferred_bytes,
                 data.rounds,
                 data.now_ms,
-                decoder.metadata[0].supplied,
-                decoder.metadata[0].icc
+                decoder.metadata.first().map_or(0, |m| m.supplied),
+                decoder.metadata.first().map_or(0, |m| m.icc)
             );
             assert!(source.retained() <= cache);
         }
@@ -534,7 +562,7 @@ fn unknown_length_short_reads_do_not_publish_rows_before_full_input() {
             assert!(sink.finished());
             for y in 0..sink.height() {
                 assert_eq!(
-                    sink.as_pixel_slice().unwrap().row(y),
+                    sink.as_pixel_view().unwrap().row(y),
                     expected.pixels().row(y)
                 );
             }
@@ -547,9 +575,9 @@ fn unknown_length_short_reads_do_not_publish_rows_before_full_input() {
             println!(
                 "JPEG_SHORT progressive={progressive} chunk={chunk} file={} header_at={} metadata_events={} header_icc={} rows_at={}",
                 bytes.len(),
-                decoder.metadata[0].supplied,
+                decoder.metadata.first().map_or(0, |m| m.supplied),
                 decoder.metadata.len(),
-                decoder.metadata[0].icc,
+                decoder.metadata.first().map_or(0, |m| m.icc),
                 decoder.row_inputs[0].0
             );
         }

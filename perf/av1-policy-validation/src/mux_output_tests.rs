@@ -798,7 +798,7 @@ fn mux_native_coupled_retimed_encoder_packets_preserve_exact_mp4_timing() {
     use zencodec::{
         At,
         frame::FrameTiming,
-        operation::{Decision, FrameConversionOffer, FrameFacts, Question},
+        operation::{Decision, FrameConversionOffer, FrameSummary, Question},
         storage::StorageBudget,
         time::Timestamp,
     };
@@ -853,7 +853,7 @@ fn mux_native_coupled_retimed_encoder_packets_preserve_exact_mp4_timing() {
     let mut expected = Vec::new();
     for (i, input) in inputs.iter().enumerate() {
         let mut offer =
-            FrameConversionOffer::new(FrameFacts::new(input.interpretation(), timings[i]));
+            FrameConversionOffer::new(FrameSummary::new(input.interpretation(), timings[i]));
         offer.preserves_samples = true;
         offer.preserves_extended_range = true;
         let prepared = operation
@@ -1125,40 +1125,41 @@ struct RasterIvf {
     settings: zenavif::media::Av1EncodeSettings,
     bytes: Vec<u8>,
     seek: bool,
+    plan: zencodec::encode::EncodePlan,
 }
-impl zencodec::encode::Encoder for RasterIvf {
+impl zencodec::encode::RowEncodeStart for RasterIvf {
+    type RowEnc = Self;
+    type Error = io::Error;
+    fn start(
+        mut self,
+        declaration: &zencodec::encode::EncodeDeclaration,
+    ) -> Result<Self::RowEnc, Self::Error> {
+        if declaration.width != self.settings.width
+            || declaration.height != self.settings.height
+            || declaration.pixel_format != zenpixels::PixelFormat::RGB8_SRGB
+        {
+            return Err(io::Error::other("unexpected raster declaration"));
+        }
+        self.seek = declaration.access == zencodec::output_patch::OutputAccess::SeekBack;
+        let timing = if self.seek {
+            zencodec::encode::OutputTiming::AT_FINISH.with_patches()
+        } else {
+            zencodec::encode::OutputTiming::AT_FINISH
+        };
+        self.plan = zencodec::encode::EncodePlan::rows(timing);
+        Ok(self)
+    }
+}
+impl zencodec::encode::RowEncoder for RasterIvf {
     type Error = io::Error;
     fn reject(op: zencodec::UnsupportedOperation) -> Self::Error {
         io::Error::other(op)
     }
-    fn encode(
-        self,
-        _: zenpixels::PixelSlice<'_>,
-    ) -> Result<zencodec::encode::EncodeOutput, Self::Error> {
-        Err(io::Error::other("qualification uses negotiated rows"))
+    fn plan(&self) -> &zencodec::encode::EncodePlan {
+        &self.plan
     }
-    fn begin_output(
-        &mut self,
-        w: u32,
-        h: u32,
-        desc: zenpixels::PixelDescriptor,
-        access: zencodec::output_patch::OutputAccess,
-    ) -> Result<zencodec::encode::OutputTiming, Self::Error> {
-        if w != self.settings.width
-            || h != self.settings.height
-            || desc != zenpixels::PixelDescriptor::RGB8_SRGB
-        {
-            return Err(io::Error::other("unexpected raster declaration"));
-        }
-        self.seek = access == zencodec::output_patch::OutputAccess::SeekBack;
-        Ok(if self.seek {
-            zencodec::encode::OutputTiming::AT_FINISH.with_patches()
-        } else {
-            zencodec::encode::OutputTiming::AT_FINISH
-        })
-    }
-    fn push_rows(&mut self, rows: zenpixels::PixelSlice<'_>) -> Result<(), Self::Error> {
-        for y in 0..rows.rows() {
+    fn push_rows(&mut self, rows: zenpixels::PixelView<'_>) -> Result<(), Self::Error> {
+        for y in 0..rows.height() {
             self.bytes.extend_from_slice(rows.row(y));
         }
         Ok(())
@@ -1198,29 +1199,27 @@ impl zencodec::encode::Encoder for RasterIvf {
 }
 fn rgb_frame(s: &zenavif::media::Av1EncodeSettings, rgb: &[u8]) -> zencodec_media::frame::Frame {
     use std::sync::Arc;
+    use zencodec::plane::{PlaneBuf, PlaneRole};
     use zencodec_media::frame::*;
     assert_eq!(rgb.len(), s.width as usize * s.height as usize * 3);
-    let encoding = SampleEncoding::new(zenpixels::ChannelType::U8, 8, 0).unwrap();
+    let encoding = SampleEncoding::new(zenpixels::SampleType::U8, 8, 0).unwrap();
+    let roles = [PlaneRole::G, PlaneRole::B, PlaneRole::R];
     let planes = [1, 2, 0]
         .into_iter()
-        .map(|c| {
+        .enumerate()
+        .map(|(i, c)| {
             let words: Vec<u8> = rgb.as_chunks::<3>().0.iter().map(|p| p[c]).collect();
-            let (width, height) = (s.width as usize, s.height as usize);
-            OwnedPlane::U8(zenpixels::plane::PlaneBuf::new(words, width, height, width).unwrap())
+            let fmt = plane_format(roles[i], ChromaSubsampling::Yuv444, encoding);
+            PlaneBuf::from_samples(words, s.width, s.height, fmt).unwrap()
         })
         .collect();
     let mut interpretation = FrameInterpretation::new(
         FrameGeometry::full(s.width, s.height),
-        uniform_layout(
-            &[PlaneRole::Green, PlaneRole::Blue, PlaneRole::Red],
-            ChromaSubsampling::Yuv444,
-            s.siting,
-            encoding,
-        ),
+        uniform_layout(&roles, ChromaSubsampling::Yuv444, s.siting, encoding),
     );
     interpretation.color = zencodec::frame::ColorClaim::new(None, None, Some(s.color));
     Frame::new(
-        Arc::new(OwnedPlanes::new(planes, encoding).unwrap()),
+        Arc::new(OwnedPlanes::new(planes)),
         Arc::new(interpretation),
         FrameTiming::at(zencodec::time::Timestamp::new(0, TB)).with_duration_ticks(40),
         Presentation::default(),
@@ -1242,12 +1241,12 @@ fn mux_native_raster_destination_negotiates_and_applies_real_ivf_count_patch() {
     }
     let expected = rgb_frame(&s, &packed);
     let view = || {
-        zenpixels::PixelSlice::new(
+        zenpixels::PixelView::new(
             &data,
             s.width,
             s.height,
             stride,
-            zenpixels::PixelDescriptor::RGB8_SRGB,
+            &zenpixels::formats::RGB8_SRGB,
         )
         .unwrap()
     };
@@ -1256,6 +1255,7 @@ fn mux_native_raster_destination_negotiates_and_applies_real_ivf_count_patch() {
         settings: s.clone(),
         bytes: Vec::new(),
         seek: false,
+        plan: zencodec::encode::EncodePlan::rows(zencodec::encode::OutputTiming::AT_FINISH),
     };
     let mut forward = Vec::new();
     let result = row_encode::encode(

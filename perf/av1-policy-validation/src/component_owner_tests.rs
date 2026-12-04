@@ -12,12 +12,9 @@ use std::{
     },
 };
 use zenavif::media::Av1VideoDecoder;
-use zencodec::{
-    frame::{FrameTiming, MappedPlanes, Presentation},
-    image::Meaning,
-};
+use zencodec::frame::{FrameTiming, MappedPlanes, Presentation};
 use zenpixels::sample::{ChromaSubsampling, CodePlane, SampleEncoding};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 type Cause = Box<dyn StdError + Send + Sync>;
 struct Av1(zencodec::frame::Frame);
@@ -68,8 +65,8 @@ impl Mapping for Av1Map<'_> {
                 bytes,
                 encoding.storage(),
                 Order::Native,
-                p.width(),
-                p.height(),
+                p.width() as usize,
+                p.height() as usize,
                 stride_bytes,
                 encoding.storage().byte_size(),
             )
@@ -97,19 +94,19 @@ fn component_owner_retains_native_picture_across_presentations() {
         for n in 0..mapping.plane_count() {
             let p = mapping.plane(n).unwrap();
             let encoding = code_encoding(source.interpretation(), n);
-            let codes = CodePlane::new(p, encoding).unwrap();
+            let codes = CodePlane::from_plane_view(p, 0, encoding).unwrap();
             expected.push(
-                (0..p.height())
+                (0..p.height() as usize)
                     .map(|y| {
-                        (0..p.width())
+                        (0..p.width() as usize)
                             .map(|x| codes.code(x, y).unwrap())
                             .collect::<Vec<_>>()
                     })
                     .collect::<Vec<_>>(),
             );
             specs.push(Spec {
-                meaning: Meaning::Component(source.interpretation().layout.planes()[n].role()),
-                dimensions: (p.width(), p.height()),
+                meaning: OwnerMeaning::Component(source.interpretation().layout.planes()[n].role()),
+                dimensions: (p.width() as usize, p.height() as usize),
                 representation: Representation::Component {
                     channel: encoding.storage(),
                     encoding: Some(encoding),
@@ -138,7 +135,7 @@ fn component_owner_retains_native_picture_across_presentations() {
         assert_eq!(map.plane_count(), 3);
         for (n, rows) in expected.iter().enumerate() {
             let p = map.plane(n).unwrap().unwrap();
-            assert!(matches!(p.meaning, Meaning::Component(_)));
+            assert!(matches!(p.meaning, OwnerMeaning::Component(_)));
             let Samples::Component {
                 plane,
                 encoding: Some(encoding),
@@ -203,7 +200,7 @@ impl Mapping for PackedMap<'_> {
                 "private backend detail",
             ))),
             Fault::None | Fault::Changed => Ok(Some(Samples::Packed(
-                PixelSlice::new(
+                PixelView::new(
                     &self.0.bytes,
                     if matches!(self.0.fault, Fault::Changed) {
                         1
@@ -212,7 +209,7 @@ impl Mapping for PackedMap<'_> {
                     },
                     1,
                     6,
-                    PixelDescriptor::RGB8_SRGB,
+                    &zenpixels::formats::RGB8_SRGB,
                 )
                 .unwrap(),
             ))),
@@ -227,11 +224,10 @@ fn packed(fault: Fault, calls: Arc<AtomicUsize>) -> Image {
             calls,
         }),
         vec![Spec {
-            meaning: Meaning::Color,
+            meaning: OwnerMeaning::Color,
             dimensions: (2, 1),
             representation: Representation::Packed {
-                descriptor: PixelDescriptor::RGB8_SRGB,
-                color: None,
+                format: PixelFormat::RGB8_SRGB,
             },
         }]
         .into_boxed_slice(),
@@ -242,7 +238,7 @@ fn component_owner_packed_and_native_use_same_mapping_interface() {
     let image = packed(Fault::None, Arc::default());
     let map = image.map(None).unwrap();
     let p = map.plane(0).unwrap().unwrap();
-    assert!(matches!(p.meaning, Meaning::Color));
+    assert!(matches!(p.meaning, OwnerMeaning::Color));
     let Samples::Packed(pixels) = p.samples else {
         panic!()
     };

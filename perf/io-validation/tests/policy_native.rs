@@ -15,11 +15,11 @@ use std::{
 };
 use zenbitmaps::{BmpDecoderConfig, QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::{
-    At, ImageFormat, Metadata, MetadataPolicy, ResourceLimits,
+    At, ImageFormat, Metadata, ResourceLimits,
     decode::DecoderConfig,
     encode::{EncodeJob, EncoderConfig},
 };
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::PixelView;
 
 fn req(effects: Effects) -> Requirements {
     Requirements {
@@ -44,8 +44,8 @@ fn fixture() -> (Vec<u8>, u32, u32, usize) {
     }
     (bytes, w, h, stride)
 }
-fn pixels(f: &(Vec<u8>, u32, u32, usize)) -> PixelSlice<'_> {
-    PixelSlice::new(&f.0, f.1, f.2, f.3, PixelDescriptor::RGBA8_SRGB).unwrap()
+fn pixels(f: &(Vec<u8>, u32, u32, usize)) -> PixelView<'_> {
+    PixelView::new(&f.0, f.1, f.2, f.3, &zenpixels::formats::RGBA8_SRGB).unwrap()
 }
 
 #[test]
@@ -165,10 +165,10 @@ fn malformed_exact_privacy_conflicts_and_missing_carriers_do_not_silently_downgr
 #[allow(deprecated)] // This control retains the legacy best-effort metadata behavior.
 fn native_setter_is_best_effort_but_checked_retention_refuses_before_encoding() {
     let fixture = fixture();
-    let metadata = Metadata::none().with_copyright("Required attribution");
+    let metadata = zenmeta::metadata::with_copyright(Metadata::none(), "Required attribution");
     let legacy = QoiEncoderConfig::new()
         .job()
-        .with_metadata_policy(metadata.clone(), MetadataPolicy::PreserveExact)
+        .with_unfiltered_metadata(metadata.clone())
         .encode(pixels(&fixture))
         .unwrap();
     let decoded = QoiDecoderConfig::new().decode(legacy.data()).unwrap();
@@ -206,7 +206,7 @@ fn native_setter_is_best_effort_but_checked_retention_refuses_before_encoding() 
 #[test]
 fn typed_and_registered_operations_preserve_strided_pixels_and_call_order() {
     let fixture = fixture();
-    let metadata = Metadata::none().with_copyright("Optional attribution");
+    let metadata = zenmeta::metadata::with_copyright(Metadata::none(), "Optional attribution");
     for format in [ImageFormat::Qoi, ImageFormat::Bmp] {
         let mut outputs = Vec::new();
         for erased in [false, true] {
@@ -454,7 +454,7 @@ fn one_stored_request_keeps_profile_requirements_and_its_configured_fallback() {
             let error = request
                 .encode_with(
                     pixels(&fixture),
-                    &Metadata::none().with_copyright("Required"),
+                    &zenmeta::metadata::with_copyright(Metadata::none(), "Required"),
                     &mut resolver,
                     &mut output,
                 )
@@ -553,7 +553,7 @@ fn documented_consumer_calls_preserve_success_decline_and_callback_error() {
     let mut output = Vec::new();
     let error = policy_examples::derivative(
         pixels(&fixture),
-        &Metadata::none().with_copyright("Required rights"),
+        &zenmeta::metadata::with_copyright(Metadata::none(), "Required rights"),
         &mut output,
     )
     .unwrap_err();

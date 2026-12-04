@@ -22,11 +22,11 @@ use zencodec::{
         Auxiliary, ImageInterpretation, ImageOutput, Meaning, OutputError, PackedImageOwner,
         ValueSlice,
     },
-    operation::{Decision, Decline, PolicySet, Question, resolve_image},
-    storage::{SharedStorage, StorageBudget, StorageError},
+    operation::{Decision, Decline, Question, resolve_image},
+    storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenjxl_decoder::api::{JxlColorType, JxlDecoderOptions, JxlOutputBuffer};
-use zenpixels::{ChannelLayout, ChannelType, ColorContext, PixelDescriptor, PixelSlice};
+use zenpixels::{ChannelOrder, FormatCow, PixelFormat, PixelView, SampleType};
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -37,28 +37,23 @@ struct Layout {
 }
 struct Owner {
     planes: Vec<(SharedStorage<u8>, Layout)>,
-    descriptor: PixelDescriptor,
-    color: Option<Arc<ColorContext>>,
+    format: PixelFormat,
 }
 impl PackedImageOwner for Owner {
-    fn pixels(&self) -> Result<PixelSlice<'_>, At<OutputError>> {
+    fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
         let (storage, layout) = &self.planes[0];
-        let mut pixels = PixelSlice::new(
+        PixelView::new_with_format_cow(
             storage.as_slice(),
             layout.width,
             layout.height,
             layout.stride,
-            self.descriptor,
+            FormatCow::Borrowed(&self.format),
         )
         .map_err(|e| {
             At::wrap(OutputError::Mapping(zencodec::frame::MapError::Backend(
                 Box::new(e),
             )))
-        })?;
-        if let Some(color) = &self.color {
-            pixels = pixels.with_color_context(color.clone());
-        }
-        Ok(pixels)
+        })
     }
     fn auxiliary(&self, index: usize) -> Result<Option<ValueSlice<'_>>, At<OutputError>> {
         self.planes
@@ -69,7 +64,7 @@ impl PackedImageOwner for Owner {
                     layout.width,
                     layout.height,
                     layout.stride,
-                    ChannelType::F32,
+                    SampleType::F32,
                 )
             })
             .transpose()
@@ -79,8 +74,7 @@ impl PackedImageOwner for Owner {
 // Interpretation comes from the already qualified native adapter, kept separate
 // from this allocation experiment. No color or auxiliary meaning is invented.
 struct Template {
-    descriptor: PixelDescriptor,
-    color: Option<Arc<ColorContext>>,
+    format: PixelFormat,
     auxiliaries: Vec<Auxiliary>,
     interpretation: ImageInterpretation,
 }
@@ -97,9 +91,7 @@ fn reference(bytes: &[u8]) -> (ImageOutput, Template, usize) {
     let mut cursor = native.images().unwrap();
     let id = native.next(&mut cursor).unwrap().unwrap();
     let image = native.decode(&id, &ImageRequest::new()).unwrap();
-    let (descriptor, color) = image
-        .with_pixels(|p| (p.descriptor(), p.color_context().cloned()))
-        .unwrap();
+    let format = image.with_pixels(|p| p.format().clone()).unwrap();
     let map = image.map().unwrap();
     let mut auxiliaries = Vec::new();
     for index in 1..map.plane_count() {
@@ -109,10 +101,12 @@ fn reference(bytes: &[u8]) -> (ImageOutput, Template, usize) {
         };
         auxiliaries.push(role.clone());
     }
-    let size = mapped_planes(&image).iter().map(|p| p.bytes.len()).sum();
+    let size = mapped_planes(&image)
+        .iter()
+        .map(|p| p.stride * p.height)
+        .sum();
     let template = Template {
-        descriptor,
-        color,
+        format,
         auxiliaries,
         interpretation: image.interpretation().clone(),
     };
@@ -134,12 +128,12 @@ fn reconstruct(
         .with_stop(Arc::new(stop));
     let (mut decoder, mut input) = pixel_decoder(bytes, options)?;
     let mut format = decoder.current_pixel_format().clone();
-    format.color_type = match template.descriptor.layout() {
-        ChannelLayout::Gray => JxlColorType::Grayscale,
-        ChannelLayout::GrayAlpha => JxlColorType::GrayscaleAlpha,
-        ChannelLayout::Rgb => JxlColorType::Rgb,
-        ChannelLayout::Rgba => JxlColorType::Rgba,
-        ChannelLayout::Cmyk => JxlColorType::Cmyk,
+    format.color_type = match template.format.layout().order() {
+        ChannelOrder::Gray => JxlColorType::Grayscale,
+        ChannelOrder::GrayAlpha => JxlColorType::GrayscaleAlpha,
+        ChannelOrder::Rgb => JxlColorType::Rgb,
+        ChannelOrder::Rgba => JxlColorType::Rgba,
+        ChannelOrder::Cmyk | ChannelOrder::CmykInverted => JxlColorType::Cmyk,
         other => panic!("unqualified fixture layout: {other:?}"),
     };
     decoder.set_pixel_format(format);
@@ -161,10 +155,10 @@ fn reconstruct(
             .checked_mul(channels)
             .and_then(|n| n.checked_mul(4))
             .and_then(|n| n.checked_add(padding))
-            .ok_or(StorageError::SizeOverflow)?;
+            .ok_or(BudgetError::SizeOverflow)?;
         let size = stride
             .checked_mul(height)
-            .ok_or(StorageError::SizeOverflow)?;
+            .ok_or(BudgetError::SizeOverflow)?;
         allocations.push(budget.filled(size, 0xa5u8)?);
         layouts.push(Layout {
             width: u32::try_from(width)?,
@@ -198,8 +192,7 @@ fn reconstruct(
             .zip(layouts)
             .map(|(p, l)| (p.freeze(), l))
             .collect(),
-        descriptor: template.descriptor,
-        color: template.color.clone(),
+        format: template.format.clone(),
     };
     Ok((
         ImageOutput::from_packed_owner(
@@ -231,26 +224,38 @@ fn check_owner(name: &str) {
     image
         .with_pixels(|pixels| {
             assert_eq!(pixels.as_strided_bytes().as_ptr() as usize, addresses[0]);
-            let conversion =
-                zenpixels_convert::RowConverter::new(pixels.descriptor(), pixels.descriptor());
-            if pixels.descriptor().layout() == ChannelLayout::Cmyk {
-                let error = conversion
-                    .err()
-                    .expect("CMYK path must retain its current typed CMS refusal");
+            let copy = zenpixels_convert::RowPlan::build(
+                pixels.format(),
+                pixels.format(),
+                &zenpixels_convert::ConvertPolicy::lossless(),
+                None,
+            )
+            .unwrap();
+            let active = pixels.width() as usize * pixels.format().layout().bytes_per_pixel();
+            let mut row = vec![0xa5; active + 13];
+            for y in 0..pixels.height() {
+                copy.convert_row(pixels.row(y), &mut row, pixels.width())
+                    .unwrap();
+                assert_eq!(&row[..active], pixels.row(y));
+                assert_eq!(&row[active..], &[0xa5; 13]);
+            }
+            if pixels.format().layout().order().is_cmyk_family() {
+                let target = PixelFormat::new_const(
+                    zenpixels::SampleLayout::RGBF32,
+                    zenpixels::ColorSpace::SRGB,
+                );
+                let error = zenpixels_convert::RowPlan::build(
+                    pixels.format(),
+                    &target,
+                    &zenpixels_convert::ConvertPolicy::lossless()
+                        .with_gamut(zenpixels_convert::GamutPolicy::PreserveExtended),
+                    None,
+                )
+                .expect_err("CMYK-to-RGB path without CMS must return typed refusal");
                 assert!(matches!(
                     error.error(),
-                    zenpixels_convert::ConvertError::NeedsCms { .. }
+                    zenpixels_convert::ConvertError::CmsRequired
                 ));
-            } else {
-                let mut copy = conversion.unwrap();
-                let active = pixels.width() as usize * pixels.descriptor().bytes_per_pixel();
-                let mut row = vec![0xa5; active + 13];
-                for y in 0..pixels.rows() {
-                    copy.try_convert_row(pixels.row(y), &mut row, pixels.width())
-                        .unwrap();
-                    assert_eq!(&row[..active], pixels.row(y));
-                    assert_eq!(&row[active..], &[0xa5; 13]);
-                }
             }
         })
         .unwrap();
@@ -268,7 +273,7 @@ fn check_owner(name: &str) {
     let error = reconstruct(&bytes, &template, &budget, SharedPulse::default())
         .err()
         .unwrap();
-    assert!(zencodec::find_cause::<StorageError>(error.as_ref()).is_some());
+    assert!(zencodec::find_cause::<BudgetError>(error.as_ref()).is_some());
     assert_eq!(budget.reserved_bytes(), size);
     assert_eq!(mapped_planes(&clone), mapped_planes(&expected));
     drop(clone);
@@ -303,7 +308,7 @@ fn owned_jxl_output_refusal_native_cancellation_and_policy_release_all_charges()
         let error = reconstruct(&bytes, &template, &budget, SharedPulse::default())
             .err()
             .unwrap();
-        assert!(zencodec::find_cause::<StorageError>(error.as_ref()).is_some());
+        assert!(zencodec::find_cause::<BudgetError>(error.as_ref()).is_some());
         assert_eq!((budget.reserved_bytes(), budget.reserved_objects()), (0, 0));
     }
     let budget = StorageBudget::new(size, 8);
@@ -337,7 +342,7 @@ fn owned_jxl_output_refusal_native_cancellation_and_policy_release_all_charges()
         assert_eq!(budget.reserved_bytes(), size);
         Ok(Decision::decline(Decline::ApplicationRule))
     };
-    let error = resolve_image(image, &mut resolver, PolicySet::new(), Some(&NoPulse)).unwrap_err();
+    let error = resolve_image(image, &mut resolver, Some(&NoPulse)).unwrap_err();
     assert!(zencodec::find_cause::<Decline>(&error).is_some());
     assert_eq!((budget.reserved_bytes(), budget.reserved_objects()), (0, 0));
 }

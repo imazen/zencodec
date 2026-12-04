@@ -7,11 +7,11 @@ use zencodec::{
     source::{ReadAtShim, SliceReadAt},
     storage::StorageBudget,
 };
-use zenpixels::{ColorOrigin, PixelBuffer, PixelBufferParts, PixelFormat, PixelSlice};
+use zenpixels::{
+    AlphaMode, ChannelOrder, ColorOrigin, ColorSpace, PeakSource, PixelBuf, PixelFormat, PixelView,
+};
 use zenpixels_convert::{
-    Cicp, ConvertError,
-    cms_moxcms::MoxCms,
-    output::{EncodeReady, OutputProfile},
+    ConvertError, ConvertPolicy, GamutPolicy, MoxCms, OutputPlan, OutputSignaling,
 };
 
 fn native_cmyk(view: Composition) -> (ImageOutput, StorageBudget) {
@@ -26,101 +26,143 @@ fn native_cmyk(view: Composition) -> (ImageOutput, StorageBudget) {
     (image.into_output(), storage)
 }
 
-/// The public finalizer currently requires an owned PixelBuffer. Deliberately
-/// retain prefix, row padding and a suffix so a contiguous-only copy is caught.
-fn stage_for_finalizer(pixels: PixelSlice<'_>) -> PixelBuffer {
-    let bpp = pixels.descriptor().bytes_per_pixel();
+/// Deliberately retain prefix, row padding and a suffix so a contiguous-only copy is caught.
+fn stage_for_finalizer(pixels: PixelView<'_>) -> PixelBuf {
+    let bpp = pixels.format().layout().bytes_per_pixel();
     let stride = (pixels.width() as usize + 2) * bpp;
-    let mut parts = PixelBufferParts::new(
-        zenpixels::PixelStorage::from(vec![0xa5u8; bpp + stride * pixels.rows() as usize + bpp]),
+    let mut buffer = PixelBuf::from_storage_parts(
+        zenpixels::PixelStorage::from(vec![0xa5u8; bpp + stride * pixels.height() as usize + bpp]),
+        bpp,
         pixels.width(),
-        pixels.rows(),
+        pixels.height(),
         stride,
-        pixels.descriptor(),
-    );
-    parts.offset = bpp;
-    parts.color_context = pixels.color_context().cloned();
-    let mut buffer = PixelBuffer::try_from_parts(parts).unwrap();
-    for y in 0..pixels.rows() {
+        pixels.format().clone(),
+    )
+    .unwrap();
+    for y in 0..pixels.height() {
         buffer
-            .as_slice_mut()
+            .as_view_mut()
             .row_mut(y)
             .copy_from_slice(pixels.row(y));
     }
     buffer
 }
 
-fn icc(buffer: &PixelBuffer) -> Arc<[u8]> {
-    buffer
-        .color_context()
-        .unwrap()
-        .icc
-        .as_ref()
-        .unwrap()
-        .clone()
+fn icc(buffer: &PixelBuf) -> Arc<[u8]> {
+    Arc::from(crate::image_items::color_icc(buffer.format().color()).unwrap())
 }
 
 #[test]
 fn native_cmyk_finalization_identity_preserves_samples_and_current_profile() {
     let (image, storage) = native_cmyk(Composition::Uncomposited);
     let buffer = image.with_pixels(stage_for_finalizer).unwrap();
-    assert_eq!(
-        buffer.descriptor().pixel_format(),
-        PixelFormat::CmykF32Inverted
-    );
+    assert_eq!(buffer.format().layout().order(), ChannelOrder::CmykInverted);
+    assert!(matches!(
+        buffer.format().color(),
+        ColorSpace::Cmyk { inverted: true, .. }
+    ));
     let profile = icc(&buffer);
     assert_eq!(&profile[16..20], b"CMYK");
     let origin = ColorOrigin::from_icc(profile.clone());
-    let original = buffer.as_slice().as_strided_bytes().to_vec();
-    for target in [
-        OutputProfile::SameAsOrigin,
-        OutputProfile::Icc(profile.clone()),
+    let original = buffer.as_view().as_strided_bytes().to_vec();
+    for signaling in [
+        OutputSignaling::PreserveOrigin,
+        OutputSignaling::ExplicitIcc(profile.clone()),
     ] {
-        let ready =
-            EncodeReady::finalize(&buffer, &origin, target, PixelFormat::CmykF32Inverted, None)
-                .unwrap();
-        let converted = ready.pixels();
-        assert_eq!(converted.descriptor(), buffer.descriptor());
+        let plan = OutputPlan::build(
+            buffer.format(),
+            buffer.format(),
+            &ConvertPolicy::lossless(),
+            PeakSource::Measured,
+            signaling,
+        )
+        .unwrap();
+        let ready = plan.execute_view(buffer.as_view(), &origin).unwrap();
+        let converted = ready.pixels().as_view();
+        assert_eq!(converted.format(), buffer.format());
         assert_eq!(
-            converted.color_context().unwrap().icc,
-            Some(profile.clone())
+            crate::image_items::color_icc(converted.format().color()),
+            Some(profile.as_ref())
         );
-        assert_eq!(ready.metadata().icc, Some(profile.clone()));
-        assert_eq!(ready.metadata().cicp, None);
-        for y in 0..converted.rows() {
-            assert_eq!(converted.row(y), buffer.as_slice().row(y));
+        assert_eq!(ready.icc(), Some(profile.as_ref()));
+        assert_eq!(ready.cicp(), None);
+        for y in 0..converted.height() {
+            assert_eq!(converted.row(y), buffer.as_view().row(y));
         }
-        assert_eq!(buffer.as_slice().as_strided_bytes(), original);
+        assert_eq!(buffer.as_view().as_strided_bytes(), original);
         jxl_packaged_storage::assert_charges(&storage, &[&image]);
     }
 }
 
 #[test]
-fn native_cmyk_finalization_does_not_convert_float_cmyk_with_moxcms() {
+fn native_cmyk_finalization_float_cmyk_requires_cms_and_policy() {
     let (image, storage) = native_cmyk(Composition::Uncomposited);
     let buffer = image.with_pixels(stage_for_finalizer).unwrap();
     let origin = ColorOrigin::from_icc(icc(&buffer));
-    let original = buffer.as_slice().as_strided_bytes().to_vec();
-    for cms in [
-        None,
-        Some(&MoxCms as &dyn zenpixels_convert::cms::PluggableCms),
-    ] {
-        let error = EncodeReady::finalize(
-            &buffer,
-            &origin,
-            OutputProfile::Named(Cicp::SRGB),
-            PixelFormat::RgbF32,
-            cms,
-        )
-        .err()
-        .expect("float CMYK conversion has not been qualified by this backend");
-        assert!(
-            matches!(error.error(), ConvertError::NeedsCms { .. }),
-            "{error:?}"
-        );
-        assert_eq!(buffer.as_slice().as_strided_bytes(), original);
-        jxl_packaged_storage::assert_charges(&storage, &[&image]);
+    let original = buffer.as_view().as_strided_bytes().to_vec();
+    let target = PixelFormat::new_const(zenpixels::SampleLayout::RGBF32, ColorSpace::SRGB);
+
+    // Without a CMS, CMYK -> RGBF32 refuses with CmsRequired.
+    let no_cms = OutputPlan::build(
+        buffer.format(),
+        &target,
+        &ConvertPolicy::lossless().with_gamut(GamutPolicy::PreserveExtended),
+        PeakSource::Measured,
+        OutputSignaling::Auto,
+    )
+    .expect_err("CMYK conversion without CMS must fail with CmsRequired");
+    assert!(
+        matches!(no_cms.error(), ConvertError::CmsRequired),
+        "{no_cms:?}"
+    );
+    assert_eq!(buffer.as_view().as_strided_bytes(), original);
+    jxl_packaged_storage::assert_charges(&storage, &[&image]);
+
+    // With MoxCms but GamutPolicy::Forbid, cross-profile gamut narrowing refuses.
+    let forbid_gamut = OutputPlan::build(
+        buffer.format(),
+        &target,
+        &ConvertPolicy::lossless()
+            .with_gamut(GamutPolicy::Forbid)
+            .with_cms(Arc::new(MoxCms)),
+        PeakSource::Measured,
+        OutputSignaling::Auto,
+    )
+    .expect_err("GamutPolicy::Forbid must reject cross-profile CMYK conversion");
+    assert!(
+        matches!(forbid_gamut.error(), ConvertError::GamutLossForbidden),
+        "{forbid_gamut:?}"
+    );
+    assert_eq!(buffer.as_view().as_strided_bytes(), original);
+    jxl_packaged_storage::assert_charges(&storage, &[&image]);
+
+    // With MoxCms and PreserveExtended, zenpixels-convert 0.5 converts F32 inverted CMYK -> RGBF32 sRGB.
+    let plan = OutputPlan::build(
+        buffer.format(),
+        &target,
+        &ConvertPolicy::lossless()
+            .with_gamut(GamutPolicy::PreserveExtended)
+            .with_cms(Arc::new(MoxCms)),
+        PeakSource::Measured,
+        OutputSignaling::Auto,
+    )
+    .unwrap();
+    let ready = plan.execute_view(buffer.as_view(), &origin).unwrap();
+    let converted = ready.pixels().as_view();
+    assert_eq!(converted.format(), &target);
+    assert_eq!(ready.cicp(), Some(zenpixels::Cicp::SRGB));
+    assert_eq!(ready.icc(), None);
+    let mut nonzero = 0usize;
+    for y in 0..converted.height() {
+        for chunk in converted.row(y).as_chunks::<4>().0 {
+            let value = f32::from_ne_bytes(*chunk);
+            assert!(value.is_finite(), "non-finite CMYK->sRGB sample: {value}");
+            nonzero += usize::from(value != 0.0);
+        }
     }
+    assert!(nonzero > 0, "CMYK->sRGB conversion produced all zeros");
+    assert_eq!(buffer.as_view().as_strided_bytes(), original);
+    jxl_packaged_storage::assert_charges(&storage, &[&image]);
 }
 
 #[test]
@@ -130,16 +172,20 @@ fn native_cmyk_finalization_copies_are_outside_the_decode_output_pool() {
         .with_pixels(|p| p.as_strided_bytes().as_ptr() as usize)
         .unwrap();
     let buffer = image.with_pixels(stage_for_finalizer).unwrap();
-    let ready = EncodeReady::finalize(
-        &buffer,
-        &ColorOrigin::from_icc(icc(&buffer)),
-        OutputProfile::SameAsOrigin,
-        PixelFormat::CmykF32Inverted,
-        None,
+    let staged_address = buffer.as_view().as_strided_bytes().as_ptr() as usize;
+    let plan = OutputPlan::build(
+        buffer.format(),
+        buffer.format(),
+        &ConvertPolicy::lossless(),
+        PeakSource::Measured,
+        OutputSignaling::PreserveOrigin,
     )
     .unwrap();
-    let staged_address = buffer.as_slice().as_strided_bytes().as_ptr() as usize;
-    let finalized_address = ready.pixels().as_strided_bytes().as_ptr() as usize;
+    let cloned = buffer
+        .clone()
+        .with_origin(ColorOrigin::from_icc(icc(&buffer)));
+    let ready = plan.execute_buf(cloned).unwrap();
+    let finalized_address = ready.pixels().as_view().as_strided_bytes().as_ptr() as usize;
     assert_ne!(original_address, staged_address);
     assert_ne!(original_address, finalized_address);
     assert_ne!(staged_address, finalized_address);
@@ -150,7 +196,7 @@ fn native_cmyk_finalization_copies_are_outside_the_decode_output_pool() {
         (0, 0)
     );
     for y in 0..buffer.height() {
-        assert_eq!(buffer.as_slice().row(y), ready.pixels().row(y));
+        assert_eq!(buffer.as_view().row(y), ready.pixels().as_view().row(y));
     }
 }
 
@@ -159,23 +205,48 @@ fn native_cmyk_finalization_origin_cannot_replace_missing_current_profile() {
     let (image, storage) = native_cmyk(Composition::Uncomposited);
     let buffer = image.with_pixels(stage_for_finalizer).unwrap();
     let origin = ColorOrigin::from_icc(icc(&buffer));
-    let mut parts = buffer.into_parts();
-    parts.color_context = None;
-    let buffer = PixelBuffer::try_from_parts(parts).unwrap();
-    let original = buffer.as_slice().as_strided_bytes().to_vec();
-    let error = EncodeReady::finalize(
-        &buffer,
-        &origin,
-        OutputProfile::SameAsOrigin,
-        PixelFormat::CmykF32Inverted,
-        Some(&MoxCms),
+    let unprofiled_format = PixelFormat::new(
+        buffer.format().layout(),
+        ColorSpace::Cmyk {
+            inverted: true,
+            alpha: AlphaMode::None,
+            icc: None,
+        },
     )
-    .err()
-    .expect("provenance is not the current sample interpretation");
+    .unwrap();
+    let width = buffer.width();
+    let height = buffer.height();
+    let stride = buffer.stride_bytes();
+    let mut unprofiled = PixelBuf::from_storage_parts(
+        zenpixels::PixelStorage::from(vec![0xa5u8; stride * height as usize]),
+        0,
+        width,
+        height,
+        stride,
+        unprofiled_format,
+    )
+    .unwrap();
+    for y in 0..height {
+        unprofiled
+            .as_view_mut()
+            .row_mut(y)
+            .copy_from_slice(buffer.as_view().row(y));
+    }
+    let original = unprofiled.as_view().as_strided_bytes().to_vec();
+    let policy = ConvertPolicy::lossless().with_cms(Arc::new(MoxCms));
+    let error = OutputPlan::build(
+        unprofiled.format(),
+        unprofiled.format(),
+        &policy,
+        PeakSource::Measured,
+        OutputSignaling::PreserveOrigin,
+    )
+    .and_then(|plan| plan.execute_view(unprofiled.as_view(), &origin))
+    .expect_err("provenance is not the current sample interpretation");
     assert!(
-        matches!(error.error(), ConvertError::NeedsCms { .. }),
+        matches!(error.error(), ConvertError::OutputSignalingMismatch),
         "{error:?}"
     );
-    assert_eq!(buffer.as_slice().as_strided_bytes(), original);
+    assert_eq!(unprofiled.as_view().as_strided_bytes(), original);
     jxl_packaged_storage::assert_charges(&storage, &[&image]);
 }

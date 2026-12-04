@@ -24,10 +24,10 @@ mod encode_example {
     // EXAMPLE: encode
     use zenbitmaps::QoiEncoderConfig;
     use zencodec::encode::{EncodeOutput, EncoderConfig};
-    use zenpixels::PixelSlice;
+    use zenpixels::PixelView;
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
-    pub fn encode(pixels: PixelSlice<'_>) -> Result<EncodeOutput, Error> {
+    pub fn encode(pixels: PixelView<'_>) -> Result<EncodeOutput, Error> {
         let config = QoiEncoderConfig::new();
         // ANCHOR: encode
         let output = config.encode(pixels)?;
@@ -67,20 +67,20 @@ mod preference_example {
     use std::borrow::Cow;
     use zenbitmaps::QoiDecoderConfig;
     use zencodec::decode::{Decode, DecodeJob, DecodeOutput, DecoderConfig};
-    use zenpixels::PixelDescriptor;
+    use zenpixels::PixelFormat;
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
     pub fn preference(bytes: &[u8]) -> Result<DecodeOutput, Error> {
         let config = QoiDecoderConfig::new();
         // ANCHOR: preference
-        let preferred = &[PixelDescriptor::RGBA8_SRGB, PixelDescriptor::RGB8_SRGB];
+        let preferred = &[PixelFormat::RGBA8_SRGB, PixelFormat::RGB8_SRGB];
         let image = config
             .job()
             .decoder(Cow::Borrowed(bytes), preferred)?
             .decode()?;
-        let actual = image.descriptor();
+        let actual = image.pixels().format().clone();
         // END: preference
-        assert!(actual.bytes_per_pixel() >= 3);
+        assert!(actual.layout().bytes_per_pixel() >= 3);
         Ok(image)
     }
     // END EXAMPLE: preference
@@ -90,18 +90,16 @@ pub use preference_example::preference;
 mod metadata_example {
     // EXAMPLE: metadata
     use zenbitmaps::QoiEncoderConfig;
-    use zencodec::MetadataPolicy;
     use zencodec::decode::DecodeOutput;
     use zencodec::encode::{EncodeJob, EncodeOutput, EncoderConfig};
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
-    #[allow(deprecated)] // This QOI example demonstrates best-effort metadata filtering.
     pub fn retained(image: &DecodeOutput) -> Result<EncodeOutput, Error> {
         let config = QoiEncoderConfig::new();
         // ANCHOR: metadata
         let output = config
             .job()
-            .with_metadata_policy(image.metadata(), MetadataPolicy::Web)
+            .with_unfiltered_metadata(image.metadata())
             .encode(image.pixels())?;
         // END: metadata
         Ok(output)
@@ -331,11 +329,11 @@ mod codecset_encode_example {
     // EXAMPLE: codecset_encode
     use zencodec::encode::EncodeOutput;
     use zencodec::{CodecSet, CodecSetError, ImageFormat};
-    use zenpixels::PixelSlice;
+    use zenpixels::PixelView;
 
     pub fn registered_encode(
         codecs: &CodecSet,
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
     ) -> Result<EncodeOutput, CodecSetError> {
         // ANCHOR: codecset_encode
         let output = codecs.encode(ImageFormat::Qoi, pixels)?;
@@ -351,17 +349,16 @@ mod codecset_job_example {
     // EXAMPLE: codecset_job
     use zencodec::decode::DecodeOutput;
     use zencodec::encode::EncodeOutput;
-    use zencodec::{CodecSet, ImageFormat, MetadataPolicy};
+    use zencodec::{CodecSet, ImageFormat};
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
-    #[allow(deprecated)] // Preserve the explicit QOI compatibility example.
     pub fn registered_derivative(
         codecs: &CodecSet,
         image: &DecodeOutput,
     ) -> Result<EncodeOutput, Error> {
         // ANCHOR: codecset_job
         let mut job = codecs.encode_job(ImageFormat::Qoi)?;
-        job.set_metadata_policy(image.metadata(), MetadataPolicy::Web);
+        job.set_unfiltered_metadata(image.metadata());
         let output = job.encode(image.pixels())?;
         // END: codecset_job
         // Dyn jobs use setters; typed jobs use consuming with_* builders.

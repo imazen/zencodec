@@ -122,7 +122,7 @@ impl Rules for OldJpeg {
     }
     fn extents(&self, w: &Walk<'_>, i: &Ifd) -> Vec<ExtentRule> {
         let mut rules = Structural.extents(w, i);
-        let value = |tag| w.find(i, tag).and_then(|e| w.single_uint(e));
+        let value = |tag| w.find_entry(i, tag).and_then(|e| w.single_uint(e));
         if value(259) == Some(6) && value(514).unwrap_or(0) == 0 {
             let stream = rules.iter_mut().find(|r| r.offsets == 513).unwrap();
             stream.counts = Count::ToEnd;
@@ -171,7 +171,7 @@ fn tiff_inventory_native_external_tables_are_read_and_affect_decoding() {
             .collect();
         assert!(!tables.is_empty(), "missing tables for {tag}");
         for table in tables {
-            assert_eq!(table.disp, Disposition::Unknown);
+            assert_eq!(table.disposition, Disposition::Unknown);
             assert!(
                 covered(&reads, &table.range),
                 "native reads do not cover table {tag}: {:?}",
@@ -202,15 +202,15 @@ fn tiff_inventory_zero_length_shared_stream_reads_opaque_tail_without_changing_p
     let expected = expected.expect("pinned native whole-JPEG stream decode");
     let w = walk::walk(&data, 0, data.len() as u64, &Structural);
     let ifd = &w.ifds[0];
-    assert_eq!(w.single_uint(w.find(ifd, 259).unwrap()), Some(6));
+    assert_eq!(w.single_uint(w.find_entry(ifd, 259).unwrap()), Some(6));
     let length = w
-        .find(ifd, 514)
+        .find_entry(ifd, 514)
         .expect("fixture carries JPEGInterchangeFormatLength");
-    assert_eq!(length.typ, 4);
+    assert_eq!(length.field_type, 4);
     assert_eq!(length.count, 1);
     assert!(w.single_uint(length).unwrap() > 0);
-    let field = length.field as usize;
-    let stream = w.single_uint(w.find(ifd, 513).unwrap()).unwrap();
+    let field = length.value_field_offset as usize;
+    let stream = w.single_uint(w.find_entry(ifd, 513).unwrap()).unwrap();
     data.extend_from_slice(b"opaque-description-that-a-PII-policy-must-not-certify");
     let tail = original_len as u64..data.len() as u64;
     let (bounded, bounded_reads) = decode(&data);
@@ -232,7 +232,7 @@ fn tiff_inventory_zero_length_shared_stream_reads_opaque_tail_without_changing_p
             .iter()
             .find(|p| p.range.contains(&byte))
             .expect("private EOF rule covers opaque tail");
-        assert_eq!(p.disp, Disposition::Unknown);
+        assert_eq!(p.disposition, Disposition::Unknown);
     }
     emit(
         "shared-stream-tail.json",
@@ -260,10 +260,10 @@ fn tiff_inventory_predictor_rejection_depends_on_compression() {
         let w = walk::walk(&data, 0, data.len() as u64, &Structural);
         let ifd = &w.ifds[0];
         assert_eq!(
-            w.single_uint(w.find(ifd, 317).unwrap()),
+            w.single_uint(w.find_entry(ifd, 317).unwrap()),
             Some(u64::from(u16::MAX))
         );
-        let compression_tag = w.single_uint(w.find(ifd, 259).unwrap()).unwrap();
+        let compression_tag = w.single_uint(w.find_entry(ifd, 259).unwrap()).unwrap();
         let (decoded, _) = decode(&data);
         match compression_tag {
             1 => assert_eq!(decoded.unwrap(), pixels),

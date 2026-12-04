@@ -23,17 +23,14 @@ mod ordinary {
     use zencodec::{
         At, CodecSet,
         decode::DecodeOutput,
-        operation::{DecodeRequest, OperationError, Outcome},
+        operation::{DecodeOptions, OperationError},
     };
 
-    pub fn preview(
-        codecs: &CodecSet,
-        bytes: &[u8],
-    ) -> Result<Outcome<DecodeOutput>, At<OperationError>> {
+    pub fn preview(codecs: &CodecSet, bytes: &[u8]) -> Result<DecodeOutput, At<OperationError>> {
         // ANCHOR: checked_decode
-        let image = DecodeRequest::new().decode(codecs, bytes)?;
+        let image = DecodeOptions::new().decode(codecs, bytes)?;
         // END: checked_decode
-        // Keep image.pixels().descriptor() and image.info().source_color with the samples.
+        // Keep image.pixels().format() and image.info().source_color with the samples.
         Ok(image)
     }
     // END EXAMPLE: checked_decode
@@ -63,18 +60,18 @@ mod print {
     use zencodec::{
         At, CodecSet, ImageFormat, Resolution,
         encode::EncodeOutput,
-        operation::{EncodeRequest, OperationError, Outcome},
+        operation::{EncodeOptions, OperationError, Outcome},
     };
-    use zenpixels::PixelSlice;
+    use zenpixels::PixelView;
 
     pub fn with_density(
         codecs: &CodecSet,
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         resolution: Resolution,
     ) -> Result<Outcome<EncodeOutput>, At<OperationError>> {
         // ANCHOR: checked_resolution
-        let output = EncodeRequest::new(ImageFormat::Png)
-            .with_resolution(resolution)
+        let output = EncodeOptions::new(ImageFormat::Png)
+            .require_resolution(resolution)
             .encode(codecs, pixels)?;
         // END: checked_resolution
         // Required means exact: 254 DPI fits PNG; 300 DPI refuses.
@@ -87,22 +84,24 @@ pub(crate) use print::with_density;
 
 mod web {
     // EXAMPLE: checked_web
+    use std::sync::Arc;
     use zencodec::{
         ImageFormat,
         operation::{MetadataTransfer, PolicySet},
     };
     use zencodecs::checked_transcode::TranscodeRequest;
-    use zenpixels::{Cicp, ConvertOptions, PixelFormat};
-    use zenpixels_convert::{OutputProfile, cms_moxcms::MoxCms};
+    use zenpixels::PixelFormat;
+    use zenpixels_convert::{ConvertPolicy, DepthPolicy, GamutPolicy, MoxCms};
 
-    pub fn web_request() -> (TranscodeRequest<'static>, PolicySet) {
+    pub fn web_request() -> (TranscodeRequest, PolicySet) {
         // ANCHOR: checked_web
         let request = TranscodeRequest::new(ImageFormat::Png)
-            .with_cms(&MoxCms)
+            .with_cms(Arc::new(MoxCms))
             .with_output(
-                OutputProfile::Named(Cicp::SRGB),
-                PixelFormat::Rgb8,
-                ConvertOptions::retain_channels(),
+                PixelFormat::RGB8_SRGB,
+                ConvertPolicy::lossless()
+                    .with_depth(DepthPolicy::Round)
+                    .with_gamut(GamutPolicy::Clip),
             )
             .with_metadata(MetadataTransfer::DiscardDescriptive);
         let policy = PolicySet::new()
@@ -136,7 +135,7 @@ mod tenant {
     impl std::error::Error for WorkspaceEvidenceRequired {}
 
     pub fn for_tenant(
-        request: &TranscodeRequest<'_>,
+        request: &TranscodeRequest,
         codecs: &CodecSet,
         bytes: &[u8],
         requirements: PolicySet,
@@ -177,7 +176,7 @@ mod transports {
     use zencodecs::checked_transcode::TranscodeRequest;
 
     pub fn from_file<P: OperationPolicy + ?Sized>(
-        request: &TranscodeRequest<'_>,
+        request: &TranscodeRequest,
         codecs: &CodecSet,
         path: &std::path::Path,
         policy: &mut P,
@@ -205,7 +204,7 @@ mod network {
     use zencodecs::checked_transcode::TranscodeRequest;
 
     pub async fn from_network<S: AsyncSource + ?Sized, P: OperationPolicy + ?Sized>(
-        request: &TranscodeRequest<'_>,
+        request: &TranscodeRequest,
         codecs: &CodecSet,
         source: &mut S,
         policy: &mut P,
@@ -269,7 +268,7 @@ mod publication {
     }
 
     pub fn transcode_to_file<P: OperationPolicy + ?Sized>(
-        request: &TranscodeRequest<'_>,
+        request: &TranscodeRequest,
         codecs: &CodecSet,
         bytes: &[u8],
         destination: &Path,
@@ -299,9 +298,9 @@ mod retained_metadata {
     use zencodec::{
         At, CodecSet, ImageFormat, Metadata, MetadataPolicy,
         encode::EncodeOutput,
-        operation::{EncodeRequest, OperationError, Outcome},
+        operation::{EncodeOptions, OperationError, Outcome},
     };
-    use zenpixels::PixelSlice;
+    use zenpixels::PixelView;
 
     pub fn metadata_codecs() -> CodecSet {
         CodecSet::new()
@@ -312,12 +311,12 @@ mod retained_metadata {
     pub fn with_required_metadata(
         codecs: &CodecSet,
         format: ImageFormat,
-        pixels: PixelSlice<'_>,
+        pixels: PixelView<'_>,
         metadata: Metadata,
     ) -> Result<Outcome<EncodeOutput>, At<OperationError>> {
         // ANCHOR: checked_metadata_retention
-        EncodeRequest::new(format)
-            .with_metadata_policy(metadata, MetadataPolicy::PreserveExact)
+        EncodeOptions::new(format)
+            .require_metadata_policy(metadata, MetadataPolicy::PreserveExact)
             .encode(codecs, pixels)
         // END: checked_metadata_retention
         // Unsupported fields refuse before affected output; no capability query.

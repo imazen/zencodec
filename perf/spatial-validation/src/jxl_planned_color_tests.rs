@@ -6,29 +6,40 @@ use zencodec::{
     collection::{Cause, Composition, ImageRequest},
     image::ImageOutput,
     source::{ReadAtShim, SliceReadAt},
-    storage::{SharedStorage, StorageBudget, StorageError},
+    storage::{BudgetError, SharedStorage, StorageBudget},
 };
-use zenpixels::{ColorContext, PixelSliceMut};
+use zenpixels::{ColorOrigin, FormatCow, SampleLayout, SampleType};
+use zenpixels_convert::ResolvedSignaling;
 
 #[cfg(feature = "cms_oracle")]
 #[path = "jxl_color_oracle_tests.rs"]
 mod oracle;
+
+fn origin_for(pixels: &PixelView<'_>) -> ColorOrigin {
+    if let Some(icc) = crate::image_items::color_icc(pixels.format().color()) {
+        ColorOrigin::from_icc(Arc::from(icc))
+    } else if let Ok(cicp) = pixels.format().color().project_cicp() {
+        ColorOrigin::from_cicp(cicp)
+    } else {
+        ColorOrigin::assumed()
+    }
+}
 
 /// Retain the complete native image only when samples AND current signaling
 /// already satisfy the plan. Otherwise the caller still owns the source.
 fn retain_identity(
     image: &ImageOutput,
     plan: &OutputPlan,
-) -> Result<Option<(ImageOutput, zenpixels_convert::output::OutputMetadata)>, Cause> {
+    origin: &ColorOrigin,
+) -> Result<Option<(ImageOutput, ResolvedSignaling)>, Cause> {
+    let signaling = plan.resolve_signaling(origin)?;
     let unchanged = image.with_pixels(|pixels| {
-        plan.borrow_rows(pixels.clone()).map(|borrowed| {
-            borrowed.is_some_and(|view| {
-                view.descriptor() == pixels.descriptor()
-                    && view.color_context() == pixels.color_context()
-            })
-        })
-    })??;
-    Ok(unchanged.then(|| (image.clone(), plan.metadata().clone())))
+        if !plan.is_identity() || pixels.format() != plan.source_format() {
+            return false;
+        }
+        signaling.icc() == origin.icc().map(|v| &**v) && signaling.cicp() == origin.cicp()
+    })?;
+    Ok(unchanged.then(|| (image.clone(), signaling)))
 }
 
 struct ColorStage {
@@ -36,98 +47,89 @@ struct ColorStage {
     width: u32,
     rows: u32,
     stride: usize,
-    descriptor: PixelDescriptor,
-    context: Arc<ColorContext>,
+    format: PixelFormat,
 }
 impl ColorStage {
-    fn pixels(&self) -> PixelSlice<'_> {
-        PixelSlice::new(
+    fn pixels(&self) -> PixelView<'_> {
+        PixelView::new_with_format_cow(
             bytemuck::cast_slice(self.data.as_slice()),
             self.width,
             self.rows,
             self.stride,
-            self.descriptor,
+            FormatCow::Borrowed(&self.format),
         )
         .unwrap()
-        .with_color_context(self.context.clone())
     }
 }
 impl zencodec::image::PackedImageOwner for ColorStage {
-    fn pixels(&self) -> Result<PixelSlice<'_>, zencodec::At<zencodec::image::OutputError>> {
+    fn pixels(&self) -> Result<PixelView<'_>, zencodec::At<zencodec::image::OutputError>> {
         Ok(ColorStage::pixels(self))
     }
 }
 
 // EXAMPLE: native_required_layout
 use zencodec::At;
-use zenpixels::{ColorOrigin, PixelDescriptor, PixelSlice};
-use zenpixels_convert::{ConvertError, ConvertOptions, OutputPlan, OutputProfile};
+use zenpixels::{PeakSource, PixelFormat, PixelView};
+use zenpixels_convert::{ConvertError, ConvertPolicy, OutputPlan, OutputSignaling};
 
 fn plan_required_layout(
-    source: &PixelSlice<'_>,
-    origin: &ColorOrigin,
-    required: PixelDescriptor,
+    source: &PixelView<'_>,
+    required: &PixelFormat,
 ) -> Result<OutputPlan, At<ConvertError>> {
     // ANCHOR: native_required_layout
-    OutputPlan::new_preserving_samples(
-        source.descriptor(),
-        source.color_context().cloned(),
-        origin,
-        OutputProfile::SameAsOrigin,
+    OutputPlan::build(
+        source.format(),
         required,
+        &ConvertPolicy::lossless(),
+        PeakSource::Measured,
+        OutputSignaling::PreserveOrigin,
     )
     // END: native_required_layout
 }
 // END EXAMPLE: native_required_layout
 
-fn identity(pixels: &PixelSlice<'_>) -> OutputPlan {
-    let profile = pixels
-        .color_context()
-        .unwrap()
-        .icc
-        .as_ref()
-        .unwrap()
-        .clone();
-    plan_required_layout(pixels, &ColorOrigin::from_icc(profile), pixels.descriptor()).unwrap()
+fn identity(pixels: &PixelView<'_>) -> OutputPlan {
+    plan_required_layout(pixels, pixels.format()).unwrap()
 }
 
 // A color-stage prototype, not a complete converted ImageOutput: a caller must
 // still decide what to do with native auxiliary planes before publication.
 fn convert(
-    source: PixelSlice<'_>,
-    plan: &mut OutputPlan,
+    source: PixelView<'_>,
+    plan: &OutputPlan,
+    origin: &ColorOrigin,
     storage: &StorageBudget,
 ) -> Result<ColorStage, Cause> {
-    let descriptor = plan.output_descriptor();
-    let (width, rows) = (source.width(), source.rows());
+    if source.format() != plan.source_format() {
+        return Err(Box::new(At::wrap(ConvertError::UnsupportedRoute)));
+    }
+    let _signaling = plan.resolve_signaling(origin)?;
+    let row_plan = plan.build_row_plan(None)?;
+    let format = plan.destination_format().clone();
+    let (width, rows) = (source.width(), source.height());
+    let bpp = format.layout().bytes_per_pixel();
     let stride = (width as usize)
         .checked_add(2)
-        .and_then(|w| w.checked_mul(descriptor.bytes_per_pixel()))
-        .ok_or(StorageError::SizeOverflow)?;
+        .and_then(|w| w.checked_mul(bpp))
+        .ok_or(BudgetError::SizeOverflow)?;
     let bytes = stride
         .checked_mul(rows as usize)
-        .ok_or(StorageError::SizeOverflow)?;
+        .ok_or(BudgetError::SizeOverflow)?;
     assert_eq!(bytes % 4, 0, "native fixture uses 32-bit channels");
-    plan.prepare(width)?;
     let mut data = storage.filled(bytes / 4, 0xa5a5_a5a5u32)?;
-    let destination = PixelSliceMut::new(
-        bytemuck::cast_slice_mut(data.as_mut_slice()),
-        width,
-        rows,
-        stride,
-        descriptor,
-    )?;
-    let converted = plan.convert_rows(source, destination)?;
-    let context = converted.color_context().unwrap().clone();
-    assert_eq!(context.icc, plan.metadata().icc);
-    assert_eq!(context.cicp, plan.metadata().cicp);
+    let active = width as usize * bpp;
+    for y in 0..rows {
+        let offset = y as usize * stride;
+        let dst_row =
+            &mut bytemuck::cast_slice_mut::<u32, u8>(data.as_mut_slice())[offset..offset + active];
+        row_plan.convert_row_at(y, source.row(y), dst_row, width)?;
+    }
     Ok(ColorStage {
         data: data.freeze(),
         width,
         rows,
         stride,
-        descriptor,
-        context,
+        format,
     })
 }
 
@@ -155,19 +157,19 @@ fn native_output_plan_all_layers_write_exact_color_into_admitted_storage() {
             let output_pool = StorageBudget::new(256 * 1024 * 1024, 1);
             let color = image
                 .with_pixels(|pixels| {
-                    let mut plan = identity(&pixels);
-                    let color = convert(pixels.clone(), &mut plan, &output_pool).unwrap();
+                    let plan = identity(&pixels);
+                    let origin = origin_for(&pixels);
+                    let color = convert(pixels.clone(), &plan, &origin, &output_pool).unwrap();
                     let view = color.pixels();
                     assert_ne!(
                         view.as_strided_bytes().as_ptr(),
                         pixels.as_strided_bytes().as_ptr()
                     );
-                    assert_eq!(view.descriptor(), pixels.descriptor());
-                    assert_eq!(view.color_context(), pixels.color_context());
-                    for y in 0..pixels.rows() {
+                    assert_eq!(view.format(), pixels.format());
+                    for y in 0..pixels.height() {
                         assert_eq!(view.row(y), pixels.row(y));
                         let active =
-                            pixels.width() as usize * pixels.descriptor().bytes_per_pixel();
+                            pixels.width() as usize * pixels.format().layout().bytes_per_pixel();
                         let all = bytemuck::cast_slice::<u32, u8>(color.data.as_slice());
                         assert!(
                             all[y as usize * color.stride + active
@@ -191,7 +193,10 @@ fn native_output_plan_all_layers_write_exact_color_into_admitted_storage() {
             );
             let held = color.data.clone();
             drop(color);
-            assert_eq!(output_pool.reserved_bytes(), held.charged_bytes());
+            assert_eq!(
+                output_pool.reserved_bytes(),
+                held.backing_allocation_bytes()
+            );
             drop(held);
             assert_eq!(
                 (output_pool.reserved_bytes(), output_pool.reserved_objects()),
@@ -221,26 +226,43 @@ fn native_output_plan_admission_and_interpretation_refusal_release_destination()
     let image = images.decode(&id, &ImageRequest::new()).unwrap();
     image
         .with_pixels(|pixels| {
-            let mut plan = identity(&pixels);
+            let plan = identity(&pixels);
+            let origin = origin_for(&pixels);
             for pool in [
                 StorageBudget::new(0, 1),
                 StorageBudget::new(256 * 1024 * 1024, 0),
             ] {
-                let error = convert(pixels.clone(), &mut plan, &pool).err().unwrap();
-                assert!(zencodec::find_cause::<StorageError>(error.as_ref()).is_some());
+                let error = convert(pixels.clone(), &plan, &origin, &pool)
+                    .err()
+                    .unwrap();
+                assert!(zencodec::find_cause::<BudgetError>(error.as_ref()).is_some());
                 assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
             }
             let pool = StorageBudget::new(256 * 1024 * 1024, 1);
-            let changed = pixels
-                .clone()
-                .with_color_context(Arc::new(ColorContext::default()));
-            let error = convert(changed, &mut plan, &pool).err().unwrap();
+            let changed_format = PixelFormat::new(
+                pixels.format().layout(),
+                zenpixels::ColorSpace::Cmyk {
+                    inverted: true,
+                    alpha: zenpixels::AlphaMode::None,
+                    icc: None,
+                },
+            )
+            .unwrap();
+            let changed = PixelView::new(
+                pixels.as_strided_bytes(),
+                pixels.width(),
+                pixels.height(),
+                pixels.stride_bytes(),
+                &changed_format,
+            )
+            .unwrap();
+            let error = convert(changed, &plan, &origin, &pool).err().unwrap();
             assert_eq!(
                 zencodec::find_cause::<zenpixels_convert::ConvertError>(error.as_ref()),
-                Some(&zenpixels_convert::ConvertError::SourceInterpretationChanged)
+                Some(&zenpixels_convert::ConvertError::UnsupportedRoute)
             );
             assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
-            let color = convert(pixels, &mut plan, &pool).unwrap();
+            let color = convert(pixels, &plan, &origin, &pool).unwrap();
             assert_eq!(pool.reserved_objects(), 1);
             drop(color);
             assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
@@ -276,11 +298,12 @@ fn native_output_plan_shared_pool_counts_source_and_destination_together() {
     let native_objects = measured.reserved_objects();
     let extra = source
         .with_pixels(|pixels| {
-            let mut plan = identity(&pixels);
-            convert(pixels, &mut plan, &measured).unwrap()
+            let plan = identity(&pixels);
+            let origin = origin_for(&pixels);
+            convert(pixels, &plan, &origin, &measured).unwrap()
         })
         .unwrap();
-    let extra_bytes = extra.data.charged_bytes();
+    let extra_bytes = extra.data.backing_allocation_bytes();
     drop(extra);
     drop(source);
     assert_eq!(
@@ -294,8 +317,9 @@ fn native_output_plan_shared_pool_counts_source_and_destination_together() {
         let source = decode(&pool);
         let result = source
             .with_pixels(|pixels| {
-                let mut plan = identity(&pixels);
-                convert(pixels, &mut plan, &pool)
+                let plan = identity(&pixels);
+                let origin = origin_for(&pixels);
+                convert(pixels, &plan, &origin, &pool)
             })
             .unwrap();
         if sufficient {
@@ -314,10 +338,12 @@ fn native_output_plan_shared_pool_counts_source_and_destination_together() {
             let error = result
                 .err()
                 .expect("source-only pool admitted another full color plane");
-            assert!(zencodec::find_cause::<StorageError>(error.as_ref()).is_some());
+            assert!(zencodec::find_cause::<BudgetError>(error.as_ref()).is_some());
             jxl_packaged_storage::assert_charges(&pool, &[&source]);
-            let plan = source.with_pixels(|pixels| identity(&pixels)).unwrap();
-            let (retained, _) = retain_identity(&source, &plan).unwrap().unwrap();
+            let (plan, origin) = source
+                .with_pixels(|pixels| (identity(&pixels), origin_for(&pixels)))
+                .unwrap();
+            let (retained, _) = retain_identity(&source, &plan, &origin).unwrap().unwrap();
             drop(source);
             assert_eq!(pool.reserved_bytes(), native_bytes);
             jxl_packaged_storage::assert_charges(&pool, &[&retained]);
@@ -356,8 +382,10 @@ fn native_output_plan_identity_retains_all_native_planes_and_last_owner_charge()
                 .into_output();
             expected.push(mapped_planes(&image));
             let before = (pool.reserved_bytes(), pool.reserved_objects());
-            let plan = image.with_pixels(|pixels| identity(&pixels)).unwrap();
-            let (retained, metadata) = retain_identity(&image, &plan).unwrap().unwrap();
+            let (plan, origin) = image
+                .with_pixels(|pixels| (identity(&pixels), origin_for(&pixels)))
+                .unwrap();
+            let (retained, signaling) = retain_identity(&image, &plan, &origin).unwrap().unwrap();
             assert!(std::ptr::eq(
                 image.interpretation(),
                 retained.interpretation()
@@ -379,9 +407,11 @@ fn native_output_plan_identity_retains_all_native_planes_and_last_owner_charge()
             }
             retained
                 .with_pixels(|pixels| {
-                    let context = pixels.color_context().unwrap();
-                    assert_eq!(metadata.icc, context.icc);
-                    assert_eq!(metadata.cicp, context.cicp);
+                    assert_eq!(
+                        signaling.icc(),
+                        crate::image_items::color_icc(pixels.format().color())
+                    );
+                    assert_eq!(signaling.cicp(), origin.cicp());
                 })
                 .unwrap();
             drop(original_map);
@@ -406,9 +436,9 @@ fn native_output_plan_identity_retains_all_native_planes_and_last_owner_charge()
 
 #[test]
 fn native_output_plan_owner_retention_requires_matching_signaling_too() {
-    use zencodec::image::{ImageGeometry, ImageInterpretation, Rect};
-    use zenpixels::{Cicp, Orientation, PixelBuffer, PixelFormat};
-    let pixels = PixelBuffer::from_vec(vec![7, 19, 121], 1, 1, PixelDescriptor::RGB8_SRGB).unwrap();
+    use zencodec::image::{ImageGeometry, ImageInterpretation};
+    use zenpixels::{Cicp, Orientation, PixelBuf, PixelRect as Rect};
+    let pixels = PixelBuf::from_bytes(vec![7, 19, 121], 1, 1, PixelFormat::RGB8_SRGB).unwrap();
     let geometry = ImageGeometry {
         canvas_width: 1,
         canvas_height: 1,
@@ -425,37 +455,36 @@ fn native_output_plan_owner_retention_requires_matching_signaling_too() {
         ImageInterpretation::packed(geometry, Orientation::Identity),
     )
     .unwrap();
-    for format in [PixelFormat::Rgb8, PixelFormat::Rgba8] {
-        let plan = OutputPlan::new(
-            PixelDescriptor::RGB8_SRGB,
-            None,
-            &ColorOrigin::assumed(),
-            OutputProfile::Named(Cicp::SRGB),
-            format,
-            &ConvertOptions::retain_channels(),
-            None,
+    let origin = ColorOrigin::assumed();
+    for format in [PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB] {
+        let plan = OutputPlan::build(
+            &PixelFormat::RGB8_SRGB,
+            &format,
+            &ConvertPolicy::lossless(),
+            PeakSource::Measured,
+            OutputSignaling::CicpOnly,
         )
         .unwrap();
         image
             .with_pixels(|pixels| {
-                let borrowed = plan.borrow_rows(pixels.clone()).unwrap();
-                assert_eq!(borrowed.is_some(), format == PixelFormat::Rgb8);
-                if let Some(view) = borrowed {
+                let ready = plan.execute_view(pixels.clone(), &origin).unwrap();
+                assert_eq!(plan.is_identity(), format == PixelFormat::RGB8_SRGB);
+                if plan.is_identity() {
                     assert_eq!(
-                        view.as_strided_bytes().as_ptr(),
+                        ready.pixels().as_view().as_strided_bytes().as_ptr(),
                         pixels.as_strided_bytes().as_ptr()
                     );
-                    assert_eq!(view.color_context().unwrap().cicp, Some(Cicp::SRGB));
+                    assert_eq!(ready.cicp(), Some(Cicp::SRGB));
                 }
             })
             .unwrap();
-        assert!(retain_identity(&image, &plan).unwrap().is_none());
+        assert!(retain_identity(&image, &plan, &origin).unwrap().is_none());
         // Declining owner reuse must leave the original source available to the
         // conversion/relabeling adapter, with its original interpretation.
         image
             .with_pixels(|pixels| {
                 assert_eq!(pixels.row(0), &[7, 19, 121]);
-                assert!(pixels.color_context().is_none());
+                assert_eq!(origin.cicp(), None);
             })
             .unwrap();
     }
@@ -465,7 +494,7 @@ fn native_output_plan_owner_retention_requires_matching_signaling_too() {
 fn native_output_owner_keeps_auxiliaries_and_interpretation_through_color_replacement() {
     use zencodec::{
         image::{Row, Samples},
-        operation::{ImageFacts, PolicySet, resolve_image},
+        operation::{ImageSummary, PolicySet, resolve_image},
     };
     let mut total = 0;
     for (name, view, count) in [
@@ -501,7 +530,7 @@ fn native_output_owner_keeps_auxiliaries_and_interpretation_through_color_replac
                 .decode(&id, &ImageRequest::new())
                 .unwrap()
                 .into_output();
-            let before = ImageFacts::new(&image);
+            let before = ImageSummary::new(&image);
             let input_charge = (pool.reserved_bytes(), pool.reserved_objects());
             let auxiliary_bytes = {
                 let map = image.map().unwrap();
@@ -515,8 +544,9 @@ fn native_output_owner_keeps_auxiliaries_and_interpretation_through_color_replac
             let color_pool = StorageBudget::new(256 * 1024 * 1024, 1);
             let color = image
                 .with_pixels(|pixels| {
-                    let mut plan = identity(&pixels);
-                    convert(pixels, &mut plan, &color_pool).unwrap()
+                    let plan = identity(&pixels);
+                    let origin = origin_for(&pixels);
+                    convert(pixels, &plan, &origin, &color_pool).unwrap()
                 })
                 .unwrap();
             let original = image.clone();
@@ -525,7 +555,7 @@ fn native_output_owner_keeps_auxiliaries_and_interpretation_through_color_replac
                 original.interpretation(),
                 replaced.interpretation()
             ));
-            let after = ImageFacts::new(&replaced);
+            let after = ImageSummary::new(&replaced);
             assert_eq!(
                 (
                     before.planes,
@@ -544,8 +574,7 @@ fn native_output_owner_keeps_auxiliaries_and_interpretation_through_color_replac
                     assert_eq!(a.meaning, b.meaning);
                     assert_eq!(a.samples.dimensions(), b.samples.dimensions());
                     if let (Samples::Pixels(a), Samples::Pixels(b)) = (&a.samples, &b.samples) {
-                        assert_eq!(a.descriptor(), b.descriptor());
-                        assert_eq!(a.color_context(), b.color_context());
+                        assert_eq!(a.format(), b.format());
                     }
                     for y in 0..a.samples.dimensions().1 {
                         let (Some(Row::Bytes(a)), Some(Row::Bytes(b))) =
@@ -567,13 +596,8 @@ fn native_output_owner_keeps_auxiliaries_and_interpretation_through_color_replac
                 (pool.reserved_bytes(), pool.reserved_objects()),
                 (auxiliary_bytes, before.auxiliaries)
             );
-            let published = resolve_image(
-                replaced,
-                &mut PolicySet::new(),
-                PolicySet::new(),
-                Some(&zencodec::NoPulse),
-            )
-            .unwrap();
+            let published =
+                resolve_image(replaced, &mut PolicySet::new(), Some(&zencodec::NoPulse)).unwrap();
             assert_eq!(color_pool.reserved_objects(), 1);
             drop(published);
             assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
@@ -605,18 +629,18 @@ fn native_output_owner_required_descriptor_preserves_premultiplication() {
         .unwrap()
         .unwrap()
         .into_output();
-    let plan = image.with_pixels(|pixels| identity(&pixels)).unwrap();
+    let (plan, origin) = image
+        .with_pixels(|pixels| (identity(&pixels), origin_for(&pixels)))
+        .unwrap();
     let charged = (pool.reserved_bytes(), pool.reserved_objects());
-    let (retained, metadata) = retain_identity(&image, &plan).unwrap().unwrap();
+    let (retained, signaling) = retain_identity(&image, &plan, &origin).unwrap().unwrap();
     assert_eq!(
         crate::output_tests::mapped_planes(&retained),
         crate::output_tests::mapped_planes(&image)
     );
-    assert_eq!(metadata.icc, plan.metadata().icc);
-    assert_eq!(metadata.cicp, plan.metadata().cicp);
-    // The paired pixel API removed the obsolete HDR field entirely; there is
-    // no separate HDR carrier to populate. ICC/CICP and all pixel/storage
-    // invariants above and below remain checked.
+    let expected_sig = plan.resolve_signaling(&origin).unwrap();
+    assert_eq!(signaling.icc(), expected_sig.icc());
+    assert_eq!(signaling.cicp(), expected_sig.cicp());
     assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), charged);
     drop(retained);
     assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), charged);
@@ -624,39 +648,53 @@ fn native_output_owner_required_descriptor_preserves_premultiplication() {
     let owner = image
         .with_pixels(|pixels| {
             assert_eq!(
-                pixels.descriptor().alpha(),
-                Some(zenpixels::AlphaMode::Premultiplied)
+                pixels.format().color().alpha(),
+                zenpixels::AlphaMode::Premultiplied
             );
-            let error = OutputPlan::new(
-                pixels.descriptor(),
-                pixels.color_context().cloned(),
-                &ColorOrigin::from_icc(pixels.color_context().unwrap().icc.clone().unwrap()),
-                OutputProfile::SameAsOrigin,
-                pixels.descriptor().pixel_format(),
-                &ConvertOptions::retain_channels(),
-                None,
+            let straight = PixelFormat::new(
+                pixels.format().layout(),
+                pixels
+                    .format()
+                    .color()
+                    .clone()
+                    .with_alpha(zenpixels::AlphaMode::Straight),
             )
-            .unwrap_err();
-            // PixelFormat chooses straight alpha. SameAsOrigin means the profile,
-            // not unchanged association. Preserve the actual refusal as a contract
-            // probe for the format-only convenience's established behavior.
+            .unwrap();
+            let straight_plan = OutputPlan::build(
+                pixels.format(),
+                &straight,
+                &ConvertPolicy::lossless(),
+                PeakSource::Measured,
+                OutputSignaling::PreserveOrigin,
+            )
+            .unwrap();
+            // Unpremultiplying arbitrary premultiplied pixels loses precision under lossless policy.
+            let row_error = straight_plan.build_row_plan(None).unwrap_err();
             assert!(matches!(
-                error.error(),
-                zenpixels_convert::ConvertError::NeedsCms { .. }
+                row_error.error(),
+                zenpixels_convert::ConvertError::DepthReductionForbidden
+            ));
+            let exec_error = straight_plan
+                .execute_view(pixels.clone(), &origin_for(&pixels))
+                .unwrap_err();
+            assert!(matches!(
+                exec_error.error(),
+                zenpixels_convert::ConvertError::DepthReductionForbidden
             ));
             assert_eq!(destination.reserved_bytes(), 0);
-            let mut plan = identity(&pixels);
-            let borrowed = plan.borrow_rows(pixels.clone()).unwrap().unwrap();
+            let plan = identity(&pixels);
+            let origin = origin_for(&pixels);
+            let ready = plan.execute_view(pixels.clone(), &origin).unwrap();
+            let borrowed = ready.pixels().as_view();
             assert_eq!(
                 borrowed.as_strided_bytes().as_ptr(),
                 pixels.as_strided_bytes().as_ptr()
             );
-            assert_eq!(borrowed.descriptor(), pixels.descriptor());
-            assert_eq!(borrowed.color_context(), pixels.color_context());
-            let color = convert(pixels.clone(), &mut plan, &destination).unwrap();
-            for y in 0..pixels.rows() {
+            assert_eq!(borrowed.format(), pixels.format());
+            let color = convert(pixels.clone(), &plan, &origin, &destination).unwrap();
+            for y in 0..pixels.height() {
                 assert_eq!(color.pixels().row(y), pixels.row(y));
-                let active = pixels.width() as usize * pixels.descriptor().bytes_per_pixel();
+                let active = pixels.width() as usize * pixels.format().layout().bytes_per_pixel();
                 assert!(
                     bytemuck::cast_slice::<u32, u8>(color.data.as_slice())
                         [y as usize * color.stride + active..(y as usize + 1) * color.stride]
@@ -677,9 +715,8 @@ fn native_output_owner_required_descriptor_preserves_premultiplication() {
         .with_pixels(|a| {
             derived
                 .with_pixels(|b| {
-                    assert_eq!(a.descriptor(), b.descriptor());
-                    assert_eq!(a.color_context(), b.color_context());
-                    for y in 0..a.rows() {
+                    assert_eq!(a.format(), b.format());
+                    for y in 0..a.height() {
                         assert_eq!(a.row(y), b.row(y));
                     }
                 })
@@ -700,8 +737,8 @@ fn native_output_owner_required_descriptor_preserves_premultiplication() {
 
 #[test]
 fn native_output_plan_adding_alpha_preserves_native_color_bits_with_or_without_cms() {
-    use zenpixels::PixelFormat;
-    use zenpixels_convert::{cms::PluggableCms, cms_moxcms::MoxCms};
+    use zenpixels::{AlphaMode, ChannelOrder};
+    use zenpixels_convert::{CmsBackend, MoxCms};
     let bytes = fixture("conformance_test_images/animation_spline.jxl");
     let mut source = ReadAtShim(SliceReadAt::new(&bytes));
     let (codecs, pool) = jxl_packaged_storage::factories(64, 64);
@@ -720,25 +757,37 @@ fn native_output_plan_adding_alpha_preserves_native_color_bits_with_or_without_c
         .into_output();
     image
         .with_pixels(|pixels| {
-            assert_eq!(pixels.descriptor().pixel_format(), PixelFormat::RgbF32);
-            let profile = pixels.color_context().unwrap().icc.clone().unwrap();
-            for cms in [None, Some(&MoxCms as &dyn PluggableCms)] {
-                let mut plan = OutputPlan::new(
-                    pixels.descriptor(),
-                    pixels.color_context().cloned(),
-                    &ColorOrigin::from_icc(profile.clone()),
-                    OutputProfile::SameAsOrigin,
-                    PixelFormat::RgbaF32,
-                    &ConvertOptions::retain_channels(),
-                    cms,
+            assert_eq!(pixels.format().layout().sample(), SampleType::F32);
+            assert_eq!(pixels.format().layout().order(), ChannelOrder::Rgb);
+            let origin = origin_for(&pixels);
+            let target = PixelFormat::new(
+                SampleLayout::try_new(SampleType::F32, ChannelOrder::Rgba).unwrap(),
+                pixels
+                    .format()
+                    .color()
+                    .clone()
+                    .with_alpha(AlphaMode::Straight),
+            )
+            .unwrap();
+            for cms in [None, Some(Arc::new(MoxCms) as Arc<dyn CmsBackend>)] {
+                let mut policy = ConvertPolicy::lossless();
+                if let Some(backend) = cms {
+                    policy = policy.with_cms(backend);
+                }
+                let plan = OutputPlan::build(
+                    pixels.format(),
+                    &target,
+                    &policy,
+                    PeakSource::Measured,
+                    OutputSignaling::PreserveOrigin,
                 )
                 .unwrap();
-                assert!(plan.borrow_rows(pixels.clone()).unwrap().is_none());
+                assert!(!plan.is_identity());
                 let destination_pool = StorageBudget::new(256 * 1024 * 1024, 1);
-                let color = convert(pixels.clone(), &mut plan, &destination_pool).unwrap();
+                let color = convert(pixels.clone(), &plan, &origin, &destination_pool).unwrap();
                 let view = color.pixels();
-                assert_eq!(view.color_context().unwrap().icc, Some(profile.clone()));
-                for y in 0..pixels.rows() {
+                assert_eq!(view.format(), &target);
+                for y in 0..pixels.height() {
                     for (source, destination) in pixels
                         .row(y)
                         .as_chunks::<12>()
@@ -768,54 +817,30 @@ fn native_output_plan_adding_alpha_preserves_native_color_bits_with_or_without_c
 }
 
 #[derive(Debug)]
-struct InjectedRow(usize);
-impl std::fmt::Display for InjectedRow {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("injected conversion failure")
-    }
-}
-impl std::error::Error for InjectedRow {}
-
 struct FailingCms {
     calls: Arc<std::sync::atomic::AtomicUsize>,
     unwind: bool,
 }
-impl zenpixels_convert::cms::PluggableCms for FailingCms {
-    fn build_source_transform(
+impl zenpixels_convert::CmsBackend for FailingCms {
+    fn build_transform(
         &self,
-        _: zenpixels::ColorProfileSource<'_>,
-        _: zenpixels::ColorProfileSource<'_>,
-        _: zenpixels::PixelFormat,
-        _: zenpixels::PixelFormat,
-        _: &ConvertOptions,
-    ) -> Option<
-        Result<
-            Box<dyn zenpixels_convert::cms::RowTransformMut>,
-            zencodec::At<zenpixels_convert::cms::CmsPluginError>,
-        >,
-    > {
-        Some(Ok(Box::new(Self {
+        _: &PixelFormat,
+        _: &PixelFormat,
+        _: Option<&dyn zencodec::Pulse>,
+    ) -> Result<Arc<dyn zenpixels_convert::CmsTransform>, At<ConvertError>> {
+        Ok(Arc::new(Self {
             calls: self.calls.clone(),
             unwind: self.unwind,
-        })))
+        }))
     }
 }
-impl zenpixels_convert::cms::RowTransformMut for FailingCms {
-    fn prepare(
-        &mut self,
-        _: u32,
-    ) -> Result<(), zencodec::At<zenpixels_convert::cms::CmsPluginError>> {
-        Ok(())
-    }
-    fn transform_row(&mut self, _: &[u8], _: &mut [u8], _: u32) {
-        panic!("fallible hook must be used")
-    }
-    fn try_transform_row(
-        &mut self,
+impl zenpixels_convert::CmsTransform for FailingCms {
+    fn transform_row(
+        &self,
         _: &[u8],
         destination: &mut [u8],
         _: u32,
-    ) -> Result<(), zencodec::At<zenpixels_convert::cms::CmsPluginError>> {
+    ) -> Result<(), At<ConvertError>> {
         let row = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         destination.fill(0x33);
         if row == 2 {
@@ -823,9 +848,7 @@ impl zenpixels_convert::cms::RowTransformMut for FailingCms {
                 !self.unwind,
                 "controlled CMS unwind after destination writes"
             );
-            return Err(zencodec::At::wrap(
-                zenpixels_convert::cms::CmsPluginError::new(InjectedRow(row)),
-            ));
+            return Err(At::wrap(ConvertError::CmsBackendFailed));
         }
         Ok(())
     }
@@ -850,37 +873,39 @@ fn native_output_plan_late_backend_failure_or_unwind_drops_unpublished_storage()
     image
         .with_pixels(|pixels| {
             let original = pixels.as_strided_bytes().to_vec();
+            let target = PixelFormat::new_const(SampleLayout::RGBF32, zenpixels::ColorSpace::SRGB);
+            let origin = ColorOrigin::assumed();
             for unwind in [false, true] {
-                let cms = FailingCms {
-                    calls: Arc::default(),
+                let calls = Arc::default();
+                let cms = Arc::new(FailingCms {
+                    calls: Arc::clone(&calls),
                     unwind,
-                };
-                let mut plan = OutputPlan::new(
-                    pixels.descriptor(),
-                    pixels.color_context().cloned(),
-                    &ColorOrigin::assumed(),
-                    OutputProfile::Icc(Arc::from(&b"fault injection target"[..])),
-                    pixels.descriptor().pixel_format(),
-                    &ConvertOptions::retain_channels(),
-                    Some(&cms),
+                });
+                let policy = ConvertPolicy::lossless()
+                    .with_gamut(zenpixels_convert::GamutPolicy::PreserveExtended)
+                    .with_cms(cms);
+                let plan = OutputPlan::build(
+                    pixels.format(),
+                    &target,
+                    &policy,
+                    PeakSource::Measured,
+                    OutputSignaling::Strip,
                 )
                 .unwrap();
                 let pool = StorageBudget::new(256 * 1024 * 1024, 1);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    convert(pixels.clone(), &mut plan, &pool)
+                    convert(pixels.clone(), &plan, &origin, &pool)
                 }));
                 if unwind {
                     assert!(result.is_err());
                 } else {
                     let error = result.unwrap().err().expect("partial output was returned");
                     assert_eq!(
-                        zencodec::find_cause::<InjectedRow>(error.as_ref())
-                            .unwrap()
-                            .0,
-                        2
+                        zencodec::find_cause::<ConvertError>(error.as_ref()),
+                        Some(&ConvertError::CmsBackendFailed)
                     );
                 }
-                assert_eq!(cms.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+                assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
                 assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
                 assert_eq!(pixels.as_strided_bytes(), original);
             }
@@ -909,39 +934,28 @@ fn native_output_plan_exact_samples_never_require_a_cms() {
         .into_output();
     image
         .with_pixels(|pixels| {
-            let profile = pixels.color_context().unwrap().icc.clone().unwrap();
-            let current = pixels.color_context().cloned();
-            let descriptor = pixels.descriptor();
-            let mut identity = OutputPlan::new_preserving_samples(
-                descriptor,
-                current.clone(),
-                &ColorOrigin::assumed(),
-                OutputProfile::Icc(profile.clone()),
-                descriptor,
-            )
-            .unwrap();
-            identity.prepare(pixels.width()).unwrap();
-            let borrowed = identity.borrow_rows(pixels.clone()).unwrap().unwrap();
+            let origin = origin_for(&pixels);
+            let identity = plan_required_layout(&pixels, pixels.format()).unwrap();
+            let ready = identity.execute_view(pixels.clone(), &origin).unwrap();
+            let borrowed = ready.pixels().as_view();
             assert_eq!(borrowed.row(0).as_ptr(), pixels.row(0).as_ptr());
-            for row in 0..pixels.rows() {
+            for row in 0..pixels.height() {
                 assert_eq!(borrowed.row(row), pixels.row(row));
             }
-            let output = zenpixels::PixelFormat::RgbaF32
-                .descriptor()
-                .with_primaries(descriptor.primaries)
-                .with_transfer(descriptor.transfer());
-            let mut expanded = OutputPlan::new_preserving_samples(
-                descriptor,
-                current,
-                &ColorOrigin::assumed(),
-                OutputProfile::Icc(profile),
-                output,
+            let output = PixelFormat::new(
+                SampleLayout::try_new(SampleType::F32, zenpixels::ChannelOrder::Rgba).unwrap(),
+                pixels
+                    .format()
+                    .color()
+                    .clone()
+                    .with_alpha(zenpixels::AlphaMode::Straight),
             )
             .unwrap();
+            let expanded = plan_required_layout(&pixels, &output).unwrap();
             let storage = StorageBudget::new(256 * 1024 * 1024, 1);
-            let converted = convert(pixels.clone(), &mut expanded, &storage).unwrap();
+            let converted = convert(pixels.clone(), &expanded, &origin, &storage).unwrap();
             let view = converted.pixels();
-            for y in 0..pixels.rows() {
+            for y in 0..pixels.height() {
                 for (before, after) in pixels
                     .row(y)
                     .as_chunks::<12>()

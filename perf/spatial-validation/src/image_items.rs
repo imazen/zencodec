@@ -2,7 +2,16 @@
 pub use zencodec::collection::{
     Composition, ImageId, ImageRequest, Origin, RegionRequest, SelectionError,
 };
-pub use zencodec::image::{ImageGeometry, Rect};
+pub use zencodec::image::ImageGeometry;
+pub use zenpixels::PixelRect as Rect;
+
+pub(crate) fn color_icc(color: &zenpixels::ColorSpace) -> Option<&[u8]> {
+    match color {
+        zenpixels::ColorSpace::Icc { profile, .. } => Some(profile.as_ref()),
+        zenpixels::ColorSpace::Cmyk { icc: Some(p), .. } => Some(p.as_ref()),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelationKind {

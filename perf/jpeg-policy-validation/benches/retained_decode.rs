@@ -5,17 +5,17 @@ use zenbench::prelude::*;
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
 use zencodec::encode::EncoderConfig;
 use zenjpeg::{JpegDecoderConfig, JpegEncoderConfig};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 fn decode(bytes: &[u8], prepare: bool) -> zencodec::decode::DecodeOutput {
     let mut decoder = JpegDecoderConfig::new()
         .job()
-        .decoder(Cow::Borrowed(bytes), &[PixelDescriptor::RGB8_SRGB])
+        .decoder(Cow::Borrowed(bytes), &[PixelFormat::RGB8_SRGB])
         .unwrap();
     if prepare {
         assert_eq!(
             decoder.prepare_output().unwrap(),
-            Some(PixelDescriptor::RGB8_SRGB)
+            Some(PixelFormat::RGB8_SRGB)
         );
     }
     decoder.decode().unwrap()
@@ -41,12 +41,12 @@ fn bench_preparation(suite: &mut Suite) {
                 .with_progressive(progressive)
                 .with_calibrated_quality(87.0)
                 .encode(
-                    PixelSlice::new(
+                    PixelView::new(
                         &pixels,
                         width,
                         height,
                         width as usize * 3,
-                        PixelDescriptor::RGB8_SRGB,
+                        &PixelFormat::RGB8_SRGB,
                     )
                     .unwrap(),
                 )
@@ -55,7 +55,7 @@ fn bench_preparation(suite: &mut Suite) {
             let direct = decode(&bytes, false);
             let prepared = decode(&bytes, true);
             assert_eq!(direct.metadata(), prepared.metadata());
-            assert_eq!(direct.pixels().descriptor(), prepared.pixels().descriptor());
+            assert_eq!(direct.pixels().format(), prepared.pixels().format());
             for row in 0..height {
                 assert_eq!(direct.pixels().row(row), prepared.pixels().row(row));
             }

@@ -250,7 +250,8 @@ pub(crate) fn exact_rows(expected: &[Plane], got: &[Plane]) {
         );
         let row_bytes = expected.width * expected.channels * 4;
         for y in 0..expected.height {
-            let row = &actual.bytes[y * actual.stride..(y + 1) * actual.stride];
+            let end = ((y + 1) * actual.stride).min(actual.bytes.len());
+            let row = &actual.bytes[y * actual.stride..end];
             assert_eq!(
                 &row[..row_bytes],
                 &expected.bytes[y * expected.stride..y * expected.stride + row_bytes]

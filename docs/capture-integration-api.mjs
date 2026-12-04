@@ -27,25 +27,35 @@ const read=file=>{
 };
 const file='zencodecs/src/checked_transcode.rs';
 const asyncFile='zencodecs/src/checked_transcode/asynchronous.rs';
+const pubFile='zencodecs/src/checked_transcode/publication.rs';
 const snapshot=read('docs/public-api/zencodecs.features.txt');
-const methods=snapshotMethods(snapshot,"checked_transcode::TranscodeRequest<'a>");
-if(!methods.length)throw Error('Missing integration API');
-const imports=`use zencodec::{
+const allMethods=snapshotMethods(snapshot,'checked_transcode::TranscodeRequest');
+const asyncMethods=['transcode_async','transcode_async_with'].filter(m=>allMethods.includes(m));
+const pubMethods=['transcode_for_publication'].filter(m=>allMethods.includes(m));
+const syncMethods=allMethods.filter(m=>!asyncMethods.includes(m)&&!pubMethods.includes(m));
+if(!syncMethods.length||!asyncMethods.length)throw Error('Missing integration API');
+const imports=`use std::sync::Arc;
+use zencodec::{
     At, CodecSet, ImageFormat,
     encode::EncodeOutput,
     operation::{self, OperationReport, Outcome, OperationPolicy, PolicySet, MetadataTransfer},
     storage::StorageBudget,
 };
 use zencodec_io::{DriveOptions, tokio_io::AsyncSource};
-use zenpixels::{ConvertOptions, PixelFormat};
-use zenpixels_convert::{OutputProfile, cms::PluggableCms};
+use zenpixels::PixelFormat;
+use zenpixels_convert::{ConvertPolicy, OutputSignaling, cms::CmsBackend};
 use zencodecs::checked_transcode::{Error, Stage, TranscodeRequest};`;
+const inner=code=>code.replace(/^impl TranscodeRequest \{\n/,'').replace(/\n\}$/,'');
+const requestBody=[
+  inner(declarations(read(file),{scope:'impl TranscodeRequest {',methods:syncMethods}).code),
+  inner(declarations(read(asyncFile),{scope:'impl TranscodeRequest {',methods:asyncMethods}).code),
+  ...(pubMethods.length?[inner(declarations(read(pubFile),{scope:'impl TranscodeRequest {',methods:pubMethods}).code)]:[]),
+].join('\n\n');
 const surface=[imports,
-  declarations(read(file),{scope:"impl<'a> TranscodeRequest<'a> {",methods}).code,
-  declarations(read(asyncFile),{scope:"impl TranscodeRequest<'_> {",methods:['transcode_async','transcode_async_with']}).code,
+  `impl TranscodeRequest {\n${requestBody}\n}`,
   declarations(read(file),{scope:'impl Error {',methods:['stage','report']}).code,
 ].join('\n\n')+'\n';
 await writeFile(new URL('integration-api.json',import.meta.url),JSON.stringify({
-  repository:'imazen/zenpipe',revision,path:file,related_paths:[asyncFile],
+  repository:'imazen/zenpipe',revision,path:file,related_paths:[asyncFile,...(pubMethods.length?[pubFile]:[])],
   features:'checked-transcode-async',surface,sha256:createHash('sha256').update(surface).digest('hex'),
 },null,2)+'\n');

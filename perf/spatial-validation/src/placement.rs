@@ -1,6 +1,7 @@
 //! Native and independent-oracle qualification of the shared placement.
-use zencodec::image::{ImageGeometry, Rect};
+use zencodec::image::ImageGeometry;
 pub use zencodec::image::{Placement, PlacementError as Error, PlacementOverlap as Overlap};
+use zenpixels::PixelRect as Rect;
 
 #[test]
 fn placement_matches_independent_point_membership() {
@@ -129,7 +130,7 @@ fn placement_extremes_refuse_overflow_without_clamping_the_source() {
 #[test]
 fn placement_intersection_copies_strided_samples_without_relabeling_or_clipping_owner() {
     use zencodec::image::{ImageInterpretation, ImageOutput};
-    use zenpixels::{Orientation, PixelBuffer, PixelBufferParts, PixelDescriptor};
+    use zenpixels::{Orientation, PixelBuf, PixelFormat};
     let geometry = ImageGeometry {
         canvas_width: 6,
         canvas_height: 5,
@@ -147,13 +148,14 @@ fn placement_intersection_copies_strided_samples_without_relabeling_or_clipping_
         }
     }
     let expected_storage = bytes.clone();
-    let pixels = PixelBuffer::try_from_parts(PixelBufferParts::new(
+    let pixels = PixelBuf::from_storage_parts(
         zenpixels::PixelStorage::from(bytes),
+        0,
         4,
         3,
         18,
-        PixelDescriptor::RGB8,
-    ))
+        PixelFormat::RGB8_SRGB,
+    )
     .unwrap();
     let image = ImageOutput::packed(
         pixels,

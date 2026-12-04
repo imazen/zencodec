@@ -15,10 +15,7 @@ use zencodec::{
 };
 
 fn registered() -> CodecSet {
-    crate::collection::registered_factories(
-        Allowances::default(),
-        JxlFactory::new(64, 64),
-    )
+    crate::collection::registered_factories(Allowances::default(), JxlFactory::new(64, 64))
 }
 fn request(view: Composition) -> OpenRequest {
     OpenRequest::new(view, 64)
@@ -39,15 +36,25 @@ fn collection_factory_unqualified_output_storage_refuses_before_source_or_policy
             callbacks.set(callbacks.get() + 1);
             Ok(Decision::UsePreset)
         };
-        let error = registered().open_collection(
-            ImageFormat::Tiff, &mut source,
-            request(Composition::Composited).with_output_storage(storage.clone()),
-            resolver, stop(),
-        ).err().expect("unqualified TIFF output admission was accepted");
-        assert_eq!(zencodec::find_cause::<FactoryError>(&error),
-            Some(&FactoryError::UnsupportedOutputStorage));
+        let error = registered()
+            .open_collection(
+                ImageFormat::Tiff,
+                &mut source,
+                request(Composition::Composited).with_output_storage(storage.clone()),
+                resolver,
+                stop(),
+            )
+            .err()
+            .expect("unqualified TIFF output admission was accepted");
+        assert_eq!(
+            zencodec::find_cause::<FactoryError>(&error),
+            Some(&FactoryError::UnsupportedOutputStorage)
+        );
         assert_eq!((reads.get(), lengths.get(), callbacks.get()), (0, 0, 0));
-        assert_eq!((storage.reserved_bytes(), storage.reserved_objects()), (0, 0));
+        assert_eq!(
+            (storage.reserved_bytes(), storage.reserved_objects()),
+            (0, 0)
+        );
     }
 }
 
@@ -129,7 +136,9 @@ fn collection_factory_borrowed_positional_tiff_keeps_regions_children_and_output
             let lengths = source.0.lengths.clone();
             let decisions = Cell::new(0);
             let resolver = |q: Question<'_>| -> Result<Decision, At<Infallible>> {
-                let Question::Image { image, facts, .. } = q else { panic!("wrong question") };
+                let Question::Image { image, facts, .. } = q else {
+                    panic!("wrong question")
+                };
                 assert_eq!(facts.composition, Some(Composition::Composited));
                 assert_eq!(image.interpretation().composition, facts.composition);
                 decisions.set(decisions.get() + 1);
@@ -172,7 +181,10 @@ fn collection_factory_borrowed_positional_tiff_keeps_regions_children_and_output
             drop(images);
             drop(source);
             drop(bytes);
-            assert_eq!(output.interpretation().composition, Some(Composition::Composited));
+            assert_eq!(
+                output.interpretation().composition,
+                Some(Composition::Composited)
+            );
             assert_eq!(
                 output
                     .with_pixels(|p| p.as_strided_bytes().to_vec())
@@ -609,9 +621,9 @@ fn collection_factory_inherited_requirements_refuse_before_any_source_work() {
                 },
             ),
             (
-                registered().with_decode_policy(DecodePolicy::strict()),
+                registered().with_decode_policy(DecodePolicy::none().with_strict(true)),
                 FactoryError::UnsupportedDecodePolicy {
-                    unsupported: DecodePolicy::strict(),
+                    unsupported: DecodePolicy::none().with_strict(true),
                 },
             ),
         ] {
@@ -648,15 +660,12 @@ fn collection_factory_all_inherited_stops_survive_registry_drop_and_policy_calls
     };
     let (bytes, _) = nested_fixture(true, true, false);
     for reason in [StopReason::Cancelled, StopReason::TimedOut] {
-        for stopped in 0..3 {
+        for stopped in 0..2 {
             // Before opening, after opening, and inside the publication callback.
             for phase in 0..3 {
-                let controls = std::array::from_fn::<_, 3, _>(|_| CheckStop::with_reason(reason));
-                // The legacy setter adds a cancellation condition to the set's pulse.
-                #[allow(deprecated)]
-                let set = registered()
-                    .with_pulse(SharedPulse::new(StopOnly::new(controls[0].clone())))
-                    .with_stop(zencodec::StopToken::new(controls[1].clone()));
+                let controls = std::array::from_fn::<_, 2, _>(|_| CheckStop::with_reason(reason));
+                let set =
+                    registered().with_pulse(SharedPulse::new(StopOnly::new(controls[0].clone())));
                 let resolver = |_: Question<'_>| -> Result<Decision, At<Infallible>> {
                     if phase == 2 {
                         controls[stopped].after(0);
@@ -672,7 +681,7 @@ fn collection_factory_all_inherited_stops_survive_registry_drop_and_policy_calls
                     &mut source,
                     request(Composition::Composited),
                     resolver,
-                    controls[2].token(),
+                    controls[1].token(),
                 );
                 drop(set);
                 if phase == 0 {
@@ -709,8 +718,7 @@ impl Factory for WrongView {
         mut context: CollectionOpenContext,
     ) -> Result<ErasedCollection<'a>, Cause> {
         context.view = Composition::Composited;
-        crate::collection_factories::TiffFactory(Allowances::default())
-            .open_with(source, context)
+        crate::collection_factories::TiffFactory(Allowances::default()).open_with(source, context)
     }
 }
 
@@ -836,7 +844,7 @@ fn collection_factory_tiff_dimensions_admit_actual_stored_extent_before_payloads
 
 #[test]
 fn collection_factory_configuration_fields_are_enforced_or_refused_individually() {
-    use zencodec::AllocPreference;
+    use zencodec::resources::AllocPreference;
     let unsupported = [
         ResourceLimits::none().with_max_memory(1),
         ResourceLimits::none().with_max_frames(1),
@@ -855,8 +863,8 @@ fn collection_factory_configuration_fields_are_enforced_or_refused_individually(
             .with_max_width(1)
             .with_max_memory(1)
             .with_max_input_bytes(1);
-        let input = (format == ImageFormat::Tiff)
-            .then_some(ResourceLimits::none().with_max_input_bytes(1));
+        let input =
+            (format == ImageFormat::Tiff).then_some(ResourceLimits::none().with_max_input_bytes(1));
         let dimensions = if format == ImageFormat::Jxl {
             &unqualified_dimensions[..]
         } else {

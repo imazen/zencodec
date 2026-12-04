@@ -8,10 +8,16 @@ use tiff::{
 use zencodec::{
     NoPulse, SharedPulse,
     collection::{ImageRequest, OpenRequest},
-    image::{AuxiliaryKind, ColorContribution, ImageInterpretation, Row, SourcePrecision, Values},
+    image::{
+        AuxiliaryKind, ColorContribution, ImageInterpretation, Row, SourceSampleFormat, Values,
+    },
     operation::{CheckedCollection, PolicySet},
+    storage::BudgetError,
 };
-use zenpixels::{AlphaMode, ChannelType, PixelBuffer, PixelBufferParts};
+use zenpixels::{
+    AlphaMode, ChannelOrder, ColorSpace, PixelBuf, PixelFormat, Primaries, SampleLayout,
+    SampleType, SignalRange, Transfer,
+};
 
 // Independent EXIF coordinate table; do not call the implementation's D4 helpers.
 fn position(exif: u8, x: u32, y: u32, w: u32, h: u32) -> (u32, u32) {
@@ -70,9 +76,8 @@ fn exact(source: &ImageOutput, output: &ImageOutput) {
         );
         let (bytes, bpp) = match (&original.samples, &actual.samples) {
             (Samples::Pixels(a), Samples::Pixels(b)) => {
-                assert_eq!(a.descriptor(), b.descriptor());
-                assert_eq!(a.color_context(), b.color_context());
-                (b.as_strided_bytes(), b.descriptor().bytes_per_pixel())
+                assert_eq!(a.format(), b.format());
+                (b.as_strided_bytes(), b.format().layout().bytes_per_pixel())
             }
             (Samples::Values(a), Samples::Values(b)) => {
                 assert_eq!(a.grid(), AuxiliaryGrid::ColorSamples);
@@ -261,7 +266,7 @@ fn canvas_projection_native_tiff_all_orientations_regions_and_float_payloads() {
                 source
                     .with_pixels(|pixels| {
                         for (y, row) in original
-                            .chunks(7 * pixels.descriptor().bytes_per_pixel())
+                            .chunks(7 * pixels.format().layout().bytes_per_pixel())
                             .enumerate()
                         {
                             assert_eq!(pixels.row(y as u32), row);
@@ -401,14 +406,14 @@ fn canvas_projection_native_jxl_all_orientations_match_independent_display() {
         );
         output
             .with_pixels(|pixels| {
-                assert_eq!(pixels.descriptor().channel_type(), ChannelType::F32);
-                assert_eq!(pixels.descriptor().layout(), ChannelLayout::Rgb);
+                assert_eq!(pixels.format().layout().sample(), SampleType::F32);
+                assert_eq!(pixels.format().layout().order(), ChannelOrder::Rgb);
                 assert_eq!(
                     expected.len(),
-                    pixels.width() as usize * pixels.rows() as usize * 3
+                    pixels.width() as usize * pixels.height() as usize * 3
                 );
                 for (row, reference) in
-                    (0..pixels.rows()).zip(expected.chunks(pixels.width() as usize * 3))
+                    (0..pixels.height()).zip(expected.chunks(pixels.width() as usize * 3))
                 {
                     for (actual, expected) in
                         pixels.row(row).as_chunks::<4>().0.iter().zip(reference)
@@ -512,33 +517,39 @@ fn synthetic_with_grid(
         ImageInterpretation::packed(geometry, Orientation::from_exif(exif).unwrap());
     interpretation.composition = composition;
     interpretation.timing = Some(zencodec::frame::FrameTiming::default());
-    let descriptor = PixelDescriptor::new(
-        ChannelType::F32,
-        ChannelLayout::Rgba,
-        Some(AlphaMode::Premultiplied),
-        TransferFunction::Linear,
-    );
+    let format = PixelFormat::new(
+        SampleLayout::try_new(SampleType::F32, ChannelOrder::Rgba).unwrap(),
+        ColorSpace::Rgb {
+            primaries: Primaries::Bt709,
+            transfer: Transfer::Linear,
+            range: SignalRange::Full,
+            alpha: AlphaMode::Premultiplied,
+            diffuse_white: None,
+        },
+    )
+    .unwrap();
     let stride = width as usize * 16 + 16;
     let bytes: Vec<u8> = (0..stride * height as usize).map(|x| x as u8).collect();
-    let color = PixelBuffer::try_from_parts(PixelBufferParts::new(
+    let color = PixelBuf::from_storage_parts(
         zenpixels::PixelStorage::from(bytes),
+        0,
         width,
         height,
         stride,
-        descriptor,
-    ))
+        format,
+    )
     .unwrap();
     let mut extras = Vec::new();
     for (index, (channel, kind)) in [
-        (ChannelType::U8, AuxiliaryKind::SelectionMask),
+        (SampleType::U8, AuxiliaryKind::SelectionMask),
         (
-            ChannelType::F32,
+            SampleType::F32,
             AuxiliaryKind::SpotColor {
                 linear_rgba: [0.25, 0.5, 0.75, 1.0],
                 contribution: ColorContribution::Applied,
             },
         ),
-        (ChannelType::F64, AuxiliaryKind::Depth),
+        (SampleType::F64, AuxiliaryKind::Depth),
     ]
     .into_iter()
     .enumerate()
@@ -556,7 +567,7 @@ fn synthetic_with_grid(
             Auxiliary {
                 kind,
                 name: format!("source {index}"),
-                source_precision: SourcePrecision::Integer {
+                source_sample_format: SourceSampleFormat::Integer {
                     bits: 11,
                     signed: false,
                 },
@@ -665,15 +676,15 @@ fn canvas_projection_strided_auxiliaries_cancel_and_admission_release_without_fa
         for objects in 0..4 {
             let pool = StorageBudget::new(1024 * 1024, objects);
             let error = project(&source, None, &pool, Some(&NoPulse)).unwrap_err();
-            assert!(zencodec::find_cause::<StorageError>(&*error).is_some());
+            assert!(zencodec::find_cause::<BudgetError>(&*error).is_some());
             assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
             storage_refusals += 1;
         }
         let limited = StorageBudget::new(bytes - 1, 4);
         let error = project(&source, None, &limited, Some(&NoPulse)).unwrap_err();
         assert!(matches!(
-            zencodec::find_cause::<StorageError>(&*error),
-            Some(StorageError::Bytes { .. })
+            zencodec::find_cause::<BudgetError>(&*error),
+            Some(BudgetError::Bytes { .. })
         ));
         assert_eq!(
             (limited.reserved_bytes(), limited.reserved_objects()),
@@ -707,7 +718,7 @@ fn canvas_projection_strided_auxiliaries_cancel_and_admission_release_without_fa
         origin: (-1, 0),
     });
     let placed = ImageOutput::packed(
-        PixelBuffer::new(7, 5, PixelDescriptor::GRAY8),
+        PixelBuf::new(7, 5, PixelFormat::GRAY8_SRGB).unwrap(),
         vec![],
         placed,
     )

@@ -3,8 +3,8 @@ use super::tiff_region::{Failure, Region};
 use std::{fmt, sync::Arc};
 use tiff::{ColorType, tags::SampleFormat};
 use zenpixels::{
-    AlphaMode, ChannelLayout, ChannelType, ColorContext, ColorPrimaries, Orientation, PixelBuffer,
-    PixelBufferParts, PixelDescriptor, TransferFunction,
+    AlphaMode, ChannelOrder, ColorSpace, Orientation, PixelBuf, PixelFormat, Primaries,
+    RenderingIntent, SampleLayout, SampleType, SignalRange, Transfer,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,7 +27,7 @@ impl std::error::Error for InterpretationError {}
 
 #[derive(Debug)]
 pub struct StoredRaster {
-    pub pixels: PixelBuffer,
+    pub pixels: PixelBuf,
     pub geometry: super::image_items::ImageGeometry,
     /// Still unapplied: the buffer is in stored coordinates.
     pub orientation: Orientation,
@@ -47,55 +47,76 @@ impl Region {
     /// Move the native allocation into the common pixel owner. Interpretation
     /// comes from this selected directory, not a root/page/global default.
     pub fn into_pixels(self) -> Result<StoredRaster, Failure> {
-        let channel = match (self.sample, self.color.bit_depth()) {
-            (SampleFormat::Uint, 8) => ChannelType::U8,
-            (SampleFormat::Uint, 16) => ChannelType::U16,
-            (SampleFormat::Uint, 32) => ChannelType::U32,
-            (SampleFormat::Uint, 64) => ChannelType::U64,
-            (SampleFormat::Int, 8) => ChannelType::I8,
-            (SampleFormat::Int, 16) => ChannelType::I16,
-            (SampleFormat::Int, 32) => ChannelType::I32,
-            (SampleFormat::Int, 64) => ChannelType::I64,
-            (SampleFormat::IEEEFP, 32) => ChannelType::F32,
-            (SampleFormat::IEEEFP, 64) => ChannelType::F64,
+        let sample = match (self.sample, self.color.bit_depth()) {
+            (SampleFormat::Uint, 8) => SampleType::U8,
+            (SampleFormat::Uint, 16) => SampleType::U16,
+            (SampleFormat::Uint, 32) => SampleType::U32,
+            (SampleFormat::Uint, 64) => SampleType::U64,
+            (SampleFormat::Int, 8) => SampleType::I8,
+            (SampleFormat::Int, 16) => SampleType::I16,
+            (SampleFormat::Int, 32) => SampleType::I32,
+            (SampleFormat::Int, 64) => SampleType::I64,
+            (SampleFormat::IEEEFP, 32) => SampleType::F32,
+            (SampleFormat::IEEEFP, 64) => SampleType::F64,
             _ => return Err(InterpretationError::Samples.into()),
         };
-        let layout = match self.color {
-            ColorType::Gray(_) => ChannelLayout::Gray,
-            ColorType::GrayA(_) => ChannelLayout::GrayAlpha,
-            ColorType::RGB(_) => ChannelLayout::Rgb,
-            ColorType::RGBA(_) => ChannelLayout::Rgba,
+        let order = match self.color {
+            ColorType::Gray(_) => ChannelOrder::Gray,
+            ColorType::GrayA(_) => ChannelOrder::GrayAlpha,
+            ColorType::RGB(_) => ChannelOrder::Rgb,
+            ColorType::RGBA(_) => ChannelOrder::Rgba,
             _ => return Err(InterpretationError::Samples.into()),
         };
-        let alpha = if layout.has_alpha() {
-            Some(match self.extra_samples.as_deref() {
+        let alpha = if order.has_alpha_slot() {
+            match self.extra_samples.as_deref() {
                 Some([1]) => AlphaMode::Premultiplied,
                 Some([2]) => AlphaMode::Straight,
                 _ => return Err(InterpretationError::Alpha.into()),
-            })
+            }
         } else {
             if self.extra_samples.as_ref().is_some_and(|v| !v.is_empty()) {
                 return Err(InterpretationError::Alpha.into());
             }
-            None
+            AlphaMode::None
         };
-        let descriptor = PixelDescriptor::new(channel, layout, alpha, TransferFunction::Unknown)
-            .with_primaries(ColorPrimaries::Unknown);
+        let sample_layout =
+            SampleLayout::try_new(sample, order).map_err(|_| InterpretationError::Samples)?;
+        let color_space = if let Some(icc) = self.icc {
+            ColorSpace::Icc {
+                profile: Arc::<[u8]>::from(icc),
+                color_channels: if order.is_gray_family() { 1 } else { 3 },
+                alpha,
+                intent: RenderingIntent::RelativeColorimetric,
+            }
+        } else if order.is_gray_family() {
+            ColorSpace::Gray {
+                transfer: Transfer::Unknown,
+                range: SignalRange::Full,
+                alpha,
+                diffuse_white: None,
+            }
+        } else {
+            ColorSpace::Rgb {
+                primaries: Primaries::Unknown,
+                transfer: Transfer::Unknown,
+                range: SignalRange::Full,
+                alpha,
+                diffuse_white: None,
+            }
+        };
+        let format = PixelFormat::new(sample_layout, color_space)?;
         let orientation = Orientation::from_exif(
             u8::try_from(self.orientation).map_err(|_| InterpretationError::Orientation)?,
         )
         .ok_or(InterpretationError::Orientation)?;
-        let mut parts = PixelBufferParts::new(
+        let pixels = PixelBuf::from_storage_parts(
             zenpixels::PixelStorage::from(self.bytes),
+            0,
             self.width,
             self.height,
             self.stride,
-            descriptor,
-        );
-        parts.color_context = self
-            .icc
-            .map(|icc| Arc::new(ColorContext::from_icc(Arc::<[u8]>::from(icc))));
-        let pixels = PixelBuffer::try_from_parts(parts).map_err(|e| e.without_buffer())?;
+            format,
+        )?;
         Ok(StoredRaster {
             pixels,
             geometry: self.geometry,
@@ -163,15 +184,15 @@ mod tests {
                 Some(1) | Some(2) => {
                     let raster = result.unwrap();
                     assert_eq!(
-                        raster.pixels.descriptor().alpha(),
-                        Some(if alpha == Some(1) {
+                        raster.pixels.format().color().alpha(),
+                        if alpha == Some(1) {
                             AlphaMode::Premultiplied
                         } else {
                             AlphaMode::Straight
-                        })
+                        }
                     );
                     assert_eq!(
-                        raster.pixels.as_slice().row(0),
+                        raster.pixels.as_view().row(0),
                         &[8, 17, 29, 47, 89, 131, 193, 251]
                     );
                 }
@@ -187,7 +208,10 @@ mod tests {
     fn selected_directories_keep_their_own_icc_and_unapplied_orientation() {
         let mut bytes = Cursor::new(Vec::new());
         let mut encoder = TiffEncoder::new_big(&mut bytes).unwrap();
-        let profiles = [b"opaque page one".as_slice(), b"opaque page two".as_slice()];
+        let profiles = [
+            zenpixels_convert::icc_profiles::DISPLAY_P3_V4,
+            zenpixels_convert::icc_profiles::ADOBE_RGB,
+        ];
         for (i, profile) in profiles.into_iter().enumerate() {
             let mut image = encoder.new_image::<colortype::RGB8>(2, 1).unwrap();
             image.encoder().write_tag(Tag::IccProfile, profile).unwrap();
@@ -212,12 +236,18 @@ mod tests {
             output
                 .with_pixels(|pixels| {
                     assert_eq!(
-                        pixels.color_context().unwrap().icc.as_deref(),
+                        crate::image_items::color_icc(pixels.format().color()),
                         Some(profiles[index])
                     );
                     assert_eq!(pixels.row(0), &[8, 17, 29, 47, 89, 131]);
-                    assert_eq!(pixels.descriptor().primaries, ColorPrimaries::Unknown);
-                    assert_eq!(pixels.descriptor().transfer(), TransferFunction::Unknown);
+                    assert!(matches!(
+                        pixels.format().color(),
+                        ColorSpace::Icc {
+                            color_channels: 3,
+                            alpha: AlphaMode::None,
+                            ..
+                        }
+                    ));
                 })
                 .unwrap();
             assert_eq!(

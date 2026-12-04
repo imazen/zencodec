@@ -3,7 +3,9 @@
 use crate::{
     collection::{Collection, first_image},
     image_items::{Composition, ImageRequest},
-    image_output::{AuxiliaryKind, ColorContribution, ImageOutput, Meaning, Row, SourcePrecision},
+    image_output::{
+        AuxiliaryKind, ColorContribution, ImageOutput, Meaning, Row, SourceSampleFormat,
+    },
     jxl_items::{JxlItems, Plane},
     jxl_output::JxlSourceFacts,
     jxl_tests::independent_inspect_mode,
@@ -13,7 +15,7 @@ use jxl_encoder::{
     AnimationFrame, AnimationParams, ImageMetadata, LosslessConfig, PixelLayout, api::ExtraChannel,
 };
 use std::{fs::OpenOptions, io::Write, path::PathBuf};
-use zenpixels::{AlphaMode, ChannelType};
+use zenpixels::{AlphaMode, SampleType};
 
 fn inspect(name: &str, encoded: &[u8]) -> String {
     inspect_mode(name, encoded, "full")
@@ -52,7 +54,7 @@ fn exact_samples(image: &ImageOutput, expected: &[Plane]) {
             plane.samples.dimensions(),
             (expected.width, expected.height)
         );
-        assert_eq!(plane.samples.channel_type(), ChannelType::F32);
+        assert_eq!(plane.samples.channel_type(), SampleType::F32);
         for y in 0..expected.height {
             let Row::Bytes(actual) = plane.samples.row(y).unwrap() else {
                 panic!("native f32 samples became integer codes")
@@ -85,10 +87,11 @@ fn owned_first(encoded: Vec<u8>) -> (ImageOutput, Vec<Plane>) {
 
 fn project_packaged_subsampled(encoded: &[u8], expected: &[Plane], shift: u32) {
     use zencodec::{
-        image::{AuxiliaryGrid, Rect, Samples},
+        image::{AuxiliaryGrid, Samples},
         source::{ReadAtShim, SliceReadAt},
         storage::StorageBudget,
     };
+    use zenpixels::PixelRect as Rect;
     let (codecs, source_pool) = crate::jxl_packaged_storage::factories(8, 8);
     let mut source = ReadAtShim(SliceReadAt::new(encoded));
     let mut images = crate::jxl_packaged_storage::open_admitted(
@@ -196,8 +199,8 @@ fn output_generated_all_seven_auxiliary_roles_preserve_parameters_and_source_hdr
             panic!("auxiliary role lost")
         };
         assert_eq!(
-            aux.source_precision,
-            SourcePrecision::Integer {
+            aux.source_sample_format,
+            SourceSampleFormat::Integer {
                 bits: 8,
                 signed: false
             }
@@ -307,13 +310,13 @@ fn output_generated_float_alpha_source_precision_differs_from_f32_output_storage
         };
         assert_eq!(aux.kind, AuxiliaryKind::Alpha(AlphaMode::Straight));
         assert_eq!(
-            aux.source_precision,
-            SourcePrecision::Float {
+            aux.source_sample_format,
+            SourceSampleFormat::Float {
                 bits,
                 exponent_bits: exponent
             }
         );
-        assert_eq!(plane.samples.channel_type(), ChannelType::F32);
+        assert_eq!(plane.samples.channel_type(), SampleType::F32);
         assert_eq!(
             &rows(&independent, "extra_details ")[0][..4],
             &[0, 0, bits, exponent]

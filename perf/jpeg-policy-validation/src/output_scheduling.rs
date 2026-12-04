@@ -1,8 +1,8 @@
 //! Native scheduling qualification. These observations are not allocation bounds.
 use crate::fixtures;
 use std::io::{self, Write};
-use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
-use zenpixels::PixelSlice;
+use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncodeStart, RowEncoder};
+use zenpixels::PixelView;
 
 #[derive(Clone, Copy, Debug)]
 enum Schedule {
@@ -11,17 +11,13 @@ enum Schedule {
     PartialDrain,
 }
 
-fn run<E: Encoder>(
-    mut encoder: E,
-    pixels: &PixelSlice<'_>,
-    schedule: Schedule,
-) -> (Vec<u8>, bool, usize) {
-    let timing = encoder
-        .begin(pixels.width(), pixels.rows(), pixels.descriptor())
-        .unwrap();
+fn run<J: EncodeJob>(job: J, pixels: &PixelView<'_>, schedule: Schedule) -> (Vec<u8>, bool, usize) {
+    let decl = EncodeDeclaration::new(pixels.width(), pixels.height(), pixels.format().clone());
+    let mut encoder = job.row_encoder(&decl).unwrap();
+    let timing = encoder.plan().timing;
     let mut output = Vec::new();
     let mut observations = 0;
-    let mut drain = |encoder: &mut E| {
+    let mut drain = |encoder: &mut J::RowEnc| {
         let pending = encoder.pending_output().to_vec();
         // A paused consumer must be able to inspect output repeatedly without
         // advancing input, codec state, or the pending byte range.
@@ -50,8 +46,8 @@ fn run<E: Encoder>(
         }
     };
     drain(&mut encoder);
-    for y in 0..pixels.rows() {
-        encoder.push_rows(pixels.sub_rows(y, 1)).unwrap();
+    for y in 0..pixels.height() {
+        encoder.push_rows(pixels.sub_rows(y, 1).unwrap()).unwrap();
         drain(&mut encoder);
     }
     let rest = encoder.finish().unwrap();
@@ -67,13 +63,10 @@ fn native_jpeg_output_scheduling_preserves_exact_bytes_and_configuration() {
         for optimized in [false, true] {
             // Tiny height refuses a misleading header-only streaming claim.
             for height in [8, fixtures::HEIGHT] {
-                let pixels = full.sub_rows(0, height);
+                let pixels = full.sub_rows(0, height).unwrap();
                 let config = fixtures::config(progressive, optimized);
-                let (expected, streams, _) = run(
-                    config.clone().job().encoder().unwrap(),
-                    &pixels,
-                    Schedule::FinishFirst,
-                );
+                let (expected, streams, _) =
+                    run(config.clone().job(), &pixels, Schedule::FinishFirst);
                 assert_eq!(
                     streams,
                     !progressive && !optimized && height == fixtures::HEIGHT
@@ -81,7 +74,7 @@ fn native_jpeg_output_scheduling_preserves_exact_bytes_and_configuration() {
                 let decoded = fixtures::oracle(&expected);
                 for schedule in [Schedule::EachStrip, Schedule::PartialDrain] {
                     let (actual, actual_streams, pending) =
-                        run(config.clone().job().encoder().unwrap(), &pixels, schedule);
+                        run(config.clone().job(), &pixels, schedule);
                     assert_eq!(actual_streams, streams);
                     assert_eq!(
                         actual, expected,
@@ -93,16 +86,19 @@ fn native_jpeg_output_scheduling_preserves_exact_bytes_and_configuration() {
                 // Shared convenience must also preserve the requested codec
                 // settings and produce identical bytes despite different batches.
                 let mut writer = ShortWriter(Vec::new());
-                // Preserve coverage of the deprecated driver byte protocol.
-                #[allow(deprecated)]
-                let report = zencodec_io::encode_to_writer(
-                    config.clone().job().encoder().unwrap(),
-                    pixels,
+                let completed = zencodec_io::row_encode::encode(
+                    config.clone().job(),
+                    zencodec_io::row_encode::Raster::new(pixels),
                     &mut writer,
+                    zencodec::operation::PolicySet::new(),
+                    zencodec_io::row_encode::Options::new(
+                        zencodec::storage::StorageBudget::new(1 << 20, 1024),
+                        1 << 20,
+                    ),
+                    Some(&zencodec::how_far::NoPulse),
                 )
                 .unwrap();
-                assert_eq!(report.timing.streams(), streams);
-                assert_eq!(report.bytes as usize, writer.0.len());
+                assert_eq!(completed.emitted as usize, writer.0.len());
                 assert_eq!(writer.0, expected);
             }
         }
@@ -123,7 +119,7 @@ impl Write for ShortWriter {
 
 // This is the executing adapter witness for the shared schedule resolver.
 // Source, encoder and destination stay held across selection; no re-preparation.
-fn execute_prepared<E: Encoder, R: zencodec::operation::OperationPolicy>(
+fn execute_prepared<E: RowEncodeStart, R: zencodec::operation::OperationPolicy>(
     encoder: E,
     resolver: R,
     source_calls: &std::cell::Cell<u32>,
@@ -141,17 +137,17 @@ fn execute_prepared<E: Encoder, R: zencodec::operation::OperationPolicy>(
             Description::new(
                 fixtures::WIDTH,
                 fixtures::HEIGHT,
-                zenpixels::PixelDescriptor::RGB8_SRGB,
+                zenpixels::PixelFormat::RGB8_SRGB,
             )
         }
         fn read_rows(
             &mut self,
             first: u32,
-            mut rows: zenpixels::PixelSliceMut<'_>,
+            mut rows: zenpixels::PixelViewMut<'_>,
             _: Option<&dyn zencodec::Pulse>,
         ) -> Result<(), Self::Error> {
             assert_eq!(first, self.calls.get());
-            for y in 0..rows.rows() {
+            for y in 0..rows.height() {
                 for byte in rows.row_mut(y) {
                     self.random ^= self.random << 13;
                     self.random ^= self.random >> 17;
@@ -159,7 +155,7 @@ fn execute_prepared<E: Encoder, R: zencodec::operation::OperationPolicy>(
                     *byte = self.random as u8;
                 }
             }
-            self.calls.set(first + rows.rows());
+            self.calls.set(first + rows.height());
             Ok(())
         }
     }
@@ -195,7 +191,7 @@ fn execute_prepared<E: Encoder, R: zencodec::operation::OperationPolicy>(
     )?;
     Ok((
         completed.emitted,
-        *completed.report.decisions().next().unwrap(),
+        completed.report.decisions().next().unwrap().clone(),
     ))
 }
 
@@ -216,7 +212,7 @@ fn native_jpeg_prepared_schedule_policy_runs_before_source_or_destination_effect
                 let config = fixtures::config(false, optimized);
                 let mut output = ShortWriter(Vec::new());
                 let result = execute_prepared(
-                    config.clone().job().encoder().unwrap(),
+                    config.clone().job(),
                     policy,
                     &source_calls,
                     &writer_calls,
@@ -239,11 +235,8 @@ fn native_jpeg_prepared_schedule_policy_runs_before_source_or_destination_effect
                         matches!(record.selected, Some(Selection::OutputSchedule(o)) if o.schedule == schedule && o.wait_retained_upper_bound.is_none())
                     );
                     assert_eq!(source_calls.get(), fixtures::HEIGHT);
-                    let (reference, _, _) = run(
-                        config.job().encoder().unwrap(),
-                        &fixtures::pixels(&raw),
-                        Schedule::FinishFirst,
-                    );
+                    let (reference, _, _) =
+                        run(config.job(), &fixtures::pixels(&raw), Schedule::FinishFirst);
                     assert_eq!(bytes, reference);
                     assert_eq!(fixtures::oracle(&bytes), fixtures::oracle(&reference));
                 }

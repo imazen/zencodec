@@ -167,13 +167,16 @@ fn checked_collection_configured_preset_refuses_unproven_obligations() {
     ] {
         let resolver =
             |_: Question<'_>| -> Result<Decision, At<Infallible>> { Ok(Decision::UsePreset) };
-        let mut collection = open(&data, SharedPulse::default(), resolver).with_policy_set(preset);
-        let error = collection
-            .first_image(&ImageRequest::default())
-            .unwrap_err();
-        assert_eq!(error.error().stage, Stage::Policy);
         if workspace {
             use zencodec::operation::{PolicyRequirement, RequirementEvidence, UnmetRequirements};
+            let error = Checked::open(
+                SharedPulse::default(),
+                zencodec::operation::BoundPolicy::new(preset, resolver),
+                |stop| JxlItems::open_with_stop(&data, Composition::Composited, 64, stop),
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.error().stage, Stage::Policy);
             let unmet = zencodec::find_cause::<UnmetRequirements>(&error)
                 .expect("workspace admission precedes native discovery and publication");
             assert_eq!(
@@ -181,8 +184,16 @@ fn checked_collection_configured_preset_refuses_unproven_obligations() {
                 vec![(PolicyRequirement::Workspace, RequirementEvidence::Unknown)]
             );
             assert_eq!(error.error().report.decisions().count(), 0);
-            assert!(!collection.is_finished());
         } else {
+            let mut collection = open(
+                &data,
+                SharedPulse::default(),
+                zencodec::operation::BoundPolicy::new(preset, resolver),
+            );
+            let error = collection
+                .first_image(&ImageRequest::default())
+                .unwrap_err();
+            assert_eq!(error.error().stage, Stage::Policy);
             assert_eq!(
                 zencodec::find_cause::<Decline>(&error),
                 Some(&Decline::UnsupportedQuestion)
