@@ -27,7 +27,9 @@ mod whole_file;
 pub use cicp::{
     CicpDisplay, color_primaries_name, matrix_coefficients_name, transfer_characteristics_name,
 };
-pub use exif::{parse_exif_orientation, set_exif_color_space, set_exif_orientation};
+pub use exif::{
+    minimal_orientation_exif, parse_exif_orientation, set_exif_color_space, set_exif_orientation,
+};
 pub use icc::{pixel_format_for_decoded_pixels, resolve_color};
 pub use pixels::codec_spec;
 #[cfg(test)]

@@ -1438,6 +1438,139 @@ pub fn serialize(exif: &Exif<'_>) -> Vec<u8> {
     exif.to_bytes()
 }
 
+/// Why [`upsert_orientation`] could not reconcile an EXIF/TIFF blob with the
+/// requested [`Orientation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OrientationError {
+    /// Input is not a valid classic TIFF (magic `42`), is BigTIFF (magic `43`),
+    /// or failed [`Exif::parse`].
+    InvalidTiff,
+    /// Input or canonical re-serialization exceeds classic TIFF's 32-bit offset
+    /// range or the amplification safety cap.
+    LimitExceeded,
+}
+
+impl core::fmt::Display for OrientationError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidTiff => "invalid or unsupported classic-TIFF EXIF blob",
+            Self::LimitExceeded => "EXIF blob exceeds classic-TIFF size or amplification limits",
+        })
+    }
+}
+
+impl core::error::Error for OrientationError {}
+
+impl zencodec::errors::CategorizedError for OrientationError {
+    fn category(&self) -> zencodec::ErrorCategory {
+        zencodec::ErrorCategory::Request(zencodec::errors::RequestError::Invalid(
+            zencodec::errors::InvalidKind::Parameters,
+        ))
+    }
+
+    fn codec_name(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+/// Ensure an optional classic-TIFF/EXIF blob encodes `orientation` in IFD0 tag
+/// `0x0112`, synthesizing or canonically re-serializing only when needed.
+///
+/// Designed for codecs and dispatchers whose display-orientation carrier is
+/// EXIF (WebP, JPEG, PNG):
+///
+/// - **`data` is `None`:** returns `Ok(None)` for [`Orientation::Identity`], or
+///   synthesizes [`zencodec::helpers::minimal_orientation_exif`] (26-byte raw
+///   little-endian classic TIFF) for any other orientation.
+/// - **Valid classic TIFF with no `0x0112` tag and `Identity`:** returns
+///   [`Cow::Borrowed`] unchanged (zero-copy, preserves MakerNotes).
+/// - **Valid classic TIFF with one inline scalar `0x0112` (`SHORT`/`LONG`,
+///   `count == 1`):** borrows zero-copy on match, or copies once and patches
+///   the inline bytes in place on mismatch (including clearing to `1` for
+///   `Identity` and correcting out-of-range scalars). Preserves byte order,
+///   width, any single `Exif\0\0` prefix, and opaque `MakerNote` bytes verbatim.
+/// - **Tag-less non-`Identity`, unsorted IFD0, duplicate `0x0112`, or
+///   non-scalar / non-integer `0x0112`:** rewrites cleanly through
+///   [`Exif::filtered`] (`KEEP_ALL`) + [`Exif::set_orientation`] +
+///   [`Exif::to_bytes`], preserving IFD0/Exif/GPS/Interop/IFD1/thumbnail while
+///   dropping unrelocatable offset-bearing tags (`MakerNote`, `SubIFDs`,
+///   strip/tile tables) and guarding against amplification / `u32` overflow.
+/// - **Unparseable input / BigTIFF / >4 GiB:** returns [`OrientationError`].
+///
+/// Container framing (adding/stripping `Exif\0\0` or checking JPEG APP1's
+/// 65,527-byte TIFF cap) stays with the caller.
+pub fn upsert_orientation<'a>(
+    data: Option<&'a [u8]>,
+    orientation: Orientation,
+) -> Result<Option<Cow<'a, [u8]>>, OrientationError> {
+    let Some(bytes) = data else {
+        return if orientation == Orientation::Identity {
+            Ok(None)
+        } else {
+            Ok(Some(Cow::Owned(
+                zencodec::helpers::minimal_orientation_exif(orientation).to_vec(),
+            )))
+        };
+    };
+
+    if bytes.len() > u32::MAX as usize {
+        return Err(OrientationError::LimitExceeded);
+    }
+
+    let exif = Exif::parse(bytes).ok_or(OrientationError::InvalidTiff)?;
+
+    let mut orient_entries = exif.ifd0.iter().filter(|e| e.tag == TAG_ORIENTATION);
+    let first_orient = orient_entries.next();
+    let has_duplicate_orient = orient_entries.next().is_some();
+
+    let want = u32::from(orientation.to_exif());
+    match (first_orient, has_duplicate_orient) {
+        // Valid classic TIFF with no Orientation entry and caller wants Identity -> borrow.
+        (None, false) if orientation == Orientation::Identity => {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        // Single inline scalar Orientation entry -> borrow on match, patch in place on mismatch.
+        // Preserves MakerNote and all offsets byte-for-byte.
+        (Some(entry), false)
+            if entry.count == 1 && matches!(entry.kind, TIFF_SHORT | TIFF_LONG) =>
+        {
+            if read_uint(entry, exif.order) == Some(want) {
+                return Ok(Some(Cow::Borrowed(bytes)));
+            }
+            if let Some(patched) = set_orientation_with(bytes, &exif, orientation) {
+                return Ok(Some(Cow::Owned(patched)));
+            }
+        }
+        _ => {}
+    }
+
+    // Tag-less non-Identity, duplicate 0x0112, or non-scalar/non-integer 0x0112:
+    // canonically rewrite through the fuzz-hardened serializer.
+    let mut rewritten = exif.filtered(&ExifPolicy::KEEP_ALL);
+    let mut seen_orient = false;
+    rewritten.ifd0.retain(|e| {
+        if e.tag == TAG_ORIENTATION {
+            if seen_orient {
+                return false;
+            }
+            seen_orient = true;
+        }
+        true
+    });
+    rewritten.set_orientation(orientation);
+
+    let cap = bytes
+        .len()
+        .saturating_mul(2)
+        .saturating_add(1024)
+        .min(u32::MAX as usize);
+    if rewritten.serialized_len() > cap {
+        return Err(OrientationError::LimitExceeded);
+    }
+    Ok(Some(Cow::Owned(rewritten.to_bytes())))
+}
+
 /// Apply an [`ExifPolicy`] to a TIFF/EXIF blob, returning the retained bytes.
 ///
 /// - Keep-everything policy → [`Cow::Borrowed`] (source unchanged, zero-copy).
@@ -3095,6 +3228,399 @@ mod tests {
             "dangling thumbnail pointer resurrected after round-trip"
         );
         assert_eq!(b1, y.to_bytes(), "must be a serializer fixpoint");
+    }
+}
+
+#[cfg(test)]
+mod upsert_tests {
+    use super::*;
+    use alloc::vec::Vec;
+    use zencodec::errors::{CategorizedError, ErrorCategory, InvalidKind, RequestError};
+    use zencodec::helpers::{parse_exif_orientation, set_exif_color_space};
+
+    const ALL_ORIENTATIONS: [Orientation; 8] = [
+        Orientation::Identity,
+        Orientation::FlipH,
+        Orientation::Rotate180,
+        Orientation::FlipV,
+        Orientation::Transpose,
+        Orientation::Rotate90,
+        Orientation::Transverse,
+        Orientation::Rotate270,
+    ];
+
+    fn push_u16(v: &mut Vec<u8>, be: bool, x: u16) {
+        v.extend_from_slice(&if be { x.to_be_bytes() } else { x.to_le_bytes() });
+    }
+
+    fn push_u32(v: &mut Vec<u8>, be: bool, x: u32) {
+        v.extend_from_slice(&if be { x.to_be_bytes() } else { x.to_le_bytes() });
+    }
+
+    fn write_u32_at(v: &mut [u8], off: usize, be: bool, x: u32) {
+        let b = if be { x.to_be_bytes() } else { x.to_le_bytes() };
+        v[off..off + 4].copy_from_slice(&b);
+    }
+
+    fn single_orient_tiff(
+        be: bool,
+        kind: u16,
+        count: u32,
+        raw_val: u32,
+        prefixed: bool,
+        with_makernote: bool,
+    ) -> Vec<u8> {
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(if be { b"MM" } else { b"II" });
+        push_u16(&mut tiff, be, 42);
+        push_u32(&mut tiff, be, 8);
+        let entries = if with_makernote { 2u16 } else { 1u16 };
+        push_u16(&mut tiff, be, entries);
+        push_u16(&mut tiff, be, 0x0112);
+        push_u16(&mut tiff, be, kind);
+        push_u32(&mut tiff, be, count);
+        if kind == 3 {
+            push_u16(&mut tiff, be, raw_val as u16);
+            push_u16(&mut tiff, be, 0);
+        } else {
+            push_u32(&mut tiff, be, raw_val);
+        }
+        let exif_ifd_off_pos = if with_makernote {
+            push_u16(&mut tiff, be, 0x8769);
+            push_u16(&mut tiff, be, 4);
+            push_u32(&mut tiff, be, 1);
+            let p = tiff.len();
+            push_u32(&mut tiff, be, 0);
+            Some(p)
+        } else {
+            None
+        };
+        push_u32(&mut tiff, be, 0);
+
+        if let Some(p) = exif_ifd_off_pos {
+            let exif_off = tiff.len() as u32;
+            let mn = b"VENDOR_MAKERNOTE_PAYLOAD";
+            push_u16(&mut tiff, be, 1);
+            push_u16(&mut tiff, be, 0x927C); // MakerNote
+            push_u16(&mut tiff, be, 7); // UNDEFINED
+            push_u32(&mut tiff, be, mn.len() as u32);
+            let mn_off_pos = tiff.len();
+            push_u32(&mut tiff, be, 0);
+            push_u32(&mut tiff, be, 0);
+            let mn_off = tiff.len() as u32;
+            tiff.extend_from_slice(mn);
+            write_u32_at(&mut tiff, p, be, exif_off);
+            write_u32_at(&mut tiff, mn_off_pos, be, mn_off);
+        }
+
+        if prefixed {
+            let mut out = b"Exif\0\0".to_vec();
+            out.extend_from_slice(&tiff);
+            out
+        } else {
+            tiff
+        }
+    }
+
+    fn rich_tagless_tiff(be: bool, prefixed: bool, unsorted: bool) -> Vec<u8> {
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(if be { b"MM" } else { b"II" });
+        push_u16(&mut tiff, be, 42);
+        push_u32(&mut tiff, be, 8);
+        push_u16(&mut tiff, be, 4);
+
+        let make_bytes = b"ZenCam Pro\0";
+        let copy_bytes = b"Copyright Test\0";
+
+        let copy_off_pos;
+        let make_off_pos;
+        if unsorted {
+            // Deliberately reversed order (Copyright before Make) to verify salvage.
+            push_u16(&mut tiff, be, 0x8298);
+            push_u16(&mut tiff, be, 2);
+            push_u32(&mut tiff, be, copy_bytes.len() as u32);
+            copy_off_pos = tiff.len();
+            push_u32(&mut tiff, be, 0);
+
+            push_u16(&mut tiff, be, 0x010F);
+            push_u16(&mut tiff, be, 2);
+            push_u32(&mut tiff, be, make_bytes.len() as u32);
+            make_off_pos = tiff.len();
+            push_u32(&mut tiff, be, 0);
+        } else {
+            push_u16(&mut tiff, be, 0x010F);
+            push_u16(&mut tiff, be, 2);
+            push_u32(&mut tiff, be, make_bytes.len() as u32);
+            make_off_pos = tiff.len();
+            push_u32(&mut tiff, be, 0);
+
+            push_u16(&mut tiff, be, 0x8298);
+            push_u16(&mut tiff, be, 2);
+            push_u32(&mut tiff, be, copy_bytes.len() as u32);
+            copy_off_pos = tiff.len();
+            push_u32(&mut tiff, be, 0);
+        }
+
+        push_u16(&mut tiff, be, 0x8769);
+        push_u16(&mut tiff, be, 4);
+        push_u32(&mut tiff, be, 1);
+        let exif_ifd_off_pos = tiff.len();
+        push_u32(&mut tiff, be, 0);
+
+        push_u16(&mut tiff, be, 0x8825);
+        push_u16(&mut tiff, be, 4);
+        push_u32(&mut tiff, be, 1);
+        let gps_ifd_off_pos = tiff.len();
+        push_u32(&mut tiff, be, 0);
+
+        let next_ifd_pos = tiff.len();
+        push_u32(&mut tiff, be, 0);
+
+        let make_off = tiff.len() as u32;
+        tiff.extend_from_slice(make_bytes);
+        if tiff.len() % 2 != 0 {
+            tiff.push(0);
+        }
+        let copy_off = tiff.len() as u32;
+        tiff.extend_from_slice(copy_bytes);
+        if tiff.len() % 2 != 0 {
+            tiff.push(0);
+        }
+
+        let exif_ifd_off = tiff.len() as u32;
+        push_u16(&mut tiff, be, 1);
+        push_u16(&mut tiff, be, 0xA001);
+        push_u16(&mut tiff, be, 3);
+        push_u32(&mut tiff, be, 1);
+        push_u16(&mut tiff, be, 1);
+        push_u16(&mut tiff, be, 0);
+        push_u32(&mut tiff, be, 0);
+
+        let gps_ifd_off = tiff.len() as u32;
+        push_u16(&mut tiff, be, 1);
+        push_u16(&mut tiff, be, 0x0000);
+        push_u16(&mut tiff, be, 1);
+        push_u32(&mut tiff, be, 4);
+        tiff.extend_from_slice(&[2, 3, 0, 0]);
+        push_u32(&mut tiff, be, 0);
+
+        let ifd1_off = tiff.len() as u32;
+        let thumb = b"\xFF\xD8\xFF\xE0thumb\xFF\xD9";
+        push_u16(&mut tiff, be, 2);
+        push_u16(&mut tiff, be, 0x0201);
+        push_u16(&mut tiff, be, 4);
+        push_u32(&mut tiff, be, 1);
+        let thumb_off_pos = tiff.len();
+        push_u32(&mut tiff, be, 0);
+        push_u16(&mut tiff, be, 0x0202);
+        push_u16(&mut tiff, be, 4);
+        push_u32(&mut tiff, be, 1);
+        push_u32(&mut tiff, be, thumb.len() as u32);
+        push_u32(&mut tiff, be, 0);
+
+        let thumb_off = tiff.len() as u32;
+        tiff.extend_from_slice(thumb);
+
+        write_u32_at(&mut tiff, make_off_pos, be, make_off);
+        write_u32_at(&mut tiff, copy_off_pos, be, copy_off);
+        write_u32_at(&mut tiff, exif_ifd_off_pos, be, exif_ifd_off);
+        write_u32_at(&mut tiff, gps_ifd_off_pos, be, gps_ifd_off);
+        write_u32_at(&mut tiff, next_ifd_pos, be, ifd1_off);
+        write_u32_at(&mut tiff, thumb_off_pos, be, thumb_off);
+
+        if prefixed {
+            let mut out = b"Exif\0\0".to_vec();
+            out.extend_from_slice(&tiff);
+            out
+        } else {
+            tiff
+        }
+    }
+
+    #[test]
+    fn absent_blob_synthesizes_or_returns_none() {
+        assert_eq!(
+            upsert_orientation(None, Orientation::Identity).unwrap(),
+            None
+        );
+        for orient in ALL_ORIENTATIONS {
+            if orient == Orientation::Identity {
+                continue;
+            }
+            let out = upsert_orientation(None, orient)
+                .unwrap()
+                .expect("synthesized TIFF");
+            assert!(matches!(out, Cow::Owned(_)));
+            assert_eq!(out.len(), 26);
+            assert_eq!(parse_exif_orientation(&out), Some(orient));
+            assert_eq!(Exif::parse(&out).unwrap().orientation(), Some(orient));
+        }
+    }
+
+    #[test]
+    fn inline_fast_path_preserves_makernote_and_borrows_on_match() {
+        for be in [false, true] {
+            for kind in [3u16, 4] {
+                for prefixed in [false, true] {
+                    let blob = single_orient_tiff(be, kind, 1, 6, prefixed, true);
+                    // Match borrows zero-copy.
+                    let same = upsert_orientation(Some(&blob), Orientation::Rotate90)
+                        .unwrap()
+                        .unwrap();
+                    assert!(matches!(same, Cow::Borrowed(s) if core::ptr::eq(s, blob.as_slice())));
+
+                    // Mismatch (including Identity clear) patches in place, keeping MakerNote verbatim.
+                    let cleared = upsert_orientation(Some(&blob), Orientation::Identity)
+                        .unwrap()
+                        .unwrap();
+                    assert!(matches!(cleared, Cow::Owned(_)));
+                    assert_eq!(cleared.len(), blob.len());
+                    assert_eq!(
+                        parse_exif_orientation(&cleared),
+                        Some(Orientation::Identity)
+                    );
+                    assert!(
+                        cleared
+                            .windows(b"VENDOR_MAKERNOTE_PAYLOAD".len())
+                            .any(|w| w == b"VENDOR_MAKERNOTE_PAYLOAD"),
+                        "in-place patch must preserve MakerNote bytes verbatim"
+                    );
+
+                    // Out-of-range scalar (0 or 9) patches in place cleanly.
+                    for bad_val in [0u32, 9] {
+                        let weird = single_orient_tiff(be, kind, 1, bad_val, prefixed, true);
+                        let fixed = upsert_orientation(Some(&weird), Orientation::Rotate180)
+                            .unwrap()
+                            .unwrap();
+                        assert_eq!(fixed.len(), weird.len());
+                        assert_eq!(parse_exif_orientation(&fixed), Some(Orientation::Rotate180));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tagless_and_unsorted_multi_ifd_preserve_metadata_and_cross_validate_kamadak() {
+        for be in [false, true] {
+            for prefixed in [false, true] {
+                for unsorted in [false, true] {
+                    let blob = rich_tagless_tiff(be, prefixed, unsorted);
+
+                    // Identity borrows unchanged.
+                    let unchanged = upsert_orientation(Some(&blob), Orientation::Identity)
+                        .unwrap()
+                        .unwrap();
+                    assert!(
+                        matches!(unchanged, Cow::Borrowed(s) if core::ptr::eq(s, blob.as_slice()))
+                    );
+
+                    // Non-Identity canonically inserts Orientation while keeping all metadata.
+                    let upserted = upsert_orientation(Some(&blob), Orientation::Rotate270)
+                        .unwrap()
+                        .unwrap();
+                    assert!(matches!(upserted, Cow::Owned(_)));
+                    assert_eq!(upserted.starts_with(b"Exif\0\0"), prefixed);
+                    assert_eq!(
+                        parse_exif_orientation(&upserted),
+                        Some(Orientation::Rotate270)
+                    );
+
+                    let parsed = Exif::parse(&upserted).expect("re-parse upserted EXIF");
+                    assert_eq!(parsed.orientation(), Some(Orientation::Rotate270));
+                    assert_eq!(parsed.copyright().as_deref(), Some("Copyright Test"));
+                    assert!(parsed.has_camera());
+                    assert!(parsed.has_gps());
+                    assert!(parsed.has_thumbnail());
+                    assert!(set_exif_color_space(&upserted, false).is_some());
+
+                    // Independent third-party parser check via kamadak-exif.
+                    let tiff_slice = upserted.strip_prefix(b"Exif\0\0").unwrap_or(&upserted);
+                    let k = exif::Reader::new()
+                        .read_raw(tiff_slice.to_vec())
+                        .expect("kamadak-exif must parse canonical output");
+                    let k_orient = k
+                        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+                        .and_then(|f| f.value.get_uint(0));
+                    assert_eq!(k_orient, Some(8));
+
+                    // Idempotent: second call borrows zero-copy.
+                    let again = upsert_orientation(Some(&upserted), Orientation::Rotate270)
+                        .unwrap()
+                        .unwrap();
+                    assert!(matches!(again, Cow::Borrowed(_)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_and_nonscalar_orientation_are_canonicalized() {
+        // Duplicate 0x0112 entries (6 and 1) -> collapsed to a single canonical entry.
+        let mut dup = b"II*\0".to_vec();
+        push_u32(&mut dup, false, 8);
+        push_u16(&mut dup, false, 2);
+        for val in [6u16, 1u16] {
+            push_u16(&mut dup, false, 0x0112);
+            push_u16(&mut dup, false, 3);
+            push_u32(&mut dup, false, 1);
+            push_u16(&mut dup, false, val);
+            push_u16(&mut dup, false, 0);
+        }
+        push_u32(&mut dup, false, 0);
+        for orient in [Orientation::Rotate90, Orientation::Identity] {
+            let out = upsert_orientation(Some(&dup), orient).unwrap().unwrap();
+            assert!(matches!(out, Cow::Owned(_)));
+            let parsed = Exif::parse(&out).unwrap();
+            assert_eq!(
+                parsed
+                    .ifd0
+                    .iter()
+                    .filter(|e| e.tag == TAG_ORIENTATION)
+                    .count(),
+                1
+            );
+            assert_eq!(parsed.orientation(), Some(orient));
+        }
+
+        // Non-scalar (SHORT count=2) and non-integer (ASCII) orientation entries.
+        let short_c2 = single_orient_tiff(false, 3, 2, 6, false, false);
+        let ascii_orient = single_orient_tiff(false, 2, 1, b'6' as u32, false, false);
+        for bad in [&short_c2, &ascii_orient] {
+            let out = upsert_orientation(Some(bad), Orientation::FlipH)
+                .unwrap()
+                .unwrap();
+            let parsed = Exif::parse(&out).unwrap();
+            assert_eq!(parsed.orientation(), Some(Orientation::FlipH));
+            assert_eq!(parse_exif_orientation(&out), Some(Orientation::FlipH));
+        }
+    }
+
+    #[test]
+    fn invalid_and_bigtiff_inputs_return_error() {
+        for bad in [
+            &[][..],
+            b"not a tiff",
+            b"II*\0\x08\0\0",
+            b"II\x2b\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+            b"MM\x00\x2b\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+        ] {
+            for orient in [Orientation::Identity, Orientation::Rotate90] {
+                assert_eq!(
+                    upsert_orientation(Some(bad), orient).unwrap_err(),
+                    OrientationError::InvalidTiff
+                );
+            }
+        }
+        assert_eq!(
+            OrientationError::InvalidTiff.category(),
+            ErrorCategory::Request(RequestError::Invalid(InvalidKind::Parameters))
+        );
+        assert_eq!(
+            OrientationError::LimitExceeded.category(),
+            ErrorCategory::Request(RequestError::Invalid(InvalidKind::Parameters))
+        );
+        assert!(!alloc::format!("{}", OrientationError::InvalidTiff).is_empty());
     }
 }
 

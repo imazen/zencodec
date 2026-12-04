@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           20
-#   trait roster entries (type × trait)        17
+#   trait roster entries (type × trait)        18
 #
 # per-module pub lines:
 #   apple                             2
@@ -44,7 +44,7 @@ pub fn xmp::container::ContainerItem::assert_fields_are_eq(&self)
 pub fn xmp::container::ItemSemantic::assert_fields_are_eq(&self)
 pub fn xmp::gainmap::ParsedGainMapXmp::assert_fields_are_eq(&self)
 
-## trait impls (17 types)
+## trait impls (18 types)
 
 apple::AppleHdrInfo: TrivialClone
 apple::MakerNoteEntry<'a>: TrivialClone
@@ -53,6 +53,7 @@ display::Error: TrivialClone
 display::RenderSignal: TrivialClone
 exif::EntryRef<'e>: TrivialClone
 exif::Ifd: TrivialClone
+exif::OrientationError: TrivialClone
 exif::TextEncoding: TrivialClone
 gainmap::Fraction: TrivialClone
 gainmap::Iso21496Format: TrivialClone
