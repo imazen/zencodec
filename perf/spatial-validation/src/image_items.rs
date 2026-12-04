@@ -5,6 +5,7 @@ pub use zencodec::collection::{
 pub use zencodec::image::ImageGeometry;
 pub use zenpixels::PixelRect as Rect;
 
+#[allow(dead_code)] // Shared via #[path] with av1-policy-validation.
 pub(crate) fn color_icc(color: &zenpixels::ColorSpace) -> Option<&[u8]> {
     match color {
         zenpixels::ColorSpace::Icc { profile, .. } => Some(profile.as_ref()),
