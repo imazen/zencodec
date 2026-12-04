@@ -44,13 +44,52 @@ pub fn parse_exif_orientation(data: &[u8]) -> Option<Orientation> {
 /// Returns `None` if the blob is malformed or carries no inline Orientation
 /// tag — the caller should then leave the blob unchanged. This is a
 /// *reconciliation* primitive, so it deliberately never **adds** a tag; to
-/// insert one (authoring a blob), use `zenmeta::exif::Exif::set_orientation`
-/// and re-serialize. It is the byte-level half of closing the double-rotation
-/// hazard: when a decoder bakes orientation upright, the structured field says
-/// `Identity` but the embedded blob still says e.g. `Rotate90`; rewriting the
-/// tag to `1` keeps them in agreement.
+/// synthesize a minimal orientation-only blob when no EXIF is present use
+/// [`minimal_orientation_exif`], or use `zenmeta::exif::upsert_orientation` /
+/// `zenmeta::exif::Exif::set_orientation` to insert into an existing tag-less
+/// blob. It is the byte-level half of closing the double-rotation hazard: when
+/// a decoder bakes orientation upright, the structured field says `Identity`
+/// but the embedded blob still says e.g. `Rotate90`; rewriting the tag to `1`
+/// keeps them in agreement.
 pub fn set_exif_orientation(data: &[u8], value: Orientation) -> Option<alloc::vec::Vec<u8>> {
     crate::exif::set_orientation(data, value)
+}
+
+/// Build a minimal 26-byte little-endian classic-TIFF EXIF blob carrying only
+/// the IFD0 Orientation tag (`0x0112`).
+///
+/// Returned as raw TIFF bytes (no `Exif\0\0` prefix): WebP `EXIF` and PNG
+/// `eXIf` chunks embed raw TIFF directly, while JPEG APP1 writers prepend
+/// `Exif\0\0`.
+///
+/// Stack-allocated, infallible, and `const`. Codecs whose display-orientation
+/// carrier is EXIF use this when `Metadata::exif` is `None` and
+/// `Metadata::orientation` is non-[`Identity`](Orientation::Identity). To insert
+/// an orientation tag into an *existing* tag-less EXIF blob, use
+/// `zenmeta::exif::upsert_orientation`.
+///
+/// # Examples
+///
+/// ```
+/// use zencodec::helpers::{minimal_orientation_exif, parse_exif_orientation};
+/// use zenpixels::Orientation;
+///
+/// let blob = minimal_orientation_exif(Orientation::Rotate90);
+/// assert_eq!(blob.len(), 26);
+/// assert_eq!(parse_exif_orientation(&blob), Some(Orientation::Rotate90));
+/// ```
+#[must_use]
+pub const fn minimal_orientation_exif(orientation: Orientation) -> [u8; 26] {
+    let val = orientation.to_exif();
+    [
+        b'I', b'I', 42, 0, 8, 0, 0, 0, // LE classic TIFF header, IFD0 @ 8
+        1, 0, // 1 IFD0 entry
+        0x12, 0x01, // tag 0x0112 (Orientation)
+        3, 0, // type SHORT
+        1, 0, 0, 0, // count = 1
+        val, 0, 0, 0, // inline SHORT value + 2-byte pad
+        0, 0, 0, 0, // next IFD offset = 0
+    ]
 }
 
 /// Rewrite the EXIF ColorSpace tag (0xA001) to match the colour the image is
@@ -196,6 +235,26 @@ mod tests {
             None
         );
         assert_eq!(set_exif_orientation(&[], Orientation::Identity), None);
+    }
+
+    #[test]
+    fn minimal_orientation_exif_roundtrips_all_eight() {
+        for orient in [
+            Orientation::Identity,
+            Orientation::FlipH,
+            Orientation::Rotate180,
+            Orientation::FlipV,
+            Orientation::Transpose,
+            Orientation::Rotate90,
+            Orientation::Transverse,
+            Orientation::Rotate270,
+        ] {
+            let blob = minimal_orientation_exif(orient);
+            assert_eq!(blob.len(), 26);
+            assert_eq!(parse_exif_orientation(&blob), Some(orient));
+            let parsed = zenmeta::exif::Exif::parse(&blob).expect("zenmeta parses minimal TIFF");
+            assert_eq!(parsed.orientation(), Some(orient));
+        }
     }
 }
 

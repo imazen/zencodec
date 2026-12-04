@@ -6,13 +6,13 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 3701 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 230 lines (230 hidden + 0 excluded-feature)
+# files: zencodec.txt 3703 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 230 lines (230 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
 #   pub types (struct/enum/trait/alias)       464
-#   pub consts/statics                        428
+#   pub consts/statics                        430
 #   free functions                            108
 #   inherent methods                         1212
 #   struct fields                             578
@@ -24,7 +24,7 @@
 #   auto-trait exceptions                      65
 #
 # per-module pub lines:
-#   (root)                          949
+#   (root)                          951
 #   advanced                        286
 #   animation                        57
 #   collection                       96
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3330 lines)
+## items (3332 lines)
 
 pub mod zencodec
 pub use At
@@ -75,6 +75,7 @@ pub use advanced::helpers::matrix_coefficients_name
 pub use advanced::helpers::transfer_characteristics_name
 pub fn helpers::WholeFileIncremental<J>::new(J, &[zenpixels::color::PixelFormat]) -> Self
 pub const fn advanced::helpers::codec_spec(zenpixels::layout::SampleLayout) -> zenpixels::color::PixelFormat
+pub const fn advanced::helpers::minimal_orientation_exif(zenpixels::orientation::Orientation) -> [u8; 26]
 pub advanced::BoundaryAction::AdoptInterpretation
 pub advanced::BoundaryAction::ContinueReading
 pub const fn advanced::BoundaryAction::permits(self, &advanced::InterpretationFacts) -> bool [also: (root)]
@@ -1801,6 +1802,7 @@ pub const fn helpers::codec_spec(zenpixels::layout::SampleLayout) -> zenpixels::
 pub fn helpers::copy_decode_to_sink<'a, J>(J, alloc::borrow::Cow<'a, [u8]>, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat], fn(decode::SinkError) -> <J as decode::DecodeJob>::Error) -> core::result::Result<decode::OutputInfo, <J as decode::DecodeJob>::Error> where J: decode::DecodeJob<'a> [also: advanced::helpers]
 pub fn helpers::copy_frame_to_sink<D: decode::AnimationFrameDecoder>(&mut D, core::option::Option<&dyn how_far::pulse::Pulse>, &mut dyn decode::DecodeRowSink) -> core::result::Result<core::option::Option<decode::OutputInfo>, <D as decode::AnimationFrameDecoder>::Error> [also: advanced::helpers]
 pub fn helpers::copy_rows_to_sink(&mut dyn decode::DecodeRowSink, decode::BatchMeta, &zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), decode::SinkError> [also: advanced::helpers]
+pub const fn helpers::minimal_orientation_exif(zenpixels::orientation::Orientation) -> [u8; 26]
 pub fn helpers::parse_exif_orientation(&[u8]) -> core::option::Option<zenpixels::orientation::Orientation> [also: advanced::helpers]
 pub fn helpers::pixel_format_for_decoded_pixels(zenpixels::layout::SampleLayout, &SourceColor, core::option::Option<&zenpixels::color::ColorSpace>) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<zenpixels::color::ColorError>> [also: advanced::helpers]
 pub fn helpers::resolve_color(&SourceColor, core::option::Option<&zenpixels::color::ColorSpace>) -> (zenpixels::color::Primaries, zenpixels::color::Transfer) [also: advanced::helpers]
