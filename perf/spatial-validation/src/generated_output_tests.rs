@@ -162,11 +162,40 @@ fn project_packaged_subsampled(encoded: &[u8], expected: &[Plane], shift: u32) {
     );
 }
 
+fn cmyk_icc() -> Vec<u8> {
+    let bytes = crate::jxl_tests::fixture("conformance_test_images/cmyk_layers.jxl");
+    let mut source = zencodec::source::ReadAtShim(zencodec::source::SliceReadAt::new(&bytes));
+    let (codecs, storage) = crate::jxl_packaged_storage::factories(64, 64);
+    let mut images = crate::jxl_packaged_storage::open_admitted(
+        &codecs,
+        &mut source,
+        Composition::Uncomposited,
+        64,
+        &storage,
+    )
+    .unwrap();
+    let image = images
+        .first_image(&ImageRequest::new())
+        .unwrap()
+        .unwrap()
+        .into_output();
+    let icc = image
+        .with_pixels(|p| {
+            crate::image_items::color_icc(p.format().color())
+                .unwrap()
+                .to_vec()
+        })
+        .unwrap();
+    assert_eq!(&icc[16..20], b"CMYK");
+    icc
+}
+
 #[test]
 fn output_generated_all_seven_auxiliary_roles_preserve_parameters_and_source_hdr() {
     let color: Vec<u8> = (0..8 * 6 * 3).map(|v| (v * 37 + 11) as u8).collect();
     let samples: Vec<u8> = (0..8 * 6).map(|v| (v * 29 + 7) as u8).collect();
     let spot = [0.25, 0.5, 0.75, 1.0];
+    let cmyk_profile = cmyk_icc();
     for role in 0..7 {
         let extras = [match role {
             0 => ExtraChannel::from_alpha_buf(&samples, false),
@@ -178,12 +207,15 @@ fn output_generated_all_seven_auxiliary_roles_preserve_parameters_and_source_hdr
             6 => ExtraChannel::thermal(&samples),
             _ => unreachable!(),
         }];
-        let metadata = ImageMetadata::new()
+        let mut metadata = ImageMetadata::new()
             .with_intrinsic_size(13, 9)
             .with_intensity_target(1000.0)
             .with_min_nits(0.125)
             .with_relative_to_max_display(true)
             .with_linear_below(0.25);
+        if role == 4 {
+            metadata = metadata.with_icc_profile(&cmyk_profile);
+        }
         let encoded = LosslessConfig::new()
             .with_effort(3)
             .encode_request(8, 6, PixelLayout::Rgb8)
@@ -428,6 +460,7 @@ fn output_generated_subsampled_auxiliary_geometry_is_distinct_from_source_shift(
     let color: Vec<u8> = (0..width * height * 3)
         .map(|i| (i * 19 + 7) as u8)
         .collect();
+    let cmyk_profile = cmyk_icc();
     for shift in [1, 2, 3] {
         let source_width = width.div_ceil(1 << shift);
         let source_height = height.div_ceil(1 << shift);
@@ -447,16 +480,19 @@ fn output_generated_subsampled_auxiliary_geometry_is_distinct_from_source_shift(
             }
             .with_dim_shift(shift);
             let extras = [extra];
-            let encoded = LosslessConfig::new()
-                .with_effort(3)
+            let cmyk_metadata = ImageMetadata::new().with_icc_profile(&cmyk_profile);
+            let config = LosslessConfig::new().with_effort(3);
+            let mut request = config
                 .encode_request(
                     width.try_into().unwrap(),
                     height.try_into().unwrap(),
                     PixelLayout::Rgb8,
                 )
-                .with_extra_channels(&extras)
-                .encode(&color)
-                .unwrap();
+                .with_extra_channels(&extras);
+            if role == 4 {
+                request = request.with_metadata(&cmyk_metadata);
+            }
+            let encoded = request.encode(&color).unwrap();
             let independent = inspect(&format!("subsampled-{role}-{shift}"), &encoded);
             assert_eq!(
                 &rows(&independent, "extra_details ")[0][..5],
