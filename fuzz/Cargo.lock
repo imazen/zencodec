@@ -180,7 +180,7 @@ checksum = "ab90f361db038ba3135da12c938c328fb43a012992101879e3d6ebccb4d7eba8"
 
 [[package]]
 name = "zencodec"
-version = "0.3.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "enough",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "zenmeta"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "roxmltree",
  "zencodec",
@@ -210,8 +210,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
 dependencies = [
  "bytemuck",
  "whereat",

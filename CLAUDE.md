@@ -943,3 +943,18 @@ starts at begin, when only logical packed format is known: preconfigure native
 sampling or defer a custom sink's encoder startup until the first PlanarView.
 There is no IncrementalDecode::eof method; attach with_total_len to final bytes
 or an empty Input at the final absolute offset.
+
+## Known Bugs: standalone fuzz cohort and workflow context (fixed 2026-12-05)
+
+The standalone fuzz root retained a 0.5 pixel patch after the shared traits moved
+to 0.6. Its patch and lock now use remote 15c63d81; all five existing fuzz targets
+pass cargo check --all-targets, including a locked pass. The lock's local package
+versions now match the unchanged zencodec/zenmeta manifests.
+
+The spatial docs job used runner.temp in job-level env, where runner is not an
+available expression context. The existing libtiff oracle install step now
+exports its interpreter under RUNNER_TEMP and writes the same value to GITHUB_ENV
+before pip: local export covers this step; GITHUB_ENV covers later consumers.
+The pinned Pillow version, timeouts, required consumer and oracle/test coverage
+are unchanged. Lightweight YAML/shell checks verify the exact path and reject
+both the original context and missing current/future-step environment setup.
