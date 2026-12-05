@@ -159,6 +159,21 @@ impl EncodeJob for TestEncJob {
         self
     }
 
+    fn try_set_policy(
+        &mut self,
+        _policy: zencodec::encode::EncodePolicy,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn try_set_metadata_policy(
+        &mut self,
+        _meta: Metadata,
+        _policy: zencodec::MetadataPolicy,
+    ) -> Result<(), zencodec::encode::BoxedError> {
+        Ok(())
+    }
+
     fn encoder(self) -> Result<Self::Enc, Self::Error> {
         Ok(TestEncoder { cfg: self.cfg })
     }
@@ -699,4 +714,25 @@ fn decode_params_and_streams_before_eof_flow_through_codec_set_and_wrappers() {
     // WholeFileIncremental honestly reports `Some(false)` even before stepping.
     let whole = erase_incremental(WholeFileIncremental::new(dec_cfg.job(), &[]));
     assert_eq!(whole.streams_before_eof(), Some(false));
+
+    // CodecSet::transcode_with_params forwards full EncodeParams (quality, effort,
+    // alpha_quality, prefer_streaming) alongside metadata and color policies.
+    let tc_codecs = CodecSet::new()
+        .with_decoder(TestDecConfig::new())
+        .with_send_encoder(TestEncConfig::new());
+    let tc_params = EncodeParams::new()
+        .with_fidelity(Fidelity::codec_quality(82.0))
+        .with_generic_effort(6)
+        .with_alpha_quality(77.0)
+        .with_prefer_streaming(true);
+    let tc_out = tc_codecs
+        .transcode_with_params(
+            data,
+            ImageFormat::Pnm,
+            &tc_params,
+            zencodec::MetadataPolicy::Preserve,
+            zencodec::ColorEmitPolicy::Balanced,
+        )
+        .unwrap();
+    assert_eq!(&tc_out.data()[..4], &[82, 6, 77, 1]);
 }

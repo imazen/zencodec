@@ -52,7 +52,9 @@ mod buffered_row_encoder;
 mod capabilities;
 pub mod collection;
 pub mod color;
+mod decode_complexity;
 mod detect;
+mod effort;
 mod encode_plan;
 mod encode_pull;
 mod error;
@@ -75,6 +77,7 @@ mod metadata;
 /// Metadata-only rewrite requests, reports and runtime service contracts.
 pub mod metadata_rewrite;
 mod negotiate;
+mod operating_point;
 pub mod operation;
 mod orientation;
 mod output;
@@ -220,6 +223,10 @@ pub mod encode {
 
     // Types
     pub use crate::capabilities::EncodeCapabilities;
+    pub use crate::decode_complexity::{
+        DecodeComplexity, DecodeComplexityError, DecodeComplexityOption, DecodeComplexitySet,
+    };
+    pub use crate::effort::{Effort, EffortError, EffortStep, EffortSupport, WorkBudget};
     pub use crate::encode_plan::{
         ColorCarriers, EncodeDeclaration, EncodePlan, EncodePlanError, InputRequirement,
         InputRetention, OrientationPlan, OutputPhase, SourcePasses,
@@ -229,6 +236,14 @@ pub mod encode {
         Fidelity, FidelityRejection, FidelitySelectionError, FidelityTargetError, LossyTarget,
     };
     pub use crate::negotiate::{best_encode_format, best_encode_layout};
+    pub use crate::operating_point::{
+        ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError,
+        EncodeParamsError, OperatingPoint, OperatingPointCandidate, ParamsRejection,
+        ParamsRejectionStage, ParamsSelection, ParamsSelectionError, ResolutionAdjustment,
+        ResolutionAxis, custom_params_eq, enumerate_dyn_operating_points,
+        enumerate_dyn_operating_points_with, enumerate_operating_points,
+        enumerate_operating_points_with, select_dyn_encode_params, select_encode_params,
+    };
     pub use crate::output::{AnimationOutputTiming, EncodeOutput, OutputTiming};
     pub use crate::output_buffer::OutputBuffer;
     pub use crate::policy::{EncodeOrientation, EncodePolicy};

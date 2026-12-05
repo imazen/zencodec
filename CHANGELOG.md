@@ -94,6 +94,62 @@
 
 ### Added
 
+- Unified encode effort, decode complexity, compositional custom params, and
+  operating-point discovery (#227, #229):
+  - Algebraic `zencodec::encode::Effort` (`Fixed(f32)` open-ended non-negative
+    scale with `> 1.0` archival tiers, `Adaptive(f32)` deterministic pixel-count
+    scaling, `Work(WorkBudget::{PerImage, PerMegapixel})`, `CodecSpecific(i32)`,
+    plus `fixed_percent` / `adaptive_percent` integer helpers), public helpers
+    (`Effort::adaptive_level_for_pixels`, `Effort::adaptive_level_for_image`,
+    `Effort::map_level_to_range`, `Effort::normalize_from_range`), `EffortStep`,
+    `EffortSupport`, `EffortError` (`InvalidValue`, `Unsupported`, implementing
+    `CategorizedError`), and `UnsupportedOperation::Effort`.
+  - Ordered 4-tier `zencodec::encode::DecodeComplexity` (`Fastest < Fast <
+    Normal < Unconstrained`, with explicit `Normal | Unconstrained` combining,
+    `DecodeComplexity::ALL`, and `DecodeComplexity::snap_to_supported`),
+    `DecodeComplexitySet`, `DecodeComplexityOption` (with cross-codec relative
+    `decode_cost` anchored to baseline 8-bit 4:2:0 JPEG = `1.0`),
+    `DecodeComplexityError::Unsupported`, and
+    `UnsupportedOperation::DecodeComplexity`.
+  - Compositional `EncodeParams` superset carrying single erased
+    `Arc<dyn CustomCodecParams>` (`RefUnwindSafe`, Rust 1.88 trait upcasting,
+    default `type_name`, `custom_params_eq`), `ConflictPolicy` (`Strict`,
+    `PreferStandard`, `PreferCustom`, `SnapToSupported` "snap to most
+    possible", with `resolve_conflict` / `extract_custom` and
+    `ConflictResolution`), typed `EncodeParamsError` (`Fidelity`, `Effort`,
+    `DecodeComplexity`, `Custom`, `UnsupportedKnob`, `InvalidValue`, `Codec`,
+    implementing `CategorizedError`), atomic
+    `EncoderConfig::{try_with_params, check_params, try_resolve_operating_point,
+    try_resolve_operating_point_with}`, `DynEncoderConfig::{dyn_with_params,
+    dyn_supported_efforts, dyn_supported_efforts_with,
+    dyn_supported_decode_complexities, dyn_supported_decode_complexities_with,
+    resolve_operating_point_with}`, `Debug` for `dyn DynEncodeJob`,
+    `CodecSet::{encode_job_from, encode_job_send_for_factory,
+    transcode_with_params}`, `CodecSetRowStart::{with_effort,
+    with_decode_complexity}`, and transparent `OperatingPoint`
+    (`resolved_fingerprint: Option<u64>` row-safe dedup, `effective_fidelity`,
+    `effective_effort`, `effective_native_effort`, `requested_decode_complexity:
+    Option<DecodeComplexity>`, `effective_decode_complexity`,
+    `effective_decode_level`, `decode_cost`, `relative_file_size` multiplier,
+    `resolved_custom`, `resolved_custom_arc`, `apply_to_params`,
+    `adjustments: &[ResolutionAdjustment]`). Updated unreleased
+    `EncodeParams::apply` return type to `Result<C, EncodeParamsError>` and
+    removed `const` from `CodecSetRowStart`'s 5 `EncodeParams`-mutating
+    builders.
+  - `ContentClass` (`Photo`, `Graphic`, `Text`, `Mixed`) and zero-dependency
+    type-erased analysis attachment (`with_analysis`, `with_analysis_arc`,
+    `analysis<T>`, `analysis_arc<T>`, `has_analysis` — e.g. sharing
+    `Arc<zenanalyze_api::OwnedOffer>` from inter-codec routers into intra-codec
+    pickers) on `ImageCharacteristics`; evaluate-before-merge
+    `enumerate_operating_points[_with]` /
+    `enumerate_dyn_operating_points[_with]` (cloneable `OperatingPointCandidate`
+    with `collapsed_pairs`, `memory_limit_verified`, `EncodePlan::validate`);
+    advisory preflight fallback `select_encode_params` /
+    `select_dyn_encode_params` returning `ParamsSelection<C>` (`prior_rejections`,
+    `ParamsRejection::{encode_params_error, limit_exceeded}`,
+    `ParamsRejectionStage`, `ParamsSelectionError`); and documented fail-closed
+    `ResourceLimits` output-contract rules (`src/limits.rs`).
+
 - Testkit `check_metadata_retained` compares required resolved metadata against
   completed output inspection, without capability exemptions or payload logging.
 

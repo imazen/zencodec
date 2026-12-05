@@ -9,8 +9,8 @@
 
 ## summary
 #
-#   inherent methods                           93
-#   trait roster entries (type × trait)       137
+#   inherent methods                           96
+#   trait roster entries (type × trait)       152
 #
 # per-module pub lines:
 #   (root)                            7
@@ -19,9 +19,9 @@
 #   collection                        5
 #   color                             3
 #   decode                            8
-#   encode                            3
+#   encode                            7
 #   errors                            5
-#   estimate                          2
+#   estimate                          1
 #   exif                              2
 #   frame                             5
 #   gainmap                           2
@@ -33,7 +33,7 @@
 #   source                            5
 #   time                              2
 
-## items (93 lines)
+## items (96 lines)
 
 pub fn ErrorCategory::assert_fields_are_eq(&self)
 pub fn ImageFormat::assert_fields_are_eq(&self)
@@ -81,15 +81,18 @@ pub fn decode::FormatSelection<'a>::assert_fields_are_eq(&self)
 pub fn decode::FrameCompletion::assert_fields_are_eq(&self)
 pub fn decode::OutputInfo::assert_fields_are_eq(&self)
 pub fn encode::AnimationOutputTiming::assert_fields_are_eq(&self)
+pub fn encode::CustomParamsError::assert_fields_are_eq(&self)
+pub fn encode::DecodeComplexitySet::assert_fields_are_eq(&self)
 pub fn encode::EncodePolicy::assert_fields_are_eq(&self)
 pub fn encode::OutputBuffer::assert_fields_are_eq(&self)
+pub fn encode::ResolutionAdjustment::assert_fields_are_eq(&self)
+pub fn encode::WorkBudget::assert_fields_are_eq(&self)
 pub fn errors::CodecIoKind::assert_fields_are_eq(&self)
 pub fn errors::ImageError::assert_fields_are_eq(&self)
 pub fn errors::RequestError::assert_fields_are_eq(&self)
 pub fn errors::ResourceError::assert_fields_are_eq(&self)
 pub fn errors::StreamOffset::assert_fields_are_eq(&self)
 pub fn estimate::ComputeEnvironment::assert_fields_are_eq(&self)
-pub fn estimate::ImageCharacteristics::assert_fields_are_eq(&self)
 pub fn exif::ExifPolicy::assert_fields_are_eq(&self)
 pub fn exif::RawIfdEntry<'a>::assert_fields_are_eq(&self)
 pub fn frame::ColorClaim::assert_fields_are_eq(&self)
@@ -129,7 +132,7 @@ pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (137 types)
+## trait impls (152 types)
 
 ErrorCategory: TrivialClone
 IccRetention: TrivialClone
@@ -184,12 +187,26 @@ decode::FormatSelection<'a>: TrivialClone
 decode::FrameCompletion: TrivialClone
 decode::MetadataUpdate: TrivialClone
 encode::AnimationOutputTiming: TrivialClone
+encode::ConflictPolicy: TrivialClone
+encode::ConflictResolution: TrivialClone
+encode::CustomParamsError: TrivialClone
+encode::DecodeComplexity: TrivialClone
+encode::DecodeComplexityError: TrivialClone
+encode::DecodeComplexityOption: TrivialClone
+encode::DecodeComplexitySet: TrivialClone
+encode::Effort: TrivialClone
+encode::EffortError: TrivialClone
+encode::EffortStep: TrivialClone
 encode::EncodeOrientation: TrivialClone
 encode::EncodePolicy: TrivialClone
 encode::Fidelity: TrivialClone
 encode::FidelityRejection: TrivialClone
 encode::FidelityTargetError: TrivialClone
 encode::LossyTarget: TrivialClone
+encode::ParamsRejectionStage: TrivialClone
+encode::ResolutionAdjustment: TrivialClone
+encode::ResolutionAxis: TrivialClone
+encode::WorkBudget: TrivialClone
 errors::CodecIoKind: TrivialClone
 errors::ImageError: TrivialClone
 errors::InternalKind: TrivialClone
@@ -201,6 +218,7 @@ errors::ResourceError: TrivialClone
 errors::StreamOffset: TrivialClone
 errors::UnsupportedImageKind: TrivialClone
 estimate::ComputeEnvironment: TrivialClone
+estimate::ContentClass: TrivialClone
 estimate::ResourceEstimate: TrivialClone
 estimate::SimdTier: TrivialClone
 estimate::ThreadingInformation: TrivialClone

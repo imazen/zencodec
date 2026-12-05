@@ -150,7 +150,7 @@ where
     ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
         let config = params
             .apply((*self.0).clone())
-            .map_err(|error| CodecSetError::Codec(Box::new(error)))?;
+            .map_err(|e| CodecSetError::Codec(Box::new(e)))?;
         Ok(crate::traits::erase_send_job(config.job()))
     }
 }
@@ -966,9 +966,9 @@ impl CodecSet {
             .ok_or(CodecSetError::NoEncoder(format))?
             .config();
         let mut job = match params {
-            Some(params) if !params.is_empty() => {
-                config.dyn_job_with(params).map_err(CodecSetError::Codec)?
-            }
+            Some(params) if !params.is_empty() => config
+                .dyn_job_with(params)
+                .map_err(|e| CodecSetError::Codec(Box::new(e)))?,
             _ => config.dyn_job(),
         };
         self.stamp_checked_encode_job(&mut *job, policy)?;
@@ -1092,6 +1092,44 @@ impl CodecSet {
         params: &EncodeParams,
     ) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
         self.checked_encode_job_with_params(format, Some(params), None)
+    }
+
+    /// Create an encode job from a specific chosen [`DynEncoderConfig`] (for
+    /// example a ranked provider from [`factories::<ImageEncodeRole>`](Self::factories),
+    /// [`encoders_for`](Self::encoders_for), or
+    /// [`ParamsSelection::configured`](crate::encode::ParamsSelection::configured)),
+    /// optionally applying `params` and stamping this set's defaults (`limits`,
+    /// `pulse`, and checked `encode_policy`).
+    pub fn encode_job_from(
+        &self,
+        config: &dyn DynEncoderConfig,
+        params: Option<&EncodeParams>,
+    ) -> Result<Box<dyn DynEncodeJob>, CodecSetError> {
+        let mut job = match params {
+            Some(p) if !p.is_empty() => config
+                .dyn_job_with(p)
+                .map_err(|e| CodecSetError::Codec(Box::new(e)))?,
+            _ => config.dyn_job(),
+        };
+        self.stamp_checked_encode_job(&mut *job, None)?;
+        Ok(job)
+    }
+
+    /// Create a `Send` encode job from a specific chosen [`ImageEncodeFactory`]
+    /// (for example from [`factories::<ImageEncodeRole>`](Self::factories)),
+    /// optionally applying `params` and stamping this set's defaults (`limits`,
+    /// `pulse`, and checked `encode_policy`).
+    pub fn encode_job_send_for_factory(
+        &self,
+        factory: &dyn ImageEncodeFactory,
+        params: Option<&EncodeParams>,
+    ) -> Result<Box<dyn DynEncodeJob + Send>, CodecSetError> {
+        let mut job = match params {
+            Some(p) if !p.is_empty() => factory.send_job_with(p)?,
+            _ => factory.send_job(None)?,
+        };
+        self.stamp_checked_encode_job(&mut *job, None)?;
+        Ok(job)
     }
 
     /// A `Send` encode job for `format` with this set's defaults stamped on
@@ -1263,6 +1301,23 @@ impl CodecSet {
         metadata: MetadataPolicy,
         color: ColorEmitPolicy,
     ) -> Result<EncodeOutput, CodecSetError> {
+        let params = EncodeParams::new().with_fidelity(fidelity);
+        self.transcode_with_params(input, target, &params, metadata, color)
+    }
+
+    /// Like [`transcode`](Self::transcode), applying full per-request
+    /// [`EncodeParams`] (`fidelity`, `effort`, `decode_complexity`,
+    /// `alpha_quality`, `prefer_streaming`, optional [`CustomCodecParams`](crate::encode::CustomCodecParams),
+    /// and [`ConflictPolicy`](crate::encode::ConflictPolicy)) alongside checked
+    /// [`MetadataPolicy`] and [`ColorEmitPolicy`].
+    pub fn transcode_with_params(
+        &self,
+        input: &[u8],
+        target: ImageFormat,
+        params: &EncodeParams,
+        metadata: MetadataPolicy,
+        color: ColorEmitPolicy,
+    ) -> Result<EncodeOutput, CodecSetError> {
         self.check_input_limit(input.len())?;
         let target_inputs = self
             .encoder_for(target)
@@ -1303,7 +1358,7 @@ impl CodecSet {
             .encode_policy
             .unwrap_or_else(EncodePolicy::none)
             .with_color(color);
-        let mut job = self.checked_encode_job(target, Some(fidelity), Some(policy))?;
+        let mut job = self.checked_encode_job_with_params(target, Some(params), Some(policy))?;
         job.try_set_metadata_policy(source_metadata, metadata)?;
         Ok(job.encode(decoded.pixels())?)
     }
@@ -1349,7 +1404,7 @@ impl CodecSet {
         self.encoder_for(format)
             .ok_or(CodecSetError::NoEncoder(format))?
             .estimate_encode_resources_with(params, image, compute)
-            .map_err(CodecSetError::Codec)
+            .map_err(|e| CodecSetError::Codec(Box::new(e)))
     }
 
     /// Predict encode resources for the `pixels` you are about to hand the
@@ -1509,31 +1564,45 @@ pub struct CodecSetRowStart {
 
 impl CodecSetRowStart {
     /// Apply a checked per-call [`Fidelity`] when starting the encode job.
-    pub const fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+    pub fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
         self.params = self.params.with_fidelity(fidelity);
         self
     }
 
     /// Apply a per-call generic effort when starting the encode job.
-    pub const fn with_generic_effort(mut self, effort: i32) -> Self {
+    pub fn with_generic_effort(mut self, effort: i32) -> Self {
         self.params = self.params.with_generic_effort(effort);
         self
     }
 
+    /// Apply a checked per-call algebraic [`Effort`](crate::encode::Effort)
+    /// when starting the encode job.
+    pub fn with_effort(mut self, effort: crate::encode::Effort) -> Self {
+        self.params = self.params.with_effort(effort);
+        self
+    }
+
+    /// Apply a checked per-call [`DecodeComplexity`](crate::encode::DecodeComplexity)
+    /// when starting the encode job.
+    pub fn with_decode_complexity(mut self, complexity: crate::encode::DecodeComplexity) -> Self {
+        self.params = self.params.with_decode_complexity(complexity);
+        self
+    }
+
     /// Apply a per-call independent alpha quality when starting the encode job.
-    pub const fn with_alpha_quality(mut self, quality: f32) -> Self {
+    pub fn with_alpha_quality(mut self, quality: f32) -> Self {
         self.params = self.params.with_alpha_quality(quality);
         self
     }
 
     /// Apply a per-call streaming output preference when starting the encode job.
-    pub const fn with_prefer_streaming(mut self, prefer: bool) -> Self {
+    pub fn with_prefer_streaming(mut self, prefer: bool) -> Self {
         self.params = self.params.with_prefer_streaming(prefer);
         self
     }
 
     /// Replace all per-call [`EncodeParams`] applied when starting the encode job.
-    pub const fn with_params(mut self, params: EncodeParams) -> Self {
+    pub fn with_params(mut self, params: EncodeParams) -> Self {
         self.params = params;
         self
     }

@@ -597,6 +597,18 @@ pub trait DynEncodeJob {
     ) -> Result<Box<dyn DynAnimationFrameEncoder>, BoxedError>;
 }
 
+impl core::fmt::Debug for dyn DynEncodeJob + '_ {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("DynEncodeJob(..)")
+    }
+}
+
+impl core::fmt::Debug for dyn DynEncodeJob + Send + '_ {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("DynEncodeJob(..)")
+    }
+}
+
 pub(crate) fn erase_send_job<J>(job: J) -> Box<dyn DynEncodeJob + Send>
 where
     J: EncodeJob + Send + 'static,
@@ -901,22 +913,269 @@ pub trait DynEncoderConfig: Send + Sync {
     /// lifetime dependency is the pulse control (set via `set_pulse`).
     fn dyn_job(&self) -> Box<dyn DynEncodeJob + 'static>;
 
+    /// Clone this configuration with `params` atomically applied, returning a
+    /// new boxed [`DynEncoderConfig`].
+    ///
+    /// Implemented automatically for every `C: EncoderConfig + 'static`.
+    /// Handwritten `DynEncoderConfig` implementations that do not override this
+    /// return `EncodeParamsError::Codec(UnsupportedOperation::EncodePolicy)`.
+    fn dyn_with_params(
+        &self,
+        _params: &crate::encode::EncodeParams,
+    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
+        Err(crate::encode::EncodeParamsError::Codec(Box::new(
+            crate::UnsupportedOperation::EncodePolicy,
+        )))
+    }
+
+    /// Discrete curated effort stops and mode capabilities supported by this
+    /// current configuration.
+    fn dyn_supported_efforts(&self) -> crate::encode::EffortSupport {
+        crate::encode::EffortSupport::unsupported()
+    }
+
+    /// Discrete curated effort stops and mode capabilities supported after
+    /// applying `params` to a clone of this config (so mode switches like
+    /// `Fidelity::Lossless` shrink or swap effort steps identically to concrete
+    /// configs).
+    fn dyn_supported_efforts_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<crate::encode::EffortSupport, crate::encode::EncodeParamsError> {
+        match self.dyn_with_params(params) {
+            Ok(configured) => Ok(configured.dyn_supported_efforts()),
+            Err(crate::encode::EncodeParamsError::Codec(ref e))
+                if e.downcast_ref::<crate::UnsupportedOperation>()
+                    == Some(&crate::UnsupportedOperation::EncodePolicy) =>
+            {
+                let _ = self.resolve_operating_point_with(
+                    params,
+                    &ImageCharacteristics::new(1, 1, zenpixels::PixelFormat::RGB8_SRGB),
+                )?;
+                Ok(self.dyn_supported_efforts())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Distinct [`DecodeComplexityOption`](crate::encode::DecodeComplexityOption)
+    /// entries supported by this current configuration.
+    fn dyn_supported_decode_complexities(
+        &self,
+    ) -> alloc::borrow::Cow<'static, [crate::encode::DecodeComplexityOption]> {
+        alloc::borrow::Cow::Borrowed(&crate::decode_complexity::DEFAULT_DECODE_COMPLEXITY_OPTIONS)
+    }
+
+    /// Distinct [`DecodeComplexityOption`](crate::encode::DecodeComplexityOption)
+    /// entries supported after applying `params` to a clone of this config
+    /// (keeps erased operating-point grids identical to concrete grids when
+    /// fidelity or effort shrinks available decode tiers).
+    fn dyn_supported_decode_complexities_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<
+        alloc::borrow::Cow<'static, [crate::encode::DecodeComplexityOption]>,
+        crate::encode::EncodeParamsError,
+    > {
+        match self.dyn_with_params(params) {
+            Ok(configured) => Ok(configured.dyn_supported_decode_complexities()),
+            Err(crate::encode::EncodeParamsError::Codec(ref e))
+                if e.downcast_ref::<crate::UnsupportedOperation>()
+                    == Some(&crate::UnsupportedOperation::EncodePolicy) =>
+            {
+                let _ = self.resolve_operating_point_with(
+                    params,
+                    &ImageCharacteristics::new(1, 1, zenpixels::PixelFormat::RGB8_SRGB),
+                )?;
+                Ok(self.dyn_supported_decode_complexities())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Resolve the effective [`OperatingPoint`](crate::encode::OperatingPoint)
+    /// (`resolved_fingerprint`, snapped axes, `decode_cost`,
+    /// `relative_file_size`, `resolved_custom`, `adjustments`) after applying
+    /// `params` to a clone of this config.
+    ///
+    /// Handwritten `DynEncoderConfig` defaults only accept the known no-op
+    /// decode tiers (`Normal` / `Unconstrained`) and explicitly record ignored
+    /// advisory knobs (`generic_effort`, `alpha_quality`, `prefer_streaming`).
+    fn resolve_operating_point_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+        _image: &ImageCharacteristics,
+    ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
+        let policy = params.conflict_policy();
+        let mut adjustments = alloc::vec::Vec::new();
+
+        if let Some(custom) = params.custom() {
+            if matches!(
+                policy,
+                crate::encode::ConflictPolicy::Strict | crate::encode::ConflictPolicy::PreferCustom
+            ) {
+                return Err(crate::encode::EncodeParamsError::Custom(
+                    crate::encode::CustomParamsError::ForeignType {
+                        actual_type: custom.type_name(),
+                    },
+                ));
+            }
+            adjustments.push(crate::encode::ResolutionAdjustment::IgnoredForeignCustom {
+                actual_type: custom.type_name(),
+            });
+        }
+        if let Some(target) = params.fidelity() {
+            self.check_fidelity_target(target)?;
+        }
+        if params.generic_effort().is_some() && params.effort().is_some() {
+            if policy == crate::encode::ConflictPolicy::Strict {
+                return Err(crate::encode::EncodeParamsError::Custom(
+                    crate::encode::CustomParamsError::Conflict {
+                        axis: crate::encode::ResolutionAxis::Effort,
+                        detail: "cannot set both generic_effort and algebraic effort under Strict",
+                    },
+                ));
+            }
+            adjustments.push(crate::encode::ResolutionAdjustment::StandardOverridden {
+                axis: crate::encode::ResolutionAxis::Effort,
+                detail: "algebraic effort took precedence over generic_effort",
+            });
+        } else if params.generic_effort().is_some() {
+            adjustments.push(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
+                axis: crate::encode::ResolutionAxis::Effort,
+                detail: "default dyn encoder does not apply per-request generic effort",
+            });
+        }
+        if let Some(effort) = params.effort() {
+            effort.validate()?;
+            return Err(crate::encode::EncodeParamsError::Effort(
+                crate::encode::EffortError::Unsupported,
+            ));
+        }
+
+        // Handwritten default can only guarantee the no-op tiers (`Normal` /
+        // `Unconstrained`) without overriding `dyn_job_with`.
+        let eff_dcx = crate::encode::DecodeComplexity::Unconstrained;
+        if let Some(req_dcx) = params.decode_complexity()
+            && !matches!(
+                req_dcx,
+                crate::encode::DecodeComplexity::Normal
+                    | crate::encode::DecodeComplexity::Unconstrained
+            )
+        {
+            if policy == crate::encode::ConflictPolicy::SnapToSupported {
+                adjustments.push(crate::encode::ResolutionAdjustment::Snapped {
+                    axis: crate::encode::ResolutionAxis::DecodeComplexity,
+                    detail: "decode complexity snapped to Unconstrained",
+                });
+            } else {
+                return Err(crate::encode::EncodeParamsError::DecodeComplexity(
+                    crate::encode::DecodeComplexityError::Unsupported,
+                ));
+            }
+        }
+        if let Some(alpha_q) = params.alpha_quality() {
+            if !alpha_q.is_finite() || !(0.0..=100.0).contains(&alpha_q) {
+                return Err(crate::encode::EncodeParamsError::InvalidValue {
+                    axis: crate::encode::ResolutionAxis::AlphaQuality,
+                    detail: "alpha_quality must be finite and in 0.0..=100.0",
+                });
+            }
+            if policy == crate::encode::ConflictPolicy::Strict {
+                return Err(crate::encode::EncodeParamsError::UnsupportedKnob {
+                    axis: crate::encode::ResolutionAxis::AlphaQuality,
+                    detail: "default dyn encoder does not apply per-request alpha quality",
+                });
+            }
+            adjustments.push(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
+                axis: crate::encode::ResolutionAxis::AlphaQuality,
+                detail: "default dyn encoder does not apply per-request alpha quality",
+            });
+        }
+        if params.prefer_streaming().is_some() {
+            adjustments.push(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
+                axis: crate::encode::ResolutionAxis::Streaming,
+                detail: "default dyn encoder does not apply per-request streaming preference",
+            });
+        }
+
+        let mut point = crate::encode::OperatingPoint::new(eff_dcx).with_adjustments(adjustments);
+        if let Some(req_dcx) = params.decode_complexity() {
+            point = point.with_requested_decode_complexity(req_dcx);
+        }
+        if let Some(target) = params.fidelity() {
+            point = point
+                .with_requested_fidelity(target)
+                .with_effective_fidelity(target);
+        }
+        Ok(point)
+    }
+
     /// Create a dyn-dispatched encode job with per-request
     /// [`EncodeParams`](crate::encode::EncodeParams) applied to a clone of this
     /// config.
-    ///
-    /// Default applies checked [`EncodeParams::fidelity`](crate::encode::EncodeParams::fidelity)
-    /// via [`try_fidelity_job`](Self::try_fidelity_job) (or
-    /// [`dyn_job`](Self::dyn_job) when unset); blanket implementations over
-    /// [`EncoderConfig`] apply every field in `params`.
     fn dyn_job_with(
         &self,
         params: &crate::encode::EncodeParams,
-    ) -> Result<Box<dyn DynEncodeJob + 'static>, BoxedError> {
+    ) -> Result<Box<dyn DynEncodeJob + 'static>, crate::encode::EncodeParamsError> {
+        let policy = params.conflict_policy();
+        if let Some(custom) = params.custom()
+            && matches!(
+                policy,
+                crate::encode::ConflictPolicy::Strict | crate::encode::ConflictPolicy::PreferCustom
+            )
+        {
+            return Err(crate::encode::EncodeParamsError::Custom(
+                crate::encode::CustomParamsError::ForeignType {
+                    actual_type: custom.type_name(),
+                },
+            ));
+        }
+        if params.generic_effort().is_some()
+            && params.effort().is_some()
+            && policy == crate::encode::ConflictPolicy::Strict
+        {
+            return Err(crate::encode::EncodeParamsError::Custom(
+                crate::encode::CustomParamsError::Conflict {
+                    axis: crate::encode::ResolutionAxis::Effort,
+                    detail: "cannot set both generic_effort and algebraic effort under Strict",
+                },
+            ));
+        }
+        if let Some(effort) = params.effort() {
+            effort.validate()?;
+            return Err(crate::encode::EncodeParamsError::Effort(
+                crate::encode::EffortError::Unsupported,
+            ));
+        }
+        if let Some(dcx) = params.decode_complexity()
+            && !matches!(
+                dcx,
+                crate::encode::DecodeComplexity::Normal
+                    | crate::encode::DecodeComplexity::Unconstrained
+            )
+            && policy != crate::encode::ConflictPolicy::SnapToSupported
+        {
+            return Err(crate::encode::EncodeParamsError::DecodeComplexity(
+                crate::encode::DecodeComplexityError::Unsupported,
+            ));
+        }
+        if let Some(alpha_q) = params.alpha_quality() {
+            if !alpha_q.is_finite() || !(0.0..=100.0).contains(&alpha_q) {
+                return Err(crate::encode::EncodeParamsError::InvalidValue {
+                    axis: crate::encode::ResolutionAxis::AlphaQuality,
+                    detail: "alpha_quality must be finite and in 0.0..=100.0",
+                });
+            }
+            if policy == crate::encode::ConflictPolicy::Strict {
+                return Err(crate::encode::EncodeParamsError::UnsupportedKnob {
+                    axis: crate::encode::ResolutionAxis::AlphaQuality,
+                    detail: "default dyn encoder does not apply per-request alpha quality",
+                });
+            }
+        }
         match params.fidelity() {
-            Some(target) => self
-                .try_fidelity_job(target)
-                .map_err(|e| Box::new(e) as BoxedError),
+            Some(target) => Ok(self.try_fidelity_job(target)?),
             None => Ok(self.dyn_job()),
         }
     }
@@ -924,22 +1183,13 @@ pub trait DynEncoderConfig: Send + Sync {
     /// Predict peak memory / time / core-scaling for encoding `image` on
     /// `compute` with per-request [`EncodeParams`](crate::encode::EncodeParams)
     /// applied to a clone of this config.
-    ///
-    /// Default checks any requested fidelity via
-    /// [`check_fidelity_target`](Self::check_fidelity_target) and delegates to
-    /// [`estimate_encode_resources`](Self::estimate_encode_resources); blanket
-    /// implementations over [`EncoderConfig`] estimate against the configured
-    /// clone so effort, fidelity, and streaming settings affect the estimate.
     fn estimate_encode_resources_with(
         &self,
         params: &crate::encode::EncodeParams,
         image: &ImageCharacteristics,
         compute: &ComputeEnvironment,
-    ) -> Result<ResourceEstimate, BoxedError> {
-        if let Some(target) = params.fidelity() {
-            self.check_fidelity_target(target)
-                .map_err(|e| Box::new(e) as BoxedError)?;
-        }
+    ) -> Result<ResourceEstimate, crate::encode::EncodeParamsError> {
+        let _ = self.resolve_operating_point_with(params, image)?;
         Ok(self.estimate_encode_resources(image, compute))
     }
 }
@@ -994,13 +1244,55 @@ where
         Box::new(EncodeJobShim::new(self.clone().job()))
     }
 
+    fn dyn_with_params(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
+        Ok(Box::new(params.apply(self.clone())?))
+    }
+
+    fn dyn_supported_efforts(&self) -> crate::encode::EffortSupport {
+        EncoderConfig::supported_efforts(self)
+    }
+
+    fn dyn_supported_efforts_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<crate::encode::EffortSupport, crate::encode::EncodeParamsError> {
+        let config = params.apply(self.clone())?;
+        Ok(EncoderConfig::supported_efforts(&config))
+    }
+
+    fn dyn_supported_decode_complexities(
+        &self,
+    ) -> alloc::borrow::Cow<'static, [crate::encode::DecodeComplexityOption]> {
+        EncoderConfig::supported_decode_complexities(self)
+    }
+
+    fn dyn_supported_decode_complexities_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+    ) -> Result<
+        alloc::borrow::Cow<'static, [crate::encode::DecodeComplexityOption]>,
+        crate::encode::EncodeParamsError,
+    > {
+        let config = params.apply(self.clone())?;
+        Ok(EncoderConfig::supported_decode_complexities(&config))
+    }
+
+    fn resolve_operating_point_with(
+        &self,
+        params: &crate::encode::EncodeParams,
+        image: &ImageCharacteristics,
+    ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
+        EncoderConfig::try_resolve_operating_point_with(self, params, image)
+    }
+
     fn dyn_job_with(
         &self,
         params: &crate::encode::EncodeParams,
-    ) -> Result<Box<dyn DynEncodeJob + 'static>, BoxedError> {
-        let config = params
-            .apply(self.clone())
-            .map_err(|e| Box::new(e) as BoxedError)?;
+    ) -> Result<Box<dyn DynEncodeJob + 'static>, crate::encode::EncodeParamsError> {
+        let config = params.apply(self.clone())?;
         Ok(Box::new(EncodeJobShim::new(config.job())))
     }
 
@@ -1009,10 +1301,8 @@ where
         params: &crate::encode::EncodeParams,
         image: &ImageCharacteristics,
         compute: &ComputeEnvironment,
-    ) -> Result<ResourceEstimate, BoxedError> {
-        let config = params
-            .apply(self.clone())
-            .map_err(|e| Box::new(e) as BoxedError)?;
+    ) -> Result<ResourceEstimate, crate::encode::EncodeParamsError> {
+        let config = params.apply(self.clone())?;
         Ok(EncoderConfig::estimate_encode_resources(
             &config, image, compute,
         ))
