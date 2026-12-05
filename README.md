@@ -26,7 +26,7 @@ types (metadata, limits, format detection, color emission) at the root.
 
 [Visual guide](https://imazen.github.io/zencodec/) — consumer, adapter, and implementor journeys, with tested examples and an interactive transport lab. Explore the interactive [Type & Architecture Atlas](https://imazen.github.io/zencodec/atlas.html) to see how all 8 workspace crates and `zenpixels` nest together. [Guide source and checks](https://github.com/imazen/zencodec/blob/main/docs/SITE.md).
 
-## zenpixels 0.5 and zencodec 0.3
+## zenpixels 0.6 and the unpublished zencodec 0.2 API
 
 Import `PixelFormat`, `SampleLayout`, `PixelView`, `PixelViewMut`, `PixelBuf`,
 `PixelRect`, and `GainMapMetadata` directly from `zenpixels`. A `PixelFormat`
@@ -37,7 +37,7 @@ and propagate the constructor error. Advertise supported formats in an explicit
 static slice via `supported_pixel_formats()`.
 
 Native frame adapters share stack-allocated `PlanarLayout`, `PlanarView`, and
-`PlaneBuf` directly from `zenpixels 0.5.1` (re-exported through `zencodec::plane`),
+`PlaneBuf` directly from `zenpixels 0.6` (re-exported through `zencodec::plane`),
 keeping chroma siting, code placement, float value mapping, and accounted plane
 owners with zero translation glue in `zencodec-render`. Simple still-only codecs
 can implement [`zencodec::advanced::StillEncoder`] /
@@ -46,6 +46,14 @@ can implement [`zencodec::advanced::StillEncoder`] /
 The workspace keeps its exact 8 crates (`zencodec`, `zencodec-io`,
 `zencodec-coroutine`, `zencodec-media`, `zencodec-render`, optional `zenmeta`,
 `zencodec-testkit`, `zencodec-media-testkit`) with zero new crates added.
+
+Borrow packed or primary-planar strips with `StreamingDecode::next_strip()`,
+then pass them to `RowEncoder::push_strip()`. Packed-only codecs inherit a
+`push_rows()` fallback; native planar input requires an explicit implementation.
+`DecoderStrips` adapts a decoder and its negotiated `RasterInfo` to
+`zenpixels::StripSource`. Async writers borrow `pending_output()` across the
+write and call `consume_output(n)` after completion. See
+[the native strip contract](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md).
 
 ## Quick start
 

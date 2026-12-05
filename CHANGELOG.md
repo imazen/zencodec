@@ -2,6 +2,20 @@
 
 [![commits since latest release](https://img.shields.io/github/commits-since/imazen/zencodec/latest?style=flat-square)](https://github.com/imazen/zencodec/releases)
 
+## [Unreleased]
+
+### QUEUED BREAKING CHANGES
+
+#### zencodec / zencodec-io / zenmeta
+
+- Migrate to zenpixels and zenpixels-convert 0.6, including `Slab` storage and
+  `ImageBuf`/`ImageView` gain-map groups. (`f2334060`)
+- Add borrowed packed/primary-planar `Strip` delivery to streaming and dyn
+  decoder/encoder traits, `DecoderStrips` as a `StripSource`, and native
+  planar forwarding in `EncoderSink`. Existing packed implementations retain
+  their default adapters. Direct-write sinks can opt into caller-buffer
+  reconstruction with `prefers_direct_write`. (`f2334060`)
+
 ## Native image selection (unreleased experiment)
 
 ### QUEUED BREAKING CHANGES
