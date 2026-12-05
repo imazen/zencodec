@@ -1,5 +1,16 @@
 # zencodec
 
+## Known Bugs: native API snapshot provenance (fixed 2026-12-05)
+
+Guide build job 145874588229 rejected the YCbCr snapshot's old pixel revision
+after the AV1 harness adopted `15c63d81`. Recapture through the existing source
+extractor records the actual 0.6 file hashes/line locations and retains the same
+API surface checksum. The paired JPEG harness's zenpipe pin also requires its
+integration snapshot revision to follow `1ba63cc6`; its extracted API is likewise
+unchanged. Both equality/checksum guards remain mandatory. The spatial OutputPlan
+snapshot still follows its separately pinned cohort; no spatial migration is
+implied. Snapshot provenance is independent of the two JPEG delivery blockers.
+
 ## Known Bugs: paired JPEG streaming expectations (confirmed 2026-12-05)
 
 The selected JPEG harness graph resolves pixel 0.6 `15c63d81`, zenpipe

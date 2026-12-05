@@ -18,6 +18,12 @@
 
 ### Documentation and integration
 
+#### Native API provenance
+
+- Recapture YCbCr source provenance at pixel `15c63d81` and paired integration
+  provenance at zenpipe `1ba63cc6`, retaining the extracted API content and
+  mandatory manifest-revision/checksum equality gates.
+
 #### Native JPEG harness
 
 - Align the selected JPEG/PNG checked-transcode harness and lock with pixel
