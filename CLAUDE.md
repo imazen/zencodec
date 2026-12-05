@@ -931,3 +931,15 @@ stay unchanged on refusal. The delta (`de73c291`) passes 23 I/O unit tests,
 one strip-seam integration, 12 render tests and one render doctest, plus strict
 all-feature library Clippy. Both manifest roots pin zenpixels/zenpixels-convert
 to git `31d2025eff30f6ab0197eff1ecd6e754cb07f4af`.
+
+## Native streaming caller docs and packaged contract (2026-12-05)
+
+The decode module embeds docs/native-strip-streaming.md so the complete
+StreamingDecode -> EncodeJob::row_encoder -> RowEncoder forwarding example and
+unknown-length Input EOF example are compiled doctests. The package include
+list retains that Markdown file, and the source-catalog fingerprint includes
+it; the cache regression checks contract-only documentation edits. EncoderSink
+starts at begin, when only logical packed format is known: preconfigure native
+sampling or defer a custom sink's encoder startup until the first PlanarView.
+There is no IncrementalDecode::eof method; attach with_total_len to final bytes
+or an empty Input at the final absolute offset.

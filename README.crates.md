@@ -49,6 +49,66 @@ then pass them to `RowEncoder::push_strip()`. Packed-only codecs inherit a
 write and call `consume_output(n)` after completion. See
 [the native strip contract](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md).
 
+### Complete strip forwarding
+
+This function uses the unpublished 0.2 traits. Supply the decoder's negotiated
+format and an encode job configured for its native color/sampling. It declares
+geometry, starts the row encoder, forwards borrowed strips, drains output and
+writes the finish tail:
+
+```rust
+use std::{error::Error, io::Write};
+use zencodec::decode::StreamingDecode;
+use zencodec::encode::{EncodeDeclaration, EncodeJob, RowEncoder};
+use zenpixels::PixelFormat;
+
+fn forward_strips<D: StreamingDecode, J: EncodeJob, W: Write>(
+    decoder: &mut D,
+    job: J,
+    negotiated_format: PixelFormat,
+    writer: &mut W,
+) -> Result<(), Box<dyn Error>> {
+    fn drain<E: RowEncoder, W: Write>(encoder: &mut E, writer: &mut W)
+        -> Result<(), std::io::Error>
+    {
+        let pending = encoder.pending_output();
+        let n = pending.len();
+        writer.write_all(pending)?;
+        encoder.consume_output(n);
+        Ok(())
+    }
+
+    let declaration = EncodeDeclaration::new(
+        decoder.info().width,
+        decoder.info().height,
+        negotiated_format,
+    );
+    let mut encoder = job.row_encoder(&declaration)?;
+    if !encoder.plan().timing.streams() {
+        return Err("this forwarder requires streaming encoder output".into());
+    }
+    drain(&mut encoder, writer)?; // the header can already be pending
+    while let Some(entry) = decoder.next_strip()? {
+        encoder.push_strip(entry.strip)?;
+        drain(&mut encoder, writer)?;
+    }
+    let finished = encoder.finish_output()?;
+    if !finished.patches.is_empty() {
+        return Err("forward-only output cannot apply finish patches".into());
+    }
+    writer.write_all(finished.tail.data())?;
+    Ok(())
+}
+```
+
+For unknown HTTP Content-Length, `Input::new(offset, bytes)` remains open-ended;
+after body EOF, send any remaining bytes with `with_total_len(total_received)`,
+or an empty input at that final offset, and drive through `Event::Done`.
+`IncrementalDecode` has no `eof()` method. `EncoderSink` starts at `begin`, before
+native subsampling is visible: preconfigure matching sampling or use a custom
+sink that stores the declaration and starts lazily on its first planar strip.
+See [EOF and planar startup details](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md).
+
 ## Quick start
 
 This checkout prepares the unpublished 0.2 API. The examples below use that

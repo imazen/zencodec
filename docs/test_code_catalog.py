@@ -57,6 +57,9 @@ class CacheTests(unittest.TestCase):
             root = Path(name)
             output = root / 'cache'
             output.mkdir()
+            (root / 'docs').mkdir()
+            contract = root / 'docs/native-strip-streaming.md'
+            contract.write_text('Original embedded contract\n')
             packages = []
             for package, directory in catalog.PACKAGES:
                 base = root / directory
@@ -80,6 +83,9 @@ class CacheTests(unittest.TestCase):
             (root / 'README.md').write_text('Changed docs, identical signatures\n')
             self.assertFalse(catalog.cached_catalog(output, root, identity))
             (root / 'README.md').write_text('Original documentation\n')
+            contract.write_text('Changed embedded contract\n')
+            self.assertFalse(catalog.cached_catalog(output, root, identity))
+            contract.write_text('Original embedded contract\n')
             target = output / 'zencodec.json'
             original = target.read_bytes()
             target.write_bytes(b'["corrupt"]')

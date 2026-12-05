@@ -268,6 +268,7 @@ pub mod encode {
 ///
 /// Codec implementors implement the generic traits. Dispatch callers
 /// use the `Dyn*` variants for codec-agnostic operation.
+#[doc = include_str!("../docs/native-strip-streaming.md")]
 pub mod decode {
     pub use crate::traits::{
         BoundaryAction, BoundaryId, ControlError, ControlledIncrementalDecode, ControlledProgress,
