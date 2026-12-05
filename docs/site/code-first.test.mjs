@@ -16,6 +16,8 @@ test('catalog invalidation includes README text embedded in crate documentation'
   const fixture=await mkdtemp(path.join(scratch,'zencodec-catalog-input-'));
   try {
     await mkdir(path.join(fixture,'src'));
+    await mkdir(path.join(fixture,'docs'));
+    await writeFile(path.join(fixture,'docs/native-strip-streaming.md'),'Embedded contract\n');
     await writeFile(path.join(fixture,'Cargo.toml'),'[package]\nname="fixture"\n');
     await writeFile(path.join(fixture,'src/lib.rs'),'#![doc = include_str!("../README.md")]\n');
     const absent=await sourceFingerprint(fixture,'.');

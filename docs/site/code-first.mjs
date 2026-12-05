@@ -1,4 +1,4 @@
-import { readFile, writeFile, readdir, mkdir, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { example, maskRust } from './source.mjs';
@@ -6,6 +6,8 @@ import { highlight, documentation as renderDocumentation } from './highlight.mjs
 import { sourceCatalog } from './source-catalog.mjs';
 import { codeFlows, roleStories } from './code-first-data.mjs';
 import { api } from './api.mjs';
+import { sourceFingerprint } from './source-fingerprint.mjs';
+export { sourceFingerprint } from './source-fingerprint.mjs';
 const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const digest = text => createHash('sha256').update(text).digest('hex');
 const roles = ['consumer','adapter','implementor'];
@@ -28,33 +30,12 @@ export function inlineContext(text, isExample = false) {
   // their initialization visible: a reader cannot infer a builder's contents.
   return isExample && /\blet\s+(?:mut\s+)?[\s\S]*?=/.test(code);
 }
-async function rustFiles(dir) {
-  const entries=await readdir(dir,{withFileTypes:true});
-  const result=[];
-  for(const entry of entries) {
-    const file=path.join(dir,entry.name);
-    if(entry.isDirectory())result.push(...await rustFiles(file));
-    else if(file.endsWith('.rs'))result.push(file);
-  }
-  return result.sort();
-}
 // Keep symbol origins visible without opening the whole fixture's setup.
 export function exampleImports(above) {
   const masked=maskRust(above);
   return [...masked.matchAll(/^[ \t]*(?:pub\s+)?use\s+[^;]+;/gm)]
     .map(match=>above.slice(match.index,match.index+match[0].length).trim())
     .join('\n');
-}
-export async function sourceFingerprint(root,directory) {
-  const base=path.join(root,directory),hash=createHash('sha256');
-  const files=[path.join(base,'Cargo.toml'),...await rustFiles(path.join(base,'src'))];
-  const readme=path.join(base,'README.md');
-  try {if((await stat(readme)).isFile())files.push(readme);}
-  catch(error) {if(error.code!=='ENOENT')throw error;}
-  for(const file of files) {
-    hash.update(path.relative(root,file)+'\0');hash.update(await readFile(file));hash.update('\0');
-  }
-  return hash.digest('hex');
 }
 export function catalogItems(surface,details) {
   const byPath=new Map(),aliases=new Map();

@@ -966,3 +966,12 @@ both the original context and missing current/future-step environment setup.
 workflow-copied lock refreshed. The exact locked WASM/Thumb checks, three
 no-default host tests and strict library Clippy pass. Actual candidate fidelity
 and policy source inclusion and the no-default feature behavior are unchanged.
+
+## Known Bugs: code catalog fingerprint producer/consumer parity (fixed 2026-12-05)
+
+The Python catalog generator included the embedded native-strip contract, but
+the JavaScript site consumer omitted it, rejecting a freshly generated catalog
+as stale. Both now hash the same mandatory contract, source files and optional
+README in the same order. A dependency-free cross-language regression checks
+producer/consumer equality, invalidation after contract/README edits, and a hard
+failure when the required contract is missing. The freshness guard stays enabled.
