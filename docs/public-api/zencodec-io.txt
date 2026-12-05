@@ -86,17 +86,17 @@ pub Yield::Output(O)
 pub fn Yield<O>::into_inner(self) -> O
 pub fn Yield<O>::is_finished(&self) -> bool
 pub struct CollectSink
-pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::buffer::PixelView<'_>>
+pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::raster::PixelView<'_>>
 pub fn CollectSink::bytes(&self) -> &[u8]
 pub fn CollectSink::finished(&self) -> bool
 pub fn CollectSink::height(&self) -> u32
-pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::buffer::PixelBuf>
+pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::raster::PixelBuf>
 pub fn CollectSink::into_reusable_storage(self) -> core::option::Option<zenpixels::storage::PixelStorage>
 pub fn CollectSink::new() -> Self
 pub fn CollectSink::pixel_format(&self) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn CollectSink::reset_reusing_storage(&mut self)
 pub fn CollectSink::rows_written(&self) -> u64
-pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::buffer::PixelBuf>
+pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::raster::PixelBuf>
 pub fn CollectSink::width(&self) -> u32
 pub fn CollectSink::with_reusable_storage(zenpixels::storage::PixelStorage) -> Self
 pub struct ControlledStepper<'a, D, S>

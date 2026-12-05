@@ -6,22 +6,22 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4022 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 248 lines (248 hidden + 0 excluded-feature)
+# files: zencodec.txt 4041 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 248 lines (248 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       487
+#   pub types (struct/enum/trait/alias)       488
 #   pub consts/statics                        515
 #   free functions                            115
-#   inherent methods                         1312
+#   inherent methods                         1328
 #   struct fields                             600
 #   enum variants                             694
 #   re-exports                                 59
-#   trait roster entries (type × trait)      1327
+#   trait roster entries (type × trait)      1328
 #   conditional trait impls (verbatim)         14
 #   auto-trait-complete types                 229
-#   auto-trait exceptions                      70
+#   auto-trait exceptions                      71
 #
 # per-module pub lines:
 #   (root)                         1028
@@ -29,8 +29,8 @@
 #   animation                        57
 #   collection                       96
 #   color                            30
-#   decode                          329
-#   encode                          499
+#   decode                          336
+#   encode                          503
 #   errors                          122
 #   estimate                         61
 #   exif                             43
@@ -43,14 +43,14 @@
 #   operation                       316
 #   output_patch                     16
 #   plane                            12
-#   prelude                         282
+#   prelude                         288
 #   resources                        69
 #   sample                           10
 #   source                           56
 #   storage                          40
 #   time                             22
 
-## items (3624 lines)
+## items (3641 lines)
 
 pub mod zencodec
 pub use At
@@ -265,8 +265,8 @@ pub advanced::RowDemand::final_pass: bool
 pub advanced::RowDemand::first: u32
 pub advanced::RowDemand::label: u8
 pub advanced::RowDemand::pass: u32
-pub advanced::RowDemand::rows: zenpixels::buffer::PixelViewMut<'a>
-pub fn advanced::RowDemand<'a>::new(u32, u32, zenpixels::buffer::PixelViewMut<'a>) -> Self
+pub advanced::RowDemand::rows: zenpixels::raster::PixelViewMut<'a>
+pub fn advanced::RowDemand<'a>::new(u32, u32, zenpixels::raster::PixelViewMut<'a>) -> Self
 pub const fn advanced::RowDemand<'a>::with_final_pass(self, bool) -> Self [also: (root)]
 pub const fn advanced::RowDemand<'a>::with_label(self, u8) -> Self [also: (root)]
 pub advanced::RowStrip::height: u32
@@ -350,7 +350,7 @@ pub trait advanced::StillEncoder: core::clone::Clone + core::marker::Send + core
 pub type advanced::StillEncoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn advanced::StillEncoder::alpha_quality(&self) -> core::option::Option<f32>
 pub fn advanced::StillEncoder::capabilities() -> &'static encode::EncodeCapabilities
-pub fn advanced::StillEncoder::encode_still(self, zenpixels::buffer::PixelView<'_>, core::option::Option<Metadata>, ResourceLimits, how_far::pulse::SharedPulse) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn advanced::StillEncoder::encode_still(self, zenpixels::raster::PixelView<'_>, core::option::Option<Metadata>, ResourceLimits, how_far::pulse::SharedPulse) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn advanced::StillEncoder::format() -> ImageFormat
 pub fn advanced::StillEncoder::generic_effort(&self) -> core::option::Option<i32>
 pub fn advanced::StillEncoder::reject(UnsupportedOperation) -> Self::Error
@@ -367,11 +367,11 @@ pub animation::TimingError::Overflow
 pub animation::TimingError::ZeroDenominator
 pub fn animation::AnimationFrame<'a>::duration(&self) -> animation::FrameDuration
 pub fn animation::AnimationFrame<'a>::frame_index(&self) -> u32
-pub fn animation::AnimationFrame<'a>::new(zenpixels::buffer::PixelView<'a>, u32, u32) -> Self
-pub fn animation::AnimationFrame<'a>::pixels(&self) -> &zenpixels::buffer::PixelView<'a>
+pub fn animation::AnimationFrame<'a>::new(zenpixels::raster::PixelView<'a>, u32, u32) -> Self
+pub fn animation::AnimationFrame<'a>::pixels(&self) -> &zenpixels::raster::PixelView<'a>
 pub fn animation::AnimationFrame<'a>::pts(&self) -> core::option::Option<time::Timestamp>
-pub fn animation::AnimationFrame<'a>::try_to_owned_frame(&self) -> core::result::Result<animation::OwnedAnimationFrame, whereat::at::At<zenpixels::buffer::BufferError>>
-pub fn animation::AnimationFrame<'a>::with_duration(zenpixels::buffer::PixelView<'a>, animation::FrameDuration, u32) -> Self
+pub fn animation::AnimationFrame<'a>::try_to_owned_frame(&self) -> core::result::Result<animation::OwnedAnimationFrame, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+pub fn animation::AnimationFrame<'a>::with_duration(zenpixels::raster::PixelView<'a>, animation::FrameDuration, u32) -> Self
 pub fn animation::AnimationFrame<'a>::with_pts(self, core::option::Option<time::Timestamp>) -> Self
 pub const fn animation::FrameDuration::denominator(self) -> u32 [also: (root)]
 pub const fn animation::FrameDuration::from_millis(u32) -> Self [also: (root)]
@@ -384,12 +384,12 @@ pub fn animation::OwnedAnimationFrame::extensions(&self) -> &advanced::Extension
 pub fn animation::OwnedAnimationFrame::extensions_mut(&mut self) -> &mut advanced::Extensions
 pub fn animation::OwnedAnimationFrame::extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&self) -> core::option::Option<&T>
 pub fn animation::OwnedAnimationFrame::frame_index(&self) -> u32
-pub fn animation::OwnedAnimationFrame::into_buffer(self) -> zenpixels::buffer::PixelBuf
-pub fn animation::OwnedAnimationFrame::new(zenpixels::buffer::PixelBuf, u32, u32) -> Self
-pub fn animation::OwnedAnimationFrame::pixels(&self) -> zenpixels::buffer::PixelView<'_>
+pub fn animation::OwnedAnimationFrame::into_buffer(self) -> zenpixels::raster::PixelBuf
+pub fn animation::OwnedAnimationFrame::new(zenpixels::raster::PixelBuf, u32, u32) -> Self
+pub fn animation::OwnedAnimationFrame::pixels(&self) -> zenpixels::raster::PixelView<'_>
 pub fn animation::OwnedAnimationFrame::pts(&self) -> core::option::Option<time::Timestamp>
 pub fn animation::OwnedAnimationFrame::take_extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&mut self) -> core::option::Option<T>
-pub fn animation::OwnedAnimationFrame::with_duration(zenpixels::buffer::PixelBuf, animation::FrameDuration, u32) -> Self
+pub fn animation::OwnedAnimationFrame::with_duration(zenpixels::raster::PixelBuf, animation::FrameDuration, u32) -> Self
 pub fn animation::OwnedAnimationFrame::with_extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(self, T) -> Self
 pub fn animation::OwnedAnimationFrame::with_pts(self, core::option::Option<time::Timestamp>) -> Self
 pub const fn animation::TimingQuantizer::new(u32, u64) -> core::result::Result<Self, animation::TimingError> [also: (root)]
@@ -598,11 +598,11 @@ pub fn advanced::StepError<E>::map_codec<F>(self, impl core::ops::function::FnOn
 #[non_exhaustive] pub struct decode::AnimationFrame<'a> [also: animation]
 pub fn animation::AnimationFrame<'a>::duration(&self) -> animation::FrameDuration
 pub fn animation::AnimationFrame<'a>::frame_index(&self) -> u32
-pub fn animation::AnimationFrame<'a>::new(zenpixels::buffer::PixelView<'a>, u32, u32) -> Self
-pub fn animation::AnimationFrame<'a>::pixels(&self) -> &zenpixels::buffer::PixelView<'a>
+pub fn animation::AnimationFrame<'a>::new(zenpixels::raster::PixelView<'a>, u32, u32) -> Self
+pub fn animation::AnimationFrame<'a>::pixels(&self) -> &zenpixels::raster::PixelView<'a>
 pub fn animation::AnimationFrame<'a>::pts(&self) -> core::option::Option<time::Timestamp>
-pub fn animation::AnimationFrame<'a>::try_to_owned_frame(&self) -> core::result::Result<animation::OwnedAnimationFrame, whereat::at::At<zenpixels::buffer::BufferError>>
-pub fn animation::AnimationFrame<'a>::with_duration(zenpixels::buffer::PixelView<'a>, animation::FrameDuration, u32) -> Self
+pub fn animation::AnimationFrame<'a>::try_to_owned_frame(&self) -> core::result::Result<animation::OwnedAnimationFrame, whereat::at::At<zenpixels::pixel_ops::BufferError>>
+pub fn animation::AnimationFrame<'a>::with_duration(zenpixels::raster::PixelView<'a>, animation::FrameDuration, u32) -> Self
 pub fn animation::AnimationFrame<'a>::with_pts(self, core::option::Option<time::Timestamp>) -> Self
 #[non_exhaustive] pub struct decode::BatchMeta
 pub decode::BatchMeta::is_final: bool
@@ -685,21 +685,21 @@ pub decode::DecodeDetails::info: ImageInfo
 pub decode::DecodeDetails::source_encoding: core::option::Option<alloc::boxed::Box<dyn decode::SourceEncodingDetails>>
 pub fn decode::DecodeDetails::new(ImageInfo) -> Self
 #[non_exhaustive] pub struct decode::DecodeOutput
-pub fn decode::DecodeOutput::buffer(&self) -> &zenpixels::buffer::PixelBuf
+pub fn decode::DecodeOutput::buffer(&self) -> &zenpixels::raster::PixelBuf
 pub fn decode::DecodeOutput::extensions(&self) -> &advanced::Extensions
 pub fn decode::DecodeOutput::extensions_mut(&mut self) -> &mut advanced::Extensions
 pub fn decode::DecodeOutput::extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&self) -> core::option::Option<&T>
 pub fn decode::DecodeOutput::format(&self) -> ImageFormat
-pub fn decode::DecodeOutput::from_parts(zenpixels::buffer::PixelBuf, decode::DecodeDetails) -> Self
+pub fn decode::DecodeOutput::from_parts(zenpixels::raster::PixelBuf, decode::DecodeDetails) -> Self
 pub fn decode::DecodeOutput::has_alpha(&self) -> bool
 pub fn decode::DecodeOutput::height(&self) -> u32
 pub fn decode::DecodeOutput::info(&self) -> &ImageInfo
-pub fn decode::DecodeOutput::into_buffer(self) -> zenpixels::buffer::PixelBuf
-pub fn decode::DecodeOutput::into_parts(self) -> (zenpixels::buffer::PixelBuf, decode::DecodeDetails)
+pub fn decode::DecodeOutput::into_buffer(self) -> zenpixels::raster::PixelBuf
+pub fn decode::DecodeOutput::into_parts(self) -> (zenpixels::raster::PixelBuf, decode::DecodeDetails)
 pub fn decode::DecodeOutput::metadata(&self) -> Metadata
-pub fn decode::DecodeOutput::new(zenpixels::buffer::PixelBuf, ImageInfo) -> Self
+pub fn decode::DecodeOutput::new(zenpixels::raster::PixelBuf, ImageInfo) -> Self
 pub fn decode::DecodeOutput::pixel_format(&self) -> &zenpixels::color::PixelFormat
-pub fn decode::DecodeOutput::pixels(&self) -> zenpixels::buffer::PixelView<'_>
+pub fn decode::DecodeOutput::pixels(&self) -> zenpixels::raster::PixelView<'_>
 pub fn decode::DecodeOutput::source_encoding_details(&self) -> core::option::Option<&dyn decode::SourceEncodingDetails>
 pub fn decode::DecodeOutput::take_extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&mut self) -> core::option::Option<T>
 pub fn decode::DecodeOutput::take_source_encoding_details(&mut self) -> core::option::Option<alloc::boxed::Box<dyn decode::SourceEncodingDetails>>
@@ -749,12 +749,15 @@ pub const fn decode::DecodePolicy::with_allow_xmp(self, bool) -> Self
 pub const fn decode::DecodePolicy::with_strict(self, bool) -> Self
 #[non_exhaustive] pub struct decode::DecodedGainMap [also: gainmap]
 pub decode::DecodedGainMap::metadata: gainmap::GainMapInfo
-pub decode::DecodedGainMap::pixels: zenpixels::buffer::PixelBuf
+pub decode::DecodedGainMap::pixels: zenpixels::raster::PixelBuf
 pub fn gainmap::DecodedGainMap::channels(&self) -> u8
 pub fn gainmap::DecodedGainMap::height(&self) -> u32
-pub fn gainmap::DecodedGainMap::new(zenpixels::buffer::PixelBuf, gainmap::GainMapInfo) -> Self
-pub fn gainmap::DecodedGainMap::try_new(zenpixels::buffer::PixelBuf, gainmap::GainMapInfo) -> core::result::Result<Self, gainmap::GainMapIngestError>
+pub fn gainmap::DecodedGainMap::new(zenpixels::raster::PixelBuf, gainmap::GainMapInfo) -> Self
+pub fn gainmap::DecodedGainMap::try_new(zenpixels::raster::PixelBuf, gainmap::GainMapInfo) -> core::result::Result<Self, gainmap::GainMapIngestError>
 pub fn gainmap::DecodedGainMap::width(&self) -> u32
+pub struct decode::DecoderStrips<D>
+pub fn decode::DecoderStrips<D>::into_inner(self) -> D
+pub fn decode::DecoderStrips<D>::new(D, zenpixels::stream::RasterInfo<'static>) -> Self
 #[non_exhaustive] pub struct decode::EmbeddedMetadata
 pub decode::EmbeddedMetadata::exif: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
 pub decode::EmbeddedMetadata::xmp: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
@@ -809,12 +812,12 @@ pub fn animation::OwnedAnimationFrame::extensions(&self) -> &advanced::Extension
 pub fn animation::OwnedAnimationFrame::extensions_mut(&mut self) -> &mut advanced::Extensions
 pub fn animation::OwnedAnimationFrame::extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&self) -> core::option::Option<&T>
 pub fn animation::OwnedAnimationFrame::frame_index(&self) -> u32
-pub fn animation::OwnedAnimationFrame::into_buffer(self) -> zenpixels::buffer::PixelBuf
-pub fn animation::OwnedAnimationFrame::new(zenpixels::buffer::PixelBuf, u32, u32) -> Self
-pub fn animation::OwnedAnimationFrame::pixels(&self) -> zenpixels::buffer::PixelView<'_>
+pub fn animation::OwnedAnimationFrame::into_buffer(self) -> zenpixels::raster::PixelBuf
+pub fn animation::OwnedAnimationFrame::new(zenpixels::raster::PixelBuf, u32, u32) -> Self
+pub fn animation::OwnedAnimationFrame::pixels(&self) -> zenpixels::raster::PixelView<'_>
 pub fn animation::OwnedAnimationFrame::pts(&self) -> core::option::Option<time::Timestamp>
 pub fn animation::OwnedAnimationFrame::take_extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(&mut self) -> core::option::Option<T>
-pub fn animation::OwnedAnimationFrame::with_duration(zenpixels::buffer::PixelBuf, animation::FrameDuration, u32) -> Self
+pub fn animation::OwnedAnimationFrame::with_duration(zenpixels::raster::PixelBuf, animation::FrameDuration, u32) -> Self
 pub fn animation::OwnedAnimationFrame::with_extras<T: core::any::Any + core::marker::Send + core::marker::Sync + 'static>(self, T) -> Self
 pub fn animation::OwnedAnimationFrame::with_pts(self, core::option::Option<time::Timestamp>) -> Self
 #[non_exhaustive] pub struct decode::Progress [also: advanced]
@@ -824,9 +827,9 @@ pub decode::Progress::event: decode::Event
 pub decode::RowMetadata::claims: zenpixels::claims::SampleClaims
 pub decode::RowMetadata::hdr: zenpixels::color::HdrMetadata
 pub decode::RowMetadata::origin: core::option::Option<zenpixels::color::ColorOrigin>
-pub fn decode::RowMetadata::attach<'a>(&'a self, zenpixels::buffer::PixelView<'a>) -> zenpixels::buffer::PixelView<'a>
-pub fn decode::RowMetadata::attach_owned(self, zenpixels::buffer::PixelBuf) -> zenpixels::buffer::PixelBuf
-pub fn decode::RowMetadata::from_view(&zenpixels::buffer::PixelView<'_>) -> Self
+pub fn decode::RowMetadata::attach<'a>(&'a self, zenpixels::raster::PixelView<'a>) -> zenpixels::raster::PixelView<'a>
+pub fn decode::RowMetadata::attach_owned(self, zenpixels::raster::PixelBuf) -> zenpixels::raster::PixelBuf
+pub fn decode::RowMetadata::from_view(&zenpixels::raster::PixelView<'_>) -> Self
 pub fn decode::RowMetadata::merge(&mut self, &Self) -> core::result::Result<(), decode::SinkError>
 pub struct decode::RowStrip [also: advanced]
 pub decode::RowStrip::height: u32
@@ -909,10 +912,12 @@ pub fn decode::DecodeRowSink::accepts_provisional(&self) -> bool
 pub fn decode::DecodeRowSink::begin(&mut self, u32, u32, zenpixels::color::PixelFormat) -> core::result::Result<(), decode::SinkError>
 pub fn decode::DecodeRowSink::finish(&mut self) -> core::result::Result<(), decode::SinkError>
 pub fn decode::DecodeRowSink::max_buffer_rows(&self) -> core::num::nonzero::NonZeroU32
-pub fn decode::DecodeRowSink::provide_buffer_with_metadata(&mut self, decode::BatchMeta, advanced::StripDimensions, &zenpixels::color::PixelFormat, &decode::RowMetadata) -> core::result::Result<zenpixels::buffer::PixelViewMut<'_>, decode::SinkError>
-pub fn decode::DecodeRowSink::provide_next_buffer(&mut self, advanced::RowStrip, &zenpixels::color::PixelFormat) -> core::result::Result<zenpixels::buffer::PixelViewMut<'_>, decode::SinkError>
-pub fn decode::DecodeRowSink::provide_pass_buffer(&mut self, decode::BatchMeta, advanced::StripDimensions, &zenpixels::color::PixelFormat) -> core::result::Result<zenpixels::buffer::PixelViewMut<'_>, decode::SinkError>
-pub fn decode::DecodeRowSink::push_rows(&mut self, decode::BatchMeta, zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), decode::SinkError>
+pub fn decode::DecodeRowSink::prefers_direct_write(&self) -> bool
+pub fn decode::DecodeRowSink::provide_buffer_with_metadata(&mut self, decode::BatchMeta, advanced::StripDimensions, &zenpixels::color::PixelFormat, &decode::RowMetadata) -> core::result::Result<zenpixels::raster::PixelViewMut<'_>, decode::SinkError>
+pub fn decode::DecodeRowSink::provide_next_buffer(&mut self, advanced::RowStrip, &zenpixels::color::PixelFormat) -> core::result::Result<zenpixels::raster::PixelViewMut<'_>, decode::SinkError>
+pub fn decode::DecodeRowSink::provide_pass_buffer(&mut self, decode::BatchMeta, advanced::StripDimensions, &zenpixels::color::PixelFormat) -> core::result::Result<zenpixels::raster::PixelViewMut<'_>, decode::SinkError>
+pub fn decode::DecodeRowSink::push_rows(&mut self, decode::BatchMeta, zenpixels::raster::PixelView<'_>) -> core::result::Result<(), decode::SinkError>
+pub fn decode::DecodeRowSink::push_strip(&mut self, decode::BatchMeta, zenpixels::raster::Strip<'_>) -> core::result::Result<(), decode::SinkError>
 pub trait decode::DecoderConfig: core::clone::Clone + core::marker::Send + core::marker::Sync [also: prelude]
 pub type decode::DecoderConfig::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub type decode::DecoderConfig::Job<'a>: decode::DecodeJob<'a, Error = Self::Error> + 'static
@@ -970,7 +975,8 @@ pub fn decode::DynDecoderConfig::formats(&self) -> &'static [ImageFormat]
 pub fn decode::DynDecoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
 pub trait decode::DynStreamingDecoder: core::marker::Send [also: prelude]
 pub fn decode::DynStreamingDecoder::info(&self) -> &ImageInfo
-pub fn decode::DynStreamingDecoder::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::buffer::PixelView<'_>)>, encode::BoxedError>
+pub fn decode::DynStreamingDecoder::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::raster::PixelView<'_>)>, encode::BoxedError>
+pub fn decode::DynStreamingDecoder::next_strip(&mut self) -> core::result::Result<core::option::Option<zenpixels::stream::StripEntry<'_>>, encode::BoxedError>
 pub trait decode::IncrementalDecode [also: advanced, prelude]
 pub type decode::IncrementalDecode::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn decode::IncrementalDecode::access_pattern(&self) -> source::AccessPattern
@@ -986,7 +992,8 @@ pub fn decode::SourceEncodingDetails::source_generic_quality(&self) -> core::opt
 pub trait decode::StreamingDecode [also: prelude]
 pub type decode::StreamingDecode::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn decode::StreamingDecode::info(&self) -> &ImageInfo
-pub fn decode::StreamingDecode::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::buffer::PixelView<'_>)>, Self::Error>
+pub fn decode::StreamingDecode::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::raster::PixelView<'_>)>, Self::Error>
+pub fn decode::StreamingDecode::next_strip(&mut self) -> core::result::Result<core::option::Option<zenpixels::stream::StripEntry<'_>>, Self::Error>
 pub fn decode::erase_controlled<D: advanced::ControlledIncrementalDecode + core::marker::Send + 'static>(D) -> alloc::boxed::Box<advanced::DynControlledDecoder> [also: advanced]
 pub fn decode::erase_incremental<D>(D) -> alloc::boxed::Box<decode::DynIncrementalDecoder> where D: advanced::IncrementalDecode + core::marker::Send + 'static [also: advanced]
 pub fn decode::is_format_available(zenpixels::layout::SampleLayout, &[zenpixels::color::PixelFormat]) -> bool
@@ -999,7 +1006,7 @@ pub type decode::DynIncrementalDecoder = (dyn advanced::IncrementalDecode<Error 
 pub type decode::SinkError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
 pub mod encode
 #[non_exhaustive] pub enum encode::BufferedRowError<E>
-pub encode::BufferedRowError::Buffer(whereat::at::At<zenpixels::buffer::BufferError>)
+pub encode::BufferedRowError::Buffer(whereat::at::At<zenpixels::pixel_ops::BufferError>)
 pub encode::BufferedRowError::BufferLimitExceeded
 pub encode::BufferedRowError::BufferLimitExceeded::max: usize
 pub encode::BufferedRowError::BufferLimitExceeded::required: usize
@@ -1484,8 +1491,8 @@ pub encode::RowDemand::final_pass: bool
 pub encode::RowDemand::first: u32
 pub encode::RowDemand::label: u8
 pub encode::RowDemand::pass: u32
-pub encode::RowDemand::rows: zenpixels::buffer::PixelViewMut<'a>
-pub fn advanced::RowDemand<'a>::new(u32, u32, zenpixels::buffer::PixelViewMut<'a>) -> Self
+pub encode::RowDemand::rows: zenpixels::raster::PixelViewMut<'a>
+pub fn advanced::RowDemand<'a>::new(u32, u32, zenpixels::raster::PixelViewMut<'a>) -> Self
 pub struct encode::RowEncodeFn<F>(pub F)
 pub fn encode::RowEncodeFn<F>::new<R, E>(F) -> Self where F: core::ops::function::FnOnce(&advanced::EncodeDeclaration) -> core::result::Result<R, E>, R: encode::RowEncoder, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub struct encode::RowFillError [also: advanced]
@@ -1499,8 +1506,8 @@ pub fn encode::AnimationFrameEncoder::begin(&mut self, u32, u32, zenpixels::colo
 pub fn encode::AnimationFrameEncoder::consume_output(&mut self, usize)
 pub fn encode::AnimationFrameEncoder::finish(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn encode::AnimationFrameEncoder::pending_output(&self) -> &[u8]
-pub fn encode::AnimationFrameEncoder::push_frame(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, Self::Error>
-pub fn encode::AnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
+pub fn encode::AnimationFrameEncoder::push_frame(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, Self::Error>
+pub fn encode::AnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn encode::AnimationFrameEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn encode::AnimationFrameEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub trait encode::CustomCodecParams: core::any::Any + core::marker::Send + core::marker::Sync + core::panic::unwind_safe::RefUnwindSafe + core::fmt::Debug
@@ -1515,12 +1522,12 @@ pub fn encode::DynAnimationFrameEncoder::consume_output(&mut self, usize)
 pub fn encode::DynAnimationFrameEncoder::finish(alloc::boxed::Box<Self>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
 pub fn encode::DynAnimationFrameEncoder::into_any(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn core::any::Any>
 pub fn encode::DynAnimationFrameEncoder::pending_output(&self) -> &[u8]
-pub fn encode::DynAnimationFrameEncoder::push_frame(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, encode::BoxedError>
-pub fn encode::DynAnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), encode::BoxedError>
+pub fn encode::DynAnimationFrameEncoder::push_frame(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, encode::BoxedError>
+pub fn encode::DynAnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynAnimationFrameEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub trait encode::DynEncodeJob [also: prelude]
-pub fn encode::DynEncodeJob::encode(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
-pub fn encode::DynEncodeJob::encode_into(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
+pub fn encode::DynEncodeJob::encode(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
+pub fn encode::DynEncodeJob::encode_into(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
 pub fn encode::DynEncodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn encode::DynEncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
 pub fn encode::DynEncodeJob::into_animation_frame_encoder(alloc::boxed::Box<Self>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
@@ -1541,9 +1548,9 @@ pub fn encode::DynEncodeJob::try_set_orientation_mode(&mut self, encode::EncodeO
 pub fn encode::DynEncodeJob::try_set_policy(&mut self, encode::EncodePolicy) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynEncodeJob::try_set_resolution(&mut self, Resolution) -> core::result::Result<(), encode::BoxedError>
 pub trait encode::DynEncoder: core::marker::Send [also: prelude]
-pub fn encode::DynEncoder::encode(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
-pub fn encode::DynEncoder::encode_in_place(alloc::boxed::Box<Self>, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
-pub fn encode::DynEncoder::encode_into(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
+pub fn encode::DynEncoder::encode(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
+pub fn encode::DynEncoder::encode_in_place(alloc::boxed::Box<Self>, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
+pub fn encode::DynEncoder::encode_into(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
 pub trait encode::DynEncoderConfig: core::marker::Send + core::marker::Sync [also: prelude]
 pub fn encode::DynEncoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn encode::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeCapabilities
@@ -1570,8 +1577,10 @@ pub fn encode::DynRowEncoder::pending_output(&self) -> &[u8]
 pub fn encode::DynRowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn encode::DynRowEncoder::preferred_strip_height(&self) -> u32
 pub fn encode::DynRowEncoder::pull_rows(&mut self, &mut dyn advanced::EncodeRows, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<advanced::PullProgress, encode::BoxedError>
-pub fn encode::DynRowEncoder::push_rows(&mut self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), encode::BoxedError>
-pub fn encode::DynRowEncoder::push_rows_in_place(&mut self, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn encode::DynRowEncoder::push_planar(&mut self, zenpixels::raster::PlanarView<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn encode::DynRowEncoder::push_rows(&mut self, zenpixels::raster::PixelView<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn encode::DynRowEncoder::push_rows_in_place(&mut self, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn encode::DynRowEncoder::push_strip(&mut self, zenpixels::raster::Strip<'_>) -> core::result::Result<(), encode::BoxedError>
 pub fn encode::DynRowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub trait encode::EncodeJob: core::marker::Sized [also: prelude]
 pub type encode::EncodeJob::AnimationFrameEnc: encode::AnimationFrameEncoder<Error = Self::Error> + core::marker::Send + 'static
@@ -1583,8 +1592,8 @@ pub fn encode::EncodeJob::buffered_row_encoder(self, &advanced::EncodeDeclaratio
 pub fn encode::EncodeJob::dyn_animation_frame_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
 pub fn encode::EncodeJob::dyn_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError> where Self::Enc: core::marker::Send
 pub fn encode::EncodeJob::dyn_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError> where Self::RowEnc: core::marker::Send
-pub fn encode::EncodeJob::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
-pub fn encode::EncodeJob::encode_into(self, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
+pub fn encode::EncodeJob::encode(self, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn encode::EncodeJob::encode_into(self, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
 pub fn encode::EncodeJob::encoder(self) -> core::result::Result<Self::Enc, Self::Error>
 pub fn encode::EncodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn encode::EncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
@@ -1611,9 +1620,9 @@ pub trait encode::EncodeRows [also: advanced]
 pub fn encode::EncodeRows::fill(&mut self, advanced::RowDemand<'_>) -> core::result::Result<(), advanced::RowFillError>
 pub trait encode::Encoder: core::marker::Sized [also: prelude]
 pub type encode::Encoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-pub fn encode::Encoder::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
-pub fn encode::Encoder::encode_in_place(self, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
-pub fn encode::Encoder::encode_into(self, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
+pub fn encode::Encoder::encode(self, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn encode::Encoder::encode_in_place(self, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn encode::Encoder::encode_into(self, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
 pub fn encode::Encoder::reject(UnsupportedOperation) -> Self::Error
 pub trait encode::EncoderConfig: core::clone::Clone + core::marker::Send + core::marker::Sync [also: prelude]
 pub type encode::EncoderConfig::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
@@ -1626,7 +1635,7 @@ pub fn encode::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> 
 pub fn encode::EncoderConfig::check_params(&self, &encode::EncodeParams) -> core::result::Result<(), encode::EncodeParamsError>
 pub fn encode::EncoderConfig::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
 pub fn encode::EncoderConfig::effort(&self) -> core::option::Option<encode::Effort>
-pub fn encode::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
+pub fn encode::EncoderConfig::encode(self, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn encode::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::EncoderConfig::format() -> ImageFormat
 pub fn encode::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
@@ -1660,8 +1669,10 @@ pub fn encode::RowEncoder::pending_output(&self) -> &[u8]
 pub fn encode::RowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn encode::RowEncoder::preferred_strip_height(&self) -> u32
 pub fn encode::RowEncoder::pull_rows(&mut self, &mut dyn advanced::EncodeRows, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<advanced::PullProgress, Self::Error>
-pub fn encode::RowEncoder::push_rows(&mut self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), Self::Error>
-pub fn encode::RowEncoder::push_rows_in_place(&mut self, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), Self::Error>
+pub fn encode::RowEncoder::push_planar(&mut self, zenpixels::raster::PlanarView<'_>) -> core::result::Result<(), Self::Error>
+pub fn encode::RowEncoder::push_rows(&mut self, zenpixels::raster::PixelView<'_>) -> core::result::Result<(), Self::Error>
+pub fn encode::RowEncoder::push_rows_in_place(&mut self, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<(), Self::Error>
+pub fn encode::RowEncoder::push_strip(&mut self, zenpixels::raster::Strip<'_>) -> core::result::Result<(), Self::Error>
 pub fn encode::RowEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn encode::RowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn encode::best_encode_format(zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat]) -> core::option::Option<zenpixels::color::PixelFormat>
@@ -1970,7 +1981,7 @@ pub fn frame::Frame::presentation(&self) -> frame::Presentation
 pub fn frame::Frame::represent(&self, frame::FrameTiming, frame::Presentation) -> Self
 pub fn frame::Frame::shares_picture(&self, &frame::Frame) -> bool
 pub fn frame::Frame::timing(&self) -> frame::FrameTiming
-pub fn frame::Frame::with_planar<T>(&self, core::option::Option<&dyn how_far::pulse::Pulse>, impl core::ops::function::FnOnce(zenpixels::buffer::PlanarView<'_>) -> T) -> core::result::Result<T, frame::MapError>
+pub fn frame::Frame::with_planar<T>(&self, core::option::Option<&dyn how_far::pulse::Pulse>, impl core::ops::function::FnOnce(zenpixels::raster::PlanarView<'_>) -> T) -> core::result::Result<T, frame::MapError>
 #[non_exhaustive] pub struct frame::FrameGeometry
 pub frame::FrameGeometry::coded_height: u32
 pub frame::FrameGeometry::coded_width: u32
@@ -2004,7 +2015,7 @@ pub frame::Presentation::show_existing: bool
 pub const frame::Presentation::KEYFRAME: Self
 pub const frame::Presentation::SHOW_EXISTING: Self
 pub trait frame::MappedPlanes
-pub fn frame::MappedPlanes::plane(&self, usize) -> core::option::Option<zenpixels::buffer::PlaneView<'_>>
+pub fn frame::MappedPlanes::plane(&self, usize) -> core::option::Option<zenpixels::plane::PlaneView<'_>>
 pub fn frame::MappedPlanes::plane_count(&self) -> usize
 pub trait frame::Picture: core::marker::Send + core::marker::Sync
 pub fn frame::Picture::map(&self) -> core::result::Result<alloc::boxed::Box<(dyn frame::MappedPlanes + '_)>, frame::MapError>
@@ -2035,11 +2046,11 @@ pub gainmap::GainMapRender::Components
 pub gainmap::GainMapRender::ReconstructHdr
 pub gainmap::GainMapRender::ReconstructHdr::target_headroom: core::option::Option<f32>
 pub gainmap::DecodedGainMap::metadata: gainmap::GainMapInfo
-pub gainmap::DecodedGainMap::pixels: zenpixels::buffer::PixelBuf
+pub gainmap::DecodedGainMap::pixels: zenpixels::raster::PixelBuf
 pub fn gainmap::DecodedGainMap::channels(&self) -> u8
 pub fn gainmap::DecodedGainMap::height(&self) -> u32
-pub fn gainmap::DecodedGainMap::new(zenpixels::buffer::PixelBuf, gainmap::GainMapInfo) -> Self
-pub fn gainmap::DecodedGainMap::try_new(zenpixels::buffer::PixelBuf, gainmap::GainMapInfo) -> core::result::Result<Self, gainmap::GainMapIngestError>
+pub fn gainmap::DecodedGainMap::new(zenpixels::raster::PixelBuf, gainmap::GainMapInfo) -> Self
+pub fn gainmap::DecodedGainMap::try_new(zenpixels::raster::PixelBuf, gainmap::GainMapInfo) -> core::result::Result<Self, gainmap::GainMapIngestError>
 pub fn gainmap::DecodedGainMap::width(&self) -> u32
 #[non_exhaustive] pub struct gainmap::GainMapInfo
 pub gainmap::GainMapInfo::alternate_cicp: core::option::Option<zenpixels::cicp::Cicp>
@@ -2070,7 +2081,7 @@ pub fn helpers::WholeFileIncremental<J>::new(J, &[zenpixels::color::PixelFormat]
 pub const fn helpers::codec_spec(zenpixels::layout::SampleLayout) -> zenpixels::color::PixelFormat
 pub fn helpers::copy_decode_to_sink<'a, J>(J, alloc::borrow::Cow<'a, [u8]>, &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat], fn(decode::SinkError) -> <J as decode::DecodeJob>::Error) -> core::result::Result<decode::OutputInfo, <J as decode::DecodeJob>::Error> where J: decode::DecodeJob<'a> [also: advanced::helpers]
 pub fn helpers::copy_frame_to_sink<D: decode::AnimationFrameDecoder>(&mut D, core::option::Option<&dyn how_far::pulse::Pulse>, &mut dyn decode::DecodeRowSink) -> core::result::Result<core::option::Option<decode::OutputInfo>, <D as decode::AnimationFrameDecoder>::Error> [also: advanced::helpers]
-pub fn helpers::copy_rows_to_sink(&mut dyn decode::DecodeRowSink, decode::BatchMeta, &zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), decode::SinkError> [also: advanced::helpers]
+pub fn helpers::copy_rows_to_sink(&mut dyn decode::DecodeRowSink, decode::BatchMeta, &zenpixels::raster::PixelView<'_>) -> core::result::Result<(), decode::SinkError> [also: advanced::helpers]
 pub const fn helpers::minimal_orientation_exif(zenpixels::orientation::Orientation) -> [u8; 26]
 pub fn helpers::parse_exif_orientation(&[u8]) -> core::option::Option<zenpixels::orientation::Orientation> [also: advanced::helpers]
 pub fn helpers::pixel_format_for_decoded_pixels(zenpixels::layout::SampleLayout, &SourceColor, core::option::Option<&zenpixels::color::ColorSpace>) -> core::result::Result<zenpixels::color::PixelFormat, whereat::at::At<zenpixels::color::ColorError>> [also: advanced::helpers]
@@ -2124,7 +2135,7 @@ pub image::PlacementError::Region(image::GeometryError)
 #[non_exhaustive] pub enum image::Row<'a>
 pub image::Row::Bytes(&'a [u8])
 #[non_exhaustive] pub enum image::Samples<'a>
-pub image::Samples::Pixels(zenpixels::buffer::PixelView<'a>)
+pub image::Samples::Pixels(zenpixels::raster::PixelView<'a>)
 pub image::Samples::Values(image::ValueSlice<'a>)
 pub fn image::Samples<'_>::channel_type(&self) -> zenpixels::layout::SampleType
 pub fn image::Samples<'_>::dimensions(&self) -> (usize, usize)
@@ -2161,8 +2172,8 @@ pub struct image::ImageOutput
 pub fn image::ImageOutput::from_packed_owner<P: image::PackedImageOwner + 'static>(P, alloc::vec::Vec<image::Auxiliary>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::interpretation(&self) -> &image::ImageInterpretation
 pub fn image::ImageOutput::map(&self) -> core::result::Result<alloc::boxed::Box<(dyn image::MappedImage + '_)>, whereat::at::At<image::OutputError>>
-pub fn image::ImageOutput::packed(zenpixels::buffer::PixelBuf, alloc::vec::Vec<(image::Auxiliary, image::Values)>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
-pub fn image::ImageOutput::with_pixels<T>(&self, impl core::ops::function::FnOnce(zenpixels::buffer::PixelView<'_>) -> T) -> core::result::Result<T, whereat::at::At<image::OutputError>>
+pub fn image::ImageOutput::packed(zenpixels::raster::PixelBuf, alloc::vec::Vec<(image::Auxiliary, image::Values)>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
+pub fn image::ImageOutput::with_pixels<T>(&self, impl core::ops::function::FnOnce(zenpixels::raster::PixelView<'_>) -> T) -> core::result::Result<T, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::replace_packed_color<P: image::PackedImageOwner + 'static>(self, P) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub struct image::Placement
 pub image::Placement::canvas: (u32, u32)
@@ -2192,7 +2203,7 @@ pub fn image::MappedImage::plane(&self, usize) -> core::result::Result<core::opt
 pub fn image::MappedImage::plane_count(&self) -> usize
 pub trait image::PackedImageOwner: core::marker::Send + core::marker::Sync
 pub fn image::PackedImageOwner::auxiliary(&self, usize) -> core::result::Result<core::option::Option<image::ValueSlice<'_>>, whereat::at::At<image::OutputError>>
-pub fn image::PackedImageOwner::pixels(&self) -> core::result::Result<zenpixels::buffer::PixelView<'_>, whereat::at::At<image::OutputError>>
+pub fn image::PackedImageOwner::pixels(&self) -> core::result::Result<zenpixels::raster::PixelView<'_>, whereat::at::At<image::OutputError>>
 pub fn image::PackedImageOwner::retain_auxiliaries(&self) -> core::result::Result<core::option::Option<alloc::rcs::arc::Arc<dyn image::AuxiliaryImageOwner>>, whereat::at::At<image::OutputError>>
 pub mod inventory
 #[non_exhaustive] pub enum inventory::Disposition
@@ -2593,8 +2604,8 @@ pub operation::EncodeOffer::format: ImageFormat
 pub operation::EncodeOffer::preference_index: usize
 pub operation::EncodeOffer::resolution: core::option::Option<Resolution>
 pub struct operation::EncodeOptions
-pub fn operation::EncodeOptions::encode(&self, &CodecSet, zenpixels::buffer::PixelView<'_>) -> core::result::Result<operation::Outcome<encode::EncodeOutput>, whereat::at::At<operation::OperationError>>
-pub fn operation::EncodeOptions::encode_with<R: operation::OperationPolicy + ?core::marker::Sized>(&self, &CodecSet, zenpixels::buffer::PixelView<'_>, &mut R) -> core::result::Result<operation::Outcome<encode::EncodeOutput>, whereat::at::At<operation::OperationError>>
+pub fn operation::EncodeOptions::encode(&self, &CodecSet, zenpixels::raster::PixelView<'_>) -> core::result::Result<operation::Outcome<encode::EncodeOutput>, whereat::at::At<operation::OperationError>>
+pub fn operation::EncodeOptions::encode_with<R: operation::OperationPolicy + ?core::marker::Sized>(&self, &CodecSet, zenpixels::raster::PixelView<'_>, &mut R) -> core::result::Result<operation::Outcome<encode::EncodeOutput>, whereat::at::At<operation::OperationError>>
 pub const fn operation::EncodeOptions::new(ImageFormat) -> Self
 pub fn operation::EncodeOptions::prefer_fidelities(self, impl core::convert::Into<alloc::vec::Vec<encode::Fidelity>>) -> Self
 pub fn operation::EncodeOptions::prepare(&self, &CodecSet) -> core::result::Result<alloc::vec::Vec<operation::PreparedEncode>, whereat::at::At<operation::OperationError>>
@@ -2794,8 +2805,8 @@ pub fn prelude::AnimationFrameEncoder::begin(&mut self, u32, u32, zenpixels::col
 pub fn prelude::AnimationFrameEncoder::consume_output(&mut self, usize)
 pub fn prelude::AnimationFrameEncoder::finish(self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<encode::EncodeOutput, Self::Error>
 pub fn prelude::AnimationFrameEncoder::pending_output(&self) -> &[u8]
-pub fn prelude::AnimationFrameEncoder::push_frame(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, Self::Error>
-pub fn prelude::AnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
+pub fn prelude::AnimationFrameEncoder::push_frame(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, Self::Error>
+pub fn prelude::AnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn prelude::AnimationFrameEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn prelude::AnimationFrameEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub type prelude::Decode::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
@@ -2858,8 +2869,8 @@ pub fn prelude::DynAnimationFrameEncoder::consume_output(&mut self, usize)
 pub fn prelude::DynAnimationFrameEncoder::finish(alloc::boxed::Box<Self>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
 pub fn prelude::DynAnimationFrameEncoder::into_any(alloc::boxed::Box<Self>) -> alloc::boxed::Box<dyn core::any::Any>
 pub fn prelude::DynAnimationFrameEncoder::pending_output(&self) -> &[u8]
-pub fn prelude::DynAnimationFrameEncoder::push_frame(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, encode::BoxedError>
-pub fn prelude::DynAnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::buffer::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), encode::BoxedError>
+pub fn prelude::DynAnimationFrameEncoder::push_frame(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<animation::FrameDuration, encode::BoxedError>
+pub fn prelude::DynAnimationFrameEncoder::push_frame_exact(&mut self, zenpixels::raster::PixelView<'_>, animation::FrameDuration, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynAnimationFrameEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn prelude::DynDecodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn prelude::DynDecodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
@@ -2891,8 +2902,8 @@ pub fn prelude::DynDecoderConfig::dyn_job_with(&self, &decode::DecodeParams) -> 
 pub fn prelude::DynDecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::DynDecoderConfig::formats(&self) -> &'static [ImageFormat]
 pub fn prelude::DynDecoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
-pub fn prelude::DynEncodeJob::encode(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
-pub fn prelude::DynEncodeJob::encode_into(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
+pub fn prelude::DynEncodeJob::encode(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
+pub fn prelude::DynEncodeJob::encode_into(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
 pub fn prelude::DynEncodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn prelude::DynEncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
 pub fn prelude::DynEncodeJob::into_animation_frame_encoder(alloc::boxed::Box<Self>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
@@ -2912,9 +2923,9 @@ pub fn prelude::DynEncodeJob::try_set_metadata_policy(&mut self, Metadata, Metad
 pub fn prelude::DynEncodeJob::try_set_orientation_mode(&mut self, encode::EncodeOrientation) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynEncodeJob::try_set_policy(&mut self, encode::EncodePolicy) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynEncodeJob::try_set_resolution(&mut self, Resolution) -> core::result::Result<(), encode::BoxedError>
-pub fn prelude::DynEncoder::encode(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
-pub fn prelude::DynEncoder::encode_in_place(alloc::boxed::Box<Self>, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
-pub fn prelude::DynEncoder::encode_into(alloc::boxed::Box<Self>, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
+pub fn prelude::DynEncoder::encode(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
+pub fn prelude::DynEncoder::encode_in_place(alloc::boxed::Box<Self>, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, encode::BoxedError>
+pub fn prelude::DynEncoder::encode_into(alloc::boxed::Box<Self>, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, encode::BoxedError>
 pub fn prelude::DynEncoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn prelude::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeCapabilities
 pub fn prelude::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
@@ -2939,11 +2950,14 @@ pub fn prelude::DynRowEncoder::pending_output(&self) -> &[u8]
 pub fn prelude::DynRowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn prelude::DynRowEncoder::preferred_strip_height(&self) -> u32
 pub fn prelude::DynRowEncoder::pull_rows(&mut self, &mut dyn advanced::EncodeRows, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<advanced::PullProgress, encode::BoxedError>
-pub fn prelude::DynRowEncoder::push_rows(&mut self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), encode::BoxedError>
-pub fn prelude::DynRowEncoder::push_rows_in_place(&mut self, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn prelude::DynRowEncoder::push_planar(&mut self, zenpixels::raster::PlanarView<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn prelude::DynRowEncoder::push_rows(&mut self, zenpixels::raster::PixelView<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn prelude::DynRowEncoder::push_rows_in_place(&mut self, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<(), encode::BoxedError>
+pub fn prelude::DynRowEncoder::push_strip(&mut self, zenpixels::raster::Strip<'_>) -> core::result::Result<(), encode::BoxedError>
 pub fn prelude::DynRowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub fn prelude::DynStreamingDecoder::info(&self) -> &ImageInfo
-pub fn prelude::DynStreamingDecoder::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::buffer::PixelView<'_>)>, encode::BoxedError>
+pub fn prelude::DynStreamingDecoder::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::raster::PixelView<'_>)>, encode::BoxedError>
+pub fn prelude::DynStreamingDecoder::next_strip(&mut self) -> core::result::Result<core::option::Option<zenpixels::stream::StripEntry<'_>>, encode::BoxedError>
 pub type prelude::EncodeJob::AnimationFrameEnc: encode::AnimationFrameEncoder<Error = Self::Error> + core::marker::Send + 'static
 pub type prelude::EncodeJob::Enc: encode::Encoder<Error = Self::Error> + 'static
 pub type prelude::EncodeJob::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
@@ -2953,8 +2967,8 @@ pub fn prelude::EncodeJob::buffered_row_encoder(self, &advanced::EncodeDeclarati
 pub fn prelude::EncodeJob::dyn_animation_frame_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynAnimationFrameEncoder>, encode::BoxedError>
 pub fn prelude::EncodeJob::dyn_encoder(self) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoder>, encode::BoxedError> where Self::Enc: core::marker::Send
 pub fn prelude::EncodeJob::dyn_row_encoder(self, &advanced::EncodeDeclaration) -> core::result::Result<alloc::boxed::Box<dyn encode::DynRowEncoder>, encode::BoxedError> where Self::RowEnc: core::marker::Send
-pub fn prelude::EncodeJob::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
-pub fn prelude::EncodeJob::encode_into(self, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
+pub fn prelude::EncodeJob::encode(self, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn prelude::EncodeJob::encode_into(self, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
 pub fn prelude::EncodeJob::encoder(self) -> core::result::Result<Self::Enc, Self::Error>
 pub fn prelude::EncodeJob::extensions(&self) -> core::option::Option<&dyn core::any::Any>
 pub fn prelude::EncodeJob::extensions_mut(&mut self) -> core::option::Option<&mut dyn core::any::Any>
@@ -2978,9 +2992,9 @@ pub fn prelude::EncodeJob::with_loop_count(self, core::option::Option<u32>) -> S
 pub fn prelude::EncodeJob::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 pub fn prelude::EncodeJob::with_unfiltered_metadata(self, Metadata) -> Self
 pub type prelude::Encoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-pub fn prelude::Encoder::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
-pub fn prelude::Encoder::encode_in_place(self, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
-pub fn prelude::Encoder::encode_into(self, zenpixels::buffer::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
+pub fn prelude::Encoder::encode(self, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn prelude::Encoder::encode_in_place(self, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error>
+pub fn prelude::Encoder::encode_into(self, zenpixels::raster::PixelView<'_>, &mut alloc::vec::Vec<u8>) -> core::result::Result<usize, Self::Error>
 pub fn prelude::Encoder::reject(UnsupportedOperation) -> Self::Error
 pub type prelude::EncoderConfig::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub type prelude::EncoderConfig::Job: encode::EncodeJob<Error = Self::Error>
@@ -2992,7 +3006,7 @@ pub fn prelude::EncoderConfig::check_fidelity_target(&self, encode::Fidelity) ->
 pub fn prelude::EncoderConfig::check_params(&self, &encode::EncodeParams) -> core::result::Result<(), encode::EncodeParamsError>
 pub fn prelude::EncoderConfig::decode_complexity(&self) -> core::option::Option<encode::DecodeComplexity>
 pub fn prelude::EncoderConfig::effort(&self) -> core::option::Option<encode::Effort>
-pub fn prelude::EncoderConfig::encode(self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
+pub fn prelude::EncoderConfig::encode(self, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn prelude::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::EncoderConfig::format() -> ImageFormat
 pub fn prelude::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
@@ -3032,13 +3046,16 @@ pub fn prelude::RowEncoder::pending_output(&self) -> &[u8]
 pub fn prelude::RowEncoder::plan(&self) -> &advanced::EncodePlan
 pub fn prelude::RowEncoder::preferred_strip_height(&self) -> u32
 pub fn prelude::RowEncoder::pull_rows(&mut self, &mut dyn advanced::EncodeRows, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<advanced::PullProgress, Self::Error>
-pub fn prelude::RowEncoder::push_rows(&mut self, zenpixels::buffer::PixelView<'_>) -> core::result::Result<(), Self::Error>
-pub fn prelude::RowEncoder::push_rows_in_place(&mut self, zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), Self::Error>
+pub fn prelude::RowEncoder::push_planar(&mut self, zenpixels::raster::PlanarView<'_>) -> core::result::Result<(), Self::Error>
+pub fn prelude::RowEncoder::push_rows(&mut self, zenpixels::raster::PixelView<'_>) -> core::result::Result<(), Self::Error>
+pub fn prelude::RowEncoder::push_rows_in_place(&mut self, zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<(), Self::Error>
+pub fn prelude::RowEncoder::push_strip(&mut self, zenpixels::raster::Strip<'_>) -> core::result::Result<(), Self::Error>
 pub fn prelude::RowEncoder::reject(UnsupportedOperation) -> Self::Error
 pub fn prelude::RowEncoder::take_output(&mut self, &mut alloc::vec::Vec<u8>)
 pub type prelude::StreamingDecode::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub fn prelude::StreamingDecode::info(&self) -> &ImageInfo
-pub fn prelude::StreamingDecode::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::buffer::PixelView<'_>)>, Self::Error>
+pub fn prelude::StreamingDecode::next_batch(&mut self) -> core::result::Result<core::option::Option<(u32, zenpixels::raster::PixelView<'_>)>, Self::Error>
+pub fn prelude::StreamingDecode::next_strip(&mut self) -> core::result::Result<core::option::Option<zenpixels::stream::StripEntry<'_>>, Self::Error>
 pub mod resources
 #[non_exhaustive] pub enum resources::AllocPreference
 pub resources::AllocPreference::CodecDefault
@@ -3472,7 +3489,7 @@ pub fn CodecSet::decoder_for(&self, ImageFormat) -> core::option::Option<&dyn de
 pub fn CodecSet::decoders_for(&self, ImageFormat) -> impl core::iter::traits::iterator::Iterator<Item = &dyn decode::DynDecoderConfig> + '_
 pub fn CodecSet::detect(&self, &[u8]) -> core::option::Option<ImageFormat>
 pub fn CodecSet::encodable_formats(&self) -> impl core::iter::traits::iterator::Iterator<Item = ImageFormat> + '_
-pub fn CodecSet::encode(&self, ImageFormat, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
+pub fn CodecSet::encode(&self, ImageFormat, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::encode_job(&self, ImageFormat) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
 pub fn CodecSet::encode_job_from(&self, &dyn encode::DynEncoderConfig, core::option::Option<&encode::EncodeParams>) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
 pub fn CodecSet::encode_job_send(&self, ImageFormat) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
@@ -3481,14 +3498,14 @@ pub fn CodecSet::encode_job_send_with(&self, ImageFormat, encode::Fidelity) -> c
 pub fn CodecSet::encode_job_send_with_params(&self, ImageFormat, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>, CodecSetError>
 pub fn CodecSet::encode_job_with(&self, ImageFormat, encode::Fidelity) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
 pub fn CodecSet::encode_job_with_params(&self, ImageFormat, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncodeJob>, CodecSetError>
-pub fn CodecSet::encode_with(&self, ImageFormat, encode::Fidelity, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
-pub fn CodecSet::encode_with_params(&self, ImageFormat, &encode::EncodeParams, zenpixels::buffer::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
+pub fn CodecSet::encode_with(&self, ImageFormat, encode::Fidelity, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
+pub fn CodecSet::encode_with_params(&self, ImageFormat, &encode::EncodeParams, zenpixels::raster::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::encoder_for(&self, ImageFormat) -> core::option::Option<&dyn encode::DynEncoderConfig>
 pub fn CodecSet::encoders_for(&self, ImageFormat) -> impl core::iter::traits::iterator::Iterator<Item = &dyn encode::DynEncoderConfig> + '_
 pub fn CodecSet::estimate_decode(&self, ImageFormat, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::estimate_decode_of(&self, &[u8], &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::estimate_encode(&self, ImageFormat, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
-pub fn CodecSet::estimate_encode_of(&self, ImageFormat, zenpixels::buffer::PixelView<'_>, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
+pub fn CodecSet::estimate_encode_of(&self, ImageFormat, zenpixels::raster::PixelView<'_>, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::estimate_encode_with_params(&self, ImageFormat, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, CodecSetError>
 pub fn CodecSet::factories<R: advanced::FactoryRole>(&self, &<R as advanced::FactoryRole>::Key) -> impl core::iter::traits::iterator::Iterator<Item = &advanced::NamedFactory<R>> + '_
 pub fn CodecSet::has_operation_defaults(&self) -> bool
@@ -3677,7 +3694,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (313 types)
+## trait impls (314 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3793,6 +3810,7 @@ decode::DecodeDetails: Debug
 decode::DecodeOutput: Debug
 decode::DecodeParams: Clone, Debug, Default, PartialEq
 decode::DecodePolicy: Clone, Copy, Debug, Default, Eq, PartialEq
+decode::DecoderStrips<D>: zenpixels::stream::StripSource
 decode::EmbeddedMetadata: Clone, Debug, Default, PartialEq
 decode::ErasedError: Debug, Display, Error
 decode::Event: Clone, Debug, Eq, PartialEq
@@ -4036,6 +4054,7 @@ collection::ErasedCollection<'a>: !RefUnwindSafe !Send !Sync !UnwindSafe
 collection::ErasedCursor: !RefUnwindSafe !Send !Sync !UnwindSafe
 decode::DecodeDetails: !RefUnwindSafe !UnwindSafe
 decode::DecodeOutput: !RefUnwindSafe !UnwindSafe
+decode::DecoderStrips<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 decode::ErasedError: !RefUnwindSafe !UnwindSafe
 encode::BufferedEncode<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 encode::BufferedEncodeJob<J>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
