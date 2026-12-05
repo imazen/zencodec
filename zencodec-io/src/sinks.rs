@@ -7,8 +7,7 @@ use zencodec::decode::{
     BatchMeta, DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions,
 };
 use zenpixels::{
-    ByteStorage, ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelStorage, PixelView,
-    PixelViewMut,
+    ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelStorage, PixelView, PixelViewMut,
 };
 
 #[derive(Default)]
@@ -304,6 +303,9 @@ impl core::fmt::Debug for CollectSink {
 }
 
 impl DecodeRowSink for CollectSink {
+    fn prefers_direct_write(&self) -> bool {
+        true
+    }
     fn begin(&mut self, width: u32, height: u32, descriptor: PixelFormat) -> Result<(), SinkError> {
         if self.data.is_some() {
             return Err("CollectSink: begin called twice".into());

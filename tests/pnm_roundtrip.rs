@@ -13,7 +13,7 @@ use pnm::{PnmDecoderConfig, PnmEncoderConfig};
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig, DynDecoderConfig};
 use zencodec::encode::{DynEncoderConfig, EncodeJob, Encoder, EncoderConfig};
 use zencodec::{ImageFormat, ResourceLimits, UnsupportedOperation};
-use zenpixels::{ByteStorage, ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelView};
+use zenpixels::{ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelView};
 
 // =========================================================================
 // Test data helpers

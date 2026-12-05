@@ -241,6 +241,14 @@ pub trait DecodeRowSink {
         core::num::NonZeroU32::MAX
     }
 
+    /// Prefer decoding straight into sink-owned strided buffers. Codecs that
+    /// support direct reconstruction can avoid their intermediate packed strip.
+    /// The default retains lending delivery through `push_rows`/`push_strip`;
+    /// forwarding sinks should keep it. This is a preference, not a requirement.
+    fn prefers_direct_write(&self) -> bool {
+        false
+    }
+
     /// Provide a mutable pixel buffer for decoded rows `strip.y .. strip.y + strip.height`.
     ///
     /// The codec passes `strip` (`y`, `width`, `height`) and `format` (pixel
@@ -303,6 +311,17 @@ pub trait DecodeRowSink {
         rows: PixelView<'_>,
     ) -> Result<(), SinkError> {
         crate::helpers::copy_rows_to_sink_inner(self, meta, &rows)
+    }
+
+    /// Receive a borrowed packed or native planar strip. The default preserves
+    /// existing packed sinks; planar-aware consumers override this method.
+    /// No conversion or planar-to-packed allocation happens implicitly.
+    fn push_strip(
+        &mut self,
+        meta: crate::decode::BatchMeta,
+        strip: zenpixels::Strip<'_>,
+    ) -> Result<(), SinkError> {
+        self.push_rows(meta, strip.into_pixel_view()?)
     }
 
     /// Called once after the last strip has been fully written.

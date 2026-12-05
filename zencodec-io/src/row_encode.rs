@@ -199,7 +199,7 @@ impl Source for Raster<'_> {
         OutputSource::BorrowedRaster
     }
     fn borrowed_pixels(&self) -> Option<PixelView<'_>> {
-        Some(self.0.clone())
+        Some(self.0.as_view())
     }
     fn read_rows(
         &mut self,

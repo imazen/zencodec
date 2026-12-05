@@ -537,8 +537,8 @@ mod tests {
 
     #[test]
     fn reconstructed_gain_map_linear_color_emits_avif_cicp() {
+        use zenpixels::ImageView;
         use zenpixels::{AlphaMode, DiffuseWhite, PixelBuf, PixelFormat, SampleLayout};
-        use zenpixels_convert::DualLayerHdrView;
         use zenpixels_convert::gainmap::{GainMapApplyConfig, apply_gain_map_with};
 
         let base = PixelBuf::new(1, 1, PixelFormat::RGB8_SRGB).unwrap();
@@ -555,12 +555,11 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let dual = DualLayerHdrView::new(
+        let dual = ImageView::with_gain_map(
             base.as_view(),
             gain.as_view(),
             zenpixels::GainMapMetadata::sdr_to_hdr_stops(3.0).unwrap(),
             None,
-            zenpixels::Orientation::Identity,
         )
         .unwrap();
         let hdr =

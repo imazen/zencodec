@@ -109,8 +109,8 @@ use zencodec::{
 };
 use zenmeta::exif::Exif;
 use zenpixels::{
-    AlignedSamples, ByteStorage, ColorSpace, PixelBuf, PixelFormat, PixelStorage, PixelView,
-    PixelViewMut, SampleLayout, Transfer,
+    AlignedSamples, ColorSpace, PixelBuf, PixelFormat, PixelStorage, PixelView, PixelViewMut,
+    SampleLayout, Transfer,
 };
 
 mod adversarial;
@@ -232,7 +232,7 @@ impl TestImage {
             width,
             height,
             desc,
-            data: PixelStorage::U16(data),
+            data: PixelStorage::from(data),
         }
     }
 
@@ -255,7 +255,7 @@ impl TestImage {
             width,
             height,
             desc,
-            data: PixelStorage::U8(data),
+            data: PixelStorage::from(data),
         }
     }
 

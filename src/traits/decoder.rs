@@ -69,6 +69,21 @@ pub trait StreamingDecode {
     /// consistent across all batches.
     fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, Self::Error>;
 
+    /// Lend the next packed or native primary-planar strip. Borrowed pixels
+    /// remain valid until the next mutable decoder operation. Packed codecs
+    /// inherit a zero-copy adapter over `next_batch`.
+    fn next_strip(&mut self) -> Result<Option<zenpixels::StripEntry<'_>>, Self::Error> {
+        self.next_batch().map(|batch| {
+            batch.map(|(start_y, pixels)| zenpixels::StripEntry {
+                start_y,
+                // A PixelView is already a validated contiguous strided fragment.
+                strip: zenpixels::RasterView::from(pixels)
+                    .into_strip()
+                    .expect("contiguous PixelView"),
+            })
+        })
+    }
+
     /// Image metadata, available after construction.
     fn info(&self) -> &ImageInfo;
 }
@@ -195,4 +210,34 @@ pub trait AnimationFrameDecoder: Sized {
         pulse: Option<&dyn crate::Pulse>,
         sink: &mut dyn crate::DecodeRowSink,
     ) -> Result<Option<OutputInfo>, Self::Error>;
+}
+
+/// Adapt a streaming decoder to the zenpixels lending source protocol.
+/// The caller supplies the complete negotiated raster declaration before rows arrive.
+/// Native-planar decoders override `StreamingDecode::next_strip`.
+pub struct DecoderStrips<D> {
+    decoder: D,
+    declaration: zenpixels::RasterInfo<'static>,
+}
+impl<D: StreamingDecode> DecoderStrips<D> {
+    /// Bind a decoder and its negotiated frame declaration, without pixel allocation.
+    pub fn new(decoder: D, declaration: zenpixels::RasterInfo<'static>) -> Self {
+        Self {
+            decoder,
+            declaration,
+        }
+    }
+    /// Recover the retained decoder.
+    pub fn into_inner(self) -> D {
+        self.decoder
+    }
+}
+impl<D: StreamingDecode> zenpixels::StripSource for DecoderStrips<D> {
+    type Error = D::Error;
+    fn info(&self) -> zenpixels::RasterInfo<'_> {
+        self.declaration.clone()
+    }
+    fn next_strip(&mut self) -> Result<Option<zenpixels::StripEntry<'_>>, Self::Error> {
+        self.decoder.next_strip()
+    }
 }

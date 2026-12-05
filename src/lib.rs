@@ -277,8 +277,8 @@ pub mod decode {
     // Traits — config, job, execution
     pub use crate::traits::{
         AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecoderConfig,
-        ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest,
-        MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
+        DecoderStrips, ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input,
+        InputRequest, MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch

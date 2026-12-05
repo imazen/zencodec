@@ -116,6 +116,13 @@ impl RowEncoder for DynRowAdapter {
         self.0.push_rows(rows).map_err(ErasedError::new)
     }
 
+    fn push_strip(&mut self, strip: zenpixels::Strip<'_>) -> Result<(), Self::Error> {
+        self.0.push_strip(strip).map_err(ErasedError::new)
+    }
+    fn push_planar(&mut self, planes: zenpixels::PlanarView<'_>) -> Result<(), Self::Error> {
+        self.0.push_planar(planes).map_err(ErasedError::new)
+    }
+
     fn push_rows_in_place(&mut self, rows: PixelViewMut<'_>) -> Result<(), Self::Error> {
         self.0.push_rows_in_place(rows).map_err(ErasedError::new)
     }

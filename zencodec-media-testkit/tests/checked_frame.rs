@@ -155,7 +155,8 @@ impl MappedPlanes for Loan<'_> {
         1
     }
     fn plane(&self, index: usize) -> Option<PlaneView<'_>> {
-        (index == 0).then(|| PlaneView::from_samples(&NATIVE_SAMPLES, 3, 1, self.0.format).unwrap())
+        (index == 0)
+            .then(|| PlaneView::from_samples(&NATIVE_SAMPLES, 3, 1, 3, self.0.format).unwrap())
     }
 }
 #[derive(Debug)]
