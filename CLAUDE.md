@@ -958,3 +958,11 @@ before pip: local export covers this step; GITHUB_ENV covers later consumers.
 The pinned Pillow version, timeouts, required consumer and oracle/test coverage
 are unchanged. Lightweight YAML/shell checks verify the exact path and reject
 both the original context and missing current/future-step environment setup.
+
+## Known Bugs: standalone policy portability pixel cohort (fixed 2026-12-05)
+
+`perf/policy-check` retained 0.5 bounds and patches after the candidate moved to
+0.6. Its direct bound and paired patches now match remote 15c63d81, with the
+workflow-copied lock refreshed. The exact locked WASM/Thumb checks, three
+no-default host tests and strict library Clippy pass. Actual candidate fidelity
+and policy source inclusion and the no-default feature behavior are unchanged.
