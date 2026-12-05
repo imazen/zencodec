@@ -16,6 +16,18 @@
   their default adapters. Direct-write sinks can opt into caller-buffer
   reconstruction with `prefers_direct_write`. (`f2334060`)
 
+### Fixed
+
+#### zencodec-io
+
+- Include pending caller-buffer rows in planar strip bounds before flushing.
+  Invalid pushes preserve pending rows and encoded output. (`de73c291`)
+
+#### zencodec / zencodec-render
+
+- Pin zenpixels and zenpixels-convert 0.6 to audited git revision `31d2025e`
+  instead of sibling development paths. (`de73c291`)
+
 ## Native image selection (unreleased experiment)
 
 ### QUEUED BREAKING CHANGES

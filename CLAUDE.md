@@ -921,3 +921,13 @@ fingerprints even when public signatures are unchanged. The sibling cohort's
 runtime/fuzz CI passed, but its Documentation workflow failed the stale-catalog
 gate. Regenerate through `just sibling-docs-catalog-check` with its pinned nightly;
 the generator, ownership control, site build and all 27 Node tests pass locally.
+
+## Known Bugs: planar sink pending-loan bounds (fixed 2026-12-05)
+
+`EncoderSink::push_strip` previously omitted pending caller-buffer rows from
+its planar height bound. It now checks committed + pending + incoming rows
+before flushing; a permissive fake encoder verifies the pending loan and output
+stay unchanged on refusal. The delta (`de73c291`) passes 23 I/O unit tests,
+one strip-seam integration, 12 render tests and one render doctest, plus strict
+all-feature library Clippy. Both manifest roots pin zenpixels/zenpixels-convert
+to git `31d2025eff30f6ab0197eff1ecd6e754cb07f4af`.
