@@ -16,6 +16,15 @@
   their default adapters. Direct-write sinks can opt into caller-buffer
   reconstruction with `prefers_direct_write`. (`f2334060`)
 
+### Documentation and integration
+
+#### zencodec / zencodec-render
+
+- Compile the complete borrowed-strip forwarding and Input EOF examples,
+  package the embedded contract, and invalidate source catalogs when it changes.
+  Pin the pixel cohort to reviewed git `15c63d81` and refresh the standalone
+  render lock used by CI. (`1dea8590`)
+
 ### Fixed
 
 #### zencodec-io
