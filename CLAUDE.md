@@ -24,6 +24,16 @@ assertions remain enabled and unchanged; the paired candidate is blocked until
 this delivery-contract disagreement is explicitly resolved. Successful graph
 checks or unrelated whole-workspace CI do not qualify these failing controls.
 
+The diagnostic grid separately records all 38 native/whole-file/short-read
+cases without replacing those gates. Sequential Preserve cases emit early rows;
+progressive and Correct jobs, and all WholeFileIncremental controls, wait for
+EOF. Exact pixel/geometry checks match one-shot throughout. Native discovery
+metadata/orientation match, but six late-ICC native sink formats differ and
+eight Correct completions report Identity instead of the applied Rotate90.
+WholeFileIncremental discovery snapshots remain distinct from completion facts;
+none of these fixtures supplies owned take_details results. These observations
+require independent assessment, not automatic changes to timing expectations.
+
 ## Known Bugs: native IO/AV1 standalone pixel cohort (fixed 2026-12-05)
 
 The two standalone harness roots retained pixel 0.5 bounds and lock sources
