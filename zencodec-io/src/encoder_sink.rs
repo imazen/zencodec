@@ -534,14 +534,14 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
             return Err("EncoderSink: strip before begin".into());
         };
         let height = strip.height();
+        let next = self.rows_pushed + self.pending.as_ref().map_or(0, |(n, _)| u64::from(*n));
         if self.finished
             || self.failed
             || !meta.is_final
-            || u64::from(meta.y)
-                != self.rows_pushed + self.pending.as_ref().map_or(0, |(n, _)| u64::from(*n))
+            || u64::from(meta.y) != next
             || strip.width() != decl.width
             || height == 0
-            || self.rows_pushed + u64::from(height) > u64::from(decl.height)
+            || next + u64::from(height) > u64::from(decl.height)
             || strip.as_view().color() != Some(decl.pixel_format.color())
         {
             return Err("EncoderSink: native strip disagrees with declaration/order".into());
@@ -843,6 +843,83 @@ mod tests {
             );
             assert_eq!(sink.finish().unwrap().data(), &[10, 20, 30, 40, 50, 60]);
         }
+    }
+
+    #[test]
+    fn planar_bounds_refusal_preserves_pending_caller_loan() {
+        struct Accept {
+            plan: EncodePlan,
+            bytes: Vec<u8>,
+            rows: u32,
+        }
+        impl RowEncoder for Accept {
+            type Error = UnsupportedOperation;
+            fn reject(e: Self::Error) -> Self::Error {
+                e
+            }
+            fn plan(&self) -> &EncodePlan {
+                &self.plan
+            }
+            fn pending_output(&self) -> &[u8] {
+                &self.bytes
+            }
+            fn push_rows(&mut self, p: PixelView<'_>) -> Result<(), Self::Error> {
+                self.rows += p.height();
+                self.bytes.push(1);
+                Ok(())
+            }
+            fn push_planar(&mut self, p: zenpixels::PlanarView<'_>) -> Result<(), Self::Error> {
+                self.rows += p.height();
+                self.bytes.push(2);
+                Ok(())
+            }
+            fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
+                Ok(OutputFinish::forward(EncodeOutput::new(
+                    self.bytes,
+                    ImageFormat::Pnm,
+                )))
+            }
+        }
+        let mut sink = EncoderSink::new(RowEncodeFn::new(|_: &EncodeDeclaration| {
+            Ok::<_, UnsupportedOperation>(Accept {
+                plan: EncodePlan::rows(OutputTiming::streaming(0)),
+                bytes: alloc::vec![77],
+                rows: 0,
+            })
+        }));
+        sink.begin(2, 16, PixelFormat::GRAY8_SRGB).unwrap();
+        sink.provide_next_buffer(
+            zencodec::decode::RowStrip::new(0, 2, 16),
+            &PixelFormat::GRAY8_SRGB,
+        )
+        .unwrap()
+        .row_mut(0)
+        .fill(9);
+        let bytes = [0u8; 32];
+        let plane = zenpixels::PlaneView::from_samples(
+            &bytes,
+            2,
+            16,
+            2,
+            zenpixels::PlaneFormat::new(zenpixels::PlaneRole::Y, zenpixels::SampleType::U8),
+        )
+        .unwrap();
+        let p = zenpixels::PlanarView::new(2, 16, &[plane])
+            .unwrap()
+            .with_color(zenpixels::ColorSpace::GRAY_SRGB);
+        assert!(
+            sink.push_strip(
+                BatchMeta::final_rows(16),
+                zenpixels::RasterView::from(p).into_strip().unwrap()
+            )
+            .is_err()
+        );
+        assert_eq!(sink.rows_pushed, 0);
+        assert_eq!(sink.pending.as_ref().map(|p| p.0), Some(16));
+        let enc = sink.row_encoder().unwrap();
+        assert_eq!(enc.rows, 0);
+        assert_eq!(enc.pending_output(), &[77]);
+        assert!(!sink.failed);
     }
 
     #[test]

@@ -24,8 +24,8 @@ zenpixels-convert = { version = ">=0.6.0, <0.8.0", default-features = false }
 bytemuck = { version = "1.25.2", default-features = false }
 
 [patch.crates-io]
-zenpixels = { path = "../../zenpixels--raster-stream/zenpixels" }
-zenpixels-convert = { path = "../../zenpixels--raster-stream/zenpixels-convert" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "31d2025eff30f6ab0197eff1ecd6e754cb07f4af" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "31d2025eff30f6ab0197eff1ecd6e754cb07f4af" }
 
 [lints.rust]
 unsafe_code = "forbid"

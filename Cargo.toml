@@ -82,5 +82,5 @@ harness = false
 # The 0.6 integration cohort. Downstream workspace roots must repeat the patches
 # until their registry versions provide the same APIs.
 [patch.crates-io]
-zenpixels-convert = { path = "../zenpixels--raster-stream/zenpixels-convert" }
-zenpixels = { path = "../zenpixels--raster-stream/zenpixels" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "31d2025eff30f6ab0197eff1ecd6e754cb07f4af" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "31d2025eff30f6ab0197eff1ecd6e754cb07f4af" }
