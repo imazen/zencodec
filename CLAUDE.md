@@ -1,5 +1,18 @@
 # zencodec
 
+## Known Bugs: paired JPEG streaming expectations (confirmed 2026-12-05)
+
+The selected JPEG harness graph resolves pixel 0.6 `15c63d81`, zenpipe
+`1ba63cc6`, zenjpeg `fbc9099e` and PNG `792bff84` against this candidate's
+framework paths. Its full native suite confirms two behavior disagreements:
+`late_metadata_exercises_whole_file_incremental_pixels_and_snapshot_completeness`
+and `unknown_length_short_reads_do_not_publish_rows_before_full_input` require
+all row events at full input length plus EOF, while the pinned decoder emits
+rows earlier. Pixel comparisons preceding those assertions pass. Both original
+assertions remain enabled and unchanged; the paired candidate is blocked until
+this delivery-contract disagreement is explicitly resolved. Successful graph
+checks or unrelated whole-workspace CI do not qualify these failing controls.
+
 ## Known Bugs: native IO/AV1 standalone pixel cohort (fixed 2026-12-05)
 
 The two standalone harness roots retained pixel 0.5 bounds and lock sources

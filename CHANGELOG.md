@@ -18,6 +18,14 @@
 
 ### Documentation and integration
 
+#### Native JPEG harness
+
+- Align the selected JPEG/PNG checked-transcode harness and lock with pixel
+  0.6 `15c63d81`, zenpipe `1ba63cc6`, JPEG `fbc9099e`, and PNG `792bff84`.
+  Preserve the candidate framework paths. Qualification remains blocked on
+  two unchanged whole-input/EOF row-delivery assertions; no expectation or
+  production codec behavior is changed by these pins.
+
 #### Native I/O and AV1 harnesses
 
 - Align standalone pixel/converter pins and qualification locks with 0.6

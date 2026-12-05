@@ -21,18 +21,18 @@ zencodec = { path = "../..", version = ">=0.2.0, <0.4.0", features = ["std"] }
 zencodec-io = { path = "../../zencodec-io", features = ["std"] }
 zencodec-coroutine = { path = "../../zencodec-coroutine", version = "0.1.0" }
 zenmeta = { path = "../../zenmeta", features = ["rewrite", "xmp"] }
-zenpixels = ">=0.5.0, <0.6.0"
-zenpixels-convert = { version = ">=0.5.0, <0.6.0", features = ["icc-db"] }
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "0a2d8858a4aa4e13e06b9e9e4f512bf86df44388", features = ["controlled-decode", "metadata-rewrite", "extended-metadata"] }
+zenpixels = ">=0.6.0, <0.8.0"
+zenpixels-convert = { version = ">=0.6.0, <0.8.0", features = ["icc-db"] }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "fbc9099ecc80cb015604be99d1789faf69e1411e", features = ["controlled-decode", "metadata-rewrite", "extended-metadata"] }
 
-zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "555702206a7c64bfa58b76e82706cc1e81dce3c5", default-features = false, features = ["std", "cms", "jpeg", "png", "checked-transcode-async"] }
+zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "1ba63cc62ae218570d60fdf4ac878c3a9c6ad3a3", default-features = false, features = ["std", "cms", "jpeg", "png", "checked-transcode-async"] }
 
 [patch.crates-io]
 # Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
 # Paired PNG requires the unpublished 0.4 DEFLATE family.
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "0a2d8858a4aa4e13e06b9e9e4f512bf86df44388" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "e8211bbee2abb87b90761725fdbb2884012a4ad8" }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "fbc9099ecc80cb015604be99d1789faf69e1411e" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "792bff84e145c1ac0fabad50d9605c139865f883" }
 zencodec = { path = "../.." }
 zencodec-io = { path = "../../zencodec-io" }
 zencodec-coroutine = { path = "../../zencodec-coroutine" }
@@ -40,8 +40,8 @@ zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
 # Paired exact-depth/conversion revision used by the qualified optional-control
 # native codecs and zenpipe checked-publication candidate.
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }
