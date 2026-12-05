@@ -993,7 +993,7 @@ dependencies = [
 [[package]]
 name = "ultrahdr-core"
 version = "0.6.0"
-source = "git+https://github.com/imazen/ultrahdr?rev=fc0e81a94765e8cd18bcc081ba960323e04486d0#fc0e81a94765e8cd18bcc081ba960323e04486d0"
+source = "git+https://github.com/imazen/ultrahdr?rev=91581ee390e9fab529555a807f40386c293fec66#91581ee390e9fab529555a807f40386c293fec66"
 dependencies = [
  "bytemuck",
  "enough",
@@ -1177,7 +1177,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 [[package]]
 name = "zenavif"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenavif?rev=a23110ac040e79cbcc7315ceb3faac0d38954374#a23110ac040e79cbcc7315ceb3faac0d38954374"
+source = "git+https://github.com/imazen/zenavif?rev=865f7529285de339f0c08e1b7b9f52e1fb0dbb88#865f7529285de339f0c08e1b7b9f52e1fb0dbb88"
 dependencies = [
  "almost-enough",
  "archmage",
@@ -1205,7 +1205,7 @@ dependencies = [
 [[package]]
 name = "zenavif-parse"
 version = "0.7.0"
-source = "git+https://github.com/imazen/zenavif?rev=a23110ac040e79cbcc7315ceb3faac0d38954374#a23110ac040e79cbcc7315ceb3faac0d38954374"
+source = "git+https://github.com/imazen/zenavif?rev=865f7529285de339f0c08e1b7b9f52e1fb0dbb88#865f7529285de339f0c08e1b7b9f52e1fb0dbb88"
 dependencies = [
  "arrayvec",
  "bitreader",
@@ -1282,7 +1282,7 @@ dependencies = [
 [[package]]
 name = "zenmp4"
 version = "0.1.0"
-source = "git+https://github.com/imazen/zenavif?rev=a23110ac040e79cbcc7315ceb3faac0d38954374#a23110ac040e79cbcc7315ceb3faac0d38954374"
+source = "git+https://github.com/imazen/zenavif?rev=865f7529285de339f0c08e1b7b9f52e1fb0dbb88#865f7529285de339f0c08e1b7b9f52e1fb0dbb88"
 dependencies = [
  "zencodec",
  "zencodec-media",
@@ -1291,8 +1291,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
 dependencies = [
  "bytemuck",
  "imgref",
@@ -1302,8 +1302,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
 dependencies = [
  "archmage",
  "bytemuck",

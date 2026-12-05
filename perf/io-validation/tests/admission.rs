@@ -223,7 +223,7 @@ async fn reserved_fragmented_qoi_bytes_decode_exactly_through_the_real_driver() 
     use zencodec::decode::DecoderConfig;
     use zencodec::encode::EncoderConfig;
     use zencodec_io::tokio_io::{AsyncSource, BytesSource};
-    use zenpixels::{PixelDescriptor, PixelSlice};
+    use zenpixels::{PixelFormat, PixelView};
     let (width, height, stride) = (9, 17, 48);
     let mut raw = vec![0xED; height * stride];
     let mut expected = Vec::new();
@@ -236,12 +236,12 @@ async fn reserved_fragmented_qoi_bytes_decode_exactly_through_the_real_driver() 
     }
     let encoded = QoiEncoderConfig::new()
         .encode(
-            PixelSlice::new(
+            PixelView::new(
                 &raw,
                 width as u32,
                 height as u32,
                 stride,
-                PixelDescriptor::RGBA8_SRGB,
+                &PixelFormat::RGBA8_SRGB,
             )
             .unwrap(),
         )

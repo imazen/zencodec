@@ -1,5 +1,22 @@
 # zencodec
 
+## Known Bugs: native IO/AV1 standalone pixel cohort (fixed 2026-12-05)
+
+The two standalone harness roots retained pixel 0.5 bounds and lock sources
+while the candidate framework used 0.6. Their paired patches/locks now use
+remote `15c63d81`; native AVIF/MP4 uses `865f7529`, bitmap vendor sources
+`db163d90`, and AV1's UltraHDR core `91581ee3`. Registry and Git framework
+edges still resolve to the actual candidate through the existing in-repo paths.
+IVF/WebM retain their published pinned sources; no vendor source fork is needed.
+
+Compiling all I/O tests also exposed retired `PixelDescriptor`/`PixelSlice`
+names and `encode_to_writer` in the QOI/admission fixtures. Explicit format
+lifetimes and `PixelView` preserve the original strided samples. The QOI
+one-shot fallback uses `buffered_row_encoder`, drains pending bytes before
+consuming `finish`, and appends its checked forward-only tail; the original
+exact byte and truncated-prefix assertions remain unchanged. Keep the tracked
+harness/dependency locks in sync with CI's copied `Cargo.lock` files.
+
 ## Known Bugs: anchored color emission and gain-map direction (fixed)
 
 Diffuse-white-anchored PQ and reconstructed linear samples previously failed

@@ -18,6 +18,13 @@
 
 ### Documentation and integration
 
+#### Native I/O and AV1 harnesses
+
+- Align standalone pixel/converter pins and qualification locks with 0.6
+  `15c63d81`, AVIF/MP4 `865f7529`, bitmap `db163d90`, and UltraHDR `91581ee3`.
+  Retain the candidate framework paths and existing IVF/WebM sources; adapt
+  stale QOI/admission fixture callers without changing samples or assertions.
+
 #### zencodec / zencodec-render
 
 - Compile the complete borrowed-strip forwarding and Input EOF examples,
