@@ -376,13 +376,24 @@ impl CollectSink {
         let parts = self.data.as_mut().expect("admitted above");
         let start = parts.byte_offset + y as usize * parts.stride_bytes;
         let limit = parts.byte_offset + self.used_bytes;
-        let rows = PixelViewMut::new(
+        let rows = match PixelViewMut::new(
             &mut parts.storage.as_bytes_mut()[start..limit],
             width,
             height,
             parts.stride_bytes,
             &parts.format,
-        )?;
+        ) {
+            Ok(rows) => rows,
+            Err(error) => {
+                // The loan borrows data, so poison the disjoint lifecycle
+                // fields here rather than borrowing the whole sink again.
+                if self.deferred_color != DeferredColorState::Inactive {
+                    self.deferred_color = DeferredColorState::Failed;
+                    self.finished = false;
+                }
+                return Err(error.into());
+            }
+        };
         Ok(match metadata {
             Some(m) => rows.with_hdr(m.hdr),
             None => rows,
@@ -399,6 +410,9 @@ impl CollectSink {
         let StripDimensions { width, height } = size;
         if self.deferred_color == DeferredColorState::Failed {
             return Err("CollectSink: deferred color operation failed".into());
+        }
+        if self.deferred_color == DeferredColorState::Pending && height == 0 {
+            return Err("CollectSink: zero-height deferred loan".into());
         }
         if self.deferred_color == DeferredColorState::Pending
             && metadata.is_some_and(|m| m.origin.is_some())
@@ -586,6 +600,40 @@ impl DecodeRowSink for CollectSink {
         metadata: &RowMetadata,
     ) -> Result<PixelViewMut<'_>, SinkError> {
         self.provide_buffer_inner(meta, size, descriptor, Some(metadata))
+    }
+
+    fn push_rows(&mut self, meta: BatchMeta, rows: PixelView<'_>) -> Result<(), SinkError> {
+        // Capture helper preflight errors too: overflow can refuse before
+        // any of the sink's buffer callbacks are reached.
+        let result = zencodec::helpers::copy_rows_to_sink(self, meta, &rows);
+        if result.is_err() {
+            self.fail_deferred_color();
+        }
+        result
+    }
+
+    fn push_strip(
+        &mut self,
+        meta: BatchMeta,
+        strip: zenpixels::Strip<'_>,
+    ) -> Result<(), SinkError> {
+        match strip.into_pixel_view() {
+            Ok(rows) => self.push_rows(meta, rows),
+            Err(error) => {
+                self.fail_deferred_color();
+                Err(error.into())
+            }
+        }
+    }
+
+    fn provide_pass_buffer(
+        &mut self,
+        _meta: BatchMeta,
+        _size: StripDimensions,
+        _format: &PixelFormat,
+    ) -> Result<PixelViewMut<'_>, SinkError> {
+        self.fail_deferred_color();
+        Err("this sink does not accept provisional rows".into())
     }
 
     fn finish(&mut self) -> Result<(), SinkError> {

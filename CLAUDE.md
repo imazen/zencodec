@@ -9,6 +9,12 @@ access until authoritative completion, preserves claims/HDR, and updates final
 descriptor/source origin without copying pixels. Failed deferred operations
 require reset. Generic EncoderSink, ChannelRowSink and GuardedSink still decline.
 
+Deferred collectors now reject zero-height loans before view construction and
+poison errors from every collector delivery entry point, including helper
+overflow, native-strip conversion and inherited provisional refusal. Legacy
+Inactive recovery is preserved. Errors in external helper preflight that never
+reach a collector method remain the driver/caller responsibility.
+
 Codec adoption is separate: the JPEG late-color and applied-orientation findings
 below are not fixed by this framework addition alone. A header-bound native
 encoder must validate final source interpretation and retained metadata before

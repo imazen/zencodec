@@ -412,3 +412,188 @@ fn channel_sink_declines_color_even_when_it_accepts_progressive_samples() {
         Err(tokio::sync::mpsc::error::TryRecvError::Empty)
     ));
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BadDelivery {
+    ZeroLoan,
+    ZeroMetadataLoan,
+    OverflowRows,
+    OverflowPackedStrip,
+    NativeStrip,
+    ProvisionalLoan,
+    ProvisionalRows,
+}
+
+fn refuse_delivery(
+    sink: &mut CollectSink,
+    format: &PixelFormat,
+    kind: BadDelivery,
+) -> Result<(), zencodec::decode::SinkError> {
+    let samples = [11, 12, 13];
+    let rows = zenpixels::PixelView::from_bytes(&samples, 1, 1, format).unwrap();
+    match kind {
+        BadDelivery::ZeroLoan => sink
+            .provide_next_buffer(RowStrip::new(0, 1, 0), format)
+            .map(|_| ()),
+        BadDelivery::ZeroMetadataLoan => sink
+            .provide_buffer_with_metadata(
+                BatchMeta::final_rows(0),
+                StripDimensions::new(1, 0),
+                format,
+                &RowMetadata::default(),
+            )
+            .map(|_| ()),
+        BadDelivery::OverflowRows => sink.push_rows(BatchMeta::final_rows(u32::MAX), rows),
+        BadDelivery::OverflowPackedStrip => sink.push_strip(
+            BatchMeta::final_rows(u32::MAX),
+            zenpixels::RasterView::from(rows).into_strip().unwrap(),
+        ),
+        BadDelivery::NativeStrip => {
+            let native = zenpixels::PlanarBuf::new(
+                1,
+                1,
+                &[zenpixels::PlaneFormat::new(
+                    zenpixels::PlaneRole::Y,
+                    zenpixels::SampleType::U8,
+                )],
+            )
+            .unwrap();
+            sink.push_strip(
+                BatchMeta::final_rows(0),
+                zenpixels::RasterView::from(native.as_view())
+                    .into_strip()
+                    .unwrap(),
+            )
+        }
+        BadDelivery::ProvisionalLoan => sink
+            .provide_pass_buffer(BatchMeta::new(0, false), StripDimensions::new(1, 1), format)
+            .map(|_| ()),
+        BadDelivery::ProvisionalRows => sink.push_rows(BatchMeta::new(0, false), rows),
+    }
+}
+
+fn terminal_delivery_witness(kind: BadDelivery) {
+    let format = PixelFormat::RGB8_SRGB;
+    for reset in [false, true] {
+        let mut sink = start(1, 1, &format);
+        fill(&mut sink, 1, 1, &format);
+        let address = sink.bytes().as_ptr();
+        let before = sink.bytes().to_vec();
+        // Complete coverage first: the previous implementation could still
+        // finish successfully after these exact zero-height/overflow errors.
+        let error = refuse_delivery(&mut sink, &provisional(&format), kind).unwrap_err();
+        hidden(&sink);
+        assert_eq!(sink.bytes(), before, "{kind:?}");
+        assert_eq!(sink.bytes().as_ptr(), address, "{kind:?}");
+        let output = OutputInfo::full_decode(1, 1, format.clone());
+        for _ in 0..2 {
+            assert!(sink.finish_deferred_color(&output, &info(1, 1)).is_err());
+            assert!(
+                sink.provide_next_buffer(RowStrip::new(0, 1, 1), &provisional(&format))
+                    .is_err()
+            );
+            hidden(&sink);
+        }
+        match kind {
+            BadDelivery::ZeroLoan | BadDelivery::ZeroMetadataLoan => {
+                assert!(error.to_string().contains("zero-height"));
+            }
+            BadDelivery::OverflowRows | BadDelivery::OverflowPackedStrip => {
+                assert_eq!(
+                    error.to_string(),
+                    "copied rows exceed the row coordinate range"
+                );
+            }
+            BadDelivery::ProvisionalLoan => {
+                assert_eq!(
+                    error.to_string(),
+                    "this sink does not accept provisional rows"
+                );
+            }
+            BadDelivery::ProvisionalRows => {
+                assert_eq!(
+                    error.to_string(),
+                    "CollectSink: provisional rows are not admitted"
+                );
+            }
+            BadDelivery::NativeStrip => assert!(!error.to_string().is_empty()),
+        }
+        if reset {
+            sink.reset_reusing_storage();
+            assert!(
+                sink.begin_deferred_color(
+                    1,
+                    1,
+                    DeferredColorDelivery::Packed,
+                    provisional(&format),
+                    &info(1, 1),
+                )
+                .unwrap()
+            );
+            assert_eq!(sink.bytes().as_ptr(), address);
+            fill(&mut sink, 1, 1, &format);
+            sink.finish_deferred_color(&output, &info(1, 1)).unwrap();
+            let buffer = sink.into_buffer().unwrap();
+            assert_eq!(buffer.as_view().row(0).as_ptr(), address);
+            assert_eq!(buffer.as_view().row(0), before);
+            assert_eq!(buffer.format(), &format);
+        } else {
+            assert!(sink.into_buffer().is_none());
+        }
+    }
+}
+
+#[test]
+fn zero_height_deferred_loans_are_terminal_until_explicit_reset() {
+    for kind in [BadDelivery::ZeroLoan, BadDelivery::ZeroMetadataLoan] {
+        terminal_delivery_witness(kind);
+    }
+}
+
+#[test]
+fn overflowing_deferred_pushes_are_terminal_until_explicit_reset() {
+    for kind in [BadDelivery::OverflowRows, BadDelivery::OverflowPackedStrip] {
+        terminal_delivery_witness(kind);
+    }
+}
+
+#[test]
+fn deferred_native_and_provisional_refusals_are_terminal_until_explicit_reset() {
+    for kind in [
+        BadDelivery::NativeStrip,
+        BadDelivery::ProvisionalLoan,
+        BadDelivery::ProvisionalRows,
+    ] {
+        terminal_delivery_witness(kind);
+    }
+}
+
+#[test]
+fn inactive_collectors_retain_legacy_recovery_after_delivery_errors() {
+    let format = PixelFormat::RGB8_SRGB;
+    for kind in [
+        BadDelivery::ZeroLoan,
+        BadDelivery::ZeroMetadataLoan,
+        BadDelivery::OverflowRows,
+        BadDelivery::OverflowPackedStrip,
+        BadDelivery::NativeStrip,
+        BadDelivery::ProvisionalLoan,
+        BadDelivery::ProvisionalRows,
+    ] {
+        let mut sink = CollectSink::new();
+        sink.begin(1, 1, format.clone()).unwrap();
+        sink.provide_next_buffer(RowStrip::new(0, 1, 1), &format)
+            .unwrap()
+            .row_mut(0)
+            .copy_from_slice(&[31, 32, 33]);
+        let address = sink.bytes().as_ptr();
+        assert!(
+            refuse_delivery(&mut sink, &format, kind).is_err(),
+            "{kind:?}"
+        );
+        sink.finish().unwrap();
+        let buffer = sink.into_buffer().unwrap();
+        assert_eq!(buffer.as_view().row(0), &[31, 32, 33]);
+        assert_eq!(buffer.as_view().row(0).as_ptr(), address);
+    }
+}

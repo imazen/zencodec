@@ -6,6 +6,10 @@
 
 ### Deferred-color delivery
 
+- Make deferred collector loan-construction, push preflight, native-strip and
+  provisional-delivery errors terminal until explicit reset; preserve ordinary
+  collector recovery and pixel storage.
+
 - Add explicit default-refused deferred-color sink admission/completion and a
   Packed/NativePlanar delivery kind. An opted-in CollectSink hides pending typed
   access and finalizes descriptor/provenance without copying samples.
