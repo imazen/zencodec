@@ -1,5 +1,20 @@
 # zencodec
 
+## Known Bugs: deferred source color at early row delivery (framework boundary)
+
+Deferred-color admission is separate from progressive sample refinement.
+DecodeRowSink now defaults to declining it; only an explicit accepted lifecycle
+can deliver final samples with unresolved color. CollectSink opt-in hides typed
+access until authoritative completion, preserves claims/HDR, and updates final
+descriptor/source origin without copying pixels. Failed deferred operations
+require reset. Generic EncoderSink, ChannelRowSink and GuardedSink still decline.
+
+Codec adoption is separate: the JPEG late-color and applied-orientation findings
+below are not fixed by this framework addition alone. A header-bound native
+encoder must validate final source interpretation and retained metadata before
+finish/EOI; no late-marker writer or generic color-check bypass is authorized.
+See docs/deferred-color.md for the lifecycle and publication boundary.
+
 ## Known Bugs: native API snapshot provenance (fixed 2026-12-05)
 
 Guide build job 145874588229 rejected the YCbCr snapshot's old pixel revision

@@ -781,4 +781,71 @@ mod tests {
             assert_eq!(sink.effects, 1);
         }
     }
+    #[test]
+    fn guarded_sink_does_not_forward_deferred_color_admission() {
+        struct OptIn {
+            starts: usize,
+        }
+        impl DecodeRowSink for OptIn {
+            fn begin_deferred_color(
+                &mut self,
+                _: u32,
+                _: u32,
+                _: crate::decode::DeferredColorDelivery,
+                _: PixelFormat,
+                _: &ImageInfo,
+            ) -> Result<bool, SinkError> {
+                self.starts += 1;
+                Ok(true)
+            }
+            fn provide_next_buffer(
+                &mut self,
+                _: crate::decode::RowStrip,
+                _: &PixelFormat,
+            ) -> Result<zenpixels::PixelViewMut<'_>, SinkError> {
+                panic!("no loan before admission")
+            }
+        }
+        let mut inner = OptIn { starts: 0 };
+        let info = ImageInfo::new(1, 1, crate::ImageFormat::Jpeg);
+        let facts = InterpretationFacts::new(
+            1,
+            1,
+            Some(PixelFormat::RGB8_SRGB),
+            InterpretationState::Final,
+        );
+        let mut guarded = GuardedSink::new(&mut inner, Some(facts));
+        let sink: &mut dyn DecodeRowSink = &mut guarded;
+        assert!(
+            !sink
+                .begin_deferred_color(
+                    1,
+                    1,
+                    crate::decode::DeferredColorDelivery::Packed,
+                    PixelFormat::RGB8_SRGB,
+                    &info
+                )
+                .unwrap()
+        );
+        assert!(
+            sink.finish_deferred_color(
+                &OutputInfo::full_decode(1, 1, PixelFormat::RGB8_SRGB),
+                &info
+            )
+            .is_err()
+        );
+        assert_eq!(inner.starts, 0);
+        assert!(
+            inner
+                .begin_deferred_color(
+                    1,
+                    1,
+                    crate::decode::DeferredColorDelivery::Packed,
+                    PixelFormat::RGB8_SRGB,
+                    &info
+                )
+                .unwrap()
+        );
+        assert_eq!(inner.starts, 1);
+    }
 }

@@ -293,7 +293,9 @@ pub mod decode {
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
     pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::policy::DecodePolicy;
-    pub use crate::sink::{DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions};
+    pub use crate::sink::{
+        DecodeRowSink, DeferredColorDelivery, RowMetadata, RowStrip, SinkError, StripDimensions,
+    };
     pub use crate::traits::ByteRange;
 
     pub use crate::negotiate::{

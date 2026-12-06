@@ -1486,6 +1486,18 @@ then dispatches).
 
 ### `DecodeRowSink` (zero-copy row sink, push-based)
 
+An explicit additive deferred-color lifecycle uses
+begin_deferred_color(width, height, DeferredColorDelivery,
+provisional_format: PixelFormat, header_info: &ImageInfo) -> Result<bool, SinkError>
+and finish_deferred_color(output: &OutputInfo, info: &ImageInfo) -> Result<(), SinkError>.
+The default begin declines without effects and default completion refuses.
+Acceptance replaces ordinary begin/finish; it does not admit progressive sample
+refinement. Final sample values, physical geometry/layout/packing/alpha/range and
+native sampling stay fixed while final color meaning/provenance is resolved.
+Typed retaining consumers must hide pending results. Policy/transforming wrappers
+must not automatically forward this capability. [Full contract](deferred-color.md).
+
+
 ```rust
 trait DecodeRowSink {
     fn begin(&mut self, width: u32, height: u32, descriptor: PixelDescriptor)

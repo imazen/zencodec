@@ -1164,4 +1164,34 @@ mod tests {
         assert_eq!(enc.seen_hdr, alloc::vec![hdr, hdr]);
         assert_eq!(sink.finish().unwrap().data(), &[!1, !2, !3, 4, 5, 6]);
     }
+    #[test]
+    fn deferred_color_declines_without_starting_a_generic_encoder() {
+        let mut sink = EncoderSink::new(RowEncodeFn::new(
+            |_: &EncodeDeclaration| -> Result<Rows, UnsupportedOperation> {
+                panic!("declined admission must not start an encoder")
+            },
+        ));
+        let header = zencodec::ImageInfo::new(1, 1, ImageFormat::Jpeg);
+        assert!(
+            !sink
+                .begin_deferred_color(
+                    1,
+                    1,
+                    zencodec::decode::DeferredColorDelivery::Packed,
+                    PixelFormat::RGB8_SRGB,
+                    &header
+                )
+                .unwrap()
+        );
+        assert!(sink.pending_output().is_empty());
+        assert_eq!(sink.rows_pushed(), 0);
+        assert!(
+            sink.finish_deferred_color(
+                &zencodec::decode::OutputInfo::full_decode(1, 1, PixelFormat::RGB8_SRGB),
+                &header
+            )
+            .is_err()
+        );
+        assert!(sink.pending_output().is_empty());
+    }
 }

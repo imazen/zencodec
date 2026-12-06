@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### Deferred-color delivery
+
+- Add explicit default-refused deferred-color sink admission/completion and a
+  Packed/NativePlanar delivery kind. An opted-in CollectSink hides pending typed
+  access and finalizes descriptor/provenance without copying samples.
+  Generic encoder and policy/forwarding sink admission stays unchanged.
+
 ### QUEUED BREAKING CHANGES
 
 #### zencodec / zencodec-io / zenmeta
