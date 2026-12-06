@@ -1,4 +1,4 @@
-// Capture the exact conversion methods used by zenpixels-convert 0.5.
+// Capture the exact conversion methods used by the pinned zenpixels-convert.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -19,6 +19,7 @@ const policy=declarations(policySource,{scope:'impl ConvertPolicy {',methods:[
   'lossless','working_linear','display_sdr','permissive','with_gamut','with_depth','with_cms','with_color_services','with_source_claims',
 ]});
 const surface=`use alloc::sync::Arc;
+use how_far::Pulse;
 use zenpixels::{PixelFormat, SampleClaims};
 use zenpixels_convert::{CmsBackend, ColorServices, ConvertError, ConvertPolicy, DepthPolicy, DiffuseWhite, GamutPolicy, Nits, RowPlan};
 use whereat::At;

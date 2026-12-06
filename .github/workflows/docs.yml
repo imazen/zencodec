@@ -152,7 +152,7 @@ jobs:
   spatial:
     name: Qualify native TIFF and JXL image selection
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 55
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_INCREMENTAL: 0
@@ -181,12 +181,15 @@ jobs:
           timeout --kill-after=10s 30s python3 -m venv --clear "$RUNNER_TEMP/oracle-python"
           timeout --kill-after=10s 2m "$SPATIAL_ORACLE_PYTHON" -m pip install --disable-pip-version-check --only-binary :all: --retries 1 --timeout 20 Pillow==13.0.0
       - name: Build pinned independent libjxl oracles
-        timeout-minutes: 8
+        timeout-minutes: 22
         run: |
           # Use the same signed-package mirror and bounded downloads as AV1.
           sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
-          sudo timeout --kill-after=15s 2m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
-          sudo timeout --kill-after=15s 2m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends cmake ninja-build libhwy-dev libbrotli-dev liblcms2-dev
+          date -u '+%FT%TZ Refreshing spatial oracle package indexes'
+          sudo timeout --kill-after=15s 5m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
+          date -u '+%FT%TZ Installing spatial oracle build dependencies'
+          sudo timeout --kill-after=15s 7m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends cmake ninja-build libhwy-dev libbrotli-dev liblcms2-dev
+          date -u '+%FT%TZ Building pinned independent libjxl oracles'
           timeout --kill-after=15s 6m python3 perf/spatial-validation/build_jxl_oracles.py "$(dirname "$JXL_SELECTION_ORACLE")"
           timeout --kill-after=10s 1m python3 perf/spatial-validation/build_color_oracle.py "$(dirname "$SPATIAL_COLOR_ORACLE")"
       - name: Execute native spatial selection and exact guide example
