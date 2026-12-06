@@ -88,7 +88,7 @@ jobs:
   av1:
     name: Qualify native AV1 policy and guide
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_INCREMENTAL: 0
@@ -103,7 +103,7 @@ jobs:
         with:
           workspaces: perf/av1-policy-validation
       - name: Install independent AV1 oracle
-        timeout-minutes: 6
+        timeout-minutes: 14
         run: |
           # The Azure package mirror exhausted the entire job deadline while
           # downloading FFmpeg. Keep Ubuntu's signed packages, using its archive
@@ -111,8 +111,11 @@ jobs:
           # Hosted images also resolve URIs through mirror+file, so changing the
           # sources file alone does not change their selected download host.
           sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
-          sudo timeout --kill-after=15s 2m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo timeout --kill-after=15s 3m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg
+          date -u '+%FT%TZ Refreshing AV1 oracle package indexes'
+          sudo timeout --kill-after=15s 5m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
+          date -u '+%FT%TZ Installing AV1 oracle packages'
+          sudo timeout --kill-after=15s 7m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg
+          date -u '+%FT%TZ Checking installed AV1 oracle'
           timeout --kill-after=5s 10s ffmpeg -version
       - name: Check pinned source transport and integrity
         run: python3 -m unittest discover -s perf/av1-policy-validation -p test_timing_source.py
@@ -269,10 +272,17 @@ jobs:
       - run: npm test --prefix docs
       - name: Install browser
         working-directory: docs
-        timeout-minutes: 8
+        timeout-minutes: 15
         run: |
           sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
-          timeout --kill-after=15s 3m npx playwright install-deps chromium
+          # Playwright invokes apt through sudo; a temporary system config also
+          # bounds that privileged child's retries and rejects partial indexes.
+          apt_config="/etc/apt/apt.conf.d/99-docs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'sudo rm -f -- "$apt_config"' EXIT
+          printf '%s\n' 'Acquire::Retries "1";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' 'APT::Update::Error-Mode "any";' | sudo tee "$apt_config" > /dev/null
+          date -u '+%FT%TZ Installing browser OS dependencies'
+          timeout --kill-after=15s 10m npx playwright install-deps chromium
+          date -u '+%FT%TZ Downloading pinned Chromium'
           PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=20000 timeout --kill-after=15s 3m npx playwright install chromium
       - name: Check navigation, diagrams, examples and mobile layout
         run: |
