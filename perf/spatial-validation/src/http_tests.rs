@@ -4,7 +4,7 @@ use crate::http_source::{Failure, FailureKind, HttpSource};
 #[test]
 fn http_snapshot_collection_limits_keep_inspection_and_smaller_children_available() {
     use crate::collection_factories::TiffFactory;
-    use zencodec::{CodecSet, ImageFormat, LimitExceeded, ResourceLimits, SharedPulse, NoPulse,
+    use zencodec::{CodecSet, ImageFormat, LimitExceeded, ResourceLimits, SharedPulse,
         collection::OpenRequest, operation::PolicySet, source::ReadAtShim};
     let (bytes, refs) = nested_fixture(true, true, false);
     let name = "collection-limits";
@@ -36,7 +36,7 @@ fn http_snapshot_collection_limits_keep_inspection_and_smaller_children_availabl
 fn http_snapshot_collection_factory_preserves_positional_selection() {
     use crate::collection_factories::TiffFactory;
     use zencodec::{CodecSet, collection::OpenRequest};
-    use zencodec::{ImageFormat, SharedPulse, NoPulse, operation::PolicySet, source::ReadAtShim};
+    use zencodec::{ImageFormat, SharedPulse, operation::PolicySet, source::ReadAtShim};
     let (bytes, refs) = nested_fixture(true, true, false);
     let name = "collection-factory";
     write_fixture(name, &bytes);
@@ -79,18 +79,18 @@ fn http_snapshot_collection_factory_preserves_positional_selection() {
 #[test]
 fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
     use crate::collection_factories::TiffFactory;
-    use zencodec::{CodecSet, ImageFormat, SharedPulse, NoPulse,
+    use zencodec::{CodecSet, ImageFormat, SharedPulse,
         collection::OpenRequest, operation::PolicySet,
         source::{ReadAtShim, SliceReadAt}, storage::StorageBudget};
     use zencodec_render::Renderer;
-    use zenpixels_convert::cms_moxcms::MoxCms;
+    use zenpixels_convert::MoxCms;
 
     let bytes = crate::canvas_render::tests::native_tiff_bytes(6, true, 8);
     let name = "render-first";
     write_fixture(name, &bytes);
     let codecs = CodecSet::new().with_collection(TiffFactory(Allowances::default()));
     let budget = StorageBudget::new(1024 * 1024, 32);
-    let renderer = Renderer::new(budget.clone()).with_cms(&MoxCms);
+    let renderer = Renderer::new(budget.clone()).with_cms(std::sync::Arc::new(MoxCms));
     // The returned owner must survive both the collection and its source.
     let reference = {
         let mut source = ReadAtShim(SliceReadAt::new(&bytes));
@@ -103,8 +103,8 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
         image
     };
     let expected = reference.with_pixels(|p| {
-        assert_eq!((p.width(), p.rows()), (5, 7));
-        assert_eq!(p.descriptor(), zenpixels::PixelDescriptor::RGBA8_SRGB);
+        assert_eq!((p.width(), p.height()), (5, 7));
+        assert_eq!(p.format(), &zenpixels::PixelFormat::RGBA8_SRGB);
         p.as_strided_bytes().to_vec()
     }).unwrap();
     drop(reference);
@@ -232,7 +232,7 @@ fn http_snapshot_checked_collection_publishes_only_after_last_range_and_policy()
     use crate::checked_collection::{Checked, Stage};
     use std::{cell::Cell, convert::Infallible};
     use zencodec::{
-        At, SharedPulse, NoPulse,
+        At, SharedPulse,
         operation::{Decision, Question},
     };
     for big in [false, true] {

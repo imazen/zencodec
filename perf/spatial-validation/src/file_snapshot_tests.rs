@@ -6,7 +6,7 @@ use crate::{
     tiff_items::TiffCollection,
 };
 use std::fs::File;
-use zencodec::{SharedPulse, NoPulse, operation::PolicySet};
+use zencodec::{SharedPulse, operation::PolicySet};
 use zencodec_io::FileReadAt;
 
 type Disk = Checked<TiffCollection<BufReader<ReadAtReader<FileReadAt>>>, PolicySet>;
