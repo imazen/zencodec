@@ -1,4 +1,4 @@
-// Capture the shared borrowed planar reconstruction API from zenpixels 0.5.
+// Capture the shared borrowed planar reconstruction API from zenpixels 0.6.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';

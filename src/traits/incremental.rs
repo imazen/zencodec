@@ -62,6 +62,17 @@
 //! returned `true` at `begin`. A decoder with no provisional output ignores
 //! both.
 //!
+//! **Deferred color.** Before samples, a decoder may explicitly negotiate
+//! begin_deferred_color with a provisional header snapshot and physical
+//! delivery kind. Ok(false) has no sink effects and permits a safe buffered
+//! route while the complete prefix is retained; Err aborts. Ok(true) replaces
+//! ordinary begin and requires finish_deferred_color with authoritative final
+//! OutputInfo and ImageInfo before Done. Sample values are final; progressive
+//! accepts_provisional does not admit changing color. Do not forward this
+//! capability through policy/transforming wrappers automatically. Neither a
+//! sink completion callback nor primary-image EOI proves whole-file validation;
+//! callers publish retained output only after successful decoder/driver Done.
+//!
 //! **Termination.** After [`Event::Done`], every step returns `Done` again
 //! with nothing consumed. After any error, every step returns
 //! [`StepError::Finished`]. `pulse` is checked at least once per step; a

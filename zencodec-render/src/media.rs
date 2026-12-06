@@ -1044,7 +1044,7 @@ impl CaptureFrame for VideoCapturePlan {
                 None => &mut [],
             };
             let mut scratch = CaptureScratch::from_f64_slice(scratch_slice);
-            plan.execute(pixels.clone(), &mut dst_view, &mut scratch)
+            plan.execute(pixels.as_view(), &mut dst_view, &mut scratch)
                 .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
         }
 

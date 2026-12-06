@@ -35,6 +35,7 @@ repository = "https://github.com/imazen/zencodec"
 readme = "README.crates.md"
 include = [
     "/src/**",
+    "/docs/native-strip-streaming.md",
     "/README.crates.md",
     "/CHANGELOG.md",
     "/LICENSE*",
@@ -56,7 +57,7 @@ std = ["zenpixels/std"]
 [dependencies]
 bytemuck = { version = "1.21", default-features = false, features = ["extern_crate_alloc", "derive"] }
 # Registry requirement with the integration source pinned at the workspace root.
-zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["icc"] }
+zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["icc"] }
 enough = "0.4.4"
 how-far = { version = "0.1.0", default-features = false }
 whereat = { version = "0.1.5" }
@@ -65,7 +66,7 @@ spin = { version = "0.12.3", default-features = false, features = ["once", "spin
 
 [dev-dependencies]
 almost-enough = { version = "0.4.4", default-features = false, features = ["alloc"] }
-zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["gainmap", "icc-db"] }
+zenpixels-convert = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["gainmap", "icc-db"] }
 zenmeta = { path = "zenmeta", features = ["gainmap", "audit", "xmp", "apple", "inventory", "rewrite"] }
 tokio = { version = "1", features = ["rt", "io-util", "macros"] }
 zenbench = "0.1.12"
@@ -79,8 +80,8 @@ name = "frame_policy"
 harness = false
 
 
-# The 0.5 integration cohort. Downstream workspace roots must repeat the patches
+# The 0.6 integration cohort. Downstream workspace roots must repeat the patches
 # until their registry versions provide the same APIs.
 [patch.crates-io]
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }

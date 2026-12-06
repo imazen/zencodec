@@ -4,6 +4,15 @@ Drivers that run a [zencodec](https://github.com/imazen/zencodec) decoder over
 real input: a slice, a random-access source, a `std::io::Read` stream, or an
 async runtime. Codecs do no I/O; this crate owns the loops.
 
+CollectSink::new().with_deferred_color()? explicitly opts into retaining
+packed samples whose final color descriptor arrives at completion. Typed access
+is hidden while pending or failed; successful finalization assigns descriptor
+and source origin without copying pixels. Publish only after driver success.
+Codecs must implement this opt-in lifecycle; ordinary collectors and generic
+encoder/channel/policy sinks retain default refusal.
+[Contract and limitations](../docs/deferred-color.md).
+
+
 | input | resumable decoder (`IncrementalDecode`) | pull-native decoder (`push_decoder_from_source`) |
 |---|---|---|
 | slice | `drive_from_slice` | `SliceReadAt` |

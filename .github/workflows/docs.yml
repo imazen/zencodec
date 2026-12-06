@@ -88,7 +88,7 @@ jobs:
   av1:
     name: Qualify native AV1 policy and guide
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_INCREMENTAL: 0
@@ -103,7 +103,7 @@ jobs:
         with:
           workspaces: perf/av1-policy-validation
       - name: Install independent AV1 oracle
-        timeout-minutes: 6
+        timeout-minutes: 14
         run: |
           # The Azure package mirror exhausted the entire job deadline while
           # downloading FFmpeg. Keep Ubuntu's signed packages, using its archive
@@ -111,8 +111,11 @@ jobs:
           # Hosted images also resolve URIs through mirror+file, so changing the
           # sources file alone does not change their selected download host.
           sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
-          sudo timeout --kill-after=15s 2m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
-          sudo timeout --kill-after=15s 3m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg
+          date -u '+%FT%TZ Refreshing AV1 oracle package indexes'
+          sudo timeout --kill-after=15s 5m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
+          date -u '+%FT%TZ Installing AV1 oracle packages'
+          sudo timeout --kill-after=15s 7m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends ffmpeg
+          date -u '+%FT%TZ Checking installed AV1 oracle'
           timeout --kill-after=5s 10s ffmpeg -version
       - name: Check pinned source transport and integrity
         run: python3 -m unittest discover -s perf/av1-policy-validation -p test_timing_source.py
@@ -149,7 +152,7 @@ jobs:
   spatial:
     name: Qualify native TIFF and JXL image selection
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 55
     env:
       CARGO_BUILD_JOBS: 4
       CARGO_INCREMENTAL: 0
@@ -158,7 +161,6 @@ jobs:
       SPATIAL_LAYER_ARTIFACTS: ${{ github.workspace }}/perf/spatial-validation/target/oracle-${{ github.run_id }}-${{ github.run_attempt }}-layers
       SPATIAL_PROJECTION_ARTIFACTS: ${{ github.workspace }}/perf/spatial-validation/target/oracle-${{ github.run_id }}-${{ github.run_attempt }}-projection
       SPATIAL_INVENTORY_ARTIFACTS: ${{ github.workspace }}/perf/spatial-validation/target/oracle-${{ github.run_id }}-${{ github.run_attempt }}-inventory
-      SPATIAL_ORACLE_PYTHON: ${{ runner.temp }}/oracle-python/bin/python
       JXL_SELECTION_ORACLE: ${{ github.workspace }}/perf/spatial-validation/target/oracle-${{ github.run_id }}-${{ github.run_attempt }}-jxl/jxl-oracle
       JXL_LAYER_ORACLE: ${{ github.workspace }}/perf/spatial-validation/target/oracle-${{ github.run_id }}-${{ github.run_attempt }}-jxl/layer-oracle
       SPATIAL_COLOR_ORACLE: ${{ github.workspace }}/perf/spatial-validation/target/oracle-${{ github.run_id }}-${{ github.run_attempt }}-cms/color-oracle
@@ -174,15 +176,20 @@ jobs:
       - name: Install pinned independent libtiff oracle
         timeout-minutes: 3
         run: |
-          timeout --kill-after=10s 30s python3 -m venv --clear "${{ runner.temp }}/oracle-python"
+          export SPATIAL_ORACLE_PYTHON="$RUNNER_TEMP/oracle-python/bin/python"
+          printf 'SPATIAL_ORACLE_PYTHON=%s\n' "$SPATIAL_ORACLE_PYTHON" >> "$GITHUB_ENV"
+          timeout --kill-after=10s 30s python3 -m venv --clear "$RUNNER_TEMP/oracle-python"
           timeout --kill-after=10s 2m "$SPATIAL_ORACLE_PYTHON" -m pip install --disable-pip-version-check --only-binary :all: --retries 1 --timeout 20 Pillow==13.0.0
       - name: Build pinned independent libjxl oracles
-        timeout-minutes: 8
+        timeout-minutes: 22
         run: |
           # Use the same signed-package mirror and bounded downloads as AV1.
           sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
-          sudo timeout --kill-after=15s 2m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
-          sudo timeout --kill-after=15s 2m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends cmake ninja-build libhwy-dev libbrotli-dev liblcms2-dev
+          date -u '+%FT%TZ Refreshing spatial oracle package indexes'
+          sudo timeout --kill-after=15s 5m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
+          date -u '+%FT%TZ Installing spatial oracle build dependencies'
+          sudo timeout --kill-after=15s 7m apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends cmake ninja-build libhwy-dev libbrotli-dev liblcms2-dev
+          date -u '+%FT%TZ Building pinned independent libjxl oracles'
           timeout --kill-after=15s 6m python3 perf/spatial-validation/build_jxl_oracles.py "$(dirname "$JXL_SELECTION_ORACLE")"
           timeout --kill-after=10s 1m python3 perf/spatial-validation/build_color_oracle.py "$(dirname "$SPATIAL_COLOR_ORACLE")"
       - name: Execute native spatial selection and exact guide example
@@ -268,10 +275,17 @@ jobs:
       - run: npm test --prefix docs
       - name: Install browser
         working-directory: docs
-        timeout-minutes: 8
+        timeout-minutes: 15
         run: |
           sudo sed -i -E 's|https?://azure\.archive\.ubuntu\.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt
-          timeout --kill-after=15s 3m npx playwright install-deps chromium
+          # Playwright invokes apt through sudo; a temporary system config also
+          # bounds that privileged child's retries and rejects partial indexes.
+          apt_config="/etc/apt/apt.conf.d/99-docs-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'sudo rm -f -- "$apt_config"' EXIT
+          printf '%s\n' 'Acquire::Retries "1";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' 'APT::Update::Error-Mode "any";' | sudo tee "$apt_config" > /dev/null
+          date -u '+%FT%TZ Installing browser OS dependencies'
+          timeout --kill-after=15s 10m npx playwright install-deps chromium
+          date -u '+%FT%TZ Downloading pinned Chromium'
           PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=20000 timeout --kill-after=15s 3m npx playwright install chromium
       - name: Check navigation, diagrams, examples and mobile layout
         run: |

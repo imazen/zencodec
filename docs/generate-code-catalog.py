@@ -34,6 +34,10 @@ def source_inputs(root, directory):
     # README as a documentation input even when it is not embedded by rustdoc.
     if (base / "README.md").is_file():
         files.append(base / "README.md")
+    # The decode module embeds this packaged contract, including doctests.
+    native_contract = base / "docs/native-strip-streaming.md"
+    if directory == ".":
+        files.append(native_contract)
     return files
 
 

@@ -268,6 +268,7 @@ pub mod encode {
 ///
 /// Codec implementors implement the generic traits. Dispatch callers
 /// use the `Dyn*` variants for codec-agnostic operation.
+#[doc = include_str!("../docs/native-strip-streaming.md")]
 pub mod decode {
     pub use crate::traits::{
         BoundaryAction, BoundaryId, ControlError, ControlledIncrementalDecode, ControlledProgress,
@@ -277,8 +278,8 @@ pub mod decode {
     // Traits — config, job, execution
     pub use crate::traits::{
         AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecoderConfig,
-        ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest,
-        MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
+        DecoderStrips, ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input,
+        InputRequest, MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch
@@ -292,7 +293,9 @@ pub mod decode {
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
     pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::policy::DecodePolicy;
-    pub use crate::sink::{DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions};
+    pub use crate::sink::{
+        DecodeRowSink, DeferredColorDelivery, RowMetadata, RowStrip, SinkError, StripDimensions,
+    };
     pub use crate::traits::ByteRange;
 
     pub use crate::negotiate::{

@@ -1,5 +1,77 @@
 # zencodec
 
+## Known Bugs: deferred source color at early row delivery (framework boundary)
+
+Deferred-color admission is separate from progressive sample refinement.
+DecodeRowSink now defaults to declining it; only an explicit accepted lifecycle
+can deliver final samples with unresolved color. CollectSink opt-in hides typed
+access until authoritative completion, preserves claims/HDR, and updates final
+descriptor/source origin without copying pixels. Failed deferred operations
+require reset. Generic EncoderSink, ChannelRowSink and GuardedSink still decline.
+
+Deferred collectors now reject zero-height loans before view construction and
+poison errors from every collector delivery entry point, including helper
+overflow, native-strip conversion and inherited provisional refusal. Legacy
+Inactive recovery is preserved. Errors in external helper preflight that never
+reach a collector method remain the driver/caller responsibility.
+
+Codec adoption is separate: the JPEG late-color and applied-orientation findings
+below are not fixed by this framework addition alone. A header-bound native
+encoder must validate final source interpretation and retained metadata before
+finish/EOI; no late-marker writer or generic color-check bypass is authorized.
+See docs/deferred-color.md for the lifecycle and publication boundary.
+
+## Known Bugs: native API snapshot provenance (fixed 2026-12-05)
+
+Guide build job 145874588229 rejected the YCbCr snapshot's old pixel revision
+after the AV1 harness adopted `15c63d81`. Recapture through the existing source
+extractor records the actual 0.6 file hashes/line locations and retains the same
+API surface checksum. The paired JPEG harness's zenpipe pin also requires its
+integration snapshot revision to follow `1ba63cc6`; its extracted API is likewise
+unchanged. Both equality/checksum guards remain mandatory. The spatial OutputPlan
+snapshot still follows its separately pinned cohort; no spatial migration is
+implied. Snapshot provenance is independent of the two JPEG delivery blockers.
+
+## Known Bugs: paired JPEG streaming expectations (confirmed 2026-12-05)
+
+The selected JPEG harness graph resolves pixel 0.6 `15c63d81`, zenpipe
+`1ba63cc6`, zenjpeg `fbc9099e` and PNG `792bff84` against this candidate's
+framework paths. Its full native suite confirms two behavior disagreements:
+`late_metadata_exercises_whole_file_incremental_pixels_and_snapshot_completeness`
+and `unknown_length_short_reads_do_not_publish_rows_before_full_input` require
+all row events at full input length plus EOF, while the pinned decoder emits
+rows earlier. Pixel comparisons preceding those assertions pass. Both original
+assertions remain enabled and unchanged; the paired candidate is blocked until
+this delivery-contract disagreement is explicitly resolved. Successful graph
+checks or unrelated whole-workspace CI do not qualify these failing controls.
+
+The diagnostic grid separately records all 38 native/whole-file/short-read
+cases without replacing those gates. Sequential Preserve cases emit early rows;
+progressive and Correct jobs, and all WholeFileIncremental controls, wait for
+EOF. Exact pixel/geometry checks match one-shot throughout. Native discovery
+metadata/orientation match, but six late-ICC native sink formats differ and
+eight Correct completions report Identity instead of the applied Rotate90.
+WholeFileIncremental discovery snapshots remain distinct from completion facts;
+none of these fixtures supplies owned take_details results. These observations
+require independent assessment, not automatic changes to timing expectations.
+
+## Known Bugs: native IO/AV1 standalone pixel cohort (fixed 2026-12-05)
+
+The two standalone harness roots retained pixel 0.5 bounds and lock sources
+while the candidate framework used 0.6. Their paired patches/locks now use
+remote `15c63d81`; native AVIF/MP4 uses `865f7529`, bitmap vendor sources
+`db163d90`, and AV1's UltraHDR core `91581ee3`. Registry and Git framework
+edges still resolve to the actual candidate through the existing in-repo paths.
+IVF/WebM retain their published pinned sources; no vendor source fork is needed.
+
+Compiling all I/O tests also exposed retired `PixelDescriptor`/`PixelSlice`
+names and `encode_to_writer` in the QOI/admission fixtures. Explicit format
+lifetimes and `PixelView` preserve the original strided samples. The QOI
+one-shot fallback uses `buffered_row_encoder`, drains pending bytes before
+consuming `finish`, and appends its checked forward-only tail; the original
+exact byte and truncated-prefix assertions remain unchanged. Keep the tracked
+harness/dependency locks in sync with CI's copied `Cargo.lock` files.
+
 ## Known Bugs: anchored color emission and gain-map direction (fixed)
 
 Diffuse-white-anchored PQ and reconstructed linear samples previously failed
@@ -921,3 +993,57 @@ fingerprints even when public signatures are unchanged. The sibling cohort's
 runtime/fuzz CI passed, but its Documentation workflow failed the stale-catalog
 gate. Regenerate through `just sibling-docs-catalog-check` with its pinned nightly;
 the generator, ownership control, site build and all 27 Node tests pass locally.
+
+## Known Bugs: planar sink pending-loan bounds (fixed 2026-12-05)
+
+`EncoderSink::push_strip` previously omitted pending caller-buffer rows from
+its planar height bound. It now checks committed + pending + incoming rows
+before flushing; a permissive fake encoder verifies the pending loan and output
+stay unchanged on refusal. The delta (`de73c291`) passes 23 I/O unit tests,
+one strip-seam integration, 12 render tests and one render doctest, plus strict
+all-feature library Clippy. Both manifest roots pin zenpixels/zenpixels-convert
+to git `31d2025eff30f6ab0197eff1ecd6e754cb07f4af`.
+
+## Native streaming caller docs and packaged contract (2026-12-05)
+
+The decode module embeds docs/native-strip-streaming.md so the complete
+StreamingDecode -> EncodeJob::row_encoder -> RowEncoder forwarding example and
+unknown-length Input EOF example are compiled doctests. The package include
+list retains that Markdown file, and the source-catalog fingerprint includes
+it; the cache regression checks contract-only documentation edits. EncoderSink
+starts at begin, when only logical packed format is known: preconfigure native
+sampling or defer a custom sink's encoder startup until the first PlanarView.
+There is no IncrementalDecode::eof method; attach with_total_len to final bytes
+or an empty Input at the final absolute offset.
+
+## Known Bugs: standalone fuzz cohort and workflow context (fixed 2026-12-05)
+
+The standalone fuzz root retained a 0.5 pixel patch after the shared traits moved
+to 0.6. Its patch and lock now use remote 15c63d81; all five existing fuzz targets
+pass cargo check --all-targets, including a locked pass. The lock's local package
+versions now match the unchanged zencodec/zenmeta manifests.
+
+The spatial docs job used runner.temp in job-level env, where runner is not an
+available expression context. The existing libtiff oracle install step now
+exports its interpreter under RUNNER_TEMP and writes the same value to GITHUB_ENV
+before pip: local export covers this step; GITHUB_ENV covers later consumers.
+The pinned Pillow version, timeouts, required consumer and oracle/test coverage
+are unchanged. Lightweight YAML/shell checks verify the exact path and reject
+both the original context and missing current/future-step environment setup.
+
+## Known Bugs: standalone policy portability pixel cohort (fixed 2026-12-05)
+
+`perf/policy-check` retained 0.5 bounds and patches after the candidate moved to
+0.6. Its direct bound and paired patches now match remote 15c63d81, with the
+workflow-copied lock refreshed. The exact locked WASM/Thumb checks, three
+no-default host tests and strict library Clippy pass. Actual candidate fidelity
+and policy source inclusion and the no-default feature behavior are unchanged.
+
+## Known Bugs: code catalog fingerprint producer/consumer parity (fixed 2026-12-05)
+
+The Python catalog generator included the embedded native-strip contract, but
+the JavaScript site consumer omitted it, rejecting a freshly generated catalog
+as stale. Both now hash the same mandatory contract, source files and optional
+README in the same order. A dependency-free cross-language regression checks
+producer/consumer equality, invalidation after contract/README edits, and a hard
+failure when the required contract is missing. The freshness guard stays enabled.

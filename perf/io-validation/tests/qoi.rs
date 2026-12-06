@@ -1,13 +1,12 @@
-// Keep the legacy writer protocol/fallback regression coverage executable.
-#![allow(deprecated)]
+// Keep the one-shot fallback and output-drain parity regression executable.
 //! Actual QOI codec: strided input, input boundaries, output drains and truncation.
 #![forbid(unsafe_code)]
 use std::io::{self, Read};
 use zenbitmaps::{QoiDecoderConfig, QoiEncoderConfig};
 use zencodec::decode::{Decode, DecodeJob, DecoderConfig};
-use zencodec::encode::{EncodeJob, EncoderConfig};
+use zencodec::encode::{EncodeDeclaration, EncodeJob, EncoderConfig, RowEncoder};
 use zencodec_io::{CollectSink, drive_from_slice, pump_read_to_sink};
-use zenpixels::{PixelDescriptor, PixelSlice};
+use zenpixels::{PixelFormat, PixelView};
 
 struct Chunks<'a> {
     data: &'a [u8],
@@ -37,22 +36,19 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
             packed.extend_from_slice(&px);
         }
     }
-    let pixels = PixelSlice::new(
-        &raw,
-        w as u32,
-        h as u32,
-        stride,
-        PixelDescriptor::RGBA8_SRGB,
-    )
-    .unwrap();
+    let format = PixelFormat::RGBA8_SRGB;
+    let pixels = PixelView::new(&raw, w as u32, h as u32, stride, &format).unwrap();
     let encoded = QoiEncoderConfig::new().encode(pixels.clone()).unwrap();
     let mut streamed = Vec::new();
-    zencodec_io::encode_to_writer(
-        QoiEncoderConfig::new().job().encoder().unwrap(),
-        pixels,
-        &mut streamed,
-    )
-    .unwrap();
+    let declaration = EncodeDeclaration::new(w as u32, h as u32, pixels.format().clone());
+    let mut encoder = QoiEncoderConfig::new()
+        .job()
+        .buffered_row_encoder(&declaration)
+        .unwrap();
+    encoder.push_rows(pixels).unwrap();
+    zencodec_io::write_pending(&mut encoder, &mut streamed).unwrap();
+    let tail = encoder.finish().unwrap();
+    streamed.extend_from_slice(tail.data());
     assert_eq!(encoded.data(), streamed, "draining changed QOI bytes");
     (streamed, packed)
 }

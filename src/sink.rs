@@ -35,6 +35,19 @@ use zenpixels::{ColorOrigin, HdrMetadata, PixelFormat, PixelView, PixelViewMut, 
 /// Boxed error type for sink failures.
 pub type SinkError = Box<dyn core::error::Error + Send + Sync>;
 
+/// Physical delivery admitted by an explicit deferred-color sink lifecycle.
+///
+/// Samples are final; their color meaning and source provenance are unresolved.
+/// This is independent of progressive sample refinement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DeferredColorDelivery {
+    /// Packed rows or direct packed buffer loans.
+    Packed,
+    /// Native planar strips with their separately validated physical grid.
+    NativePlanar,
+}
+
 /// Location and size of a horizontal strip requested from a [`DecodeRowSink`].
 ///
 /// Using a named struct avoids swapping `width` and `height` across sink
@@ -227,6 +240,60 @@ pub trait DecodeRowSink {
         Ok(())
     }
 
+    /// Admit final samples whose color meaning is not yet authoritative.
+    ///
+    /// Called before any ordinary begin, sample delivery or output. The header
+    /// snapshot is provisional: absence of a carrier does not prove final
+    /// absence, completeness, or container-wide inventory. The format must
+    /// describe the physical storage without asserting unresolved primaries,
+    /// transfer or ICC. Native planes must retain their explicit physical grid.
+    ///
+    /// Ok(false) declines with no effects, including no allocation commitment,
+    /// encoder startup, loan or implicit begin. Err is a terminal sink failure,
+    /// never permission to retry another route. Only Ok(true) starts this
+    /// lifecycle; no ordinary begin follows it.
+    ///
+    /// After acceptance, existing row/strip methods deliver final sample values
+    /// using the unchanged provisional descriptor, without provisional source
+    /// color claims in RowMetadata. Completion uses finish_deferred_color,
+    /// replacing ordinary finish, before Done. Geometry, layout, packing,
+    /// alpha, sampling and range cannot change at completion. Only color
+    /// meaning/provenance may change; no already-delivered sample may change.
+    ///
+    /// Sinks and policy/transforming wrappers decline by default. Admission
+    /// must never be forwarded implicitly through an uninterpreting wrapper.
+    fn begin_deferred_color(
+        &mut self,
+        _width: u32,
+        _height: u32,
+        _delivery: DeferredColorDelivery,
+        _provisional_format: PixelFormat,
+        _header_info: &crate::ImageInfo,
+    ) -> Result<bool, SinkError> {
+        Ok(false)
+    }
+
+    /// Finalize an accepted deferred-color lifecycle with authoritative facts.
+    ///
+    /// The output format describes the delivered samples; info supplies final
+    /// primary-image source metadata, which can differ from current color after
+    /// an explicit conversion. Neither argument certifies complete container
+    /// inventory, auxiliary images, privacy inspection or transport EOF.
+    ///
+    /// Validate all fixed physical facts and complete row coverage before
+    /// committing completion. Finalization errors terminate the operation:
+    /// no fallback after samples and no successful Done. Do not publish a
+    /// retained buffer or encoder tail until the decoder/driver also succeeds.
+    /// A native encoder must withhold its success/EOI tail until that boundary.
+    /// The default refuses rather than discarding these final facts.
+    fn finish_deferred_color(
+        &mut self,
+        _output: &crate::OutputInfo,
+        _info: &crate::ImageInfo,
+    ) -> Result<(), SinkError> {
+        Err("sink does not support deferred-color completion".into())
+    }
+
     /// Largest strip the sink can lend without growing its admitted storage.
     ///
     /// Read after `begin`, before requesting a buffer. A decoder or copying
@@ -239,6 +306,14 @@ pub trait DecodeRowSink {
     /// refuse that request rather than silently grow beyond their allowance.
     fn max_buffer_rows(&self) -> core::num::NonZeroU32 {
         core::num::NonZeroU32::MAX
+    }
+
+    /// Prefer decoding straight into sink-owned strided buffers. Codecs that
+    /// support direct reconstruction can avoid their intermediate packed strip.
+    /// The default retains lending delivery through `push_rows`/`push_strip`;
+    /// forwarding sinks should keep it. This is a preference, not a requirement.
+    fn prefers_direct_write(&self) -> bool {
+        false
     }
 
     /// Provide a mutable pixel buffer for decoded rows `strip.y .. strip.y + strip.height`.
@@ -303,6 +378,17 @@ pub trait DecodeRowSink {
         rows: PixelView<'_>,
     ) -> Result<(), SinkError> {
         crate::helpers::copy_rows_to_sink_inner(self, meta, &rows)
+    }
+
+    /// Receive a borrowed packed or native planar strip. The default preserves
+    /// existing packed sinks; planar-aware consumers override this method.
+    /// No conversion or planar-to-packed allocation happens implicitly.
+    fn push_strip(
+        &mut self,
+        meta: crate::decode::BatchMeta,
+        strip: zenpixels::Strip<'_>,
+    ) -> Result<(), SinkError> {
+        self.push_rows(meta, strip.into_pixel_view()?)
     }
 
     /// Called once after the last strip has been fully written.

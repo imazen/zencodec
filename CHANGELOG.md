@@ -2,6 +2,73 @@
 
 [![commits since latest release](https://img.shields.io/github/commits-since/imazen/zencodec/latest?style=flat-square)](https://github.com/imazen/zencodec/releases)
 
+## [Unreleased]
+
+### Deferred-color delivery
+
+- Make deferred collector loan-construction, push preflight, native-strip and
+  provisional-delivery errors terminal until explicit reset; preserve ordinary
+  collector recovery and pixel storage.
+
+- Add explicit default-refused deferred-color sink admission/completion and a
+  Packed/NativePlanar delivery kind. An opted-in CollectSink hides pending typed
+  access and finalizes descriptor/provenance without copying samples.
+  Generic encoder and policy/forwarding sink admission stays unchanged.
+
+### QUEUED BREAKING CHANGES
+
+#### zencodec / zencodec-io / zenmeta
+
+- Migrate to zenpixels and zenpixels-convert 0.6, including `Slab` storage and
+  `ImageBuf`/`ImageView` gain-map groups. (`f2334060`)
+- Add borrowed packed/primary-planar `Strip` delivery to streaming and dyn
+  decoder/encoder traits, `DecoderStrips` as a `StripSource`, and native
+  planar forwarding in `EncoderSink`. Existing packed implementations retain
+  their default adapters. Direct-write sinks can opt into caller-buffer
+  reconstruction with `prefers_direct_write`. (`f2334060`)
+
+### Documentation and integration
+
+#### Native API provenance
+
+- Recapture YCbCr source provenance at pixel `15c63d81` and paired integration
+  provenance at zenpipe `1ba63cc6`, retaining the extracted API content and
+  mandatory manifest-revision/checksum equality gates.
+
+#### Native JPEG harness
+
+- Align the selected JPEG/PNG checked-transcode harness and lock with pixel
+  0.6 `15c63d81`, zenpipe `1ba63cc6`, JPEG `fbc9099e`, and PNG `792bff84`.
+  Preserve the candidate framework paths. Qualification remains blocked on
+  two unchanged whole-input/EOF row-delivery assertions; no expectation or
+  production codec behavior is changed by these pins.
+
+#### Native I/O and AV1 harnesses
+
+- Align standalone pixel/converter pins and qualification locks with 0.6
+  `15c63d81`, AVIF/MP4 `865f7529`, bitmap `db163d90`, and UltraHDR `91581ee3`.
+  Retain the candidate framework paths and existing IVF/WebM sources; adapt
+  stale QOI/admission fixture callers without changing samples or assertions.
+
+#### zencodec / zencodec-render
+
+- Compile the complete borrowed-strip forwarding and Input EOF examples,
+  package the embedded contract, and invalidate source catalogs when it changes.
+  Pin the pixel cohort to reviewed git `15c63d81` and refresh the standalone
+  render lock used by CI. (`1dea8590`)
+
+### Fixed
+
+#### zencodec-io
+
+- Include pending caller-buffer rows in planar strip bounds before flushing.
+  Invalid pushes preserve pending rows and encoded output. (`de73c291`)
+
+#### zencodec / zencodec-render
+
+- Pin zenpixels and zenpixels-convert 0.6 to audited git revision `31d2025e`
+  instead of sibling development paths. (`de73c291`)
+
 ## Native image selection (unreleased experiment)
 
 ### QUEUED BREAKING CHANGES

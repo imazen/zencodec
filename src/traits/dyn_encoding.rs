@@ -132,6 +132,20 @@ pub trait DynRowEncoder: Send {
         Err(Box::new(crate::UnsupportedOperation::RowLevelEncode))
     }
 
+    /// Push borrowed native packed or planar samples; see [`RowEncoder::push_strip`].
+    fn push_strip(&mut self, strip: zenpixels::Strip<'_>) -> Result<(), BoxedError> {
+        if strip.as_view().planes().is_some() {
+            self.push_planar(strip.into_planar_view()?)
+        } else {
+            self.push_rows(strip.into_pixel_view()?)
+        }
+    }
+
+    /// Push native primary planes; the default refuses without converting samples.
+    fn push_planar(&mut self, _planes: zenpixels::PlanarView<'_>) -> Result<(), BoxedError> {
+        Err(Box::new(crate::UnsupportedOperation::PixelFormat))
+    }
+
     /// Push scanline rows permitting destructive in-place buffer modification;
     /// see [`RowEncoder::push_rows_in_place`].
     fn push_rows_in_place(&mut self, rows: PixelViewMut<'_>) -> Result<(), BoxedError> {
@@ -202,6 +216,17 @@ impl<R: RowEncoder + Send> DynRowEncoder for RowEncoderShim<R> {
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), BoxedError> {
         self.0
             .push_rows(rows)
+            .map_err(|e| Box::new(e) as BoxedError)
+    }
+
+    fn push_strip(&mut self, strip: zenpixels::Strip<'_>) -> Result<(), BoxedError> {
+        self.0
+            .push_strip(strip)
+            .map_err(|e| Box::new(e) as BoxedError)
+    }
+    fn push_planar(&mut self, planes: zenpixels::PlanarView<'_>) -> Result<(), BoxedError> {
+        self.0
+            .push_planar(planes)
             .map_err(|e| Box::new(e) as BoxedError)
     }
 

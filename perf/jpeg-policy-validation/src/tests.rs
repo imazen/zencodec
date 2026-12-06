@@ -28,6 +28,7 @@ struct Observed<D> {
     inner: D,
     metadata: Vec<Snapshot>,
     row_inputs: Vec<(usize, bool)>,
+    completion_inputs: Vec<(usize, bool)>,
 }
 impl<D> Observed<D> {
     fn new(inner: D) -> Self {
@@ -35,6 +36,7 @@ impl<D> Observed<D> {
             inner,
             metadata: Vec::new(),
             row_inputs: Vec::new(),
+            completion_inputs: Vec::new(),
         }
     }
 }
@@ -61,6 +63,10 @@ impl<D: IncrementalDecode> IncrementalDecode for Observed<D> {
             self.row_inputs
                 .push((input.end() as usize, input.reaches_end()));
         }
+        if matches!(progress.event, Event::Done(_)) {
+            self.completion_inputs
+                .push((input.end() as usize, input.reaches_end()));
+        }
         Ok(progress)
     }
     fn requested(&self) -> &[InputRequest] {
@@ -71,6 +77,9 @@ impl<D: IncrementalDecode> IncrementalDecode for Observed<D> {
     }
     fn output_pixel_format(&self) -> Option<PixelFormat> {
         self.inner.output_pixel_format()
+    }
+    fn take_details(&mut self) -> Option<zencodec::decode::DecodeDetails> {
+        self.inner.take_details()
     }
 }
 
@@ -217,7 +226,10 @@ fn late_metadata_exercises_whole_file_incremental_pixels_and_snapshot_completene
                     native_observed
                         .row_inputs
                         .iter()
-                        .all(|(n, eof)| *n == source.len() && *eof)
+                        .all(|(n, eof)| *n == source.len() && *eof),
+                    "native progressive={progressive} placement={placement:?} orient={orient:?} chunk=7 file={} row_inputs={:?}",
+                    source.len(),
+                    native_observed.row_inputs
                 );
 
                 let mut observed = Observed::new(zencodec::decode::erase_incremental(
@@ -570,7 +582,10 @@ fn unknown_length_short_reads_do_not_publish_rows_before_full_input() {
                 decoder
                     .row_inputs
                     .iter()
-                    .all(|(n, eof)| *n == bytes.len() && *eof)
+                    .all(|(n, eof)| *n == bytes.len() && *eof),
+                "unknown-length progressive={progressive} placement=BeforeEoi orient=Preserve chunk={chunk} file={} row_inputs={:?}",
+                bytes.len(),
+                decoder.row_inputs
             );
             println!(
                 "JPEG_SHORT progressive={progressive} chunk={chunk} file={} header_at={} metadata_events={} header_icc={} rows_at={}",
@@ -627,4 +642,205 @@ fn guide_executes_native_rewrite_and_checks_icc_before_publication() {
     // Impossible requests are rejected by admission, not sent to application
     // code to negotiate away a hard requirement.
     assert_eq!(callback_calls, 0);
+}
+
+// Diagnostics supplement the original timing assertions above; they do not
+// replace them or turn their current failures into accepted behavior.
+#[test]
+fn delivery_timing_diagnostics_cover_native_and_whole_file_cases() {
+    use std::io::Read;
+    struct Short<'a> {
+        rest: &'a [u8],
+        max: usize,
+    }
+    impl Read for Short<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = out.len().min(self.max).min(self.rest.len());
+            out[..n].copy_from_slice(&self.rest[..n]);
+            self.rest = &self.rest[n..];
+            Ok(n)
+        }
+    }
+    let root = std::path::PathBuf::from(
+        std::env::var_os("JPEG_POLICY_ARTIFACTS").expect("caller must supply diagnostic storage"),
+    )
+    .join("delivery-timing");
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cases = 0;
+    for progressive in [false, true] {
+        for placement in [
+            Placement::Header,
+            Placement::AfterFirstScan,
+            Placement::BeforeEoi,
+            Placement::SplitIcc,
+        ] {
+            let source = fixture(progressive, placement);
+            std::fs::write(
+                root.join(format!("{progressive}-{placement:?}.jpg")),
+                &source,
+            )
+            .unwrap();
+            oracle(&source);
+            for orient in [OrientationHint::Preserve, OrientationHint::Correct] {
+                let job = || JpegDecoderConfig::new().job().with_orientation(orient);
+                let buffered = job()
+                    .decoder(Cow::Borrowed(&source), &[])
+                    .unwrap()
+                    .decode()
+                    .unwrap();
+                for whole_file in [false, true] {
+                    let inner = if whole_file {
+                        zencodec::decode::erase_incremental(
+                            zencodec::helpers::WholeFileIncremental::new(job(), &[]),
+                        )
+                    } else {
+                        job().dyn_incremental_decoder(&[]).unwrap()
+                    };
+                    let mut observed = Observed::new(inner);
+                    let mut sink = CollectSink::new();
+                    let (output, _) =
+                        drive_from_slice(&mut observed, &source, &mut sink, None, 7).unwrap();
+                    print_delivery_case(
+                        DeliveryCase {
+                            transport: "slice",
+                            progressive,
+                            placement,
+                            orient,
+                            chunk: 7,
+                            whole_file,
+                        },
+                        &source,
+                        &buffered,
+                        &mut observed,
+                        &sink,
+                        &output,
+                    );
+                    if whole_file {
+                        assert!(!observed.row_inputs.is_empty());
+                        assert!(
+                            observed
+                                .row_inputs
+                                .iter()
+                                .all(|(n, eof)| *n == source.len() && *eof)
+                        );
+                    }
+                    cases += 1;
+                }
+            }
+            if matches!(placement, Placement::BeforeEoi) {
+                let buffered = JpegDecoderConfig::new().decode(&source).unwrap();
+                for chunk in [1, 7, 4096] {
+                    let mut observed = Observed::new(
+                        JpegDecoderConfig::new()
+                            .job()
+                            .dyn_incremental_decoder(&[])
+                            .unwrap(),
+                    );
+                    let mut sink = CollectSink::new();
+                    let output = zencodec_io::pump_read_to_sink(
+                        Short {
+                            rest: &source,
+                            max: chunk,
+                        },
+                        &mut observed,
+                        &mut sink,
+                        None,
+                        7,
+                        32768,
+                    )
+                    .unwrap();
+                    print_delivery_case(
+                        DeliveryCase {
+                            transport: "unknown",
+                            progressive,
+                            placement,
+                            orient: OrientationHint::Preserve,
+                            chunk,
+                            whole_file: false,
+                        },
+                        &source,
+                        &buffered,
+                        &mut observed,
+                        &sink,
+                        &output,
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 38);
+}
+
+struct DeliveryCase {
+    transport: &'static str,
+    progressive: bool,
+    placement: Placement,
+    orient: OrientationHint,
+    chunk: usize,
+    whole_file: bool,
+}
+fn print_delivery_case<D: IncrementalDecode>(
+    case: DeliveryCase,
+    source: &[u8],
+    buffered: &zencodec::decode::DecodeOutput,
+    observed: &mut Observed<D>,
+    sink: &CollectSink,
+    output: &zencodec::decode::OutputInfo,
+) {
+    let DeliveryCase {
+        transport,
+        progressive,
+        placement,
+        orient,
+        chunk,
+        whole_file,
+    } = case;
+    let pixels = buffered.pixels();
+    let geometry = (output.width, output.height) == (buffered.width(), buffered.height());
+    let samples = geometry
+        && (0..pixels.height()).all(|y| sink.as_pixel_view().unwrap().row(y) == pixels.row(y));
+    let info = observed
+        .info()
+        .expect("completed diagnostic decode has info")
+        .clone();
+    let actual = info.metadata();
+    let expected = buffered.info().metadata();
+    let intrinsic = JpegDecoderConfig::new()
+        .probe_full_metadata(source)
+        .unwrap()
+        .orientation;
+    let applied = match orient {
+        OrientationHint::Preserve => zencodec::Orientation::Identity,
+        OrientationHint::Correct => intrinsic,
+        _ => unreachable!("diagnostic grid has Preserve and Correct only"),
+    };
+    let expected_output = zencodec::decode::OutputInfo::full_decode(
+        buffered.width(),
+        buffered.height(),
+        pixels.format().clone(),
+    )
+    .with_orientation_applied(applied);
+    let details = observed.take_details();
+    let details_equal = details.as_ref().map(|d| {
+        d.info.metadata() == expected && d.info.orientation == buffered.info().orientation
+    });
+    println!(
+        "JPEG_DELIVERY transport={transport} progressive={progressive} placement={placement:?} orient={orient:?} chunk={chunk} whole_file={whole_file} file={} row_inputs={:?} completion_inputs={:?} snapshots={:?} pixels_equal={samples} geometry_equal={geometry} format_equal={} metadata_equal={} icc_equal={} exif_equal={} xmp_equal={} orientation_equal={} actual_orientation={:?} expected_orientation={:?} orientation_applied={:?} expected_applied={applied:?} completion_equal={} details_equal={details_equal:?} finished={}",
+        source.len(),
+        observed.row_inputs,
+        observed.completion_inputs,
+        observed.metadata,
+        sink.as_pixel_view().unwrap().format() == pixels.format(),
+        actual == expected,
+        actual.icc_profile == expected.icc_profile,
+        actual.exif == expected.exif,
+        actual.xmp == expected.xmp,
+        info.orientation == buffered.info().orientation,
+        info.orientation,
+        buffered.info().orientation,
+        output.orientation_applied,
+        *output == expected_output,
+        sink.finished(),
+    );
 }

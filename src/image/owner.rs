@@ -308,7 +308,7 @@ impl<P: PackedImageOwner> MappedImage for HeldMap<'_, P> {
         if index == 0 {
             return Ok(Some(Plane {
                 meaning: &Meaning::Color,
-                samples: Samples::Pixels(self.pixels.clone()),
+                samples: Samples::Pixels(self.pixels.as_view()),
             }));
         }
         let Some((meaning, _)) = self.held.extras.get(index - 1) else {

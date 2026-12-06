@@ -63,11 +63,11 @@ pub fn adapt::VideoAnimationDecoder<D, C, R>::demuxer(&self) -> &D
 pub fn adapt::VideoAnimationDecoder<D, C, R>::frames_decoded(&self) -> u64
 pub fn adapt::VideoAnimationDecoder<D, C, R>::new(alloc::rcs::arc::Arc<[u8]>, D, C, R, zencodec::animation::FrameDuration, usize) -> Self
 pub trait adapt::CaptureFrame
-pub fn adapt::CaptureFrame::capture(&mut self, &zenpixels::buffer::PixelView<'_>, &session::CodecConfig, zencodec::frame::FrameTiming) -> core::result::Result<zencodec::frame_storage::Frame, zencodec::traits::BoxedError>
+pub fn adapt::CaptureFrame::capture(&mut self, &zenpixels::raster::PixelView<'_>, &session::CodecConfig, zencodec::frame::FrameTiming) -> core::result::Result<zencodec::frame_storage::Frame, zencodec::traits::BoxedError>
 pub fn adapt::CaptureFrame::validate_input(&self, &zenpixels::color::PixelFormat, &session::CodecConfig) -> core::result::Result<(), zencodec::traits::BoxedError>
 pub trait adapt::RenderFrame
 pub fn adapt::RenderFrame::canvas_pixel_format(&self, &track::TrackInfo) -> core::result::Result<zenpixels::color::PixelFormat, zencodec::traits::BoxedError>
-pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
+pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::raster::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
 pub mod container
 pub use container::AccessPattern
 pub use container::ByteRange
@@ -203,8 +203,8 @@ pub use frame::PlaneFormat
 pub use frame::PlaneRole
 pub use frame::Presentation
 pub struct frame::OwnedPlanes
-pub fn frame::OwnedPlanes::new(alloc::vec::Vec<zenpixels::buffer::PlaneBuf>) -> Self
-pub fn frame::OwnedPlanes::planes(&self) -> &[zenpixels::buffer::PlaneBuf]
+pub fn frame::OwnedPlanes::new(alloc::vec::Vec<zenpixels::plane::PlaneBuf>) -> Self
+pub fn frame::OwnedPlanes::planes(&self) -> &[zenpixels::plane::PlaneBuf]
 pub mod limits
 #[non_exhaustive] pub struct limits::MediaLimitExceeded
 pub limits::MediaLimitExceeded::kind: zencodec::limits::LimitKind
