@@ -6,21 +6,21 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4041 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 248 lines (248 hidden + 0 excluded-feature)
+# files: zencodec.txt 4047 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 249 lines (249 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       488
+#   pub types (struct/enum/trait/alias)       489
 #   pub consts/statics                        515
 #   free functions                            115
-#   inherent methods                         1328
+#   inherent methods                         1330
 #   struct fields                             600
-#   enum variants                             694
+#   enum variants                             696
 #   re-exports                                 59
-#   trait roster entries (type × trait)      1328
+#   trait roster entries (type × trait)      1333
 #   conditional trait impls (verbatim)         14
-#   auto-trait-complete types                 229
+#   auto-trait-complete types                 230
 #   auto-trait exceptions                      71
 #
 # per-module pub lines:
@@ -29,7 +29,7 @@
 #   animation                        57
 #   collection                       96
 #   color                            30
-#   decode                          336
+#   decode                          341
 #   encode                          503
 #   errors                          122
 #   estimate                         61
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3641 lines)
+## items (3646 lines)
 
 pub mod zencodec
 pub use At
@@ -547,6 +547,9 @@ pub decode::ControlledProgress::Decode(advanced::Progress)
 pub decode::ControlledProgress::Suspended
 pub decode::ControlledProgress::Suspended::boundary: advanced::DecodeBoundary
 pub decode::ControlledProgress::Suspended::consumed: usize
+#[non_exhaustive] pub enum decode::DeferredColorDelivery
+pub decode::DeferredColorDelivery::NativePlanar
+pub decode::DeferredColorDelivery::Packed
 #[non_exhaustive] pub enum decode::Event
 pub decode::Event::Done(decode::OutputInfo)
 pub decode::Event::Metadata(decode::MetadataUpdate)
@@ -910,7 +913,9 @@ pub fn decode::DecodeJob::wrap_sink_error(decode::SinkError) -> Self::Error
 pub trait decode::DecodeRowSink
 pub fn decode::DecodeRowSink::accepts_provisional(&self) -> bool
 pub fn decode::DecodeRowSink::begin(&mut self, u32, u32, zenpixels::color::PixelFormat) -> core::result::Result<(), decode::SinkError>
+pub fn decode::DecodeRowSink::begin_deferred_color(&mut self, u32, u32, decode::DeferredColorDelivery, zenpixels::color::PixelFormat, &ImageInfo) -> core::result::Result<bool, decode::SinkError>
 pub fn decode::DecodeRowSink::finish(&mut self) -> core::result::Result<(), decode::SinkError>
+pub fn decode::DecodeRowSink::finish_deferred_color(&mut self, &decode::OutputInfo, &ImageInfo) -> core::result::Result<(), decode::SinkError>
 pub fn decode::DecodeRowSink::max_buffer_rows(&self) -> core::num::nonzero::NonZeroU32
 pub fn decode::DecodeRowSink::prefers_direct_write(&self) -> bool
 pub fn decode::DecodeRowSink::provide_buffer_with_metadata(&mut self, decode::BatchMeta, advanced::StripDimensions, &zenpixels::color::PixelFormat, &decode::RowMetadata) -> core::result::Result<zenpixels::raster::PixelViewMut<'_>, decode::SinkError>
@@ -3694,7 +3699,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (314 types)
+## trait impls (315 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3811,6 +3816,7 @@ decode::DecodeOutput: Debug
 decode::DecodeParams: Clone, Debug, Default, PartialEq
 decode::DecodePolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 decode::DecoderStrips<D>: zenpixels::stream::StripSource
+decode::DeferredColorDelivery: Clone, Copy, Debug, Eq, PartialEq
 decode::EmbeddedMetadata: Clone, Debug, Default, PartialEq
 decode::ErasedError: Debug, Display, Error
 decode::Event: Clone, Debug, Eq, PartialEq
@@ -4027,7 +4033,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-229 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+230 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe
