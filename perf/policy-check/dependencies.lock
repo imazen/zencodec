@@ -110,7 +110,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=52d4042aa341d08cd59bdefe504f350493092282#52d4042aa341d08cd59bdefe504f350493092282"
+source = "git+https://github.com/imazen/zenpixels?rev=2c9da8764803049352bde16d73e72b1359cd3ed6#2c9da8764803049352bde16d73e72b1359cd3ed6"
 dependencies = [
  "bytemuck",
  "whereat",
@@ -119,4 +119,4 @@ dependencies = [
 [[patch.unused]]
 name = "zenpixels-convert"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=52d4042aa341d08cd59bdefe504f350493092282#52d4042aa341d08cd59bdefe504f350493092282"
+source = "git+https://github.com/imazen/zenpixels?rev=2c9da8764803049352bde16d73e72b1359cd3ed6#2c9da8764803049352bde16d73e72b1359cd3ed6"

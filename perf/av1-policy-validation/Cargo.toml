@@ -26,8 +26,8 @@ zencodec-io = { path = "../../zencodec-io" }
 zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
 zencodec = { path = "../.." }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2c9da8764803049352bde16d73e72b1359cd3ed6" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2c9da8764803049352bde16d73e72b1359cd3ed6" }
 ultrahdr-core = { git = "https://github.com/imazen/ultrahdr", rev = "6a59149c97aeb53343496fffa9811a18def3d637" }
 
 [patch."https://github.com/imazen/zencodec"]

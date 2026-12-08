@@ -226,11 +226,10 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     let bt709 = Cicp::new(1, 13, 1, false);
     let tb = TimeBase::new(1, 30).unwrap();
 
-    let full_interp =
-        Arc::new(
-            FrameInterpretation::new(FrameGeometry::full(cw, ch), layout)
-                .with_color(ColorClaim::new(None, None, Some(bt709))),
-        );
+    let full_interp = Arc::new(
+        FrameInterpretation::new(FrameGeometry::full(cw, ch), layout.clone())
+            .with_color(ColorClaim::new(None, None, Some(bt709))),
+    );
     let full_frame = Frame::new(
         Arc::clone(&planes),
         full_interp,
@@ -271,7 +270,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
             let mut geom = FrameGeometry::full(cw, ch);
             geom.crop = crop;
             let cropped_interp = Arc::new(
-                FrameInterpretation::new(geom, layout).with_color(ColorClaim::new(
+                FrameInterpretation::new(geom, layout.clone()).with_color(ColorClaim::new(
                     None,
                     None,
                     Some(bt709),
@@ -345,7 +344,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
     let full10 = Frame::new(
         Arc::clone(&planes10),
         Arc::new(
-            FrameInterpretation::new(FrameGeometry::full(cw, ch), layout10)
+            FrameInterpretation::new(FrameGeometry::full(cw, ch), layout10.clone())
                 .with_color(ColorClaim::new(None, None, Some(bt709))),
         ),
         FrameTiming::at(Timestamp::new(0, tb)),
@@ -385,7 +384,7 @@ fn cropped_420_center_chroma_halo_matches_full_frame_render_bit_exact() {
         let cropped10 = Frame::new(
             Arc::clone(&planes10),
             Arc::new(
-                FrameInterpretation::new(geom, layout10).with_color(ColorClaim::new(
+                FrameInterpretation::new(geom, layout10.clone()).with_color(ColorClaim::new(
                     None,
                     None,
                     Some(bt709),
@@ -669,7 +668,7 @@ fn video_render_f32_fallback_is_strip_bounded_and_preserves_dither_across_strips
     let cropped_frame = Frame::new(
         Arc::clone(frame.picture()),
         Arc::new(
-            FrameInterpretation::new(crop_geom, frame.interpretation().layout)
+            FrameInterpretation::new(crop_geom, frame.interpretation().layout.clone())
                 .with_color(ColorClaim::new(None, None, Some(bt709))),
         ),
         FrameTiming::at(Timestamp::new(1, tb)),
@@ -781,4 +780,100 @@ fn default_video_render_and_capture_handle_hdr10_pq_and_transparent_rgba() {
         r > 100 && r < 220,
         "expected composited semi-transparent red, got {r}"
     );
+}
+
+#[test]
+fn video_render_vertical_padded_coded_frame_uses_zero_intermediate_bytes() {
+    use zencodec::frame::{ColorClaim, Frame, FrameGeometry, FrameInterpretation, Presentation};
+    use zencodec::plane::{PlanarLayout, PlaneBuf};
+    use zencodec::sample::ChromaSubsampling;
+    use zencodec_media::frame::OwnedPlanes;
+
+    // 64x40 coded 4:2:0 frame cropped vertically to 64x36 (like 1920x1088 -> 1920x1080).
+    let (coded_w, coded_h) = (64u32, 40u32);
+    let (vis_w, vis_h) = (64u32, 36u32);
+    let tb = TimeBase::new(1, 30).unwrap();
+    let bt709 = Cicp::new(1, 13, 1, false);
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    let cb_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420();
+    let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420();
+    let layout = PlanarLayout::new(
+        &[y_fmt, cb_fmt, cr_fmt],
+        ChromaSubsampling::Yuv420,
+        ChromaSiting::Left,
+    )
+    .unwrap();
+
+    let mut y_data = Vec::with_capacity((coded_w * coded_h) as usize);
+    for y in 0..coded_h {
+        for x in 0..coded_w {
+            y_data.push((16 + ((y * 5 + x * 3) % 219)) as u8);
+        }
+    }
+    let mut cb_data = Vec::with_capacity(((coded_w / 2) * (coded_h / 2)) as usize);
+    let mut cr_data = Vec::with_capacity(((coded_w / 2) * (coded_h / 2)) as usize);
+    for cy in 0..(coded_h / 2) {
+        for cx in 0..(coded_w / 2) {
+            cb_data.push((64 + ((cy * 7 + cx * 5) % 128)) as u8);
+            cr_data.push((80 + ((cy * 11 + cx * 3) % 128)) as u8);
+        }
+    }
+    let picture: Arc<dyn zencodec_media::frame::Picture> = Arc::new(OwnedPlanes::new(vec![
+        PlaneBuf::from_samples(y_data, coded_w, coded_h, y_fmt).unwrap(),
+        PlaneBuf::from_samples(cb_data, coded_w / 2, coded_h / 2, cb_fmt).unwrap(),
+        PlaneBuf::from_samples(cr_data, coded_w / 2, coded_h / 2, cr_fmt).unwrap(),
+    ]));
+
+    let full_frame = Frame::new(
+        Arc::clone(&picture),
+        Arc::new(
+            FrameInterpretation::new(FrameGeometry::full(coded_w, coded_h), layout.clone())
+                .with_color(ColorClaim::new(None, None, Some(bt709))),
+        ),
+        FrameTiming::at(Timestamp::new(0, tb)),
+        Presentation::default(),
+    );
+
+    let mut full_renderer = VideoRenderPlan::new(PixelFormat::RGBA8_SRGB);
+    let mut full_canvas = PixelBuf::new(coded_w, coded_h, PixelFormat::RGBA8_SRGB).unwrap();
+    full_renderer
+        .render(&full_frame, &mut full_canvas.as_view_mut())
+        .unwrap();
+
+    // Test both top-aligned (y=0..36) and vertically offset (y=3..39, odd origin!) vertical crops
+    // under a strict zero-byte StorageBudget.
+    for crop_y in [0u32, 3u32] {
+        let mut geom = FrameGeometry::full(coded_w, coded_h);
+        geom.crop = zencodec::PixelRect::new(0, crop_y, vis_w, vis_h);
+        let cropped_frame = Frame::new(
+            Arc::clone(&picture),
+            Arc::new(
+                FrameInterpretation::new(geom, layout.clone()).with_color(ColorClaim::new(
+                    None,
+                    None,
+                    Some(bt709),
+                )),
+            ),
+            FrameTiming::at(Timestamp::new(1, tb)),
+            Presentation::default(),
+        );
+
+        let zero_budget = StorageBudget::new(0, 0);
+        let mut zero_alloc_renderer =
+            VideoRenderPlan::new(PixelFormat::RGBA8_SRGB).with_storage(zero_budget.clone());
+        let mut vis_canvas = PixelBuf::new(vis_w, vis_h, PixelFormat::RGBA8_SRGB).unwrap();
+        zero_alloc_renderer
+            .render(&cropped_frame, &mut vis_canvas.as_view_mut())
+            .unwrap();
+        assert_eq!(zero_budget.reserved_bytes(), 0);
+        assert_eq!(zero_budget.reserved_objects(), 0);
+
+        for y in 0..vis_h {
+            assert_eq!(
+                vis_canvas.as_view().row(y),
+                full_canvas.as_view().row(crop_y + y),
+                "vertical-padded zero-alloc render diverged for crop_y={crop_y} at row {y}"
+            );
+        }
+    }
 }

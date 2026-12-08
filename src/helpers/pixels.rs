@@ -56,10 +56,7 @@ pub const fn codec_spec(layout: SampleLayout) -> PixelFormat {
 
 #[cfg(test)]
 pub(crate) fn signal_range(spec: &PixelFormat) -> SignalRange {
-    match *spec.color() {
-        ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => range,
-        _ => SignalRange::Full,
-    }
+    spec.range().unwrap_or(SignalRange::Full)
 }
 
 pub(crate) fn has_alpha(spec: &PixelFormat) -> bool {

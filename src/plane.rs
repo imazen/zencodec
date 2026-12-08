@@ -22,11 +22,13 @@
 //! assert_eq!(layout.plane_dimensions(1, 15, 9), Some((8, 5)));
 //! ```
 
-use zenpixels::{BitPacking, SampleType};
+#[cfg(test)]
+use zenpixels::BitPacking;
+use zenpixels::SampleType;
 
 pub use zenpixels::{
-    AlignedSamples, BufferError, LayoutError, PlanarLayout, PlanarView, PlanarViewMut, PlaneBuf,
-    PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, SampleStride,
+    AlignedSamples, BufferError, LayoutError, PlanarBuf, PlanarLayout, PlanarView, PlanarViewMut,
+    PlaneBuf, PlaneFormat, PlaneRole, PlaneView, PlaneViewMut, SampleStride,
 };
 
 /// Policy governing planar layout negotiation between a source layout and accepted layouts.
@@ -97,16 +99,7 @@ fn plane_effective_bits(pf: PlaneFormat) -> u8 {
         SampleType::F16 => 11,
         SampleType::F32 => 24,
         SampleType::F64 => 53,
-        sample => match pf.packing() {
-            BitPacking::Full => sample.bits(),
-            BitPacking::Lsb { bits }
-            | BitPacking::Msb { bits }
-            | BitPacking::Shifted { bits, .. } => bits.get(),
-            BitPacking::Bitfields { bits, .. } => {
-                bits.into_iter().filter(|&b| b > 0).min().unwrap_or(0)
-            }
-            _ => sample.bits(),
-        },
+        sample => pf.packing().code_bits(sample),
     }
 }
 

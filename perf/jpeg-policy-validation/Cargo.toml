@@ -40,8 +40,8 @@ zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
 # Paired exact-depth/conversion revision used by the qualified optional-control
 # native codecs and zenpipe checked-publication candidate.
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2c9da8764803049352bde16d73e72b1359cd3ed6" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2c9da8764803049352bde16d73e72b1359cd3ed6" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }

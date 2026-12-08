@@ -227,6 +227,18 @@ impl<D: StreamingDecode> DecoderStrips<D> {
             declaration,
         }
     }
+    /// Borrow the retained decoder.
+    pub fn decoder(&self) -> &D {
+        &self.decoder
+    }
+    /// Mutably borrow the retained decoder.
+    pub fn decoder_mut(&mut self) -> &mut D {
+        &mut self.decoder
+    }
+    /// Borrow the negotiated frame declaration.
+    pub fn declaration(&self) -> &zenpixels::FrameInfo<'static> {
+        &self.declaration
+    }
     /// Recover the retained decoder.
     pub fn into_inner(self) -> D {
         self.decoder

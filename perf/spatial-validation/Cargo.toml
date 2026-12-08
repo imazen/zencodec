@@ -38,8 +38,8 @@ zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
 zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21" }
 jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "db98054d19e0d0e167b23379dfe1e4a3c0ed1298" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "2c9da8764803049352bde16d73e72b1359cd3ed6" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "2c9da8764803049352bde16d73e72b1359cd3ed6" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }

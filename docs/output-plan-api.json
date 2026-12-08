@@ -1,6 +1,6 @@
 {
   "repository": "imazen/zenpixels",
-  "revision": "52d4042aa341d08cd59bdefe504f350493092282",
+  "revision": "2c9da8764803049352bde16d73e72b1359cd3ed6",
   "path": "zenpixels-convert/src/plan.rs",
   "line": 111,
   "policy": {
@@ -8,7 +8,7 @@
     "line": 179,
     "source_sha256": "bec67d17af8c119e7c1e9ef0d9ba7dfd1b4152c2b9865d8ee1f58fa1cc7dc9ec"
   },
-  "source_sha256": "fc71c862e1e7a52d48c18ee68a4cbac424466e3cf78eeec0da9294950fd0da23",
+  "source_sha256": "8a56c89b8531e4f0a6faee31b2320424bceddb69bacadef96d4ab8d56eeaf0dd",
   "surface": "use alloc::sync::Arc;\nuse how_far::Pulse;\nuse zenpixels::{PixelFormat, SampleClaims};\nuse zenpixels_convert::{CmsBackend, ColorServices, ConvertError, ConvertPolicy, DepthPolicy, DiffuseWhite, GamutPolicy, Nits, RowPlan};\nuse whereat::At;\n\nimpl RowPlan {\n    pub fn build(\n        src: impl AsRef<PixelFormat>,\n        dst: impl AsRef<PixelFormat>,\n        policy: &ConvertPolicy,\n        resolved_source_peak: Option<Nits>,\n    ) -> Result<Self, At<ConvertError>>;\n\n    pub fn build_with_pulse(\n        src: impl AsRef<PixelFormat>,\n        dst: impl AsRef<PixelFormat>,\n        policy: &ConvertPolicy,\n        resolved_source_peak: Option<Nits>,\n        pulse: Option<&dyn Pulse>,\n    ) -> Result<Self, At<ConvertError>>;\n\n    pub fn source_format(&self) -> &PixelFormat;\n\n    pub fn destination_format(&self) -> &PixelFormat;\n\n    pub const fn output_claims(&self) -> SampleClaims;\n\n    pub fn is_identity(&self) -> bool;\n\n    pub fn convert_row(\n        &self,\n        src_row: &[u8],\n        dst_row: &mut [u8],\n        width_pixels: u32,\n    ) -> Result<(), At<ConvertError>>;\n\n    pub fn convert_row_at(\n        &self,\n        row_index: u32,\n        src_row: &[u8],\n        dst_row: &mut [u8],\n        width_pixels: u32,\n    ) -> Result<(), At<ConvertError>>;\n}\n\nimpl ConvertPolicy {\n    pub fn lossless() -> Self;\n\n    pub fn working_linear() -> Self;\n\n    pub fn display_sdr(white: DiffuseWhite, sdr_peak: Nits) -> Self;\n\n    pub fn permissive() -> Self;\n\n    pub fn with_gamut(mut self, gamut: GamutPolicy) -> Self;\n\n    pub fn with_depth(mut self, depth: DepthPolicy) -> Self;\n\n    pub fn with_cms(mut self, cms: Arc<dyn CmsBackend>) -> Self;\n\n    pub fn with_color_services(mut self, services: &ColorServices) -> Self;\n\n    pub fn with_source_claims(mut self, facts: SampleClaims) -> Self;\n}\n",
   "sha256": "50a1b32c8b9ba4c87fd37765e6368d7b8c8a368747b114f96e413876a0965659"
 }

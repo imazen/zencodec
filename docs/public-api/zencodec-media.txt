@@ -6,28 +6,28 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-media.txt 736 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 54 lines (54 hidden + 0 excluded-feature)
+# files: zencodec-media.txt 732 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 54 lines (54 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                12
-#   pub types (struct/enum/trait/alias)       103
+#   pub types (struct/enum/trait/alias)       102
 #   pub consts/statics                         54
 #   free functions                             11
-#   inherent methods                          184
+#   inherent methods                          181
 #   struct fields                             112
 #   enum variants                             125
-#   re-exports                                 28
-#   trait roster entries (type × trait)       289
+#   re-exports                                 30
+#   trait roster entries (type × trait)       286
 #   conditional trait impls (verbatim)          3
 #   auto-trait-complete types                  58
-#   auto-trait exceptions                      22
+#   auto-trait exceptions                      21
 #
 # per-module pub lines:
 #   (root)                           62
 #   adapt                            27
 #   container                       105
-#   frame                            18
+#   frame                            16
 #   limits                           16
 #   packet                           55
 #   policy                            9
@@ -37,7 +37,7 @@
 #   timeline                         58
 #   track                            62
 
-## items (629 lines)
+## items (627 lines)
 
 pub mod zencodec_media
 pub mod adapt
@@ -195,17 +195,15 @@ pub use frame::FrameInterpretation
 pub use frame::FrameTiming
 pub use frame::MapError
 pub use frame::MappedPlanes
+pub use frame::OwnedPlanes
 pub use frame::Picture
 pub use frame::PixelRect
+pub use frame::PlanarBuf
 pub use frame::PlanarLayout
 pub use frame::PlanarView
 pub use frame::PlaneFormat
 pub use frame::PlaneRole
 pub use frame::Presentation
-pub struct frame::OwnedPlanes
-pub fn frame::OwnedPlanes::from_planar(zenpixels::planar::PlanarBuf) -> Self
-pub fn frame::OwnedPlanes::new(alloc::vec::Vec<zenpixels::plane::PlaneBuf>) -> Self
-pub fn frame::OwnedPlanes::planes(&self) -> &[zenpixels::plane::PlaneBuf]
 pub mod limits
 #[non_exhaustive] pub struct limits::MediaLimitExceeded
 pub limits::MediaLimitExceeded::kind: zencodec::limits::LimitKind
@@ -669,7 +667,7 @@ pub const fn track::VideoTrackInfo::new(u32, u32) -> Self
 pub const fn track::VideoTrackInfo::with_color(self, zenpixels::cicp::Cicp) -> Self
 pub const fn track::VideoTrackInfo::with_display(self, u32, u32) -> Self
 
-## trait impls (81 types)
+## trait impls (80 types)
 
 adapt::AdaptError<A, B>: Debug, Display
 adapt::Gray8: Clone, Debug, Default, adapt::CaptureFrame, adapt::RenderFrame
@@ -693,7 +691,6 @@ container::SeekScope: Clone, Copy, Debug, Eq, PartialEq
 container::SeekStatus: Clone, Copy, Debug, Eq, PartialEq
 container::SeekTarget: Clone, Copy, Debug
 container::SeekableDemuxerShim<D>: container::Demuxer, container::DynDemuxer
-frame::OwnedPlanes: Clone, Debug, zencodec::frame_storage::Picture
 limits::MediaLimitExceeded: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 limits::MediaLimits: Clone, Copy, Debug, Default, Eq, PartialEq
 packet::Discard: Clone, Copy, Debug, Eq, PartialEq
@@ -767,7 +764,6 @@ container::DemuxStage<'a, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindS
 container::DemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::MuxerShim<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::SeekableDemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-frame::OwnedPlanes: !RefUnwindSafe !UnwindSafe
 policy::Error: !RefUnwindSafe !UnwindSafe
 policy::VideoPolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 registry::MediaError: !RefUnwindSafe !UnwindSafe

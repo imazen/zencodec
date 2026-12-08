@@ -14,7 +14,6 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use core::num::NonZeroUsize;
 
 use zencodec::encode::BoxedError;
 use zencodec::plane::{PlanarLayout, PlaneBuf};
@@ -435,6 +434,8 @@ impl RenderFrame for VideoRenderPlan {
                 _ => false,
             };
 
+        const STRIP_LUMA_ROWS: u32 = 32;
+
         if direct_compatible {
             if !needs_halo_crop {
                 if planar
@@ -443,97 +444,126 @@ impl RenderFrame for VideoRenderPlan {
                 {
                     return Ok(());
                 }
+            } else if crop_off_x == 0 && crop.width == win.width {
+                // Vertical coded padding only (e.g. 1920x1088 -> 1920x1080): reconstruct the
+                // visible rows directly into `canvas` with zero intermediate allocation.
+                if planar
+                    .reconstruct_rows_into(crop_off_y, canvas, &self.reconstruction)
+                    .is_ok()
+                {
+                    return Ok(());
+                }
             } else {
+                // Horizontal crop with chroma halo: stream bounded 32-row strips rather than
+                // allocating a full-frame halo buffer.
+                let strip_h = STRIP_LUMA_ROWS.min(crop.height);
                 let bpp = canvas.format().layout().bytes_per_pixel();
                 let win_stride = (win.width as usize)
                     .checked_mul(bpp)
                     .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-                let total_bytes = win_stride
-                    .checked_mul(win.height as usize)
+                let strip_bytes = win_stride
+                    .checked_mul(strip_h as usize)
                     .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
                 let mut accounted_buf = match &self.storage {
                     Some(budget) => Some(
                         budget
-                            .bytes(total_bytes)
+                            .bytes(strip_bytes)
                             .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
                     ),
                     None => None,
                 };
                 let mut fallback_buf = if accounted_buf.is_none() {
                     Some(
-                        PixelBuf::new(win.width, win.height, canvas.format().clone())
+                        PixelBuf::new(win.width, strip_h, canvas.format().clone())
                             .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
                     )
                 } else {
                     None
                 };
-                let direct_ok = if let Some(owned) = &mut accounted_buf {
-                    let mut view = PixelViewMut::new(
-                        owned.as_mut_slice(),
-                        win.width,
-                        win.height,
-                        win_stride,
-                        canvas.format(),
-                    )
-                    .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    planar
-                        .reconstruct_into(&mut view, &self.reconstruction)
-                        .is_ok()
-                } else {
-                    let pb = fallback_buf.as_mut().expect("allocated above");
-                    planar
-                        .reconstruct_into(&mut pb.as_view_mut(), &self.reconstruction)
-                        .is_ok()
-                };
-                if direct_ok {
-                    let src_x_byte = crop_off_x * bpp;
-                    let copy_bytes = crop.width as usize * bpp;
-                    if let Some(owned) = &accounted_buf {
-                        let raw = owned.as_slice();
-                        for y in 0..crop.height {
-                            let sy = (crop_off_y + y) as usize;
-                            let start = sy * win_stride + src_x_byte;
-                            canvas.row_mut(y)[..copy_bytes]
-                                .copy_from_slice(&raw[start..start + copy_bytes]);
+                let src_x_byte = crop_off_x * bpp;
+                let copy_bytes = crop.width as usize * bpp;
+                let mut direct_ok = true;
+                let mut y0 = 0u32;
+                while y0 < crop.height {
+                    let strip_rows = strip_h.min(crop.height - y0);
+                    let mut strip_vm = if let Some(owned) = &mut accounted_buf {
+                        PixelViewMut::new(
+                            owned.as_mut_slice(),
+                            win.width,
+                            strip_h,
+                            win_stride,
+                            &self.canvas_format,
+                        )
+                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?
+                    } else {
+                        fallback_buf
+                            .as_mut()
+                            .expect("allocated above")
+                            .as_view_mut()
+                    };
+                    let mut strip_chunk = strip_vm
+                        .sub_rows_mut(0, strip_rows)
+                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
+                    if let Err(err) = planar.reconstruct_rows_into(
+                        crop_off_y + y0,
+                        &mut strip_chunk,
+                        &self.reconstruction,
+                    ) {
+                        if y0 == 0 {
+                            direct_ok = false;
+                            break;
                         }
-                    } else if let Some(pb) = &fallback_buf {
-                        let v = pb.as_view();
-                        for y in 0..crop.height {
-                            let src_row = v.row(crop_off_y + y);
-                            canvas.row_mut(y)[..copy_bytes]
-                                .copy_from_slice(&src_row[src_x_byte..src_x_byte + copy_bytes]);
-                        }
+                        return Err(box_err(MediaBridgeError::Convert(*err.error())));
                     }
+                    let v = strip_chunk.as_view();
+                    for dy in 0..strip_rows {
+                        let src_row = v.row(dy);
+                        canvas.row_mut(y0 + dy)[..copy_bytes]
+                            .copy_from_slice(&src_row[src_x_byte..src_x_byte + copy_bytes]);
+                    }
+                    y0 += strip_rows;
+                }
+                if direct_ok {
                     return Ok(());
                 }
             }
         }
 
         // General color-managed / gamut / transfer / tone-map / dithering path:
-        // stream visible crop rows in 32-luma-row strips (each expanded by its exact
-        // chroma-siting halo window) so peak F32 scratch stays O(width * 32) instead of
-        // allocating a full-frame F32 intermediate (e.g. ~0.8 MiB vs 99.5 MB / 94.9 MiB for 4K).
-        const STRIP_LUMA_ROWS: u32 = 32;
+        // reuse ONE 32-luma-row F32 strip buffer and reconstruct visible rows directly from
+        // `planar` via `reconstruct_rows_into` (reading halo rows without materializing them).
+        let f32_layout = match (is_mono, has_alpha) {
+            (true, true) => SampleLayout::GRAYAF32,
+            (true, false) => SampleLayout::GRAYF32,
+            (false, true) => SampleLayout::RGBAF32,
+            (false, false) => SampleLayout::RGBF32,
+        };
+        let f32_fmt = planar
+            .reconstructed_format(f32_layout)
+            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
         let strip_h = STRIP_LUMA_ROWS.min(crop.height);
-        let max_strip_win_h = if vy_chroma > 1 {
-            strip_h.saturating_add(3 * u32::from(vy_chroma))
-        } else {
-            strip_h
-        }
-        .min(win.height);
-        let f32_channels = if has_alpha { 4usize } else { 3usize };
-        let strip_f32_bytes = (win.width as usize)
-            .checked_mul(max_strip_win_h as usize)
-            .and_then(|px| px.checked_mul(f32_channels))
-            .and_then(|c| c.checked_mul(core::mem::size_of::<f32>()))
+        let src_bpp = f32_fmt.layout().bytes_per_pixel();
+        let f32_stride = (win.width as usize)
+            .checked_mul(src_bpp)
             .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-        let _f32_reservation = match &self.storage {
+        let strip_f32_bytes = f32_stride
+            .checked_mul(strip_h as usize)
+            .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+        let mut accounted_f32 = match &self.storage {
             Some(budget) => Some(
                 budget
-                    .reserve_backing(strip_f32_bytes, NonZeroUsize::MIN)
+                    .bytes(strip_f32_bytes)
                     .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
             ),
             None => None,
+        };
+        let mut fallback_f32 = if accounted_f32.is_none() {
+            Some(
+                PixelBuf::new(win.width, strip_h, f32_fmt.clone())
+                    .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
+            )
+        } else {
+            None
         };
 
         // Policy depth/range/gamut were already enforced above against `reconstructed_src_fmt`.
@@ -548,10 +578,15 @@ impl RenderFrame for VideoRenderPlan {
         if !max_src_sample.is_float() {
             f32_policy.source_claims.float = FloatClaims::UNIT_INTERVAL;
         }
+        let row_plan = RowPlan::build(&f32_fmt, canvas.format(), &f32_policy, None)
+            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+
         let w = canvas.width();
         let h = canvas.height();
         let dst_bpp = canvas.format().layout().bytes_per_pixel();
         let dst_row_bytes = w as usize * dst_bpp;
+        let src_x_byte = crop_off_x * src_bpp;
+        let src_row_bytes = crop.width as usize * src_bpp;
         // Preserve absolute coded-frame coordinates `(crop.x + x, crop.y + y)` on BOTH axes
         // so spatially-indexed quantization (`DepthPolicy::OrderedDither`, 4×4 Bayer phase)
         // matches full-frame reconstruction followed by cropping with 0-bit exactness.
@@ -561,85 +596,38 @@ impl RenderFrame for VideoRenderPlan {
             0
         };
 
-        let mut row_plan: Option<RowPlan> = None;
         let mut accounted_pad: Option<OwnedStorage<u8>> = None;
         let mut unbudgeted_pad: Option<Vec<u8>> = None;
-        let mut strip_views: Vec<PlaneView<'_>> = Vec::with_capacity(interp.layout.plane_count());
-        let src_color_saved = planar.color().cloned();
         let mut y0 = 0u32;
         while y0 < h {
-            let strip_rows = STRIP_LUMA_ROWS.min(h - y0);
-            let strip_crop = zencodec_media::frame::PixelRect {
-                x: crop.x,
-                y: crop.y + y0,
-                width: crop.width,
-                height: strip_rows,
+            let strip_rows = strip_h.min(h - y0);
+            let mut strip_vm = if let Some(owned) = &mut accounted_f32 {
+                PixelViewMut::new(
+                    owned.as_mut_slice(),
+                    win.width,
+                    strip_h,
+                    f32_stride,
+                    &f32_fmt,
+                )
+                .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?
+            } else {
+                fallback_f32
+                    .as_mut()
+                    .expect("allocated above")
+                    .as_view_mut()
             };
-            let strip_win = halo_window(
-                interp.geometry.coded_width,
-                interp.geometry.coded_height,
-                strip_crop,
-                hx_chroma,
-                vy_chroma,
-            )?;
-            strip_views.clear();
-            for (idx, &pf) in interp.layout.planes().iter().enumerate() {
-                let (hx, vy) = pf.subsampling_divisors();
-                let (ew, eh) = pf
-                    .cropped_plane_dimensions(strip_win)
-                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-                let plane_rect = PixelRect::new(
-                    strip_win.x / u32::from(hx),
-                    strip_win.y / u32::from(vy),
-                    ew,
-                    eh,
-                );
-                let plane = mapped
-                    .plane(idx)
-                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-                let cropped = plane
-                    .crop(plane_rect)
-                    .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                strip_views.push(cropped);
-            }
-            let mut strip_planar = PlanarView::new_with_crop_origin(
-                strip_win.width,
-                strip_win.height,
-                (strip_win.x, strip_win.y),
-                interp.layout.siting(),
-                &strip_views,
-            )
-            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?
-            .with_matrix_coefficients(cicp.matrix())
-            .with_range_override(range);
-            if let Some(cs) = src_color_saved.as_ref() {
-                strip_planar = strip_planar.with_color_ref(cs);
-            }
-            if has_alpha {
-                strip_planar = strip_planar.with_alpha_override(AlphaMode::Straight);
-            }
-            let f32_buf = strip_planar
-                .reconstruct_f32(&self.reconstruction)
+            let mut chunk_vm = strip_vm
+                .sub_rows_mut(0, strip_rows)
+                .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
+            planar
+                .reconstruct_rows_into(crop_off_y + y0, &mut chunk_vm, &self.reconstruction)
                 .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
-            if row_plan.is_none() {
-                row_plan = Some(
-                    RowPlan::build(f32_buf.format(), canvas.format(), &f32_policy, None)
-                        .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?,
-                );
-            }
-            let plan_ref = row_plan.as_ref().expect("built on first strip");
-            let f32_view = f32_buf.as_view();
-            let src_bpp = f32_buf.format().layout().bytes_per_pixel();
-            let strip_crop_off_x = (strip_crop.x - strip_win.x) as usize;
-            let strip_crop_off_y = strip_crop.y - strip_win.y;
-            let src_x_byte = strip_crop_off_x * src_bpp;
-            let src_row_bytes = crop.width as usize * src_bpp;
+            let f32_view = chunk_vm.as_view();
 
             if x_phase_lead == 0 {
                 for dy in 0..strip_rows {
-                    let src_row = &f32_view.row(strip_crop_off_y + dy)
-                        [src_x_byte..src_x_byte + src_row_bytes];
-                    plan_ref
+                    let src_row = &f32_view.row(dy)[src_x_byte..src_x_byte + src_row_bytes];
+                    row_plan
                         .convert_row_at(
                             crop.y + y0 + dy,
                             src_row,
@@ -689,17 +677,15 @@ impl RenderFrame for VideoRenderPlan {
                 };
                 let (src_pad, dst_pad) = pad_slice.split_at_mut(src_pad_len);
                 for dy in 0..strip_rows {
-                    let src_row = &f32_view.row(strip_crop_off_y + dy)
-                        [src_x_byte..src_x_byte + src_row_bytes];
+                    let src_row = &f32_view.row(dy)[src_x_byte..src_x_byte + src_row_bytes];
                     src_pad[src_lead_bytes..].copy_from_slice(src_row);
-                    plan_ref
+                    row_plan
                         .convert_row_at(crop.y + y0 + dy, src_pad, dst_pad, padded_w)
                         .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
                     canvas.row_mut(y0 + dy)[..dst_row_bytes]
                         .copy_from_slice(&dst_pad[dst_lead_bytes..]);
                 }
             }
-            drop(f32_buf);
             y0 += strip_rows;
         }
         Ok(())
@@ -831,12 +817,13 @@ impl VideoCapturePlan {
         self.scratch = None;
     }
 
-    fn validated_video_config(
+    fn validated_video_config<'a>(
         &self,
-        config: &CodecConfig,
-    ) -> Result<zencodec_media::track::VideoTrackInfo, BoxedError> {
+        config: &'a CodecConfig,
+    ) -> Result<&'a zencodec_media::track::VideoTrackInfo, BoxedError> {
         let video = config
             .video
+            .as_ref()
             .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
         if let Some(cfg_color) = video.color
             && cfg_color != self.signal
