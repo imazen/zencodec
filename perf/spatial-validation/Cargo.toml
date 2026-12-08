@@ -19,9 +19,9 @@ zencodec-io = { path = "../../zencodec-io", features = ["std"] }
 zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta", features = ["inventory"], optional = true }
 tiff = { version = "0.11.3", git = "https://github.com/lilith/image-tiff", rev = "10a3b6b2fa88eb5943525066a989ea9e64e644d5", default-features = false, features = ["lzw", "deflate"] }
-zenjxl-decoder = { version = "0.4.0", git = "https://github.com/imazen/zenjxl-decoder", rev = "e1c366b089b29511ef66f1b5af5d9e208dbff5d1", default-features = false }
-zenjxl = { git = "https://github.com/imazen/zenjxl", rev = "d5c61172a28f80168ba2f68d698a7e42e264db4c", default-features = false, features = ["collections"] }
-jxl-encoder = { version = "0.5.0", git = "https://github.com/imazen/jxl-encoder", rev = "6618b8e35741606e644878665b5cb112c1a6be4a", default-features = false, features = ["std"] }
+zenjxl-decoder = { version = "0.4.0", git = "https://github.com/imazen/zenjxl-decoder", rev = "4a0673942a7f0535f9995be5830d648c567cbc2d", default-features = false }
+zenjxl = { git = "https://github.com/imazen/zenjxl", rev = "e5145ab5d2fc160afdd876268575a19945a03986", default-features = false, features = ["collections"] }
+jxl-encoder = { version = "0.5.0", git = "https://github.com/imazen/jxl-encoder", rev = "a72ca72ad35ba484f686997c2c5df58eb8925e63", default-features = false, features = ["std"] }
 codec-corpus = "1.1.0"
 bytemuck = "1.25.2"
 serde_json = "1.0.151"
@@ -36,10 +36,10 @@ zencodec = { path = "../.." }
 zencodec-io = { path = "../../zencodec-io" }
 zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
-zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "e1c366b089b29511ef66f1b5af5d9e208dbff5d1" }
-jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "6618b8e35741606e644878665b5cb112c1a6be4a" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
+zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "4a0673942a7f0535f9995be5830d648c567cbc2d" }
+jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "a72ca72ad35ba484f686997c2c5df58eb8925e63" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }

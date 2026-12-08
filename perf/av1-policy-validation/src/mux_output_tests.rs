@@ -22,7 +22,7 @@ fn track(config: &CodecConfig) -> TrackInfo {
         0,
         config.codec.clone(),
         config.time_base,
-        config.video.unwrap(),
+        config.video.clone().unwrap(),
     )
     .with_config_epoch(config.epoch);
     if let Some(private) = &config.private {

@@ -431,7 +431,7 @@ pub(super) fn decode_next_details(
         decoder,
         planes,
         timecode,
-        layer,
+        layer: layer?,
         name: header.name,
     })
 }

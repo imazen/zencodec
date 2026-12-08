@@ -361,7 +361,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jxl-encoder"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=6618b8e35741606e644878665b5cb112c1a6be4a#6618b8e35741606e644878665b5cb112c1a6be4a"
+source = "git+https://github.com/imazen/jxl-encoder?rev=a72ca72ad35ba484f686997c2c5df58eb8925e63#a72ca72ad35ba484f686997c2c5df58eb8925e63"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -379,7 +379,7 @@ dependencies = [
 [[package]]
 name = "jxl-encoder-macros"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=6618b8e35741606e644878665b5cb112c1a6be4a#6618b8e35741606e644878665b5cb112c1a6be4a"
+source = "git+https://github.com/imazen/jxl-encoder?rev=a72ca72ad35ba484f686997c2c5df58eb8925e63#a72ca72ad35ba484f686997c2c5df58eb8925e63"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "jxl-encoder-simd"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=6618b8e35741606e644878665b5cb112c1a6be4a#6618b8e35741606e644878665b5cb112c1a6be4a"
+source = "git+https://github.com/imazen/jxl-encoder?rev=a72ca72ad35ba484f686997c2c5df58eb8925e63#a72ca72ad35ba484f686997c2c5df58eb8925e63"
 dependencies = [
  "archmage",
  "libm",
@@ -554,12 +554,6 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
-
-[[package]]
-name = "paste"
-version = "1.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pastey"
@@ -1028,7 +1022,7 @@ dependencies = [
 [[package]]
 name = "zenjxl"
 version = "0.3.0"
-source = "git+https://github.com/imazen/zenjxl?rev=d5c61172a28f80168ba2f68d698a7e42e264db4c#d5c61172a28f80168ba2f68d698a7e42e264db4c"
+source = "git+https://github.com/imazen/zenjxl?rev=e5145ab5d2fc160afdd876268575a19945a03986#e5145ab5d2fc160afdd876268575a19945a03986"
 dependencies = [
  "bytemuck",
  "enough",
@@ -1047,17 +1041,19 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder"
 version = "0.4.0"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=e1c366b089b29511ef66f1b5af5d9e208dbff5d1#e1c366b089b29511ef66f1b5af5d9e208dbff5d1"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=4a0673942a7f0535f9995be5830d648c567cbc2d#4a0673942a7f0535f9995be5830d648c567cbc2d"
 dependencies = [
  "aligned-vec",
+ "archmage",
  "array-init",
  "atomic_refcell",
  "bytemuck",
  "byteorder",
  "enough",
+ "magetypes",
  "num-derive",
  "num-traits",
- "paste",
+ "pastey",
  "smallvec",
  "thiserror",
  "whereat",
@@ -1068,7 +1064,7 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder-macros"
 version = "0.3.9"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=e1c366b089b29511ef66f1b5af5d9e208dbff5d1#e1c366b089b29511ef66f1b5af5d9e208dbff5d1"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=4a0673942a7f0535f9995be5830d648c567cbc2d#4a0673942a7f0535f9995be5830d648c567cbc2d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1078,10 +1074,10 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder-simd"
 version = "0.3.9"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=e1c366b089b29511ef66f1b5af5d9e208dbff5d1#e1c366b089b29511ef66f1b5af5d9e208dbff5d1"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=4a0673942a7f0535f9995be5830d648c567cbc2d#4a0673942a7f0535f9995be5830d648c567cbc2d"
 dependencies = [
  "archmage",
- "paste",
+ "pastey",
 ]
 
 [[package]]
@@ -1095,7 +1091,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
+source = "git+https://github.com/imazen/zenpixels?rev=060f89ce8cb7be40be0db0ecfe585ca1dfd07127#060f89ce8cb7be40be0db0ecfe585ca1dfd07127"
 dependencies = [
  "bytemuck",
  "rgb",
@@ -1105,7 +1101,7 @@ dependencies = [
 [[package]]
 name = "zenpixels-convert"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=15c63d8191fb44dbbdceb780bff405e540d08ab0#15c63d8191fb44dbbdceb780bff405e540d08ab0"
+source = "git+https://github.com/imazen/zenpixels?rev=060f89ce8cb7be40be0db0ecfe585ca1dfd07127#060f89ce8cb7be40be0db0ecfe585ca1dfd07127"
 dependencies = [
  "archmage",
  "bytemuck",

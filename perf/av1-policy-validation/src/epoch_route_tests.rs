@@ -143,7 +143,7 @@ fn epoch_route_native_changes_prepare_once_preserve_input_context_and_drain_befo
                 frames[at].timing().pts.unwrap().base()
             );
             assert_eq!(
-                segment.config.video.unwrap().color,
+                segment.config.video.as_ref().unwrap().color,
                 frames[at].interpretation().color.resolved
             );
             for (packet, input) in segment.packets.iter().zip(&segment.inputs) {
@@ -220,7 +220,7 @@ fn epoch_route_fixed_committed_output_refuses_before_new_frame_acceptance() {
     operation
         .publish_header(
             |config| {
-                let video = config.video.unwrap();
+                let video = config.video.as_ref().unwrap();
                 published.extend(ivf_header(
                     video.coded_width,
                     video.coded_height,
@@ -449,7 +449,7 @@ fn epoch_route_partial_header_failure_and_unwind_cannot_resume_or_undo_publicati
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             operation.publish_header(
                 |config| {
-                    let video = config.video.unwrap();
+                    let video = config.video.as_ref().unwrap();
                     let bytes =
                         ivf_header(video.coded_width, video.coded_height, config.time_base, 6);
                     published.extend_from_slice(&bytes[..13]);

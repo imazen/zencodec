@@ -23,16 +23,16 @@ zencodec-coroutine = { path = "../../zencodec-coroutine", version = "0.1.0" }
 zenmeta = { path = "../../zenmeta", features = ["rewrite", "xmp"] }
 zenpixels = ">=0.6.0, <0.8.0"
 zenpixels-convert = { version = ">=0.6.0, <0.8.0", features = ["icc-db"] }
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "fbc9099ecc80cb015604be99d1789faf69e1411e", features = ["controlled-decode", "metadata-rewrite", "extended-metadata"] }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "61ae17d6badcb8d98612a4f8bee10a3c9f5a15d6", features = ["controlled-decode", "metadata-rewrite", "extended-metadata"] }
 
-zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "1ba63cc62ae218570d60fdf4ac878c3a9c6ad3a3", default-features = false, features = ["std", "cms", "jpeg", "png", "checked-transcode-async"] }
+zencodecs = { git = "https://github.com/imazen/zenpipe", rev = "614efe97ed5d3187394766dec6cfc047c321e9e7", default-features = false, features = ["std", "cms", "jpeg", "png", "checked-transcode-async"] }
 
 [patch.crates-io]
 # Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
 # Paired PNG requires the unpublished 0.4 DEFLATE family.
 zenflate = { git = "https://github.com/imazen/zenflate", rev = "7270e38faca9cdbae793938fa229d40ac4fe4c39" }
-zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "fbc9099ecc80cb015604be99d1789faf69e1411e" }
-zenpng = { git = "https://github.com/imazen/zenpng", rev = "792bff84e145c1ac0fabad50d9605c139865f883" }
+zenjpeg = { git = "https://github.com/imazen/zenjpeg", rev = "61ae17d6badcb8d98612a4f8bee10a3c9f5a15d6" }
+zenpng = { git = "https://github.com/imazen/zenpng", rev = "f4503a696431177fd38c9300b37b538dc2a0f029" }
 zencodec = { path = "../.." }
 zencodec-io = { path = "../../zencodec-io" }
 zencodec-coroutine = { path = "../../zencodec-coroutine" }
@@ -40,8 +40,8 @@ zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
 # Paired exact-depth/conversion revision used by the qualified optional-control
 # native codecs and zenpipe checked-publication candidate.
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
 
 [patch."https://github.com/imazen/zencodec"]
 zencodec = { path = "../.." }

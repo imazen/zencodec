@@ -223,7 +223,10 @@ fn check_owner(name: &str) {
     assert_eq!(mapped_planes(&image), mapped_planes(&expected));
     image
         .with_pixels(|pixels| {
-            assert_eq!(pixels.as_strided_bytes().as_ptr() as usize, addresses[0]);
+            assert_eq!(
+                pixels.as_strided().expect("contiguous view").0.as_ptr() as usize,
+                addresses[0]
+            );
             let copy = zenpixels_convert::RowPlan::build(
                 pixels.format(),
                 pixels.format(),

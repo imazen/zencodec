@@ -77,7 +77,10 @@ fn exact(source: &ImageOutput, output: &ImageOutput) {
         let (bytes, bpp) = match (&original.samples, &actual.samples) {
             (Samples::Pixels(a), Samples::Pixels(b)) => {
                 assert_eq!(a.format(), b.format());
-                (b.as_strided_bytes(), b.format().layout().bytes_per_pixel())
+                (
+                    b.as_strided().expect("contiguous view").0,
+                    b.format().layout().bytes_per_pixel(),
+                )
             }
             (Samples::Values(a), Samples::Values(b)) => {
                 assert_eq!(a.grid(), AuxiliaryGrid::ColorSamples);

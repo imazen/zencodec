@@ -386,7 +386,7 @@ pub(crate) fn encode<R: PolicyResolver + ?Sized>(
         let selected = engine
             .resolve(
                 Facts::Execution(ExecutionFacts {
-                    resident_input: pixels.as_strided_bytes().len() as u64,
+                    resident_input: pixels.as_strided().expect("contiguous view").0.len() as u64,
                     source_length: None,
                     network: false,
                 }),

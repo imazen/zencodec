@@ -369,15 +369,16 @@ impl<'a> Prepared<'a> {
                     {
                         return Err(failed(Stage::Execute, &report, Refusal::Mapping));
                     }
-                    let [ys, us, vs] = [
-                        self.planes[0].stride_bytes(),
-                        self.planes[1].stride_bytes(),
-                        self.planes[2].stride_bytes(),
-                    ];
-                    let [y, u, v] = [
-                        self.planes[0].data(),
-                        self.planes[1].data(),
-                        self.planes[2].data(),
+                    let [(y, ys), (u, us), (v, vs)] = [
+                        self.planes[0]
+                            .as_strided()
+                            .ok_or_else(|| failed(Stage::Execute, &report, Refusal::Mapping))?,
+                        self.planes[1]
+                            .as_strided()
+                            .ok_or_else(|| failed(Stage::Execute, &report, Refusal::Mapping))?,
+                        self.planes[2]
+                            .as_strided()
+                            .ok_or_else(|| failed(Stage::Execute, &report, Refusal::Mapping))?,
                     ];
                     let scratch = bytemuck::cast_slice_mut(scratch_bytes);
                     for row in 0..crop.height as usize {
@@ -442,22 +443,33 @@ impl<'a> Prepared<'a> {
                         }
                     }
                 } else {
-                    if self.planes.iter().any(|p| {
-                        p.format().sample() != SampleType::U16
-                            || !p.stride_bytes().is_multiple_of(2)
-                    }) {
+                    let [(yb, ybs), (ub, ubs), (vb, vbs)] = [
+                        self.planes[0]
+                            .as_strided()
+                            .ok_or_else(|| failed(Stage::Execute, &report, Refusal::Mapping))?,
+                        self.planes[1]
+                            .as_strided()
+                            .ok_or_else(|| failed(Stage::Execute, &report, Refusal::Mapping))?,
+                        self.planes[2]
+                            .as_strided()
+                            .ok_or_else(|| failed(Stage::Execute, &report, Refusal::Mapping))?,
+                    ];
+                    if self
+                        .planes
+                        .iter()
+                        .any(|p| p.format().sample() != SampleType::U16)
+                        || !ybs.is_multiple_of(2)
+                        || !ubs.is_multiple_of(2)
+                        || !vbs.is_multiple_of(2)
+                    {
                         return Err(failed(Stage::Execute, &report, Refusal::Mapping));
                     }
-                    let [ys, us, vs] = [
-                        self.planes[0].stride_bytes() / 2,
-                        self.planes[1].stride_bytes() / 2,
-                        self.planes[2].stride_bytes() / 2,
-                    ];
-                    let y: &[u16] = bytemuck::try_cast_slice(self.planes[0].data())
+                    let [ys, us, vs] = [ybs / 2, ubs / 2, vbs / 2];
+                    let y: &[u16] = bytemuck::try_cast_slice(yb)
                         .map_err(|_| failed(Stage::Execute, &report, Refusal::Mapping))?;
-                    let u: &[u16] = bytemuck::try_cast_slice(self.planes[1].data())
+                    let u: &[u16] = bytemuck::try_cast_slice(ub)
                         .map_err(|_| failed(Stage::Execute, &report, Refusal::Mapping))?;
-                    let v: &[u16] = bytemuck::try_cast_slice(self.planes[2].data())
+                    let v: &[u16] = bytemuck::try_cast_slice(vb)
                         .map_err(|_| failed(Stage::Execute, &report, Refusal::Mapping))?;
                     let scratch = bytemuck::cast_slice_mut(scratch_bytes);
                     for row in 0..crop.height as usize {

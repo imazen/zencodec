@@ -65,7 +65,7 @@ pub(crate) fn mapped_planes(image: &ImageOutput) -> Vec<crate::jxl_items::Plane>
             let (channels, bytes) = match plane.samples {
                 Samples::Pixels(p) => (
                     p.format().layout().order().channels(),
-                    p.as_strided_bytes().to_vec(),
+                    p.as_strided().expect("contiguous view").0.to_vec(),
                 ),
                 Samples::Values(v) => (1, v.as_strided_bytes().to_vec()),
                 _ => panic!("unexpected JXL sample variant"),

@@ -326,7 +326,15 @@ fn native_controlled_completion_retains_descriptive_metadata_and_extras() {
             sink.into_buffer().expect("driver finished the sink"),
             details,
         );
-        assert_eq!(output.pixels().as_strided_bytes().as_ptr(), storage);
+        assert_eq!(
+            output
+                .pixels()
+                .as_strided()
+                .expect("contiguous view")
+                .0
+                .as_ptr(),
+            storage
+        );
         assert_eq!(output.metadata(), direct.metadata());
         assert_eq!(output.pixels().format(), direct.pixels().format());
         for y in 0..direct.height() {

@@ -4,31 +4,51 @@ use crate::http_source::{Failure, FailureKind, HttpSource};
 #[test]
 fn http_snapshot_collection_limits_keep_inspection_and_smaller_children_available() {
     use crate::collection_factories::TiffFactory;
-    use zencodec::{CodecSet, ImageFormat, LimitExceeded, ResourceLimits, SharedPulse,
-        collection::OpenRequest, operation::PolicySet, source::ReadAtShim};
+    use zencodec::{
+        CodecSet, ImageFormat, LimitExceeded, ResourceLimits, SharedPulse, collection::OpenRequest,
+        operation::PolicySet, source::ReadAtShim,
+    };
     let (bytes, refs) = nested_fixture(true, true, false);
     let name = "collection-limits";
     write_fixture(name, &bytes);
     let mut source = ReadAtShim(HttpSource::open(url("stable", name, 0), 65536).unwrap());
-    let codecs = CodecSet::new().with_collection(TiffFactory(Allowances::default()))
+    let codecs = CodecSet::new()
+        .with_collection(TiffFactory(Allowances::default()))
         .with_limits(ResourceLimits::none().with_max_width(refs[1].width));
-    let mut images = codecs.open_collection(
-        ImageFormat::Tiff, &mut source, OpenRequest::new(Composition::Composited, 32),
-        PolicySet::new(), SharedPulse::default(),
-    ).unwrap();
+    let mut images = codecs
+        .open_collection(
+            ImageFormat::Tiff,
+            &mut source,
+            OpenRequest::new(Composition::Composited, 32),
+            PolicySet::new(),
+            SharedPulse::default(),
+        )
+        .unwrap();
     let mut roots = images.images().unwrap();
     let root = images.next(&mut roots).unwrap().unwrap();
-    assert_eq!(images.describe(&root).unwrap().stored_size, (refs[0].width, refs[0].height));
+    assert_eq!(
+        images.describe(&root).unwrap().stored_size,
+        (refs[0].width, refs[0].height)
+    );
     let error = images.decode(&root, &ImageRequest::new()).unwrap_err();
-    assert_eq!(zencodec::find_cause::<LimitExceeded>(&error), Some(&LimitExceeded::Width {
-        actual: refs[0].width, max: refs[1].width,
-    }));
+    assert_eq!(
+        zencodec::find_cause::<LimitExceeded>(&error),
+        Some(&LimitExceeded::Width {
+            actual: refs[0].width,
+            max: refs[1].width,
+        })
+    );
     assert_eq!(images.report().decisions().count(), 0);
     assert!(!images.is_finished());
     let mut children = images.children(&root).unwrap();
     let child = images.next(&mut children).unwrap().unwrap();
     let output = images.decode(&child, &ImageRequest::new()).unwrap();
-    assert_eq!(output.with_pixels(|p| p.as_contiguous_bytes().unwrap().to_vec()).unwrap(), refs[1].bytes);
+    assert_eq!(
+        output
+            .with_pixels(|p| p.as_contiguous_bytes().unwrap().to_vec())
+            .unwrap(),
+        refs[1].bytes
+    );
     assert_eq!(images.report().decisions().count(), 1);
 }
 
@@ -46,11 +66,15 @@ fn http_snapshot_collection_factory_preserves_positional_selection() {
         let attempts = source.attempts.clone();
         let mut source = ReadAtShim(source);
         let factories = CodecSet::new().with_collection(TiffFactory(Allowances::default()));
-        let mut images = factories.open_collection(
-            ImageFormat::Tiff, &mut source,
-            OpenRequest::new(Composition::Composited, 32),
-            PolicySet::new(), SharedPulse::default(),
-        ).unwrap();
+        let mut images = factories
+            .open_collection(
+                ImageFormat::Tiff,
+                &mut source,
+                OpenRequest::new(Composition::Composited, 32),
+                PolicySet::new(),
+                SharedPulse::default(),
+            )
+            .unwrap();
         let mut roots = images.images().unwrap();
         let root = images.next(&mut roots).unwrap().unwrap();
         let description = images.describe(&root).unwrap();
@@ -58,7 +82,13 @@ fn http_snapshot_collection_factory_preserves_positional_selection() {
         let output = images.decode(&root, &ImageRequest::new());
         if mode == "stable" {
             final_read = attempts.get();
-            assert_eq!(output.unwrap().with_pixels(|p| p.as_strided_bytes().to_vec()).unwrap(), refs[0].bytes);
+            assert_eq!(
+                output
+                    .unwrap()
+                    .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
+                    .unwrap(),
+                refs[0].bytes
+            );
         } else {
             let expected = match mode {
                 "change" => FailureKind::Status(412),
@@ -69,9 +99,20 @@ fn http_snapshot_collection_factory_preserves_positional_selection() {
             assert_cause(&error, expected);
             assert_eq!(error.error().stop_reason(), None);
             let before = attempts.get();
-            assert_cause(&images.decode(&root, &ImageRequest::new()).err().unwrap(), expected);
-            assert_eq!(attempts.get(), before, "terminal source retried transport I/O");
-            assert_eq!(images.report().decisions().count(), 0, "failed native output reached publication policy");
+            assert_cause(
+                &images.decode(&root, &ImageRequest::new()).err().unwrap(),
+                expected,
+            );
+            assert_eq!(
+                attempts.get(),
+                before,
+                "terminal source retried transport I/O"
+            );
+            assert_eq!(
+                images.report().decisions().count(),
+                0,
+                "failed native output reached publication policy"
+            );
         }
     }
 }
@@ -79,9 +120,13 @@ fn http_snapshot_collection_factory_preserves_positional_selection() {
 #[test]
 fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
     use crate::collection_factories::TiffFactory;
-    use zencodec::{CodecSet, ImageFormat, SharedPulse,
-        collection::OpenRequest, operation::PolicySet,
-        source::{ReadAtShim, SliceReadAt}, storage::StorageBudget};
+    use zencodec::{
+        CodecSet, ImageFormat, SharedPulse,
+        collection::OpenRequest,
+        operation::PolicySet,
+        source::{ReadAtShim, SliceReadAt},
+        storage::StorageBudget,
+    };
     use zencodec_render::Renderer;
     use zenpixels_convert::MoxCms;
 
@@ -94,19 +139,26 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
     // The returned owner must survive both the collection and its source.
     let reference = {
         let mut source = ReadAtShim(SliceReadAt::new(&bytes));
-        let mut images = codecs.open_collection(
-            ImageFormat::Tiff, &mut source, OpenRequest::new(Composition::Composited, 32),
-            PolicySet::new(), SharedPulse::default(),
-        ).unwrap();
+        let mut images = codecs
+            .open_collection(
+                ImageFormat::Tiff,
+                &mut source,
+                OpenRequest::new(Composition::Composited, 32),
+                PolicySet::new(),
+                SharedPulse::default(),
+            )
+            .unwrap();
         let image = renderer.render_first(&mut images).unwrap().unwrap();
         assert_eq!(images.report().decisions().count(), 1);
         image
     };
-    let expected = reference.with_pixels(|p| {
-        assert_eq!((p.width(), p.height()), (5, 7));
-        assert_eq!(p.format(), &zenpixels::PixelFormat::RGBA8_SRGB);
-        p.as_strided_bytes().to_vec()
-    }).unwrap();
+    let expected = reference
+        .with_pixels(|p| {
+            assert_eq!((p.width(), p.height()), (5, 7));
+            assert_eq!(p.format(), &zenpixels::PixelFormat::RGBA8_SRGB);
+            p.as_strided().expect("contiguous view").0.to_vec()
+        })
+        .unwrap();
     drop(reference);
     assert_eq!(budget.reserved_bytes(), 0);
     let mut final_read = 0;
@@ -114,10 +166,15 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
         let source = HttpSource::open(url(mode, name, final_read), 65536).unwrap();
         let attempts = source.attempts.clone();
         let mut source = ReadAtShim(source);
-        let mut images = codecs.open_collection(
-            ImageFormat::Tiff, &mut source, OpenRequest::new(Composition::Composited, 32),
-            PolicySet::new(), SharedPulse::default(),
-        ).unwrap();
+        let mut images = codecs
+            .open_collection(
+                ImageFormat::Tiff,
+                &mut source,
+                OpenRequest::new(Composition::Composited, 32),
+                PolicySet::new(),
+                SharedPulse::default(),
+            )
+            .unwrap();
         let output = renderer.render_first(&mut images);
         if mode == "stable" {
             final_read = attempts.get();
@@ -125,7 +182,12 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
             assert_eq!(images.report().decisions().count(), 1);
             drop(images);
             drop(source);
-            assert_eq!(output.with_pixels(|p| p.as_strided_bytes().to_vec()).unwrap(), expected);
+            assert_eq!(
+                output
+                    .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
+                    .unwrap(),
+                expected
+            );
             drop(output);
         } else {
             let kind = match mode {
@@ -139,7 +201,11 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
             assert_eq!(images.report().decisions().count(), 0);
             let before = attempts.get();
             assert_cause(&renderer.render_first(&mut images).err().unwrap(), kind);
-            assert_eq!(attempts.get(), before, "terminal source retried transport I/O");
+            assert_eq!(
+                attempts.get(),
+                before,
+                "terminal source retried transport I/O"
+            );
         }
         assert_eq!(budget.reserved_bytes(), 0);
         assert_eq!(budget.reserved_objects(), 0);
@@ -180,7 +246,7 @@ fn assert_cause(error: &(dyn std::error::Error + 'static), kind: FailureKind) {
 
 #[test]
 fn http_snapshot_description_and_later_decode_keep_the_source_revision() {
-        for big in [false, true] {
+    for big in [false, true] {
         let (bytes, refs) = nested_fixture(big, true, false);
         let name = format!("selected-description-{big}");
         write_fixture(&name, &bytes);
@@ -193,7 +259,12 @@ fn http_snapshot_description_and_later_decode_keep_the_source_revision() {
         ] {
             let source = HttpSource::open(url(mode, &name, final_description_read), 65536).unwrap();
             let attempts = source.attempts.clone();
-            let mut collection = TiffCollection::open(ReadAtReader::new(source), Composition::Composited, Allowances::default()).unwrap();
+            let mut collection = TiffCollection::open(
+                ReadAtReader::new(source),
+                Composition::Composited,
+                Allowances::default(),
+            )
+            .unwrap();
             let id = child(&mut collection);
             let discovered = attempts.get();
             match expected {
@@ -204,10 +275,14 @@ fn http_snapshot_description_and_later_decode_keep_the_source_revision() {
                     assert!(final_description_read > discovered);
                 }
                 Some(kind) => {
-                    let error = collection.describe(&id).expect_err("partial or replaced description escaped");
+                    let error = collection
+                        .describe(&id)
+                        .expect_err("partial or replaced description escaped");
                     assert_cause(&error, kind);
                     assert_eq!(attempts.get(), final_description_read);
-                    let error = collection.describe(&id).expect_err("failed source reopened");
+                    let error = collection
+                        .describe(&id)
+                        .expect_err("failed source reopened");
                     assert_cause(&error, kind);
                     assert_eq!(attempts.get(), final_description_read);
                 }
@@ -215,13 +290,21 @@ fn http_snapshot_description_and_later_decode_keep_the_source_revision() {
         }
         // A successful description is a fact about the retained representation,
         // not permission to decode a different revision under the same ID.
-        let source = HttpSource::open(url("change", &name, final_description_read + 1), 65536).unwrap();
+        let source =
+            HttpSource::open(url("change", &name, final_description_read + 1), 65536).unwrap();
         let attempts = source.attempts.clone();
-        let mut collection = TiffCollection::open(ReadAtReader::new(source), Composition::Composited, Allowances::default()).unwrap();
+        let mut collection = TiffCollection::open(
+            ReadAtReader::new(source),
+            Composition::Composited,
+            Allowances::default(),
+        )
+        .unwrap();
         let id = child(&mut collection);
         collection.describe(&id).unwrap();
         assert_eq!(attempts.get(), final_description_read);
-        let error = collection.decode(&id, &ImageRequest::new()).expect_err("new revision decoded after old description");
+        let error = collection
+            .decode(&id, &ImageRequest::new())
+            .expect_err("new revision decoded after old description");
         assert_cause(&error, FailureKind::Status(412));
         assert_eq!(attempts.get(), final_description_read + 1);
     }

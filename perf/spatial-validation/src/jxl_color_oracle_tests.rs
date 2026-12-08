@@ -223,7 +223,12 @@ fn native_color_profiles_match_independent_lcms_with_exact_alpha_and_admission()
                 }
                 color
             }).unwrap();
-            let color_address = color.pixels().as_strided_bytes().as_ptr();
+            let color_address = color
+                .pixels()
+                .as_strided()
+                .expect("contiguous view")
+                .0
+                .as_ptr();
             let color_charge = color.data.backing_allocation_bytes();
             let derived = image.replace_packed_color(color).unwrap();
             assert!(std::ptr::eq(
@@ -272,7 +277,7 @@ fn native_color_profiles_match_independent_lcms_with_exact_alpha_and_admission()
                     let Question::Image { image, facts, .. } = question else { panic!() };
                     assert_eq!(facts.auxiliaries, auxiliaries);
                     image.with_pixels(|pixels| {
-                        assert_eq!(pixels.as_strided_bytes().as_ptr(), color_address);
+                        assert_eq!(pixels.as_strided().expect("contiguous view").0.as_ptr(), color_address);
                         assert_eq!(
                             crate::image_items::color_icc(pixels.format().color()),
                             Some(target.as_ref())

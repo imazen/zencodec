@@ -233,12 +233,11 @@ fn convert(
         if planes.iter().any(|p| p.format().sample() != SampleType::U8) {
             return Err(Refusal::Mapping);
         }
-        let [ys, us, vs] = [
-            planes[0].stride_bytes(),
-            planes[1].stride_bytes(),
-            planes[2].stride_bytes(),
+        let [(y, ys), (u, us), (v, vs)] = [
+            planes[0].as_strided().ok_or(Refusal::Mapping)?,
+            planes[1].as_strided().ok_or(Refusal::Mapping)?,
+            planes[2].as_strided().ok_or(Refusal::Mapping)?,
         ];
-        let [y, u, v] = [planes[0].data(), planes[1].data(), planes[2].data()];
         let mut scratch = Vec::new();
         scratch
             .try_reserve_exact(scratch_len)
@@ -306,20 +305,24 @@ fn convert(
             }
         }
     } else {
+        let [(yb, ybs), (ub, ubs), (vb, vbs)] = [
+            planes[0].as_strided().ok_or(Refusal::Mapping)?,
+            planes[1].as_strided().ok_or(Refusal::Mapping)?,
+            planes[2].as_strided().ok_or(Refusal::Mapping)?,
+        ];
         if planes
             .iter()
-            .any(|p| p.format().sample() != SampleType::U16 || !p.stride_bytes().is_multiple_of(2))
+            .any(|p| p.format().sample() != SampleType::U16)
+            || !ybs.is_multiple_of(2)
+            || !ubs.is_multiple_of(2)
+            || !vbs.is_multiple_of(2)
         {
             return Err(Refusal::Mapping);
         }
-        let [ys, us, vs] = [
-            planes[0].stride_bytes() / 2,
-            planes[1].stride_bytes() / 2,
-            planes[2].stride_bytes() / 2,
-        ];
-        let y: &[u16] = bytemuck::try_cast_slice(planes[0].data()).map_err(|_| Refusal::Mapping)?;
-        let u: &[u16] = bytemuck::try_cast_slice(planes[1].data()).map_err(|_| Refusal::Mapping)?;
-        let v: &[u16] = bytemuck::try_cast_slice(planes[2].data()).map_err(|_| Refusal::Mapping)?;
+        let [ys, us, vs] = [ybs / 2, ubs / 2, vbs / 2];
+        let y: &[u16] = bytemuck::try_cast_slice(yb).map_err(|_| Refusal::Mapping)?;
+        let u: &[u16] = bytemuck::try_cast_slice(ub).map_err(|_| Refusal::Mapping)?;
+        let v: &[u16] = bytemuck::try_cast_slice(vb).map_err(|_| Refusal::Mapping)?;
         let mut scratch = Vec::new();
         scratch
             .try_reserve_exact(scratch_len)

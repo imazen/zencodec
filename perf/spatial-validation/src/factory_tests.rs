@@ -187,7 +187,7 @@ fn collection_factory_borrowed_positional_tiff_keeps_regions_children_and_output
             );
             assert_eq!(
                 output
-                    .with_pixels(|p| p.as_strided_bytes().to_vec())
+                    .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
                     .unwrap(),
                 crop(&refs[1], region)
             );
@@ -455,7 +455,7 @@ fn collection_factory_native_disk_reads_match_the_same_stored_samples() {
         let output = images.first_image(&ImageRequest::new()).unwrap().unwrap();
         assert_eq!(
             output
-                .with_pixels(|p| p.as_strided_bytes().to_vec())
+                .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
                 .unwrap(),
             refs[0].bytes
         );
@@ -482,7 +482,7 @@ fn collection_factory_guide_returns_native_output_after_operation_and_source_dro
     drop(bytes);
     assert_eq!(
         output
-            .with_pixels(|p| p.as_strided_bytes().to_vec())
+            .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
             .unwrap(),
         refs[0].bytes
     );

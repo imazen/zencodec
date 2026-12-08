@@ -79,7 +79,7 @@ pub fn code_encoding(info: &FrameInterpretation, index: usize) -> SampleEncoding
 
 /// Borrowed storage bytes and byte stride, for the byte-level model comparison.
 pub fn strided_bytes(plane: PlaneView<'_>) -> (&[u8], usize) {
-    (plane.data(), plane.stride_bytes())
+    plane.as_strided().expect("contiguous plane")
 }
 
 pub fn frame(s: &Av1EncodeSettings, index: usize) -> Frame {
