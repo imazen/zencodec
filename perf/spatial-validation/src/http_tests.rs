@@ -155,7 +155,7 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
         .with_pixels(|p| {
             assert_eq!((p.width(), p.height()), (5, 7));
             assert_eq!(p.format(), &zenpixels::PixelFormat::RGBA8_SRGB);
-            p.as_strided().expect("contiguous view").0.to_vec()
+            p.to_contiguous_bytes().unwrap().into_owned()
         })
         .unwrap();
     drop(reference);

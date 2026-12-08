@@ -871,7 +871,7 @@ fn native_output_plan_late_backend_failure_or_unwind_drops_unpublished_storage()
     let image = images.decode(&id, &ImageRequest::new()).unwrap();
     image
         .with_pixels(|pixels| {
-            let original = pixels.as_strided().expect("contiguous view").0.to_vec();
+            let original = pixels.to_contiguous_bytes().unwrap().into_owned();
             let target = PixelFormat::new_const(SampleLayout::RGBF32, zenpixels::ColorSpace::SRGB);
             let origin = ColorOrigin::assumed();
             for unwind in [false, true] {
