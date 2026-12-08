@@ -20,12 +20,12 @@ media = ["dep:zencodec-media"]
 zencodec = { path = "..", version = ">=0.2.0, <0.4.0" }
 zencodec-media = { path = "../zencodec-media", version = ">=0.1.0, <0.2.0", optional = true }
 zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false }
-zenpixels-convert = { version = ">=0.6.0, <0.8.0", default-features = false }
+zenpixels-convert = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["hdr-transfers"] }
 bytemuck = { version = "1.25.2", default-features = false }
 
 [patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "15c63d8191fb44dbbdceb780bff405e540d08ab0" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
 
 [lints.rust]
 unsafe_code = "forbid"

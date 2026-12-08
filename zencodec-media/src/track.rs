@@ -75,7 +75,7 @@ pub enum CodecId {
 }
 
 /// What a container declares about a video track.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VideoTrackInfo {
     /// Coded width in pixels.
@@ -137,7 +137,7 @@ impl ChannelOrder {
 }
 
 /// What a container declares about an audio track.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AudioTrackInfo {
     /// Samples per second per channel.

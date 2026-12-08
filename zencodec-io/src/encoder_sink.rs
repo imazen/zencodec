@@ -486,7 +486,7 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
             stride,
             declared_spec,
         )?;
-        Ok(view.with_hdr(metadata.hdr))
+        Ok(view.with_hdr(metadata.hdr.clone()))
     }
 
     fn push_rows(&mut self, meta: BatchMeta, rows: PixelView<'_>) -> Result<(), SinkError> {
@@ -527,22 +527,28 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
         meta: BatchMeta,
         strip: zenpixels::Strip<'_>,
     ) -> Result<(), SinkError> {
-        if strip.as_view().planes().is_none() {
-            return self.push_rows(meta, strip.into_pixel_view()?);
-        }
+        let planar = match strip {
+            zenpixels::Strip::Planar(p) => p,
+            packed => {
+                let rows = packed.into_pixel_view().ok_or_else(|| {
+                    Box::new(zencodec::UnsupportedOperation::PixelFormat) as SinkError
+                })?;
+                return self.push_rows(meta, rows);
+            }
+        };
         let Some(decl) = &self.declaration else {
             return Err("EncoderSink: strip before begin".into());
         };
-        let height = strip.height();
+        let height = planar.height();
         let next = self.rows_pushed + self.pending.as_ref().map_or(0, |(n, _)| u64::from(*n));
         if self.finished
             || self.failed
             || !meta.is_final
             || u64::from(meta.y) != next
-            || strip.width() != decl.width
+            || planar.width() != decl.width
             || height == 0
             || next + u64::from(height) > u64::from(decl.height)
-            || strip.as_view().color() != Some(decl.pixel_format.color())
+            || planar.color() != Some(decl.pixel_format.color())
         {
             return Err("EncoderSink: native strip disagrees with declaration/order".into());
         }
@@ -550,7 +556,7 @@ impl<S: RowEncodeStart> DecodeRowSink for EncoderSink<S> {
         let SinkEncoder::Running(enc) = &mut self.state else {
             return Err("EncoderSink: encoder not running".into());
         };
-        if let Err(error) = enc.push_strip(strip) {
+        if let Err(error) = enc.push_strip(zenpixels::Strip::Planar(planar)) {
             self.failed = true;
             return Err(Box::new(error));
         }
@@ -751,7 +757,7 @@ mod tests {
         let mut hdr = HdrMetadata::default();
         hdr.content_light_level = Some(ContentLightLevel::new(1000, 400));
         let mut row_meta = RowMetadata::default();
-        row_meta.hdr = hdr;
+        row_meta.hdr = hdr.clone();
         row_meta.origin = Some(ColorOrigin::from_icc(Arc::clone(&icc_bytes)));
 
         struct InspectRows {
@@ -833,7 +839,7 @@ mod tests {
             let enc = sink
                 .row_encoder()
                 .expect("started encoder retained until finish");
-            assert_eq!(enc.observed_hdr, alloc::vec![hdr, hdr]);
+            assert_eq!(enc.observed_hdr, alloc::vec![hdr.clone(), hdr.clone()]);
             assert_eq!(
                 enc.observed_origins,
                 alloc::vec![
@@ -900,7 +906,6 @@ mod tests {
             &bytes,
             2,
             16,
-            2,
             zenpixels::PlaneFormat::new(zenpixels::PlaneRole::Y, zenpixels::SampleType::U8),
         )
         .unwrap();
@@ -908,11 +913,8 @@ mod tests {
             .unwrap()
             .with_color(zenpixels::ColorSpace::GRAY_SRGB);
         assert!(
-            sink.push_strip(
-                BatchMeta::final_rows(16),
-                zenpixels::RasterView::from(p).into_strip().unwrap()
-            )
-            .is_err()
+            sink.push_strip(BatchMeta::final_rows(16), zenpixels::Strip::Planar(p))
+                .is_err()
         );
         assert_eq!(sink.rows_pushed, 0);
         assert_eq!(sink.pending.as_ref().map(|p| p.0), Some(16));
@@ -963,18 +965,14 @@ mod tests {
             &bytes,
             2,
             2,
-            2,
             zenpixels::PlaneFormat::new(zenpixels::PlaneRole::Y, zenpixels::SampleType::U8),
         )
         .unwrap();
         let p = zenpixels::PlanarView::new(2, 2, &[p])
             .unwrap()
             .with_color(zenpixels::ColorSpace::GRAY_SRGB);
-        sink.push_strip(
-            BatchMeta::final_rows(0),
-            zenpixels::RasterView::from(p).into_strip().unwrap(),
-        )
-        .unwrap();
+        sink.push_strip(BatchMeta::final_rows(0), zenpixels::Strip::Planar(p))
+            .unwrap();
         assert!(sink.strip.is_none());
         DecodeRowSink::finish(&mut sink).unwrap();
         assert_eq!(sink.finish().unwrap().data(), &[2]);
@@ -1040,7 +1038,7 @@ mod tests {
         let view = PixelView::new(&raw, 2, 4, 6, &spec)
             .unwrap()
             .with_origin(&origin)
-            .with_hdr(hdr);
+            .with_hdr(hdr.clone());
         // Wrong y rejected before pushing.
         assert!(
             sink.push_rows(BatchMeta::final_rows(1), view.clone())
@@ -1117,9 +1115,9 @@ mod tests {
         let spec = PixelFormat::RGB8_SRGB;
         let hdr = HdrMetadata::new(Some(ContentLightLevel::new(1000, 400)), None);
         let mut hdr_only_meta = RowMetadata::default();
-        hdr_only_meta.hdr = hdr;
+        hdr_only_meta.hdr = hdr.clone();
         let mut origin_meta = RowMetadata::default();
-        origin_meta.hdr = hdr;
+        origin_meta.hdr = hdr.clone();
         origin_meta.origin = Some(ColorOrigin::from_cicp(zencodec::Cicp::SRGB));
 
         let mut sink = EncoderSink::new(RowEncodeFn::new(|_decl: &EncodeDeclaration| {
@@ -1161,7 +1159,7 @@ mod tests {
         let enc = sink.row_encoder().unwrap();
         assert_eq!(enc.in_place_calls, 1);
         assert_eq!(enc.immutable_calls, 1);
-        assert_eq!(enc.seen_hdr, alloc::vec![hdr, hdr]);
+        assert_eq!(enc.seen_hdr, alloc::vec![hdr.clone(), hdr]);
         assert_eq!(sink.finish().unwrap().data(), &[!1, !2, !3, 4, 5, 6]);
     }
     #[test]

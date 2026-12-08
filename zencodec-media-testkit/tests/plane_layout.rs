@@ -107,7 +107,7 @@ fn float_mapping_keeps_excursions_and_nan_bits_without_conversion() {
     let mapped = output.map().unwrap();
     let plane = mapped.plane(0).unwrap();
     assert_eq!(plane.format(), f32_y);
-    assert_eq!(plane.stride_bytes(), 16);
+    assert_eq!(plane.as_strided().unwrap().1, 16);
     assert_eq!(plane.row_as::<f32>(0).unwrap().as_ptr(), pointer);
     assert_eq!(
         plane
@@ -245,11 +245,8 @@ fn gray_renderer_rejects_range_transfer_and_crop_before_touching_destination() {
                 height: 1,
             };
         }
-        let interp = FrameInterpretation::new(geometry, layout).with_color(ColorClaim::new(
-            Some(color),
-            None,
-            Some(color),
-        ));
+        let interp = FrameInterpretation::new(geometry, layout.clone())
+            .with_color(ColorClaim::new(Some(color), None, Some(color)));
         let frame = Frame::new(
             samples.clone(),
             Arc::new(interp),
@@ -265,4 +262,67 @@ fn gray_renderer_rejects_range_transfer_and_crop_before_touching_destination() {
         );
         assert_eq!(bytes, if success { [17, 223] } else { [99, 99] });
     }
+}
+
+#[test]
+fn frame_with_planar_supports_five_plane_cmyka_and_video_decode_needs_negotiation() {
+    use zencodec::plane::{PlanarNegotiationPolicy, negotiate_planar_layout};
+    use zencodec_media::registry::VideoDecodeNeeds;
+
+    let cmyka_specs = [
+        PlaneFormat::new(PlaneRole::Cyan, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Magenta, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Yellow, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Key, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Alpha, SampleType::U8),
+    ];
+    let frame = make_frame(
+        cmyka_specs
+            .iter()
+            .enumerate()
+            .map(|(i, &fmt)| {
+                PlaneBuf::from_samples(vec![(i as u8 + 1) * 10; 6], 3, 2, fmt).unwrap()
+            })
+            .collect(),
+        &cmyka_specs,
+        ChromaSubsampling::Yuv444,
+    );
+    let sum: u32 = frame
+        .with_planar(None, |view| {
+            assert_eq!(view.planes().len(), 5);
+            view.planes().iter().map(|p| u32::from(p.row(0)[0])).sum()
+        })
+        .unwrap();
+    assert_eq!(sum, 10 + 20 + 30 + 40 + 50);
+
+    let i420 = PlanarLayout::new(
+        &[
+            PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+            PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420(),
+            PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420(),
+        ],
+        ChromaSubsampling::Yuv420,
+        ChromaSiting::Left,
+    )
+    .unwrap();
+    let nv12 = PlanarLayout::new(
+        &[
+            PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+            PlaneFormat::new(PlaneRole::CbCr, SampleType::U8).with_subsampling_420(),
+        ],
+        ChromaSubsampling::Yuv420,
+        ChromaSiting::Left,
+    )
+    .unwrap();
+    let needs = VideoDecodeNeeds::new((1920, 1080), 4).with_accepted_layouts(vec![nv12.clone()]);
+    assert_eq!(
+        needs.negotiate_layout(&i420, PlanarNegotiationPolicy::LosslessOnly),
+        Some(nv12.clone())
+    );
+    assert_eq!(
+        negotiate_planar_layout(&i420, &[nv12.clone()])
+            .unwrap()
+            .layout,
+        &nv12
+    );
 }

@@ -330,6 +330,30 @@ impl VideoDecodeNeeds {
             max_held_pictures,
         }
     }
+
+    /// Constrain accepted output planar layouts (empty accepts any layout in the envelope).
+    #[must_use]
+    pub fn with_accepted_layouts(mut self, layouts: impl Into<Arc<[PlanarLayout]>>) -> Self {
+        self.accepted_layouts = layouts.into();
+        self
+    }
+
+    /// Negotiate an accepted planar layout for a `native` stream layout.
+    ///
+    /// When [`accepted_layouts`](Self::accepted_layouts) is empty, `native` is accepted directly.
+    /// Otherwise delegates to [`zencodec::plane::negotiate_planar_layout_with_policy`].
+    #[must_use]
+    pub fn negotiate_layout(
+        &self,
+        native: &PlanarLayout,
+        policy: zencodec::plane::PlanarNegotiationPolicy,
+    ) -> Option<PlanarLayout> {
+        if self.accepted_layouts.is_empty() {
+            return Some(native.clone());
+        }
+        zencodec::plane::negotiate_planar_layout_with_policy(native, &self.accepted_layouts, policy)
+            .map(|sel| sel.layout.clone())
+    }
 }
 
 /// Immutable, bounded admission plan returned by [`VideoDecodeFactory::quote`].

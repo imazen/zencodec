@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-coroutine.txt 51 lines (supported surface) | zencodec-coroutine.features.txt 0 added (features: none) | zencodec-coroutine.internal.txt 0 lines (0 hidden + 0 excluded-feature)
+# files: zencodec-coroutine.txt 53 lines (supported surface) | zencodec-coroutine.features.txt 0 added (features: none) | zencodec-coroutine.internal.txt 0 lines (0 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -17,7 +17,7 @@
 #   struct fields                               3
 #   enum variants                              13
 #   re-exports                                  1
-#   trait roster entries (type × trait)         8
+#   trait roster entries (type × trait)        14
 #   conditional trait impls (verbatim)          2
 #   auto-trait exceptions                       3
 #
@@ -58,7 +58,7 @@ pub fn CoroutineContext::seek(&mut self, u64)
 pub fn CoroutineContext::set_details(&mut self, zencodec::output::DecodeDetails)
 pub fn CoroutineContext::set_info(&mut self, zencodec::info::ImageInfo)
 pub fn CoroutineContext::set_output_pixel_format(&mut self, zenpixels::color::PixelFormat)
-pub fn CoroutineContext::write_rows<'a>(&'a mut self, zencodec::traits::incremental::BatchMeta, &zenpixels::raster::PixelView<'_>) -> impl core::future::future::Future<Output = core::result::Result<(), CoroutineError>> + 'a
+pub fn CoroutineContext::write_rows<'a>(&'a mut self, zencodec::traits::incremental::BatchMeta, &zenpixels::pixel::view::PixelView<'_>) -> impl core::future::future::Future<Output = core::result::Result<(), CoroutineError>> + 'a
 pub struct CoroutineDecoder<F, E>
 pub fn CoroutineDecoder<BoxFuture<E>, E>::boxed<Fut>(impl core::ops::function::FnOnce(CoroutineContext) -> Fut) -> Self where Fut: core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static
 pub fn CoroutineDecoder<BoxFuture<E>, E>::boxed_with_options<Fut>(usize, zencodec::source::AccessPattern, impl core::ops::function::FnOnce(CoroutineContext) -> Fut) -> Self where Fut: core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static
@@ -71,9 +71,11 @@ pub const DEFAULT_INPUT_CAP: usize
 pub type BoxFuture<E> = core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static)>>
 pub type BoxedCoroutineDecoder<E> = CoroutineDecoder<BoxFuture<E>, E>
 
-## trait impls (1 types)
+## trait impls (3 types)
 
-CoroutineError: Debug, Display, Error, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Sync + core::marker::Send)>>, From<enough::reason::StopReason>, From<zencodec::source::SourceError>, From<zencodec::storage::BudgetError>, From<zencodec::traits::control::ControlError>
+CoroutineContext: Forget, Move
+CoroutineDecoder<F, E>: Forget, Move
+CoroutineError: Debug, Display, Error, Forget, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>, From<enough::reason::StopReason>, From<zencodec::source::SourceError>, From<zencodec::storage::BudgetError>, From<zencodec::traits::control::ControlError>, Move
 impl<F, E> zencodec::traits::control::ControlledIncrementalDecode for CoroutineDecoder<F, E> where F: core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + core::convert::From<CoroutineError> + 'static
 impl<F, E> zencodec::traits::incremental::IncrementalDecode for CoroutineDecoder<F, E> where F: core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + core::convert::From<CoroutineError> + 'static
 

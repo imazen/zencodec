@@ -126,18 +126,13 @@ pub trait RowEncoder: Sized {
     /// Packed-only encoders automatically route packed strips to `push_rows` and
     /// refuse primary planes before changing state. No color conversion is implicit.
     fn push_strip(&mut self, strip: zenpixels::Strip<'_>) -> Result<(), Self::Error> {
-        if strip.as_view().planes().is_some() {
-            self.push_planar(
-                strip
-                    .into_planar_view()
-                    .map_err(|_| Self::reject(crate::UnsupportedOperation::PixelFormat))?,
-            )
-        } else {
-            self.push_rows(
-                strip
+        match strip {
+            zenpixels::Strip::Planar(planar) => self.push_planar(planar),
+            packed => self.push_rows(
+                packed
                     .into_pixel_view()
-                    .map_err(|_| Self::reject(crate::UnsupportedOperation::PixelFormat))?,
-            )
+                    .ok_or_else(|| Self::reject(crate::UnsupportedOperation::PixelFormat))?,
+            ),
         }
     }
 

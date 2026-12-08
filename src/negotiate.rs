@@ -6,7 +6,10 @@
 
 #[cfg(test)]
 use crate::helpers::codec_spec;
-use zenpixels::{PixelFormat, SampleLayout};
+use zenpixels::{
+    AlphaMode, BitPacking, ColorSpace, PixelFormat, SampleClaims, SampleLayout, SampleType,
+    Transfer,
+};
 
 /// Select the best output pixel format from available options.
 ///
@@ -229,6 +232,462 @@ pub fn is_format_available(target: SampleLayout, available: &[PixelFormat]) -> b
     available.iter().any(|a| a.layout() == target)
 }
 
+/// Policy controlling how source-aware decode negotiation handles narrowing or loss.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DecodeNegotiationPolicy {
+    /// Only select a preferred format that represents `source` without information loss.
+    ///
+    /// Widening (`U8 → U16 → F32`, `Gray → RGB → RGBA`, adding opaque alpha, byte-order
+    /// swizzles, dropping `Undefined`/`Opaque` padding) is lossless. Depth narrowing,
+    /// HDR-to-SDR flattening, chroma collapse, and unproven live-alpha loss are declined,
+    /// falling back to the image's native format.
+    LosslessOnly,
+    /// Prefer a lossless match in caller order first; if none matches, allow an explicitly
+    /// requested SDR depth reduction while still declining HDR-to-8-bit flattening and
+    /// silent live-alpha or chroma destruction.
+    ///
+    /// When `preferred` is empty or nothing in `preferred` is acceptable, falls back to the
+    /// image's native format rather than an unrelated `available[0]`.
+    #[default]
+    PreferLosslessThenRequested,
+}
+
+/// Source-aware decode negotiation result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DecodeSelection<'a> {
+    /// Actual format the decoder offers.
+    pub spec: &'a PixelFormat,
+    /// How `spec` matched (`Exact`, `Layout`, or `Default` for native fallback).
+    pub kind: FormatMatch,
+    /// `true` when an entry from `preferred` was selected; `false` on native fallback.
+    pub matched_preference: bool,
+    /// `true` when `spec` preserves `source` without loss under the supplied `claims`.
+    pub lossless: bool,
+}
+
+/// Effective active color-channel precision in bits for a [`PixelFormat`].
+///
+/// `F16`/`F32`/`F64` report their IEEE-754 significand precisions (`11`/`24`/`53` bits);
+/// sub-container `BitPacking` reports its active bit width.
+#[must_use]
+pub fn effective_channel_bits(format: &PixelFormat) -> u8 {
+    let layout = format.layout();
+    match layout.sample() {
+        SampleType::F16 => 11,
+        SampleType::F32 => 24,
+        SampleType::F64 => 53,
+        sample => match layout.packing() {
+            BitPacking::Full => sample.bits(),
+            BitPacking::Lsb { bits }
+            | BitPacking::Msb { bits }
+            | BitPacking::Shifted { bits, .. } => bits.get(),
+            BitPacking::Bitfields { bits, .. } => {
+                let color_channels = layout
+                    .order()
+                    .channels()
+                    .saturating_sub(usize::from(layout.order().has_alpha_slot()));
+                bits.into_iter()
+                    .take(color_channels)
+                    .filter(|&b| b > 0)
+                    .min()
+                    .unwrap_or(0)
+            }
+            _ => sample.bits(),
+        },
+    }
+}
+
+fn format_transfer(format: &PixelFormat) -> Option<Transfer> {
+    match format.color() {
+        ColorSpace::Rgb { transfer, .. }
+        | ColorSpace::RgbCustom { transfer, .. }
+        | ColorSpace::Gray { transfer, .. } => Some(*transfer),
+        _ => None,
+    }
+}
+
+fn has_live_alpha(format: &PixelFormat) -> bool {
+    matches!(
+        format.color().alpha(),
+        AlphaMode::Straight | AlphaMode::Premultiplied
+    )
+}
+
+fn is_hdr_source(format: &PixelFormat) -> bool {
+    format_transfer(format).is_some_and(Transfer::is_hdr)
+}
+
+fn layout_preserving_lossless(
+    source: &PixelFormat,
+    candidate: &PixelFormat,
+    claims: SampleClaims,
+    check_color_transfer: bool,
+) -> bool {
+    let src_sample = source.layout().sample();
+    let dst_sample = candidate.layout().sample();
+
+    if effective_channel_bits(candidate) < effective_channel_bits(source) {
+        return false;
+    }
+    if src_sample.is_float() && !dst_sample.is_float() {
+        return false;
+    }
+    if src_sample.is_signed() && !(dst_sample.is_signed() || dst_sample.is_float()) {
+        return false;
+    }
+
+    let src_order = source.layout().order();
+    let dst_order = candidate.layout().order();
+    if src_order.is_cmyk_family() && !dst_order.is_cmyk_family() {
+        return false;
+    }
+    if !src_order.is_gray_family() && dst_order.is_gray_family() && !claims.all_grayscale {
+        return false;
+    }
+    if src_order.is_gray_family() && dst_order.is_cmyk_family() {
+        return false;
+    }
+
+    if has_live_alpha(source) && !claims.all_opaque {
+        if !has_live_alpha(candidate) {
+            return false;
+        }
+        if check_color_transfer
+            && source.color().alpha() != candidate.color().alpha()
+            && !dst_sample.is_float()
+        {
+            return false;
+        }
+    }
+
+    if is_hdr_source(source) {
+        if effective_channel_bits(source) > 8 && effective_channel_bits(candidate) <= 8 {
+            return false;
+        }
+        if check_color_transfer
+            && !dst_sample.is_float()
+            && format_transfer(candidate).is_some_and(|t| !t.is_hdr())
+        {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Check whether `candidate` can represent `source` without information loss under `claims`.
+///
+/// Widening (`U8 → U16 → F32`, `Gray → RGB → RGBA`, adding opaque alpha, byte-order
+/// swizzles, and dropping `AlphaMode::Undefined`/`Opaque` padding or proven-opaque alpha)
+/// returns `true`. Depth narrowing, float-to-integer quantization, chroma collapse (unless
+/// `claims.all_grayscale`), live-alpha loss (unless `claims.all_opaque`), and HDR-to-SDR
+/// integer flattening return `false`.
+#[must_use]
+pub fn can_represent_losslessly(
+    source: &PixelFormat,
+    candidate: &PixelFormat,
+    claims: SampleClaims,
+) -> bool {
+    layout_preserving_lossless(source, candidate, claims, true)
+}
+
+fn sane_requested_reduction(
+    source: &PixelFormat,
+    candidate: &PixelFormat,
+    claims: SampleClaims,
+) -> bool {
+    let src_order = source.layout().order();
+    let dst_order = candidate.layout().order();
+
+    if has_live_alpha(source) && !claims.all_opaque && !has_live_alpha(candidate) {
+        return false;
+    }
+    if src_order.is_cmyk_family() && !dst_order.is_cmyk_family() {
+        return false;
+    }
+    if !src_order.is_gray_family() && dst_order.is_gray_family() && !claims.all_grayscale {
+        return false;
+    }
+    if is_hdr_source(source) {
+        if effective_channel_bits(source) > 8 && effective_channel_bits(candidate) <= 8 {
+            return false;
+        }
+        if !candidate.layout().sample().is_float()
+            && format_transfer(candidate).is_some_and(|t| !t.is_hdr())
+        {
+            return false;
+        }
+    }
+    !(source.layout().sample().is_float()
+        && !candidate.layout().sample().is_float()
+        && !claims.float.is_unit_interval())
+}
+
+/// Source-aware decode pixel-format negotiation using [`DecodeNegotiationPolicy::PreferLosslessThenRequested`].
+///
+/// Unlike [`negotiate_pixel_format`], this knows the image's native `source` format so:
+/// - High-bit-depth or HDR images never get silently flattened when `preferred` includes
+///   both 8-bit and 16-bit/float entries (e.g. `&[RGBA8_SRGB, RGBA16_SRGB]`).
+/// - Unmatched `preferred` lists fall back to `source` in `available`, **never** to an
+///   unrelated `available[0]` entry in a static codec table.
+#[must_use]
+pub fn negotiate_pixel_format_from_source<'a>(
+    source: &PixelFormat,
+    preferred: &[PixelFormat],
+    available: &'a [PixelFormat],
+) -> Option<DecodeSelection<'a>> {
+    negotiate_pixel_format_from_source_with(
+        source,
+        preferred,
+        available,
+        SampleClaims::NONE,
+        DecodeNegotiationPolicy::PreferLosslessThenRequested,
+    )
+}
+
+/// Source-aware decode pixel-format negotiation with explicit [`SampleClaims`] and
+/// [`DecodeNegotiationPolicy`].
+#[must_use]
+pub fn negotiate_pixel_format_from_source_with<'a>(
+    source: &PixelFormat,
+    preferred: &[PixelFormat],
+    available: &'a [PixelFormat],
+    claims: SampleClaims,
+    policy: DecodeNegotiationPolicy,
+) -> Option<DecodeSelection<'a>> {
+    if available.is_empty() {
+        return None;
+    }
+
+    // Pass 1: Fidelity-preserving match in caller preference order.
+    for pref in preferred {
+        if let Some(spec) = available
+            .iter()
+            .find(|a| *a == pref && can_represent_losslessly(source, a, claims))
+        {
+            return Some(DecodeSelection {
+                spec,
+                kind: FormatMatch::Exact,
+                matched_preference: true,
+                lossless: true,
+            });
+        }
+        if let Some(spec) = available.iter().find(|a| {
+            a.layout() == pref.layout() && layout_preserving_lossless(source, a, claims, false)
+        }) {
+            return Some(DecodeSelection {
+                spec,
+                kind: FormatMatch::Layout,
+                matched_preference: true,
+                lossless: true,
+            });
+        }
+    }
+
+    // Pass 2: Caller-requested SDR reduction (only when policy allows and preferred is non-empty).
+    if matches!(policy, DecodeNegotiationPolicy::PreferLosslessThenRequested) {
+        for pref in preferred {
+            if let Some(spec) = available
+                .iter()
+                .find(|a| *a == pref && sane_requested_reduction(source, a, claims))
+            {
+                return Some(DecodeSelection {
+                    spec,
+                    kind: FormatMatch::Exact,
+                    matched_preference: true,
+                    lossless: can_represent_losslessly(source, spec, claims),
+                });
+            }
+            if let Some(spec) = available.iter().find(|a| {
+                a.layout() == pref.layout() && sane_requested_reduction(source, a, claims)
+            }) {
+                return Some(DecodeSelection {
+                    spec,
+                    kind: FormatMatch::Layout,
+                    matched_preference: true,
+                    lossless: layout_preserving_lossless(source, spec, claims, false),
+                });
+            }
+        }
+    }
+
+    // Fallback: native `source` format in `available` (exact, then layout match).
+    // Never fall back to an unrelated `available[0]`!
+    if let Some(spec) = available.iter().find(|a| *a == source) {
+        return Some(DecodeSelection {
+            spec,
+            kind: FormatMatch::Default,
+            matched_preference: false,
+            lossless: true,
+        });
+    }
+    if let Some(spec) = available.iter().find(|a| a.layout() == source.layout()) {
+        return Some(DecodeSelection {
+            spec,
+            kind: FormatMatch::Default,
+            matched_preference: false,
+            lossless: true,
+        });
+    }
+    None
+}
+
+/// Convenience helper for post-decode adapters: return `Some(target)` only when a caller
+/// preference actually matched and requires converting away from `source`'s layout.
+///
+/// Returns `None` when `preferred` is empty, already satisfied by `source`, or has no
+/// acceptable match in `available` — guaranteeing the decoder keeps its native buffer
+/// untouched instead of converting to an unrelated static default.
+#[must_use]
+pub fn negotiate_decode_target(
+    source: &PixelFormat,
+    preferred: &[PixelFormat],
+    available: &[PixelFormat],
+    claims: SampleClaims,
+    policy: DecodeNegotiationPolicy,
+) -> Option<PixelFormat> {
+    if preferred.is_empty() {
+        return None;
+    }
+    let selected =
+        negotiate_pixel_format_from_source_with(source, preferred, available, claims, policy)?;
+    if !selected.matched_preference || selected.spec.layout() == source.layout() {
+        return None;
+    }
+    Some(selected.spec.clone())
+}
+
+/// How an encoder candidate matches a source [`PixelFormat`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum EncodeMatchKind {
+    /// Complete [`PixelFormat`] match (zero conversion).
+    Exact,
+    /// Identical [`SampleLayout`] (color metadata may differ).
+    SameLayout,
+    /// Lossless same-depth swizzle, padding drop/fill, or gray-to-RGB replication.
+    LosslessSwizzleOrPad,
+    /// Lossless bit-depth or channel widening (`U8 → U16` ranked ahead of `F32`).
+    LosslessWiden,
+    /// Requires lossy conversion (depth narrowing, chroma collapse, or alpha drop).
+    LossyConversion,
+}
+
+impl EncodeMatchKind {
+    /// Whether this match preserves source information without loss.
+    #[inline]
+    #[must_use]
+    pub const fn is_lossless(self) -> bool {
+        !matches!(self, Self::LossyConversion)
+    }
+}
+
+/// Selected encode candidate from [`negotiate_encode_format`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EncodeSelection<'a> {
+    /// Supported encoder format.
+    pub spec: &'a PixelFormat,
+    /// Index of `spec` in the `supported` slice.
+    pub index: usize,
+    /// Match quality tier.
+    pub kind: EncodeMatchKind,
+}
+
+fn encode_candidate_key(
+    source: &PixelFormat,
+    cand: &PixelFormat,
+    claims: SampleClaims,
+    index: usize,
+) -> (EncodeMatchKind, u8, u8, u8, usize) {
+    let bpp = cand.layout().bytes_per_pixel().min(255) as u8;
+    let src_bits = effective_channel_bits(source);
+    let dst_bits = effective_channel_bits(cand);
+
+    if cand == source {
+        return (EncodeMatchKind::Exact, 0, 0, bpp, index);
+    }
+    if cand.layout() == source.layout() {
+        return (EncodeMatchKind::SameLayout, 0, 0, bpp, index);
+    }
+    if can_represent_losslessly(source, cand, claims) {
+        if dst_bits == src_bits && cand.layout().sample() == source.layout().sample() {
+            return (EncodeMatchKind::LosslessSwizzleOrPad, 0, 0, bpp, index);
+        }
+        let bit_overhead = dst_bits.saturating_sub(src_bits);
+        return (EncodeMatchKind::LosslessWiden, bit_overhead, 0, bpp, index);
+    }
+
+    let mut loss_mask = 0u8;
+    if has_live_alpha(source) && !claims.all_opaque && !has_live_alpha(cand) {
+        loss_mask |= 1 << 3;
+    }
+    if !source.layout().order().is_gray_family()
+        && cand.layout().order().is_gray_family()
+        && !claims.all_grayscale
+    {
+        loss_mask |= 1 << 2;
+    }
+    if is_hdr_source(source)
+        && !cand.layout().sample().is_float()
+        && (dst_bits <= 8 || format_transfer(cand).is_some_and(|t| !t.is_hdr()))
+    {
+        loss_mask |= 1 << 1;
+    }
+    if dst_bits < src_bits
+        || (source.layout().sample().is_float() && !cand.layout().sample().is_float())
+    {
+        loss_mask |= 1 << 0;
+    }
+    let depth_gap = src_bits.saturating_sub(dst_bits);
+    (
+        EncodeMatchKind::LossyConversion,
+        loss_mask,
+        depth_gap,
+        bpp,
+        index,
+    )
+}
+
+/// Select the best supported encoder format for `source` using source-aware lossless-first ranking.
+///
+/// Ranks candidates deterministically:
+/// 1. [`EncodeMatchKind::Exact`]
+/// 2. [`EncodeMatchKind::SameLayout`]
+/// 3. [`EncodeMatchKind::LosslessSwizzleOrPad`] (e.g. `BGRX8 → RGB8`, `BGRA8 → RGBA8`,
+///    proven-opaque `RGBA8 → RGB8`, `Gray8 → RGB8`)
+/// 4. [`EncodeMatchKind::LosslessWiden`] (`U8 → U16` preferred over `F32` to avoid bloat)
+/// 5. [`EncodeMatchKind::LossyConversion`] (minimum loss severity, then smallest depth gap)
+#[must_use]
+pub fn negotiate_encode_format<'a>(
+    source: &PixelFormat,
+    supported: &'a [PixelFormat],
+    claims: SampleClaims,
+) -> Option<EncodeSelection<'a>> {
+    supported
+        .iter()
+        .enumerate()
+        .min_by_key(|&(index, cand)| encode_candidate_key(source, cand, claims, index))
+        .map(|(index, spec)| EncodeSelection {
+            spec,
+            index,
+            kind: encode_candidate_key(source, spec, claims, index).0,
+        })
+}
+
+/// Select the best lossless supported encoder format for `source`, or `None` if every
+/// supported format would lose precision, chroma, HDR range, or unproven alpha.
+#[must_use]
+pub fn negotiate_encode_format_lossless<'a>(
+    source: &PixelFormat,
+    supported: &'a [PixelFormat],
+    claims: SampleClaims,
+) -> Option<EncodeSelection<'a>> {
+    negotiate_encode_format(source, supported, claims).filter(|s| s.kind.is_lossless())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,5 +867,133 @@ mod source_depth_tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn source_aware_decode_never_flattens_to_static_default() {
+        let avail = &[
+            PixelFormat::RGB8_SRGB,
+            PixelFormat::RGBA8_SRGB,
+            PixelFormat::RGB16_SRGB,
+            PixelFormat::RGBA16_SRGB,
+            PixelFormat::RGB16_BT2100_PQ,
+        ];
+        let sel = negotiate_pixel_format_from_source(
+            &PixelFormat::RGBA16_SRGB,
+            &[PixelFormat::GRAY8_SRGB],
+            avail,
+        )
+        .unwrap();
+        assert_eq!(sel.spec, &PixelFormat::RGBA16_SRGB);
+        assert!(!sel.matched_preference);
+        assert_eq!(
+            negotiate_decode_target(
+                &PixelFormat::RGBA16_SRGB,
+                &[PixelFormat::GRAY8_SRGB],
+                avail,
+                SampleClaims::NONE,
+                DecodeNegotiationPolicy::PreferLosslessThenRequested,
+            ),
+            None
+        );
+
+        let sel2 = negotiate_pixel_format_from_source(
+            &PixelFormat::RGBA16_SRGB,
+            &[PixelFormat::RGBA8_SRGB, PixelFormat::RGBA16_SRGB],
+            avail,
+        )
+        .unwrap();
+        assert_eq!(sel2.spec, &PixelFormat::RGBA16_SRGB);
+        assert!(sel2.matched_preference);
+        assert!(sel2.lossless);
+
+        let hdr_sel = negotiate_pixel_format_from_source(
+            &PixelFormat::RGB16_BT2100_PQ,
+            &[PixelFormat::RGB8_SRGB],
+            avail,
+        )
+        .unwrap();
+        assert_eq!(hdr_sel.spec, &PixelFormat::RGB16_BT2100_PQ);
+        assert!(!hdr_sel.matched_preference);
+
+        let sdr_narrow = negotiate_decode_target(
+            &PixelFormat::RGB16_SRGB,
+            &[PixelFormat::RGB8_SRGB],
+            avail,
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::PreferLosslessThenRequested,
+        );
+        assert_eq!(sdr_narrow, Some(PixelFormat::RGB8_SRGB));
+        let sdr_strict = negotiate_decode_target(
+            &PixelFormat::RGB16_SRGB,
+            &[PixelFormat::RGB8_SRGB],
+            avail,
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::LosslessOnly,
+        );
+        assert_eq!(sdr_strict, None);
+
+        assert_eq!(
+            negotiate_decode_target(
+                &PixelFormat::RGBA8_SRGB,
+                &[PixelFormat::RGB8_SRGB],
+                avail,
+                SampleClaims::NONE,
+                DecodeNegotiationPolicy::PreferLosslessThenRequested,
+            ),
+            None
+        );
+        let mut opaque = SampleClaims::NONE;
+        opaque.all_opaque = true;
+        assert_eq!(
+            negotiate_decode_target(
+                &PixelFormat::RGBA8_SRGB,
+                &[PixelFormat::RGB8_SRGB],
+                avail,
+                opaque,
+                DecodeNegotiationPolicy::LosslessOnly,
+            ),
+            Some(PixelFormat::RGB8_SRGB)
+        );
+    }
+
+    #[test]
+    fn source_aware_encode_prefers_minimal_lossless_over_f32_bloat() {
+        let wide = [PixelFormat::RGBF32_LINEAR, PixelFormat::RGB16_SRGB];
+        let sel =
+            negotiate_encode_format(&PixelFormat::RGB8_SRGB, &wide, SampleClaims::NONE).unwrap();
+        assert_eq!(sel.spec, &PixelFormat::RGB16_SRGB);
+        assert_eq!(sel.kind, EncodeMatchKind::LosslessWiden);
+
+        let pad_cands = [PixelFormat::RGB16_SRGB, PixelFormat::RGB8_SRGB];
+        let pad = negotiate_encode_format_lossless(
+            &PixelFormat::BGRX8_SRGB,
+            &pad_cands,
+            SampleClaims::NONE,
+        )
+        .unwrap();
+        assert_eq!(pad.spec, &PixelFormat::RGB8_SRGB);
+        assert_eq!(pad.kind, EncodeMatchKind::LosslessSwizzleOrPad);
+
+        assert!(
+            negotiate_encode_format_lossless(
+                &PixelFormat::RGBA8_SRGB,
+                &[PixelFormat::RGB8_SRGB],
+                SampleClaims::NONE,
+            )
+            .is_none()
+        );
+        let mut opaque = SampleClaims::NONE;
+        opaque.all_opaque = true;
+        assert_eq!(
+            negotiate_encode_format_lossless(
+                &PixelFormat::RGBA8_SRGB,
+                &[PixelFormat::RGB8_SRGB],
+                opaque,
+            )
+            .unwrap()
+            .kind,
+            EncodeMatchKind::LosslessSwizzleOrPad
+        );
     }
 }

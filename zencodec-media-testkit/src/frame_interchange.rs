@@ -24,10 +24,13 @@ pub fn check_frame_interchange(frame: &Frame) -> Conformance {
         let plane = direct
             .plane(index)
             .ok_or_else(|| fail("direct plane disappeared"))?;
+        let (_, stride) = plane
+            .as_strided()
+            .ok_or_else(|| fail("mapped plane must be contiguous"))?;
         expected.push((
             plane.width(),
             plane.height(),
-            plane.stride_bytes(),
+            stride,
             plane.format(),
             bytes(plane),
         ));
@@ -47,7 +50,10 @@ pub fn check_frame_interchange(frame: &Frame) -> Conformance {
             }
             for (index, plane) in view.planes().iter().copied().enumerate() {
                 let (w, h, stride, format, data) = &expected[index];
-                if (plane.width(), plane.height(), plane.stride_bytes()) != (*w, *h, *stride)
+                let Some((_, p_stride)) = plane.as_strided() else {
+                    return Err(fail("lent plane must be contiguous"));
+                };
+                if (plane.width(), plane.height(), p_stride) != (*w, *h, *stride)
                     || plane.format() != *format
                     || plane.format() != signal.layout.planes()[index]
                     || bytes(plane) != *data

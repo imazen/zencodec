@@ -17,7 +17,7 @@
 #   inherent methods                            5
 #   struct fields                               4
 #   enum variants                               9
-#   trait roster entries (type × trait)        17
+#   trait roster entries (type × trait)        29
 #   auto-trait-complete types                   4
 #   auto-trait exceptions                       2
 #
@@ -61,7 +61,7 @@ pub fn toy::toy_payload(&[&[u8]], bool) -> alloc::vec::Vec<u8>
 pub struct Failure [also: checks]
 pub Failure::check: &'static str
 pub Failure::detail: alloc::string::String
-pub fn check_animation_over_video<E, M, D, C, P, R>(impl core::ops::function::FnMut() -> E, impl core::ops::function::FnMut() -> M, u32, impl core::ops::function::FnMut() -> P, impl core::ops::function::FnOnce() -> D, impl core::ops::function::FnOnce() -> C, R, &[zenpixels::raster::PixelBuf], &[zencodec::animation::FrameDuration]) -> checks::Conformance where E: zencodec_media::session::VideoEncoder + core::marker::Send, M: zencodec_media::container::Muxer + core::marker::Send, D: zencodec_media::container::Demuxer + core::marker::Send, C: zencodec_media::session::VideoDecoder + core::marker::Send, P: zencodec_media::adapt::CaptureFrame + core::marker::Send, R: zencodec_media::adapt::RenderFrame + core::marker::Send [also: checks]
+pub fn check_animation_over_video<E, M, D, C, P, R>(impl core::ops::function::FnMut() -> E, impl core::ops::function::FnMut() -> M, u32, impl core::ops::function::FnMut() -> P, impl core::ops::function::FnOnce() -> D, impl core::ops::function::FnOnce() -> C, R, &[zenpixels::pixel::buf::PixelBuf], &[zencodec::animation::FrameDuration]) -> checks::Conformance where E: zencodec_media::session::VideoEncoder + core::marker::Send, M: zencodec_media::container::Muxer + core::marker::Send, D: zencodec_media::container::Demuxer + core::marker::Send, C: zencodec_media::session::VideoDecoder + core::marker::Send, P: zencodec_media::adapt::CaptureFrame + core::marker::Send, R: zencodec_media::adapt::RenderFrame + core::marker::Send [also: checks]
 pub fn check_demuxer_contract<D, F>(F, &[u8]) -> checks::Conformance where D: zencodec_media::container::Demuxer, F: core::ops::function::FnMut() -> D [also: checks]
 pub fn check_demuxer_seek<D, F>(F, &[u8], &[zencodec_media::container::SeekTarget]) -> checks::Conformance where D: zencodec_media::container::Demuxer, F: core::ops::function::FnMut() -> D [also: checks]
 pub fn check_demuxer_streaming_progress<D, F>(F, &[(&[u8], usize)]) -> checks::Conformance where D: zencodec_media::container::Demuxer, F: core::ops::function::FnMut() -> D [also: checks]
@@ -73,12 +73,12 @@ pub type Conformance = core::result::Result<(), checks::Failure> [also: checks]
 
 ## trait impls (6 types)
 
-checks::Failure: Clone, Debug, Display, Eq, Error, PartialEq
-toy::ToyDecoder: zencodec_media::session::VideoDecoder
-toy::ToyDemuxer: zencodec_media::container::Demuxer
-toy::ToyEncoder: zencodec_media::session::VideoEncoder
-toy::ToyError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-toy::ToyMuxer: zencodec_media::container::Muxer
+checks::Failure: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
+toy::ToyDecoder: Forget, Move, zencodec_media::session::VideoDecoder
+toy::ToyDemuxer: Forget, Move, zencodec_media::container::Demuxer
+toy::ToyEncoder: Forget, Move, zencodec_media::session::VideoEncoder
+toy::ToyError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+toy::ToyMuxer: Forget, Move, zencodec_media::container::Muxer
 
 ## auto traits
 

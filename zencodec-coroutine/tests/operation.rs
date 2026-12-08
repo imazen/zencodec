@@ -138,14 +138,7 @@ impl<'a> DecodeJob<'a> for Config {
                 ctx.read_exact_at(4, &mut pixels).await?;
                 ctx.write_rows(
                     BatchMeta::final_rows(0),
-                    &PixelView::new_with_format_cow(
-                        &pixels,
-                        2,
-                        2,
-                        8,
-                        zenpixels::FormatCow::from_owned(RGBA),
-                    )
-                    .unwrap(),
+                    &PixelView::new(&pixels, 2, 2, 8, RGBA).unwrap(),
                 )
                 .await?;
                 Ok::<_, CoroutineError>(OutputInfo::full_decode(2, 2, RGBA))

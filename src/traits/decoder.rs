@@ -77,9 +77,9 @@ pub trait StreamingDecode {
             batch.map(|(start_y, pixels)| zenpixels::StripEntry {
                 start_y,
                 // A PixelView is already a validated contiguous strided fragment.
-                strip: zenpixels::RasterView::from(pixels)
-                    .into_strip()
-                    .expect("contiguous PixelView"),
+                strip: zenpixels::Strip::Packed(
+                    pixels.bands().next().expect("contiguous PixelView"),
+                ),
             })
         })
     }
@@ -217,11 +217,11 @@ pub trait AnimationFrameDecoder: Sized {
 /// Native-planar decoders override `StreamingDecode::next_strip`.
 pub struct DecoderStrips<D> {
     decoder: D,
-    declaration: zenpixels::RasterInfo<'static>,
+    declaration: zenpixels::FrameInfo<'static>,
 }
 impl<D: StreamingDecode> DecoderStrips<D> {
     /// Bind a decoder and its negotiated frame declaration, without pixel allocation.
-    pub fn new(decoder: D, declaration: zenpixels::RasterInfo<'static>) -> Self {
+    pub fn new(decoder: D, declaration: zenpixels::FrameInfo<'static>) -> Self {
         Self {
             decoder,
             declaration,
@@ -234,7 +234,7 @@ impl<D: StreamingDecode> DecoderStrips<D> {
 }
 impl<D: StreamingDecode> zenpixels::StripSource for DecoderStrips<D> {
     type Error = D::Error;
-    fn info(&self) -> zenpixels::RasterInfo<'_> {
+    fn info(&self) -> zenpixels::FrameInfo<'_> {
         self.declaration.clone()
     }
     fn next_strip(&mut self) -> Result<Option<zenpixels::StripEntry<'_>>, Self::Error> {

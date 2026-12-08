@@ -461,16 +461,14 @@ fn raster_copies_the_claim_but_not_stride_or_rgbx_padding_into_the_verifier() {
         // assertion; only real RGB values may be checked. Final row has no pad.
         let bytes = [0, 255, 0, 7, 3, 4, 5, 6, 255, 0, 255, 9];
         let exact = ExactDepth::new(SampleType::U8, SignalRange::Full, 1, 8).unwrap();
-        let pixels = PixelView::new_with_format_cow(
+        let pixels = PixelView::new(
             &bytes,
             1,
             2,
             8,
-            zenpixels::FormatCow::from_owned(
-                codec_spec(zenpixels::SampleLayout::RGBX8)
-                    .with_primaries(zenpixels::Primaries::DisplayP3)
-                    .unwrap(),
-            ),
+            codec_spec(zenpixels::SampleLayout::RGBX8)
+                .with_primaries(zenpixels::Primaries::DisplayP3)
+                .unwrap(),
         )
         .unwrap();
         let raster = Raster::new(pixels).with_exact_depth(exact);
@@ -513,14 +511,7 @@ fn strided_u16_narrow_color_checks_full_scale_alpha_and_excludes_row_padding() {
             ] {
                 bytes.0[offset..offset + 2].copy_from_slice(&value.to_ne_bytes());
             }
-            let pixels = PixelView::new_with_format_cow(
-                &bytes.0,
-                1,
-                2,
-                8,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
-            )
-            .unwrap();
+            let pixels = PixelView::new(&bytes.0, 1, 2, 8, descriptor.clone()).unwrap();
             let s = setup(descriptor, 2, Some(exact));
             let result = run(
                 route,

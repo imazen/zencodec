@@ -395,7 +395,7 @@ impl CollectSink {
             }
         };
         Ok(match metadata {
-            Some(m) => rows.with_hdr(m.hdr),
+            Some(m) => rows.with_hdr(m.hdr.clone()),
             None => rows,
         })
     }
@@ -618,10 +618,12 @@ impl DecodeRowSink for CollectSink {
         strip: zenpixels::Strip<'_>,
     ) -> Result<(), SinkError> {
         match strip.into_pixel_view() {
-            Ok(rows) => self.push_rows(meta, rows),
-            Err(error) => {
+            Some(rows) => self.push_rows(meta, rows),
+            None => {
                 self.fail_deferred_color();
-                Err(error.into())
+                Err(alloc::boxed::Box::new(
+                    zencodec::UnsupportedOperation::PixelFormat,
+                ))
             }
         }
     }
@@ -722,7 +724,7 @@ mod tests {
             }
             sink.finish().unwrap();
             let buffer = sink.into_buffer().unwrap();
-            assert_eq!(buffer.as_view().as_strided_bytes().as_ptr(), original);
+            assert_eq!(buffer.as_view().as_strided().unwrap().0.as_ptr(), original);
             assert_eq!(buffer.format().clone(), descriptor);
             for y in 0..2 {
                 assert!(buffer.as_view().row(y).iter().all(|b| *b == 37 + y as u8));
@@ -799,7 +801,7 @@ mod metadata_tests {
             let mut buffer = PixelBuf::from_typed(alloc::vec![sample], 1, 1, spec.clone())
                 .unwrap()
                 .with_origin(origin.clone())
-                .with_hdr(hdr);
+                .with_hdr(hdr.clone());
             buffer.assume_claims(SampleClaims::NONE.with_depth(
                 ExactDepth::new(SampleType::U16, SignalRange::Full, bits, 16).unwrap(),
             ));
@@ -940,7 +942,7 @@ mod metadata_tests {
         }
         sink2.finish().unwrap();
         let buf = sink2.into_buffer().unwrap();
-        assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr1);
+        assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr1);
         assert_eq!(buf.as_view().width(), 6);
         assert_eq!(buf.as_view().height(), 6);
     }

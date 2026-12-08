@@ -17,7 +17,7 @@
 #   struct fields                             128
 #   enum variants                              66
 #   re-exports                                  7
-#   trait roster entries (type × trait)       133
+#   trait roster entries (type × trait)       217
 #   auto-trait-complete types                  40
 #   auto-trait exceptions                       2
 #
@@ -478,43 +478,50 @@ pub fn xmp::Property::name(&self) -> &str
 pub fn xmp::Property::namespace(&self) -> &str
 pub fn xmp::Property::value(&self) -> &str
 
-## trait impls (35 types)
+## trait impls (42 types)
 
-apple::AppleHdrInfo: Clone, Copy, Debug, Default, PartialEq
-apple::AppleMakerNote<'a>: Debug
-apple::MakerNoteEntry<'a>: Clone, Copy, Debug, Eq, PartialEq
-apple::MakerNoteEntryError: Clone, Copy, Debug, Eq, PartialEq
-audit::Change<'a>: Debug, Eq, PartialEq
-audit::Entry: Clone, Debug, Eq, PartialEq
-audit::Finding: Clone, Debug, Eq, PartialEq
-audit::Report: Clone, Debug, Default, Eq, PartialEq
-bplist::PlistValue: Clone, Debug, PartialEq
-gainmap::Fraction: Clone, Copy, Debug, Default, Eq, PartialEq
-gainmap::GainMapParseError: Clone, Debug, Display, Error, PartialEq
-gainmap::Iso21496Format: Clone, Copy, Debug, Eq, PartialEq
-gainmap::IsoGainMapChannel: Clone, Copy, Debug, Default, PartialEq
-gainmap::IsoGainMapRecord: Clone, Debug, Default, PartialEq
-gainmap::UFraction: Clone, Copy, Debug, Default, Eq, PartialEq
-ifd::walk::ChunkUse: Clone, Debug, Default
-ifd::walk::DecodedChunkGeometry: Clone, Copy, Debug
-ifd::walk::Entry: Clone, Debug
-ifd::walk::Ifd: Debug
-ifd::walk::IfdWalkConfig: Clone, Debug
-ifd::walk::Kind: Clone, Copy, Debug, Eq, PartialEq
-ifd::walk::Layout: Clone, Copy, Debug, Eq, PartialEq
-ifd::walk::Placed: Default
-ifd::walk::ValueLocation: Clone, Copy, Debug, Eq, PartialEq
-rewrite::Context<'a>: Clone, Deref
-rewrite::PlanBuilder<'a>: Debug, Default
-xmp::Error: Clone, Debug, Display, Eq, Error, PartialEq
-xmp::Field: Clone, Debug, Eq, PartialEq
-xmp::Packet<'a>: Debug
-xmp::Property: Clone, Debug, Eq, PartialEq
-xmp::container::ContainerItem: Clone, Debug, Eq, PartialEq
-xmp::container::ItemSemantic: Clone, Debug, Eq, PartialEq
-xmp::gainmap::ParsedGainMapXmp: Clone, Debug, Eq, PartialEq
-xmp::gainmap::Strictness: Clone, Copy, Debug, Default, Eq, PartialEq
-xmp::gainmap::XmpError: Debug, Display, Error
+apple::AppleHdrInfo: Clone, Copy, Debug, Default, Forget, Move, PartialEq
+apple::AppleMakerNote<'a>: Debug, Forget, Move
+apple::MakerNoteEntry<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+apple::MakerNoteEntryError: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+audit::Change<'a>: Debug, Eq, Forget, Move, PartialEq
+audit::Entry: Clone, Debug, Eq, Forget, Move, PartialEq
+audit::Finding: Clone, Debug, Eq, Forget, Move, PartialEq
+audit::Report: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+bplist::PlistValue: Clone, Debug, Forget, Move, PartialEq
+gainmap::Fraction: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+gainmap::GainMapParseError: Clone, Debug, Display, Error, Forget, Move, PartialEq
+gainmap::Iso21496Format: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+gainmap::IsoGainMapChannel: Clone, Copy, Debug, Default, Forget, Move, PartialEq
+gainmap::IsoGainMapRecord: Clone, Debug, Default, Forget, Move, PartialEq
+gainmap::UFraction: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+ifd::walk::ChunkUse: Clone, Debug, Default, Forget, Move
+ifd::walk::Count: Forget, Move
+ifd::walk::DecodedChunkGeometry: Clone, Copy, Debug, Forget, Move
+ifd::walk::Entry: Clone, Debug, Forget, Move
+ifd::walk::ExtentRule: Forget, Move
+ifd::walk::Fate: Forget, Move
+ifd::walk::Ifd: Debug, Forget, Move
+ifd::walk::IfdWalkConfig: Clone, Debug, Forget, Move
+ifd::walk::Kind: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+ifd::walk::Layout: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+ifd::walk::PartCandidate: Forget, Move
+ifd::walk::Placed: Default, Forget, Move
+ifd::walk::Placement: Forget, Move
+ifd::walk::ValueLocation: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+ifd::walk::Walk<'a>: Forget, Move
+rewrite::Context<'a>: Clone, Deref, Forget, Move
+rewrite::PlanBuilder<'a>: Debug, Default, Forget, Move
+xmp::Error: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
+xmp::Field: Clone, Debug, Eq, Forget, Move, PartialEq
+xmp::Packet<'a>: Debug, Forget, Move
+xmp::Property: Clone, Debug, Eq, Forget, Move, PartialEq
+xmp::container::ContainerItem: Clone, Debug, Eq, Forget, Move, PartialEq
+xmp::container::Directory<'a>: Forget, Move
+xmp::container::ItemSemantic: Clone, Debug, Eq, Forget, Move, PartialEq
+xmp::gainmap::ParsedGainMapXmp: Clone, Debug, Eq, Forget, Move, PartialEq
+xmp::gainmap::Strictness: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+xmp::gainmap::XmpError: Debug, Display, Error, Forget, Move
 
 ## auto traits
 

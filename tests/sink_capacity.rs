@@ -46,12 +46,12 @@ impl DecodeRowSink for Bounded {
             return Err("deliberate sink failure".into());
         }
         self.calls.push((meta, size.height));
-        PixelViewMut::new_with_format_cow(
+        PixelViewMut::new(
             &mut self.bytes[meta.y as usize * 12..],
             size.width,
             size.height,
             12,
-            zenpixels::FormatCow::from_owned(d.clone()),
+            d.clone(),
         )
         .map_err(Into::into)
     }

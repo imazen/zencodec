@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenmeta.txt 73 lines (supported surface) | zenmeta.features.txt 482 added (features: apple,audit,gainmap,inventory,rewrite,std,xmp) | zenmeta.internal.txt 38 lines (38 hidden + 0 excluded-feature)
+# files: zenmeta.txt 73 lines (supported surface) | zenmeta.features.txt 489 added (features: apple,audit,gainmap,inventory,rewrite,std,xmp) | zenmeta.internal.txt 38 lines (38 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -17,7 +17,7 @@
 #   struct fields                               5
 #   enum variants                              15
 #   re-exports                                  3
-#   trait roster entries (type × trait)        42
+#   trait roster entries (type × trait)        56
 #   auto-trait-complete types                   7
 #
 # per-module pub lines:
@@ -96,13 +96,13 @@ pub fn metadata::with_copyright(zencodec::metadata::Metadata, &str) -> zencodec:
 
 ## trait impls (7 types)
 
-display::Error: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-display::RenderSignal: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
-exif::EntryRef<'e>: Clone, Copy, Debug, Eq, PartialEq
-exif::Exif<'a>: Clone, Debug, Default, Eq, PartialEq
-exif::Ifd: Clone, Copy, Debug, Eq, PartialEq
-exif::OrientationError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, zencodec::error::CategorizedError
-exif::TextEncoding: Clone, Copy, Debug, Eq, PartialEq
+display::Error: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+display::RenderSignal: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
+exif::EntryRef<'e>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+exif::Exif<'a>: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+exif::Ifd: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+exif::OrientationError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq, zencodec::error::CategorizedError
+exif::TextEncoding: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
 
 ## auto traits
 

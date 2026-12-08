@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-io.txt 225 lines (supported surface) | zencodec-io.features.txt 234 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
+# files: zencodec-io.txt 226 lines (supported surface) | zencodec-io.features.txt 237 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -17,7 +17,7 @@
 #   inherent methods                           82
 #   struct fields                              18
 #   enum variants                              36
-#   trait roster entries (type × trait)        69
+#   trait roster entries (type × trait)       117
 #   auto-trait-complete types                  11
 #   auto-trait exceptions                      13
 #
@@ -86,17 +86,17 @@ pub Yield::Output(O)
 pub fn Yield<O>::into_inner(self) -> O
 pub fn Yield<O>::is_finished(&self) -> bool
 pub struct CollectSink
-pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::raster::PixelView<'_>>
+pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::pixel::view::PixelView<'_>>
 pub fn CollectSink::bytes(&self) -> &[u8]
 pub fn CollectSink::finished(&self) -> bool
 pub fn CollectSink::height(&self) -> u32
-pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::raster::PixelBuf>
+pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub fn CollectSink::into_reusable_storage(self) -> core::option::Option<zenpixels::storage::PixelStorage>
 pub fn CollectSink::new() -> Self
 pub fn CollectSink::pixel_format(&self) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn CollectSink::reset_reusing_storage(&mut self)
 pub fn CollectSink::rows_written(&self) -> u64
-pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::raster::PixelBuf>
+pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub fn CollectSink::width(&self) -> u32
 pub fn CollectSink::with_deferred_color(self) -> core::result::Result<Self, zencodec::sink::SinkError>
 pub fn CollectSink::with_reusable_storage(zenpixels::storage::PixelStorage) -> Self
@@ -214,32 +214,33 @@ pub fn drive_from_read_at_with_scratch<D, S>(&mut D, &mut S, &mut dyn zencodec::
 pub fn drive_from_slice<D>(&mut D, &[u8], &mut dyn zencodec::sink::DecodeRowSink, core::option::Option<&dyn how_far::pulse::Pulse>, usize) -> core::result::Result<(zencodec::output_info::OutputInfo, DriveStats), DriveError<<D as zencodec::traits::incremental::IncrementalDecode>::Error, core::convert::Infallible>> where D: zencodec::traits::incremental::IncrementalDecode + ?core::marker::Sized
 pub type DriveError<CE, SE> = DriveFailure<zencodec::traits::incremental::StepError<CE>, SE>
 
-## trait impls (24 types)
+## trait impls (25 types)
 
-CollectSink: Debug, Default, zencodec::sink::DecodeRowSink
-ControlledEvent: Debug
+CollectSink: Debug, Default, Forget, Move, zencodec::sink::DecodeRowSink
+ControlledEvent: Debug, Forget, Move
 ControlledStepper<'_, D, S>: ByteStepper
-DriveFailure<E, SE>: Debug, Display, Error
-DriveOptions: Clone, Copy, Debug, Default, Eq, PartialEq
-DriveStats: Clone, Copy, Debug, Default, Eq, PartialEq
-EncoderSink<S>: Debug, OutputSink, zencodec::sink::DecodeRowSink
-EncoderSinkError<E>: Debug, Display, Error
-InputError: Debug, Display, Error
-IoLimits: Clone, Copy, Debug, Default, Eq, PartialEq
-IoScratch: Debug, Default
-PolicyDecodeError<E>: Debug, Display, Error
-PolicyDecoder<D, R>: zencodec::traits::incremental::IncrementalDecode
-ProtocolViolation: Clone, Debug, Display, Eq, Error, PartialEq
-ReadAtCursor: Debug
-SliceCursor: Debug
-Step<O>: Debug
-Stepped<O>: Debug
-StillPumpError<CE>: Debug, Display, Error
-StillPumpEvent: Clone, Debug, Eq, PartialEq
-StillPumpFinishError<SE>: Debug, Display, Error
-StillStreamPump<D, S>: Debug
-WorkQuota: Clone, Copy, Debug, Default, Eq, PartialEq
-Yield<O>: Debug
+ControlledStepper<'a, D, S>: Forget, Move
+DriveFailure<E, SE>: Debug, Display, Error, Forget, Move
+DriveOptions: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+DriveStats: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+EncoderSink<S>: Debug, Forget, Move, OutputSink, zencodec::sink::DecodeRowSink
+EncoderSinkError<E>: Debug, Display, Error, Forget, Move
+InputError: Debug, Display, Error, Forget, Move
+IoLimits: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+IoScratch: Debug, Default, Forget, Move
+PolicyDecodeError<E>: Debug, Display, Error, Forget, Move
+PolicyDecoder<D, R>: Forget, Move, zencodec::traits::incremental::IncrementalDecode
+ProtocolViolation: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
+ReadAtCursor: Debug, Forget, Move
+SliceCursor: Debug, Forget, Move
+Step<O>: Debug, Forget, Move
+Stepped<O>: Debug, Forget, Move
+StillPumpError<CE>: Debug, Display, Error, Forget, Move
+StillPumpEvent: Clone, Debug, Eq, Forget, Move, PartialEq
+StillPumpFinishError<SE>: Debug, Display, Error, Forget, Move
+StillStreamPump<D, S>: Debug, Forget, Move
+WorkQuota: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+Yield<O>: Debug, Forget, Move
 
 ## auto traits
 

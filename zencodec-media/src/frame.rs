@@ -33,6 +33,12 @@ impl OwnedPlanes {
         }
     }
 
+    /// Adopt the owned planes of a [`zenpixels::PlanarBuf`] without copying their sample storage.
+    #[must_use]
+    pub fn from_planar(planar: zenpixels::PlanarBuf) -> Self {
+        Self::new(planar.into_planes())
+    }
+
     /// Borrow the stored planes slice.
     #[must_use]
     pub fn planes(&self) -> &[PlaneBuf] {
@@ -55,5 +61,13 @@ impl MappedPlanes for OwnedMapped<'_> {
 impl Picture for OwnedPlanes {
     fn map(&self) -> Result<Box<dyn MappedPlanes + '_>, MapError> {
         Ok(Box::new(OwnedMapped(self)))
+    }
+
+    fn direct_plane_count(&self) -> Option<usize> {
+        Some(self.planes.len())
+    }
+
+    fn plane_view(&self, index: usize) -> Option<PlaneView<'_>> {
+        self.planes.get(index).map(PlaneBuf::as_view)
     }
 }

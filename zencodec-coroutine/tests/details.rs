@@ -33,12 +33,12 @@ impl DecodeRowSink for Sink {
         strip: RowStrip,
         descriptor: &PixelFormat,
     ) -> Result<PixelViewMut<'_>, SinkError> {
-        Ok(PixelViewMut::new_with_format_cow(
+        Ok(PixelViewMut::new(
             &mut self.bytes,
             strip.width,
             strip.height,
             1,
-            zenpixels::FormatCow::from_owned(descriptor.clone()),
+            descriptor.clone(),
         )?)
     }
     fn finish(&mut self) -> Result<(), SinkError> {
@@ -62,9 +62,7 @@ fn producer(
             result.info.width = 2;
         }
         ctx.set_details(result);
-        let rows =
-            PixelView::new_with_format_cow(&[17], 1, 1, 1, zenpixels::FormatCow::from_owned(DESC))
-                .unwrap();
+        let rows = PixelView::new(&[17], 1, 1, 1, DESC).unwrap();
         ctx.write_rows(BatchMeta::final_rows(0), &rows).await?;
         Ok::<_, CoroutineError>(OutputInfo::full_decode(1, 1, DESC))
     })
@@ -248,14 +246,7 @@ fn terminal_details_cannot_change_adopted_interpretation() {
             let mut result = details(owned);
             result.info.width = 2;
             ctx.set_details(result);
-            let rows = PixelView::new_with_format_cow(
-                &[17],
-                1,
-                1,
-                1,
-                zenpixels::FormatCow::from_owned(DESC),
-            )
-            .unwrap();
+            let rows = PixelView::new(&[17], 1, 1, 1, DESC).unwrap();
             ctx.write_rows(BatchMeta::final_rows(0), &rows).await?;
             Ok::<_, CoroutineError>(OutputInfo::full_decode(1, 1, DESC))
         },
@@ -464,14 +455,7 @@ fn distinct_icc_interpretation_after_adoption_fails_before_rows() {
             ))
             .await?;
             ctx.set_output_pixel_format(changed.clone());
-            let pixels = PixelView::new_with_format_cow(
-                &[81],
-                1,
-                1,
-                1,
-                zenpixels::FormatCow::from_owned(changed.clone()),
-            )
-            .unwrap();
+            let pixels = PixelView::new(&[81], 1, 1, 1, changed.clone()).unwrap();
             ctx.write_rows(BatchMeta::final_rows(0), &pixels).await?;
             Ok::<_, CoroutineError>(OutputInfo::full_decode(1, 1, changed))
         },

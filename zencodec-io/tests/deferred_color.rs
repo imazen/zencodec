@@ -142,7 +142,7 @@ fn borrowed_strided_rows_preserve_claims_hdr_and_final_icc_provenance() {
     let rows = zenpixels::PixelView::new(&bytes, 2, 2, 20, &p)
         .unwrap()
         .with_assumed_claims(claims)
-        .with_hdr(hdr);
+        .with_hdr(hdr.clone());
     let mut s = start(2, 2, &format);
     let address = s.bytes().as_ptr();
     // This helper neither negotiates nor completes the lifecycle.
@@ -446,23 +446,22 @@ fn refuse_delivery(
         BadDelivery::OverflowRows => sink.push_rows(BatchMeta::final_rows(u32::MAX), rows),
         BadDelivery::OverflowPackedStrip => sink.push_strip(
             BatchMeta::final_rows(u32::MAX),
-            zenpixels::RasterView::from(rows).into_strip().unwrap(),
+            zenpixels::Strip::Packed(rows.bands().next().unwrap()),
         ),
         BadDelivery::NativeStrip => {
-            let native = zenpixels::PlanarBuf::new(
+            let native = zenpixels::PlanarBuf::new_zeroed(
                 1,
                 1,
                 &[zenpixels::PlaneFormat::new(
                     zenpixels::PlaneRole::Y,
                     zenpixels::SampleType::U8,
                 )],
+                zenpixels::RowAlign::Tight,
             )
             .unwrap();
             sink.push_strip(
                 BatchMeta::final_rows(0),
-                zenpixels::RasterView::from(native.as_view())
-                    .into_strip()
-                    .unwrap(),
+                zenpixels::Strip::Planar(native.as_view()),
             )
         }
         BadDelivery::ProvisionalLoan => sink

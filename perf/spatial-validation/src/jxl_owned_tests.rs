@@ -26,7 +26,7 @@ use zencodec::{
     storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenjxl_decoder::api::{JxlColorType, JxlDecoderOptions, JxlOutputBuffer};
-use zenpixels::{ChannelOrder, FormatCow, PixelFormat, PixelView, SampleType};
+use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -42,12 +42,12 @@ struct Owner {
 impl PackedImageOwner for Owner {
     fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
         let (storage, layout) = &self.planes[0];
-        PixelView::new_with_format_cow(
+        PixelView::new(
             storage.as_slice(),
             layout.width,
             layout.height,
             layout.stride,
-            FormatCow::Borrowed(&self.format),
+            &self.format,
         )
         .map_err(|e| {
             At::wrap(OutputError::Mapping(zencodec::frame::MapError::Backend(

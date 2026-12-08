@@ -14,8 +14,8 @@ tiff = { version = "0.11.3", git = "https://github.com/lilith/image-tiff", rev =
 
 [patch.crates-io]
 # Transitive workspace patches from the pinned zenpixels cohort must be repeated here.
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "43d428a2ac34cca89fb7c2ca83439d8d90a613e7" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "d60e1abe71d6dbdab84b7872efc3214544797220" }
 zencodec = { path = "../../.." }
 
 [profile.test]

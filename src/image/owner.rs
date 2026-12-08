@@ -117,7 +117,9 @@ impl ImageOutput {
             return Err(fail(OutputError::Geometry));
         }
         let descriptor = pixels.format().clone();
-        let stride = pixels.stride_bytes();
+        let (_, stride) = pixels
+            .as_strided()
+            .ok_or_else(|| fail(OutputError::Geometry))?;
         let hdr = pixels.hdr();
         let mut extras = Vec::new();
         extras.try_reserve_exact(auxiliaries.len()).map_err(|e| {
@@ -212,9 +214,10 @@ impl<P: PackedImageOwner> ImageStorage for Held<P> {
     }
     fn map(&self) -> Result<Box<dyn MappedImage + '_>, Failure> {
         let pixels = self.owner.pixels()?;
-        if (pixels.width(), pixels.height(), pixels.stride_bytes())
-            != (self.width, self.height, self.stride)
-        {
+        let Some((_, stride)) = pixels.as_strided() else {
+            return Err(fail(OutputError::Geometry));
+        };
+        if (pixels.width(), pixels.height(), stride) != (self.width, self.height, self.stride) {
             return Err(fail(OutputError::Geometry));
         }
         if pixels.format() != &self.descriptor || pixels.hdr() != self.hdr {
@@ -308,7 +311,7 @@ impl<P: PackedImageOwner> MappedImage for HeldMap<'_, P> {
         if index == 0 {
             return Ok(Some(Plane {
                 meaning: &Meaning::Color,
-                samples: Samples::Pixels(self.pixels.as_view()),
+                samples: Samples::Pixels(self.pixels.clone()),
             }));
         }
         let Some((meaning, _)) = self.held.extras.get(index - 1) else {
@@ -372,12 +375,12 @@ mod tests {
             } else {
                 PixelFormat::RGB8_SRGB
             };
-            let pixels = PixelView::new_with_format_cow(
+            let pixels = PixelView::new(
                 &self.pixels,
                 if mode == 1 { 1 } else { 2 },
                 2,
                 if mode == 7 { 12 } else { 9 },
-                zenpixels::FormatCow::from_owned(descriptor),
+                descriptor,
             )
             .unwrap();
             Ok(pixels)

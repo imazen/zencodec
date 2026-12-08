@@ -2,7 +2,7 @@ use zencodec::{
     UnsupportedOperation,
     encode::{EncodeOutput, EncodePlan, OutputTiming, RowEncoder},
 };
-use zenpixels::{PixelView, PlanarView, PlaneFormat, PlaneRole, PlaneView, RasterView, SampleType};
+use zenpixels::{PixelView, PlanarView, PlaneFormat, PlaneRole, PlaneView, SampleType, Strip};
 struct Packed {
     plan: EncodePlan,
     ptr: usize,
@@ -18,7 +18,7 @@ impl RowEncoder for Packed {
     }
     fn push_rows(&mut self, p: PixelView<'_>) -> Result<(), Self::Error> {
         assert_eq!(p.row(0).as_ptr() as usize, self.ptr);
-        assert_eq!(p.stride_bytes(), 9);
+        assert_eq!(p.as_strided().unwrap().1, 9);
         self.calls += 1;
         Ok(())
     }
@@ -37,12 +37,11 @@ fn packed_fallback_preserves_pointer_and_stride_and_refuses_planes() {
         ptr: bytes.as_ptr() as usize,
         calls: 0,
     };
-    enc.push_strip(RasterView::from(pixels).into_strip().unwrap())
+    enc.push_strip(Strip::Packed(pixels.bands().next().unwrap()))
         .unwrap();
     assert_eq!(enc.calls, 1);
     let p = PlaneView::from_samples(
         &bytes[..4],
-        2,
         2,
         2,
         PlaneFormat::new(PlaneRole::Y, SampleType::U8),
@@ -50,7 +49,7 @@ fn packed_fallback_preserves_pointer_and_stride_and_refuses_planes() {
     .unwrap();
     let planar = PlanarView::new(2, 2, &[p]).unwrap();
     assert_eq!(
-        enc.push_strip(RasterView::from(planar).into_strip().unwrap()),
+        enc.push_strip(Strip::Planar(planar)),
         Err(UnsupportedOperation::PixelFormat)
     );
     assert_eq!(enc.calls, 1);

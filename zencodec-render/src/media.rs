@@ -107,7 +107,7 @@ impl VideoRenderPlan {
         Self {
             canvas_format,
             reconstruction: PlanarReconstructionOptions::bilinear(),
-            conversion: ConvertPolicy::permissive(),
+            conversion: ConvertPolicy::canvas_render(),
             color_services: ColorServices::inherit(),
             storage: None,
         }
@@ -510,25 +510,31 @@ impl RenderFrame for VideoRenderPlan {
         }
 
         // General color-managed / gamut / transfer / tone-map / dithering path:
-        // reconstruct the halo window to full-range F32 (admitted under `self.storage` when set),
-        // then run RowPlan over only the visible crop rectangle.
+        // stream visible crop rows in 32-luma-row strips (each expanded by its exact
+        // chroma-siting halo window) so peak F32 scratch stays O(width * 32) instead of
+        // allocating a full-frame F32 intermediate (e.g. ~0.8 MiB vs 99.5 MB / 94.9 MiB for 4K).
+        const STRIP_LUMA_ROWS: u32 = 32;
+        let strip_h = STRIP_LUMA_ROWS.min(crop.height);
+        let max_strip_win_h = if vy_chroma > 1 {
+            strip_h.saturating_add(3 * u32::from(vy_chroma))
+        } else {
+            strip_h
+        }
+        .min(win.height);
         let f32_channels = if has_alpha { 4usize } else { 3usize };
-        let f32_bytes = (win.width as usize)
-            .checked_mul(win.height as usize)
+        let strip_f32_bytes = (win.width as usize)
+            .checked_mul(max_strip_win_h as usize)
             .and_then(|px| px.checked_mul(f32_channels))
             .and_then(|c| c.checked_mul(core::mem::size_of::<f32>()))
             .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
         let _f32_reservation = match &self.storage {
             Some(budget) => Some(
                 budget
-                    .reserve_backing(f32_bytes, NonZeroUsize::MIN)
+                    .reserve_backing(strip_f32_bytes, NonZeroUsize::MIN)
                     .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
             ),
             None => None,
         };
-        let f32_buf = planar
-            .reconstruct_f32(&self.reconstruction)
-            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
 
         // Policy depth/range/gamut were already enforced above against `reconstructed_src_fmt`.
         // Adapt only the internal F32 intermediate policy so valid integer-to-integer routes
@@ -542,12 +548,6 @@ impl RenderFrame for VideoRenderPlan {
         if !max_src_sample.is_float() {
             f32_policy.source_claims.float = FloatClaims::UNIT_INTERVAL;
         }
-        let row_plan = RowPlan::build(f32_buf.format(), canvas.format(), &f32_policy, None)
-            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
-        let f32_view = f32_buf.as_view();
-        let src_bpp = f32_buf.format().layout().bytes_per_pixel();
-        let src_x_byte = crop_off_x * src_bpp;
-        let src_row_bytes = crop.width as usize * src_bpp;
         let w = canvas.width();
         let h = canvas.height();
         let dst_bpp = canvas.format().layout().bytes_per_pixel();
@@ -560,70 +560,148 @@ impl RenderFrame for VideoRenderPlan {
         } else {
             0
         };
-        if x_phase_lead == 0 {
-            for y in 0..h {
-                let src_row = &f32_view.row(crop_off_y + y)[src_x_byte..src_x_byte + src_row_bytes];
-                row_plan
-                    .convert_row_at(
-                        crop.y + y,
-                        src_row,
-                        &mut canvas.row_mut(y)[..dst_row_bytes],
-                        w,
-                    )
-                    .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+
+        let mut row_plan: Option<RowPlan> = None;
+        let mut accounted_pad: Option<OwnedStorage<u8>> = None;
+        let mut unbudgeted_pad: Option<Vec<u8>> = None;
+        let mut strip_views: Vec<PlaneView<'_>> = Vec::with_capacity(interp.layout.plane_count());
+        let src_color_saved = planar.color().cloned();
+        let mut y0 = 0u32;
+        while y0 < h {
+            let strip_rows = STRIP_LUMA_ROWS.min(h - y0);
+            let strip_crop = zencodec_media::frame::PixelRect {
+                x: crop.x,
+                y: crop.y + y0,
+                width: crop.width,
+                height: strip_rows,
+            };
+            let strip_win = halo_window(
+                interp.geometry.coded_width,
+                interp.geometry.coded_height,
+                strip_crop,
+                hx_chroma,
+                vy_chroma,
+            )?;
+            strip_views.clear();
+            for (idx, &pf) in interp.layout.planes().iter().enumerate() {
+                let (hx, vy) = pf.subsampling_divisors();
+                let (ew, eh) = pf
+                    .cropped_plane_dimensions(strip_win)
+                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+                let plane_rect = PixelRect::new(
+                    strip_win.x / u32::from(hx),
+                    strip_win.y / u32::from(vy),
+                    ew,
+                    eh,
+                );
+                let plane = mapped
+                    .plane(idx)
+                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+                let cropped = plane
+                    .crop(plane_rect)
+                    .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
+                strip_views.push(cropped);
             }
-        } else {
-            let padded_w = w
-                .checked_add(x_phase_lead as u32)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let src_lead_bytes = x_phase_lead * src_bpp;
-            let dst_lead_bytes = x_phase_lead * dst_bpp;
-            let src_pad_len = src_lead_bytes
-                .checked_add(src_row_bytes)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let dst_pad_len = dst_lead_bytes
-                .checked_add(dst_row_bytes)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let pad_total = src_pad_len
-                .checked_add(dst_pad_len)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let mut accounted_pad = match &self.storage {
-                Some(budget) => Some(
-                    budget
-                        .bytes(pad_total)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                ),
-                None => None,
-            };
-            let mut unbudgeted_pad = if accounted_pad.is_none() {
-                let mut v = Vec::new();
-                v.try_reserve_exact(pad_total).map_err(|_| {
-                    box_err(MediaBridgeError::Convert(ConvertError::AllocationFailed))
-                })?;
-                v.resize(pad_total, 0);
-                Some(v)
-            } else {
-                None
-            };
-            let pad_slice: &mut [u8] = if let Some(owned) = &mut accounted_pad {
-                owned.as_mut_slice()
-            } else {
-                unbudgeted_pad
-                    .as_mut()
-                    .expect("allocated above")
-                    .as_mut_slice()
-            };
-            let (src_pad, dst_pad) = pad_slice.split_at_mut(src_pad_len);
-            for y in 0..h {
-                let src_row = &f32_view.row(crop_off_y + y)[src_x_byte..src_x_byte + src_row_bytes];
-                src_pad[src_lead_bytes..].copy_from_slice(src_row);
-                row_plan
-                    .convert_row_at(crop.y + y, src_pad, dst_pad, padded_w)
-                    .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
-                canvas.row_mut(y)[..dst_row_bytes].copy_from_slice(&dst_pad[dst_lead_bytes..]);
+            let mut strip_planar = PlanarView::new_with_crop_origin(
+                strip_win.width,
+                strip_win.height,
+                (strip_win.x, strip_win.y),
+                interp.layout.siting(),
+                &strip_views,
+            )
+            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?
+            .with_matrix_coefficients(cicp.matrix())
+            .with_range_override(range);
+            if let Some(cs) = src_color_saved.as_ref() {
+                strip_planar = strip_planar.with_color_ref(cs);
             }
+            if has_alpha {
+                strip_planar = strip_planar.with_alpha_override(AlphaMode::Straight);
+            }
+            let f32_buf = strip_planar
+                .reconstruct_f32(&self.reconstruction)
+                .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+            if row_plan.is_none() {
+                row_plan = Some(
+                    RowPlan::build(f32_buf.format(), canvas.format(), &f32_policy, None)
+                        .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?,
+                );
+            }
+            let plan_ref = row_plan.as_ref().expect("built on first strip");
+            let f32_view = f32_buf.as_view();
+            let src_bpp = f32_buf.format().layout().bytes_per_pixel();
+            let strip_crop_off_x = (strip_crop.x - strip_win.x) as usize;
+            let strip_crop_off_y = strip_crop.y - strip_win.y;
+            let src_x_byte = strip_crop_off_x * src_bpp;
+            let src_row_bytes = crop.width as usize * src_bpp;
+
+            if x_phase_lead == 0 {
+                for dy in 0..strip_rows {
+                    let src_row = &f32_view.row(strip_crop_off_y + dy)
+                        [src_x_byte..src_x_byte + src_row_bytes];
+                    plan_ref
+                        .convert_row_at(
+                            crop.y + y0 + dy,
+                            src_row,
+                            &mut canvas.row_mut(y0 + dy)[..dst_row_bytes],
+                            w,
+                        )
+                        .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                }
+            } else {
+                let padded_w = w
+                    .checked_add(x_phase_lead as u32)
+                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+                let src_lead_bytes = x_phase_lead * src_bpp;
+                let dst_lead_bytes = x_phase_lead * dst_bpp;
+                let src_pad_len = src_lead_bytes
+                    .checked_add(src_row_bytes)
+                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+                let dst_pad_len = dst_lead_bytes
+                    .checked_add(dst_row_bytes)
+                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+                let pad_total = src_pad_len
+                    .checked_add(dst_pad_len)
+                    .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+                if accounted_pad.is_none() && unbudgeted_pad.is_none() {
+                    if let Some(budget) = &self.storage {
+                        accounted_pad = Some(
+                            budget
+                                .bytes(pad_total)
+                                .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
+                        );
+                    } else {
+                        let mut v = Vec::new();
+                        v.try_reserve_exact(pad_total).map_err(|_| {
+                            box_err(MediaBridgeError::Convert(ConvertError::AllocationFailed))
+                        })?;
+                        v.resize(pad_total, 0);
+                        unbudgeted_pad = Some(v);
+                    }
+                }
+                let pad_slice: &mut [u8] = if let Some(owned) = &mut accounted_pad {
+                    owned.as_mut_slice()
+                } else {
+                    unbudgeted_pad
+                        .as_mut()
+                        .expect("allocated above")
+                        .as_mut_slice()
+                };
+                let (src_pad, dst_pad) = pad_slice.split_at_mut(src_pad_len);
+                for dy in 0..strip_rows {
+                    let src_row = &f32_view.row(strip_crop_off_y + dy)
+                        [src_x_byte..src_x_byte + src_row_bytes];
+                    src_pad[src_lead_bytes..].copy_from_slice(src_row);
+                    plan_ref
+                        .convert_row_at(crop.y + y0 + dy, src_pad, dst_pad, padded_w)
+                        .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                    canvas.row_mut(y0 + dy)[..dst_row_bytes]
+                        .copy_from_slice(&dst_pad[dst_lead_bytes..]);
+                }
+            }
+            drop(f32_buf);
+            y0 += strip_rows;
         }
-        drop(f32_buf);
         Ok(())
     }
 }
@@ -673,7 +751,7 @@ impl VideoCapturePlan {
             alpha: AlphaMode::Straight,
             diffuse_white: None,
             options: PlanarCaptureOptions::siting_aware(),
-            conversion: ConvertPolicy::permissive(),
+            conversion: ConvertPolicy::canvas_render(),
             color_services: ColorServices::inherit(),
             storage,
             scratch: None,
@@ -821,28 +899,13 @@ impl VideoCapturePlan {
     }
 }
 
-enum StagingPlane {
-    U8 {
-        buf: OwnedStorage<u8>,
-        width: u32,
-        height: u32,
-        stride_bytes: usize,
-        pf: PlaneFormat,
-    },
-    U16 {
-        buf: OwnedStorage<u16>,
-        width: u32,
-        height: u32,
-        stride_bytes: usize,
-        pf: PlaneFormat,
-    },
-    F32 {
-        buf: OwnedStorage<f32>,
-        width: u32,
-        height: u32,
-        stride_bytes: usize,
-        pf: PlaneFormat,
-    },
+struct PlaneSlabLayout {
+    width: u32,
+    height: u32,
+    stride_bytes: usize,
+    byte_offset: usize,
+    byte_len: usize,
+    pf: PlaneFormat,
 }
 
 impl CaptureFrame for VideoCapturePlan {
@@ -910,126 +973,71 @@ impl CaptureFrame for VideoCapturePlan {
             self.scratch = Some(buf);
         }
 
-        // Allocate each plane through `self.storage` so every frame obeys StorageBudget.
-        let mut staging: Vec<StagingPlane> = Vec::with_capacity(self.planes.len());
+        // Pack all destination planes into a single 64-byte-offset-aligned slab owned by ONE
+        // `OwnedStorage<u64>` allocation (1 `StorageBudget` slot for Y+Cb+Cr+A) and sliced
+        // zero-copy via `PlaneBuf::from_external_with_byte_offset`.
+        const PLANE_OFFSET_ALIGN: usize = 64;
+        let mut layouts: Vec<PlaneSlabLayout> = Vec::with_capacity(self.planes.len());
+        let mut total_bytes: usize = 0;
         for &pf in self.planes.iter() {
-            let (pw, ph) = pf
-                .cropped_plane_dimensions(vis)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let comps = usize::from(pf.components());
-            let width_samples = (pw as usize)
-                .checked_mul(comps)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            let total_samples = width_samples
-                .checked_mul(ph as usize)
-                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
-            match pf.sample() {
-                SampleType::U8 => {
-                    let buf = self
-                        .storage
-                        .filled(total_samples, 0u8)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    staging.push(StagingPlane::U8 {
-                        buf,
-                        width: pw,
-                        height: ph,
-                        stride_bytes: width_samples,
-                        pf,
-                    });
-                }
-                SampleType::U16 => {
-                    let buf = self
-                        .storage
-                        .filled(total_samples, 0u16)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    staging.push(StagingPlane::U16 {
-                        buf,
-                        width: pw,
-                        height: ph,
-                        stride_bytes: width_samples * 2,
-                        pf,
-                    });
-                }
-                SampleType::F32 => {
-                    let buf = self
-                        .storage
-                        .filled(total_samples, 0.0f32)
-                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
-                    staging.push(StagingPlane::F32 {
-                        buf,
-                        width: pw,
-                        height: ph,
-                        stride_bytes: width_samples * 4,
-                        pf,
-                    });
-                }
+            let sample_bytes = match pf.sample() {
+                SampleType::U8 => 1usize,
+                SampleType::U16 => 2usize,
+                SampleType::F32 => 4usize,
                 _ => {
                     return Err(box_err(MediaBridgeError::UnsupportedLayout(
                         "VideoCapturePlan supports U8, U16, and F32 destination planes",
                     )));
                 }
-            }
+            };
+            let (pw, ph) = pf
+                .cropped_plane_dimensions(vis)
+                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+            let comps = usize::from(pf.components());
+            let stride_bytes = (pw as usize)
+                .checked_mul(comps)
+                .and_then(|s| s.checked_mul(sample_bytes))
+                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+            let byte_len = stride_bytes
+                .checked_mul(ph as usize)
+                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+            let byte_offset = total_bytes
+                .checked_add(PLANE_OFFSET_ALIGN - 1)
+                .map(|n| n & !(PLANE_OFFSET_ALIGN - 1))
+                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+            total_bytes = byte_offset
+                .checked_add(byte_len)
+                .ok_or_else(|| box_err(MediaBridgeError::GeometryMismatch))?;
+            layouts.push(PlaneSlabLayout {
+                width: pw,
+                height: ph,
+                stride_bytes,
+                byte_offset,
+                byte_len,
+                pf,
+            });
         }
 
+        let slab_words = total_bytes.div_ceil(core::mem::size_of::<u64>());
+        let mut slab: OwnedStorage<u64> = self
+            .storage
+            .filled(slab_words, 0u64)
+            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
+
         {
-            let mut plane_views: Vec<PlaneViewMut<'_>> = Vec::with_capacity(staging.len());
-            for sp in &mut staging {
-                match sp {
-                    StagingPlane::U8 {
-                        buf,
-                        width,
-                        height,
-                        stride_bytes,
-                        pf,
-                    } => {
-                        plane_views.push(
-                            PlaneViewMut::new(
-                                buf.as_mut_slice(),
-                                *width,
-                                *height,
-                                *stride_bytes,
-                                *pf,
-                            )
-                            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                        );
-                    }
-                    StagingPlane::U16 {
-                        buf,
-                        width,
-                        height,
-                        stride_bytes,
-                        pf,
-                    } => {
-                        plane_views.push(
-                            PlaneViewMut::new(
-                                bytemuck::cast_slice_mut(buf.as_mut_slice()),
-                                *width,
-                                *height,
-                                *stride_bytes,
-                                *pf,
-                            )
-                            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                        );
-                    }
-                    StagingPlane::F32 {
-                        buf,
-                        width,
-                        height,
-                        stride_bytes,
-                        pf,
-                    } => {
-                        plane_views.push(
-                            PlaneViewMut::new(
-                                bytemuck::cast_slice_mut(buf.as_mut_slice()),
-                                *width,
-                                *height,
-                                *stride_bytes,
-                                *pf,
-                            )
-                            .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                        );
-                    }
-                }
+            let mut rest: &mut [u8] = bytemuck::cast_slice_mut(slab.as_mut_slice());
+            let mut cursor = 0usize;
+            let mut plane_views: Vec<PlaneViewMut<'_>> = Vec::with_capacity(layouts.len());
+            for lay in &layouts {
+                let pad = lay.byte_offset - cursor;
+                let (_, after_pad) = rest.split_at_mut(pad);
+                let (plane_slice, tail) = after_pad.split_at_mut(lay.byte_len);
+                rest = tail;
+                cursor = lay.byte_offset + lay.byte_len;
+                plane_views.push(
+                    PlaneViewMut::new(plane_slice, lay.width, lay.height, lay.stride_bytes, lay.pf)
+                        .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?,
+                );
             }
             let mut dst_view = PlanarViewMut::new_with_crop_origin(
                 w,
@@ -1044,38 +1052,22 @@ impl CaptureFrame for VideoCapturePlan {
                 None => &mut [],
             };
             let mut scratch = CaptureScratch::from_f64_slice(scratch_slice);
-            plan.execute(pixels.as_view(), &mut dst_view, &mut scratch)
+            plan.execute(pixels.clone(), &mut dst_view, &mut scratch)
                 .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
         }
 
-        let mut owned_planes: Vec<PlaneBuf> = Vec::with_capacity(staging.len());
-        for sp in staging {
-            let plane = match sp {
-                StagingPlane::U8 {
-                    buf,
-                    width,
-                    height,
-                    stride_bytes,
-                    pf,
-                } => PlaneBuf::from_external(buf.freeze(), width, height, stride_bytes, pf)
-                    .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                StagingPlane::U16 {
-                    buf,
-                    width,
-                    height,
-                    stride_bytes,
-                    pf,
-                } => PlaneBuf::from_external(buf.freeze(), width, height, stride_bytes, pf)
-                    .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-                StagingPlane::F32 {
-                    buf,
-                    width,
-                    height,
-                    stride_bytes,
-                    pf,
-                } => PlaneBuf::from_external(buf.freeze(), width, height, stride_bytes, pf)
-                    .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?,
-            };
+        let shared = slab.freeze();
+        let mut owned_planes: Vec<PlaneBuf> = Vec::with_capacity(layouts.len());
+        for lay in layouts {
+            let plane = PlaneBuf::from_external_with_byte_offset(
+                shared.clone(),
+                lay.byte_offset,
+                lay.width,
+                lay.height,
+                lay.stride_bytes,
+                lay.pf,
+            )
+            .map_err(|(e, _)| box_err(MediaBridgeError::Backend(Box::new(e))))?;
             owned_planes.push(plane);
         }
         let picture = OwnedPlanes::new(owned_planes);

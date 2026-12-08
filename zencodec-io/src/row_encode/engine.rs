@@ -246,14 +246,9 @@ impl<S: Source> Filler<'_, S> {
         self.validate()?;
         let external = pass == 0 || matches!(self.store, RawStore::None);
         if external {
-            let stride = rows.stride_bytes();
-            let destination = PixelViewMut::new(
-                rows.as_strided_bytes_mut(),
-                self.desc.width,
-                count,
-                stride,
-                &self.desc.pixel_format,
-            )?;
+            let (buf, stride) = rows.as_strided_mut().expect("row sink strip is contiguous");
+            let destination =
+                PixelViewMut::new(buf, self.desc.width, count, stride, &self.desc.pixel_format)?;
             self.input
                 .read(first, destination, self.pulse, self.control)?;
             check(self.control)?;

@@ -579,6 +579,7 @@ impl VideoDecoder for ToyDecoder {
         stop.check()?;
         let video = config
             .video
+            .as_ref()
             .ok_or(SessionError::Unsupported(UnsupportedMedia::PixelFormat))?;
         let y_format = PlaneFormat::new(PlaneRole::Y, zenpixels::SampleType::U8);
         let interp = Arc::new(
@@ -623,7 +624,7 @@ impl VideoDecoder for ToyDecoder {
         if !self.ready.is_empty() && self.ready.len() + self.hold.len() >= self.max_queued {
             return Ok(SendStatus::ReceivePending);
         }
-        let video = config.video.expect("configured with video");
+        let video = config.video.as_ref().expect("configured with video");
         let (w, h) = (video.coded_width as usize, video.coded_height as usize);
         let b = packet.bytes();
         if b.len() < 2 {
@@ -754,7 +755,7 @@ impl ToyEncoder {
     }
 
     fn encode(&mut self, frame: &Frame) -> Result<Packet, SessionError<ToyError>> {
-        let video = self.config.video.expect("video config");
+        let video = self.config.video.as_ref().expect("video config");
         let (w, h) = (video.coded_width, video.coded_height);
         let mapped = frame
             .map()
@@ -809,7 +810,7 @@ impl VideoEncoder for ToyEncoder {
         if self.ended {
             return Err(SessionError::Protocol(ProtocolViolation::SendAfterEnd));
         }
-        let video = self.config.video.expect("video config");
+        let video = self.config.video.as_ref().expect("video config");
         let g = &frame.interpretation().geometry;
         if g.coded_width != video.coded_width
             || g.coded_height != video.coded_height

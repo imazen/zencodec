@@ -196,9 +196,9 @@ pub trait DynStreamingDecoder: Send {
         self.next_batch().map(|batch| {
             batch.map(|(start_y, pixels)| zenpixels::StripEntry {
                 start_y,
-                strip: zenpixels::RasterView::from(pixels)
-                    .into_strip()
-                    .expect("contiguous PixelView"),
+                strip: zenpixels::Strip::Packed(
+                    pixels.bands().next().expect("contiguous PixelView"),
+                ),
             })
         })
     }

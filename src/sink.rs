@@ -155,7 +155,9 @@ impl RowMetadata {
 
     /// Attach the metadata to the unchanged samples copied into this view.
     pub fn attach<'a>(&'a self, view: PixelView<'a>) -> PixelView<'a> {
-        let view = view.with_assumed_claims(self.claims).with_hdr(self.hdr);
+        let view = view
+            .with_assumed_claims(self.claims)
+            .with_hdr(self.hdr.clone());
         match &self.origin {
             Some(origin) => view.with_origin(origin),
             None => view,
@@ -199,7 +201,7 @@ impl RowMetadata {
 ///
 /// ```
 /// use zencodec::decode::{DecodeRowSink, RowStrip};
-/// use zenpixels::{PixelFormat, PixelViewMut, FormatCow};
+/// use zenpixels::{PixelFormat, PixelViewMut};
 ///
 /// struct CollectSink {
 ///     buf: Vec<u8>,
@@ -215,12 +217,12 @@ impl RowMetadata {
 ///         let stride = strip.width as usize * bpp;
 ///         let needed = strip.height as usize * stride;
 ///         self.buf.resize(needed, 0);
-///         Ok(PixelViewMut::new_with_format_cow(
+///         Ok(PixelViewMut::new(
 ///             &mut self.buf,
 ///             strip.width,
 ///             strip.height,
 ///             stride,
-///             FormatCow::from_owned(format.clone()),
+///             format.clone(),
 ///         )
 ///         .expect("buffer sized correctly"))
 ///     }
@@ -353,7 +355,7 @@ pub trait DecodeRowSink {
         } else {
             self.provide_pass_buffer(meta, size, format)?
         };
-        Ok(view.with_hdr(metadata.hdr))
+        Ok(view.with_hdr(metadata.hdr.clone()))
     }
 
     /// Deliver already-decoded rows directly by reference without forcing the
@@ -388,7 +390,10 @@ pub trait DecodeRowSink {
         meta: crate::decode::BatchMeta,
         strip: zenpixels::Strip<'_>,
     ) -> Result<(), SinkError> {
-        self.push_rows(meta, strip.into_pixel_view()?)
+        let rows = strip.into_pixel_view().ok_or_else(|| {
+            alloc::boxed::Box::new(crate::UnsupportedOperation::PixelFormat) as SinkError
+        })?;
+        self.push_rows(meta, rows)
     }
 
     /// Called once after the last strip has been fully written.
@@ -476,12 +481,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -513,7 +518,7 @@ mod tests {
             let mut ps = sink
                 .provide_next_buffer(RowStrip::new(y, width, h), &desc)
                 .unwrap();
-            assert_eq!(ps.stride_bytes(), 30);
+            assert_eq!(ps.as_view().as_strided().unwrap().1, 30);
             for row in 0..h {
                 let row_data = ps.row_mut(row);
                 assert_eq!(row_data.len(), width as usize * bpp);
@@ -547,12 +552,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -563,7 +568,7 @@ mod tests {
             let ps = sink
                 .provide_next_buffer(RowStrip::new(0, 10, 8), &PixelFormat::RGB8_SRGB)
                 .unwrap();
-            assert_eq!(ps.stride_bytes(), 30);
+            assert_eq!(ps.as_view().as_strided().unwrap().1, 30);
             assert_eq!(ps.width(), 10);
             assert_eq!(ps.height(), 8);
             sink.finish().unwrap();
@@ -591,12 +596,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -662,12 +667,12 @@ mod tests {
                     0
                 };
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -679,7 +684,7 @@ mod tests {
         let ps = sink
             .provide_next_buffer(RowStrip::new(0, 10, 4), &PixelFormat::RGBA8_SRGB)
             .unwrap();
-        assert_eq!(ps.stride_bytes(), 64);
+        assert_eq!(ps.as_view().as_strided().unwrap().1, 64);
         assert_eq!(ps.width(), 10);
         assert_eq!(ps.height(), 4);
         assert_eq!(ps.format().clone(), PixelFormat::RGBA8_SRGB);
@@ -733,12 +738,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -804,12 +809,12 @@ mod tests {
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 let stride = strip.width as usize * format.layout().bytes_per_pixel();
                 self.buf.resize(strip.height as usize * stride, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -834,7 +839,7 @@ mod tests {
         let view = PixelView::new(&raw, 1, 5, 3, &format)
             .unwrap()
             .with_origin(&origin)
-            .with_hdr(hdr);
+            .with_hdr(hdr.clone());
 
         let mut sink = RecordingSink {
             buf: Vec::new(),

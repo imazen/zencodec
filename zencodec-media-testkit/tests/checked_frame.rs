@@ -114,7 +114,7 @@ fn context_and_alpha_lending_preserve_odd_coded_geometry_strides_and_payloads() 
             y_plane.row_as::<u16>(0).unwrap().as_ptr() as usize,
             y_pointer
         );
-        assert_eq!(view.planes()[1].stride_bytes(), 16);
+        assert_eq!(view.planes()[1].as_strided().unwrap().1, 16);
         assert_eq!(view.planes()[1].width(), 3);
     })
     .unwrap();
@@ -155,8 +155,7 @@ impl MappedPlanes for Loan<'_> {
         1
     }
     fn plane(&self, index: usize) -> Option<PlaneView<'_>> {
-        (index == 0)
-            .then(|| PlaneView::from_samples(&NATIVE_SAMPLES, 3, 1, 3, self.0.format).unwrap())
+        (index == 0).then(|| PlaneView::from_samples(&NATIVE_SAMPLES, 3, 1, self.0.format).unwrap())
     }
 }
 #[derive(Debug)]
@@ -508,4 +507,43 @@ fn mux_presentation_admission_defaults_to_refusal_and_forwards_through_dyn() {
             .begin_exact_presentation(std::slice::from_ref(&edited_track), MuxHint::forward_only())
             .is_ok()
     );
+}
+
+#[test]
+fn owned_planes_from_planar_and_with_planar_zero_box_fast_path() {
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U8);
+    let cb_fmt = PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420();
+    let cr_fmt = PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420();
+    let planar = zenpixels::PlanarBuf::new(
+        4,
+        4,
+        vec![
+            PlaneBuf::from_samples((0u8..16).collect(), 4, 4, y_fmt).unwrap(),
+            PlaneBuf::from_samples(vec![128u8; 4], 2, 2, cb_fmt).unwrap(),
+            PlaneBuf::from_samples(vec![132u8; 4], 2, 2, cr_fmt).unwrap(),
+        ],
+    )
+    .unwrap();
+    let y_ptr = planar.planes()[0].row(0).as_ptr() as usize;
+    let owner = Arc::new(OwnedPlanes::from_planar(planar));
+    assert_eq!(owner.direct_plane_count(), Some(3));
+    assert_eq!(owner.plane_view(0).unwrap().row(0).as_ptr() as usize, y_ptr);
+
+    let layout = PlanarLayout::new(
+        &[y_fmt, cb_fmt, cr_fmt],
+        ChromaSubsampling::Yuv420,
+        ChromaSiting::Center,
+    )
+    .unwrap();
+    let f = frame(
+        owner,
+        FrameInterpretation::new(FrameGeometry::full(4, 4), layout),
+    );
+    f.with_planar(None, |view| {
+        assert_eq!(view.planes().len(), 3);
+        assert_eq!(view.planes()[0].row(0).as_ptr() as usize, y_ptr);
+        assert_eq!(view.planes()[0].row(0), &[0, 1, 2, 3]);
+    })
+    .unwrap();
+    zencodec_media_testkit::check_frame_interchange(&f).unwrap();
 }

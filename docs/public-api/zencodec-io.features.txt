@@ -16,9 +16,9 @@
 #   inherent methods                           52
 #   struct fields                              33
 #   enum variants                              54
-#   trait roster entries (type × trait)        71
-#   auto-trait-complete types                  13
-#   auto-trait exceptions                      12
+#   trait roster entries (type × trait)       121
+#   auto-trait-complete types                  12
+#   auto-trait exceptions                      13
 #
 # per-module pub lines:
 #   (root)                           61
@@ -96,14 +96,14 @@ pub fn row_encode::Options::with_batch_rows(self, core::num::nonzero::NonZeroU32
 pub fn row_encode::Options::with_disk_staging(self, std::fs::File, core::num::nonzero::NonZeroUsize) -> core::io::error::Result<Self>
 pub fn row_encode::Options::with_raw_disk_staging(self, std::fs::File, u64) -> core::io::error::Result<Self>
 pub struct row_encode::Raster<'a>(_, _)
-pub fn row_encode::Raster<'a>::new(zenpixels::raster::PixelView<'a>) -> Self
+pub fn row_encode::Raster<'a>::new(zenpixels::pixel::view::PixelView<'a>) -> Self
 pub fn row_encode::Raster<'a>::with_exact_depth(self, zenpixels::sample::exact::ExactDepth) -> Self
 pub trait row_encode::Source
 pub type row_encode::Source::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-pub fn row_encode::Source::borrowed_pixels(&self) -> core::option::Option<zenpixels::raster::PixelView<'_>>
+pub fn row_encode::Source::borrowed_pixels(&self) -> core::option::Option<zenpixels::pixel::view::PixelView<'_>>
 pub fn row_encode::Source::description(&self) -> row_encode::Description
 pub fn row_encode::Source::mechanism(&self) -> zencodec::operation::scheduling::OutputSource
-pub fn row_encode::Source::read_rows(&mut self, u32, zenpixels::raster::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
+pub fn row_encode::Source::read_rows(&mut self, u32, zenpixels::pixel::view::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn row_encode::Source::replay_identity(&self) -> core::result::Result<core::option::Option<[u64; 4]>, Self::Error>
 pub fn row_encode::Source::supports_positional_replay(&self) -> bool
 pub fn row_encode::encode<E: zencodec::row_start::RowEncodeStart, S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(E, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
@@ -129,7 +129,7 @@ pub tokio_io::StripEvent::Begin::width: u32
 pub tokio_io::StripEvent::Finish
 pub tokio_io::StripEvent::Strip
 pub tokio_io::StripEvent::Strip::meta: zencodec::traits::incremental::BatchMeta
-pub tokio_io::StripEvent::Strip::pixels: zenpixels::raster::PixelBuf
+pub tokio_io::StripEvent::Strip::pixels: zenpixels::pixel::buf::PixelBuf
 pub struct tokio_io::AsyncCursor
 pub fn tokio_io::AsyncCursor::bind_reposition(&mut self, &zencodec::source::SourceAccess, zencodec::source::AccessPattern, zencodec::traits::incremental::InputRequest) -> core::result::Result<(), InputError>
 pub fn tokio_io::AsyncCursor::into_scratch(self) -> IoScratch
@@ -225,37 +225,39 @@ pub fn write_pending_animation<A: zencodec::traits::encoder::AnimationFrameEncod
 pub fn write_pending_dyn(&mut (dyn zencodec::traits::dyn_encoding::DynRowEncoder + '_), &mut impl core::io::write::Write) -> core::io::error::Result<usize>
 pub type PumpError<E> = PumpFailure<zencodec::traits::incremental::StepError<E>>
 
-## trait impls (25 types)
+## trait impls (27 types)
 
-BufferPolicy: Clone, Copy, Debug, Eq, PartialEq
-BufferedReadAt<R>: zencodec::source::ReadAt
+BufferPolicy: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+BufferedReadAt<R>: Forget, Move, zencodec::source::ReadAt
 F: tokio_io::Compute
-FileReadAt: zencodec::source::ReadAt
-PumpFailure<E>: Debug, Display, Error
-ReadAtReader<S>: Debug, Read, Seek
-ReadCursor: Debug
-StdSourceError: Debug, Display, Error, From<core::io::error::Error>, From<zencodec::source::SourceError>
-destination::Forward<W>: Write, destination::Destination
-destination::SeekBack<W>: Write, destination::Destination
-row_encode::Completed: Debug
-row_encode::Description: Clone, Debug, PartialEq
-row_encode::ExactDepthContradiction: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-row_encode::Failure: Debug, Display, Error
+FileReadAt: Forget, Move, zencodec::source::ReadAt
+PumpFailure<E>: Debug, Display, Error, Forget, Move
+ReadAtReader<S>: Debug, Forget, Move, Read, Seek
+ReadCursor: Debug, Forget, Move
+StdSourceError: Debug, Display, Error, Forget, From<core::io::error::Error>, From<zencodec::source::SourceError>, Move
+destination::Forward<W>: Forget, Move, Write, destination::Destination
+destination::SeekBack<W>: Forget, Move, Write, destination::Destination
+row_encode::Completed: Debug, Forget, Move
+row_encode::Description: Clone, Debug, Forget, Move, PartialEq
+row_encode::ExactDepthContradiction: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+row_encode::Failure: Debug, Display, Error, Forget, Move
+row_encode::Options: Forget, Move
 row_encode::Raster<'_>: row_encode::Source
-row_encode::Refusal: Clone, Copy, Debug, Display, Eq, Error, PartialEq
-row_encode::Stage: Clone, Copy, Debug, Eq, PartialEq
-tokio_io::AsyncCursor: Debug
-tokio_io::AsyncDriveError<E>: Debug, Display, Error
-tokio_io::AsyncReadSource<R>: Debug, tokio_io::AsyncSource
-tokio_io::BridgeError: Debug, Display, Error
-tokio_io::BytesSource: Clone, Debug, tokio_io::AsyncSource
-tokio_io::ChannelRowSink: Debug, zencodec::sink::DecodeRowSink
-tokio_io::Inline: Clone, Copy, Debug, Default, tokio_io::Compute
-tokio_io::StripEvent: Debug
+row_encode::Raster<'a>: Forget, Move
+row_encode::Refusal: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
+row_encode::Stage: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+tokio_io::AsyncCursor: Debug, Forget, Move
+tokio_io::AsyncDriveError<E>: Debug, Display, Error, Forget, Move
+tokio_io::AsyncReadSource<R>: Debug, Forget, Move, tokio_io::AsyncSource
+tokio_io::BridgeError: Debug, Display, Error, Forget, Move
+tokio_io::BytesSource: Clone, Debug, Forget, Move, tokio_io::AsyncSource
+tokio_io::ChannelRowSink: Debug, Forget, Move, zencodec::sink::DecodeRowSink
+tokio_io::Inline: Clone, Copy, Debug, Default, Forget, Move, tokio_io::Compute
+tokio_io::StripEvent: Debug, Forget, Move
 
 ## auto traits
 
-13 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+12 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BufferedReadAt<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 PumpFailure<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 ReadAtReader<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
@@ -263,6 +265,7 @@ StdSourceError: !RefUnwindSafe !UnwindSafe
 destination::Forward<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 destination::SeekBack<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 row_encode::Failure: !RefUnwindSafe !UnwindSafe
+row_encode::Raster<'a>: !RefUnwindSafe !UnwindSafe
 tokio_io::AsyncDriveError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 tokio_io::AsyncReadSource<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 tokio_io::BridgeError: !RefUnwindSafe !UnwindSafe

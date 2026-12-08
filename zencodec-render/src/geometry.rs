@@ -12,8 +12,8 @@ use zencodec::{
     storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenpixels::{
-    ChannelOrder, ColorOrigin, FormatCow, HdrMetadata, Orientation, PixelFormat, PixelRect,
-    PixelView, PixelViewMut, SampleLayout,
+    ChannelOrder, ColorOrigin, HdrMetadata, Orientation, PixelFormat, PixelRect, PixelView,
+    PixelViewMut, SampleLayout,
 };
 use zenpixels_convert::apply_orientation_into;
 
@@ -71,19 +71,19 @@ struct Plane {
 }
 impl Plane {
     fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
-        let mut pixels = PixelView::new_with_format_cow(
+        let mut pixels = PixelView::new(
             bytemuck::cast_slice(self.data.as_slice()),
             self.width,
             self.rows,
             self.stride,
-            FormatCow::Borrowed(&self.format),
+            &self.format,
         )
         .map_err(|error| {
             At::wrap(OutputError::Mapping(zencodec::frame::MapError::Backend(
                 Box::new(error),
             )))
         })?
-        .with_hdr(self.hdr);
+        .with_hdr(self.hdr.clone());
         if let Some(origin) = &self.origin {
             pixels = pixels.with_origin(origin);
         }
@@ -223,12 +223,12 @@ pub fn project(
                 let format =
                     zencodec::helpers::codec_spec(SampleLayout::new(channel, ChannelOrder::Gray));
                 (
-                    PixelView::new_with_format_cow(
+                    PixelView::new(
                         values.as_strided_bytes(),
                         available.width,
                         available.height,
                         stride,
-                        FormatCow::from_owned(format),
+                        format,
                     )?,
                     Some(role.clone()),
                 )
@@ -254,12 +254,12 @@ pub fn project(
             .checked_mul(region.height as usize)
             .ok_or(BudgetError::SizeOverflow)?;
         let mut data = storage.filled(bytes.div_ceil(8), 0u64)?;
-        let mut dst = PixelViewMut::new_with_format_cow(
+        let mut dst = PixelViewMut::new(
             &mut bytemuck::cast_slice_mut(data.as_mut_slice())[..bytes],
             region.width,
             region.height,
             stride,
-            FormatCow::Borrowed(&format),
+            &format,
         )?;
         let selected = pixels.crop(PixelRect {
             x: required.x - available.x,

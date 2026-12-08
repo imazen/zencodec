@@ -8,7 +8,7 @@ use zencodec::{
     source::{ReadAtShim, SliceReadAt},
     storage::{BudgetError, SharedStorage, StorageBudget},
 };
-use zenpixels::{ColorOrigin, FormatCow, SampleLayout, SampleType};
+use zenpixels::{ColorOrigin, SampleLayout, SampleType};
 use zenpixels_convert::ResolvedSignaling;
 
 #[cfg(feature = "cms_oracle")]
@@ -51,12 +51,12 @@ struct ColorStage {
 }
 impl ColorStage {
     fn pixels(&self) -> PixelView<'_> {
-        PixelView::new_with_format_cow(
+        PixelView::new(
             bytemuck::cast_slice(self.data.as_slice()),
             self.width,
             self.rows,
             self.stride,
-            FormatCow::Borrowed(&self.format),
+            &self.format,
         )
         .unwrap()
     }

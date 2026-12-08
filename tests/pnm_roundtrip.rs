@@ -652,12 +652,12 @@ fn sink_preallocated_buffer() {
             let bpp = descriptor.layout().bytes_per_pixel();
             let row_bytes = width as usize * bpp;
             let end = start + (height as usize - 1) * self.stride + row_bytes;
-            Ok(PixelViewMut::new_with_format_cow(
+            Ok(PixelViewMut::new(
                 &mut self.buf[start..end],
                 width,
                 height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .expect("valid slice"))
         }
@@ -727,14 +727,10 @@ fn sink_format_mismatch_rejected_at_begin() {
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.buf.resize(needed, 0);
-            Ok(PixelViewMut::new_with_format_cow(
-                &mut self.buf,
-                width,
-                height,
-                stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+            Ok(
+                PixelViewMut::new(&mut self.buf, width, height, stride, descriptor.clone())
+                    .expect("valid slice"),
             )
-            .expect("valid slice"))
         }
     }
 
@@ -807,12 +803,12 @@ fn sink_row_processing_pipeline() {
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.strip_buf.resize(needed, 0);
-            Ok(PixelViewMut::new_with_format_cow(
+            Ok(PixelViewMut::new(
                 &mut self.strip_buf,
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .expect("valid slice"))
         }
@@ -851,22 +847,22 @@ fn borrow_rows<'a>(
     spec: &PixelFormat,
 ) -> Result<PixelViewMut<'a>, SinkError> {
     let offset = parts.byte_offset + y as usize * parts.stride_bytes;
-    Ok(PixelViewMut::new_with_format_cow(
+    Ok(PixelViewMut::new(
         &mut parts.storage.as_bytes_mut()[offset..],
         parts.width,
         height,
         parts.stride_bytes,
-        zenpixels::FormatCow::from_owned(spec.clone()),
+        spec.clone(),
     )?)
 }
 
 fn pixels_from_parts(parts: &PixelBufParts) -> PixelView<'_> {
-    PixelView::new_with_format_cow(
+    PixelView::new(
         &parts.storage.as_bytes()[parts.byte_offset..],
         parts.width,
         parts.height,
         parts.stride_bytes,
-        zenpixels::FormatCow::from_owned(parts.format.clone()),
+        parts.format.clone(),
     )
     .unwrap()
 }
@@ -1018,12 +1014,12 @@ fn sink_simd_aligned_decode_into() {
             let start = y as usize * self.stride;
             let end = start + (height as usize - 1) * self.stride + row_bytes;
 
-            Ok(PixelViewMut::new_with_format_cow(
+            Ok(PixelViewMut::new(
                 &mut self.buf[start..end],
                 width,
                 height,
                 self.stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .expect("valid"))
         }
@@ -1107,14 +1103,10 @@ fn sink_through_dyn_dispatch() {
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.buf.resize(needed, 0);
-            Ok(PixelViewMut::new_with_format_cow(
-                &mut self.buf,
-                width,
-                height,
-                stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+            Ok(
+                PixelViewMut::new(&mut self.buf, width, height, stride, descriptor.clone())
+                    .expect("valid"),
             )
-            .expect("valid"))
         }
     }
 
@@ -1316,14 +1308,10 @@ fn sink_early_abort() {
             let stride = width as usize * bpp;
             let needed = height as usize * stride;
             self.buf.resize(needed, 0);
-            Ok(PixelViewMut::new_with_format_cow(
-                &mut self.buf,
-                width,
-                height,
-                stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+            Ok(
+                PixelViewMut::new(&mut self.buf, width, height, stride, descriptor.clone())
+                    .expect("valid"),
             )
-            .expect("valid"))
         }
     }
 

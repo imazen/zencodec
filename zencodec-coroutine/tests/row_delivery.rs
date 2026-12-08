@@ -39,12 +39,12 @@ impl OneSlot {
         self.pending = true;
         self.meta = Some(meta);
         self.rows = rows;
-        Ok(PixelViewMut::new_with_format_cow(
+        Ok(PixelViewMut::new(
             &mut self.bytes,
             width,
             rows,
             12,
-            zenpixels::FormatCow::from_owned(desc.clone()),
+            desc.clone(),
         )?)
     }
 }
@@ -96,14 +96,7 @@ fn decoder(
             for y in 0..HEIGHT as usize {
                 bytes[y * 9..y * 9 + 6].fill(y as u8);
             }
-            let pixels = PixelView::new_with_format_cow(
-                &bytes,
-                2,
-                HEIGHT,
-                9,
-                zenpixels::FormatCow::from_owned(DESC),
-            )
-            .unwrap();
+            let pixels = PixelView::new(&bytes, 2, HEIGHT, 9, DESC).unwrap();
             let meta = if provisional {
                 BatchMeta::new(0, false).with_pass(7)
             } else {
@@ -236,14 +229,10 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
         ) -> Result<PixelViewMut<'_>, SinkError> {
             self.bytes.0.fill(0xD6);
             self.metas.push((meta, facts.clone()));
-            Ok(PixelViewMut::new_with_format_cow(
-                &mut self.bytes.0,
-                size.width,
-                size.height,
-                16,
-                zenpixels::FormatCow::from_owned(desc.clone()),
-            )?
-            .with_hdr(facts.hdr))
+            Ok(
+                PixelViewMut::new(&mut self.bytes.0, size.width, size.height, 16, desc.clone())?
+                    .with_hdr(facts.hdr.clone()),
+            )
         }
     }
     for is_float in [false, true] {
@@ -283,7 +272,7 @@ fn split_wide_rows_keep_bits_metadata_and_destination_padding() {
         let hdr = HdrMetadata::new(Some(zencodec::ContentLightLevel::new(900, 200)), None);
         let origin = ColorOrigin::from_cicp(zencodec::Cicp::DISPLAY_P3);
         buffer.assume_claims(claims);
-        let buffer = buffer.with_hdr(hdr).with_origin(origin.clone());
+        let buffer = buffer.with_hdr(hdr.clone()).with_origin(origin.clone());
         let mut decoder = CoroutineDecoder::new(move |mut ctx| async move {
             ctx.set_info(ImageInfo::new(2, 2, ImageFormat::Png));
             ctx.set_output_pixel_format(buffer.format().clone());

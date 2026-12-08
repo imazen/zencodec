@@ -450,7 +450,7 @@ impl DecodeRowSink for CollectSink {
         }
         Ok(self
             .provide_next_buffer(size.at_row(meta.y), descriptor)?
-            .with_hdr(metadata.hdr))
+            .with_hdr(metadata.hdr.clone()))
     }
 
     fn finish(&mut self) -> Result<(), SinkError> {

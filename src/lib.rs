@@ -235,7 +235,11 @@ pub mod encode {
     pub use crate::fidelity::{
         Fidelity, FidelityRejection, FidelitySelectionError, FidelityTargetError, LossyTarget,
     };
-    pub use crate::negotiate::{best_encode_format, best_encode_layout};
+    pub use crate::negotiate::{
+        EncodeMatchKind, EncodeSelection, best_encode_format, best_encode_layout,
+        can_represent_losslessly, effective_channel_bits, negotiate_encode_format,
+        negotiate_encode_format_lossless,
+    };
     pub use crate::operating_point::{
         ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError,
         EncodeParamsError, OperatingPoint, OperatingPointCandidate, ParamsRejection,
@@ -299,8 +303,11 @@ pub mod decode {
     pub use crate::traits::ByteRange;
 
     pub use crate::negotiate::{
-        FormatMatch, FormatSelection, is_format_available, negotiate_pixel_format,
-        negotiate_pixel_format_for_depth, negotiate_pixel_format_match,
+        DecodeNegotiationPolicy, DecodeSelection, FormatMatch, FormatSelection,
+        can_represent_losslessly, effective_channel_bits, is_format_available,
+        negotiate_decode_target, negotiate_pixel_format, negotiate_pixel_format_for_depth,
+        negotiate_pixel_format_from_source, negotiate_pixel_format_from_source_with,
+        negotiate_pixel_format_match,
     };
 
     // Source encoding detection

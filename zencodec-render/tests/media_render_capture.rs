@@ -531,3 +531,254 @@ fn render_enforces_conversion_policy_and_storage_budget_and_capture_invalidates_
         "F32 intermediate reservation must be released when render returns"
     );
 }
+
+#[test]
+fn video_capture_uses_single_shared_slab_budget_slot_for_multiplane_420() {
+    let (w, h) = (16u32, 16u32);
+    let tb = TimeBase::new(1, 30).unwrap();
+    let cfg = CodecConfig::new(CodecId::Av1, tb).with_video(VideoTrackInfo::new(w, h));
+    let yuv420 = [
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling(2, 2),
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling(2, 2),
+    ];
+    // Exactly 2 object slots: 1 for reusable capture scratch + 1 for the single shared 3-plane slab.
+    // Under the previous per-plane StagingPlane layout this failed with BudgetError::Objects (4 slots).
+    let budget = StorageBudget::new(128 * 1024, 2);
+    let mut cap = VideoCapturePlan::new(
+        yuv420,
+        ChromaSiting::Left,
+        Cicp::new(1, 13, 1, false),
+        budget.clone(),
+    );
+    let src = make_solid_rgb(w, h, [64, 128, 192]);
+    let frame = cap
+        .capture(&src.as_view(), &cfg, FrameTiming::at(Timestamp::new(1, tb)))
+        .unwrap();
+    assert_eq!(budget.reserved_objects(), 2);
+
+    let mut renderer = VideoRenderPlan::new(PixelFormat::RGB8_SRGB);
+    let mut out = PixelBuf::new(w, h, PixelFormat::RGB8_SRGB).unwrap();
+    renderer.render(&frame, &mut out.as_view_mut()).unwrap();
+    for y in 0..h {
+        let row = out.as_view().row(y);
+        for px in row.as_chunks::<3>().0 {
+            assert!(
+                px[0].abs_diff(64) <= 2 && px[1].abs_diff(128) <= 2 && px[2].abs_diff(192) <= 2,
+                "single-slab YUV420 capture drifted: {px:?}"
+            );
+        }
+    }
+
+    drop(frame);
+    assert_eq!(budget.reserved_objects(), 1);
+    cap.clear_scratch();
+    assert_eq!(budget.reserved_objects(), 0);
+    assert_eq!(budget.reserved_bytes(), 0);
+}
+
+#[test]
+fn video_render_f32_fallback_is_strip_bounded_and_preserves_dither_across_strips() {
+    use zencodec::frame::{ColorClaim, Frame, FrameGeometry, FrameInterpretation, Presentation};
+    use zencodec::plane::{PlanarLayout, PlaneBuf};
+    use zencodec::sample::ChromaSubsampling;
+    use zencodec_media::frame::OwnedPlanes;
+    use zenpixels_convert::{ConvertPolicy, DepthPolicy};
+
+    let (w, h) = (16u32, 96u32);
+    let tb = TimeBase::new(1, 30).unwrap();
+    let bt709 = Cicp::new(1, 13, 1, false);
+    let y_fmt = PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+        .try_with_packing(BitPacking::P010)
+        .unwrap();
+    let uv_fmt = PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
+        .try_with_packing(BitPacking::P010)
+        .unwrap()
+        .with_subsampling(2, 2);
+    let layout = PlanarLayout::new(
+        &[y_fmt, uv_fmt],
+        ChromaSubsampling::Yuv420,
+        ChromaSiting::Left,
+    )
+    .unwrap();
+
+    let mut y_samples = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let code10 = ((y * 7 + x * 19 + 128) % 876 + 64) as u16;
+            y_samples.push(code10 << 6);
+        }
+    }
+    let mut uv_samples = Vec::with_capacity((w * (h / 2)) as usize);
+    for cy in 0..(h / 2) {
+        for cx in 0..(w / 2) {
+            let cb10 = ((cy * 5 + cx * 11 + 420) % 240 + 380) as u16;
+            let cr10 = ((cy * 9 + cx * 7 + 440) % 240 + 380) as u16;
+            uv_samples.push(cb10 << 6);
+            uv_samples.push(cr10 << 6);
+        }
+    }
+    let picture = Arc::new(OwnedPlanes::new(vec![
+        PlaneBuf::from_samples(y_samples, w, h, y_fmt).unwrap(),
+        PlaneBuf::from_samples(uv_samples, w / 2, h / 2, uv_fmt).unwrap(),
+    ]));
+    let frame = Frame::new(
+        picture,
+        Arc::new(
+            FrameInterpretation::new(FrameGeometry::full(w, h), layout)
+                .with_color(ColorClaim::new(None, None, Some(bt709))),
+        ),
+        FrameTiming::at(Timestamp::new(0, tb)),
+        Presentation::default(),
+    );
+
+    // Full-frame F32 intermediate would be 16 * 96 * 3 * 4 = 18_432 bytes.
+    // A 10 KiB StorageBudget can hold one 32-row strip + chroma halo (~7.3 KiB)
+    // and would have failed under the previous full-frame F32 intermediate.
+    let strip_budget = StorageBudget::new(10 * 1024, 4);
+    let policy = ConvertPolicy::permissive().with_depth(DepthPolicy::OrderedDither);
+    let mut budgeted_renderer = VideoRenderPlan::new(PixelFormat::RGB8_DISPLAY_P3)
+        .with_conversion(policy.clone())
+        .with_storage(strip_budget.clone());
+    let mut unbudgeted_renderer =
+        VideoRenderPlan::new(PixelFormat::RGB8_DISPLAY_P3).with_conversion(policy);
+
+    let mut budgeted_out = PixelBuf::new(w, h, PixelFormat::RGB8_DISPLAY_P3).unwrap();
+    let mut ref_out = PixelBuf::new(w, h, PixelFormat::RGB8_DISPLAY_P3).unwrap();
+    budgeted_renderer
+        .render(&frame, &mut budgeted_out.as_view_mut())
+        .unwrap();
+    assert_eq!(strip_budget.reserved_bytes(), 0);
+    assert_eq!(strip_budget.reserved_objects(), 0);
+
+    unbudgeted_renderer
+        .render(&frame, &mut ref_out.as_view_mut())
+        .unwrap();
+    for y in 0..h {
+        assert_eq!(
+            budgeted_out.as_view().row(y),
+            ref_out.as_view().row(y),
+            "strip-bounded F32 dither diverged at row {y}"
+        );
+    }
+
+    // Also verify an odd-origin crop crossing strip boundaries (y=31..66) matches full render 0-bit.
+    let mut crop_geom = FrameGeometry::full(w, h);
+    let crop = zencodec::PixelRect::new(1, 31, 7, 35);
+    crop_geom.crop = crop;
+    let cropped_frame = Frame::new(
+        Arc::clone(frame.picture()),
+        Arc::new(
+            FrameInterpretation::new(crop_geom, frame.interpretation().layout)
+                .with_color(ColorClaim::new(None, None, Some(bt709))),
+        ),
+        FrameTiming::at(Timestamp::new(1, tb)),
+        Presentation::default(),
+    );
+    let mut cropped_out =
+        PixelBuf::new(crop.width, crop.height, PixelFormat::RGB8_DISPLAY_P3).unwrap();
+    budgeted_renderer
+        .render(&cropped_frame, &mut cropped_out.as_view_mut())
+        .unwrap();
+    assert_eq!(strip_budget.reserved_bytes(), 0);
+    for y in 0..crop.height {
+        let expected = &ref_out.as_view().row(crop.y + y)
+            [(crop.x as usize) * 3..((crop.x + crop.width) as usize) * 3];
+        assert_eq!(
+            &cropped_out.as_view().row(y)[..(crop.width as usize) * 3],
+            expected,
+            "cropped cross-strip F32 dither diverged at crop row {y}"
+        );
+    }
+}
+
+#[test]
+fn default_video_render_and_capture_handle_hdr10_pq_and_transparent_rgba() {
+    let (w, h) = (4u32, 4u32);
+    let tb = TimeBase::new(1, 24).unwrap();
+    let hdr_cfg = CodecConfig::new(CodecId::Av1, tb)
+        .with_video(VideoTrackInfo::new(w, h).with_color(Cicp::BT2100_PQ_YCBCR_FULL));
+    let budget = StorageBudget::new(256 * 1024, 32);
+
+    let p010 = [
+        PlaneFormat::new(PlaneRole::Y, SampleType::U16)
+            .try_with_packing(BitPacking::P010)
+            .unwrap(),
+        PlaneFormat::new(PlaneRole::CbCr, SampleType::U16)
+            .try_with_packing(BitPacking::P010)
+            .unwrap()
+            .with_subsampling_420(),
+    ];
+    let mut cap = VideoCapturePlan::new(
+        p010,
+        ChromaSiting::TopLeft,
+        Cicp::BT2100_PQ_YCBCR_FULL,
+        budget.clone(),
+    );
+    let mut pq_src = PixelBuf::new(w, h, PixelFormat::RGB16_BT2100_PQ).unwrap();
+    {
+        let mut view = pq_src.as_view_mut();
+        for y in 0..h {
+            let row = view.row_as_mut::<u16>(y).unwrap();
+            for v in row.iter_mut() {
+                *v = 38000;
+            }
+        }
+    }
+    let frame = cap
+        .capture(
+            &pq_src.as_view(),
+            &hdr_cfg,
+            FrameTiming::at(Timestamp::new(0, tb)),
+        )
+        .unwrap();
+
+    let mut renderer = VideoRenderPlan::new(PixelFormat::RGBA8_SRGB);
+    let mut canvas = PixelBuf::new(w, h, PixelFormat::RGBA8_SRGB).unwrap();
+    renderer.render(&frame, &mut canvas.as_view_mut()).unwrap();
+    let px = &canvas.row(0)[0..4];
+    assert!(
+        px[0] > 180 && px[1] > 180 && px[2] > 180 && px[3] == 255,
+        "unexpected PQ render {px:?}"
+    );
+
+    let sdr_cfg = CodecConfig::new(CodecId::Vp9, tb)
+        .with_video(VideoTrackInfo::new(w, h).with_color(Cicp::new(1, 13, 1, false)));
+    let yuv420 = [
+        PlaneFormat::new(PlaneRole::Y, SampleType::U8),
+        PlaneFormat::new(PlaneRole::Cb, SampleType::U8).with_subsampling_420(),
+        PlaneFormat::new(PlaneRole::Cr, SampleType::U8).with_subsampling_420(),
+    ];
+    let mut cap_sdr = VideoCapturePlan::new(
+        yuv420,
+        ChromaSiting::Center,
+        Cicp::new(1, 13, 1, false),
+        budget,
+    );
+    let mut rgba = PixelBuf::new(w, h, PixelFormat::RGBA8_SRGB).unwrap();
+    {
+        let mut v = rgba.as_view_mut();
+        for y in 0..h {
+            for px in v.row_mut(y).as_chunks_mut::<4>().0 {
+                px.copy_from_slice(&[255, 0, 0, 128]);
+            }
+        }
+    }
+    let sdr_frame = cap_sdr
+        .capture(
+            &rgba.as_view(),
+            &sdr_cfg,
+            FrameTiming::at(Timestamp::new(1, tb)),
+        )
+        .unwrap();
+    let mut sdr_renderer = VideoRenderPlan::new(PixelFormat::RGB8_SRGB);
+    let mut out_rgb = PixelBuf::new(w, h, PixelFormat::RGB8_SRGB).unwrap();
+    sdr_renderer
+        .render(&sdr_frame, &mut out_rgb.as_view_mut())
+        .unwrap();
+    let r = out_rgb.row(0)[0];
+    assert!(
+        r > 100 && r < 220,
+        "expected composited semi-transparent red, got {r}"
+    );
+}

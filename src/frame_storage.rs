@@ -4,7 +4,7 @@
 //! this module nor its owners depend on media sessions or I/O drivers.
 
 use crate::frame::{FrameInterpretation, FrameTiming};
-use alloc::{boxed::Box, sync::Arc};
+use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::fmt;
 use zenpixels::{LayoutError, PlanarView, PlaneFormat, PlaneView};
 
@@ -137,6 +137,21 @@ pub trait Picture: Send + Sync {
     ///
     /// A [`MapError`] when the storage cannot be read on the CPU.
     fn map(&self) -> Result<Box<dyn MappedPlanes + '_>, MapError>;
+
+    /// Fast-path plane count for always-resident CPU owners that need no mapping guard.
+    ///
+    /// When `Some(count)` is returned, [`Frame::with_planar`] borrows planes directly via
+    /// [`Picture::plane_view`] without allocating a `Box<dyn MappedPlanes>`.
+    fn direct_plane_count(&self) -> Option<usize> {
+        None
+    }
+
+    /// Borrow plane `index` directly without creating a mapping guard.
+    ///
+    /// Only called by [`Frame::with_planar`] when [`Picture::direct_plane_count`] returns `Some`.
+    fn plane_view(&self, _index: usize) -> Option<PlaneView<'_>> {
+        None
+    }
 }
 
 /// One presentation of a decoded picture. Cheap to clone; outlives the
@@ -223,33 +238,96 @@ impl Frame {
         pulse: Option<&dyn crate::Pulse>,
         callback: impl FnOnce(PlanarView<'_>) -> T,
     ) -> Result<T, MapError> {
+        const MAX_INLINE_PLANES: usize = 3;
+        check(pulse)?;
+        self.validate_interpretation()?;
+        let expected_planes = self.interpretation.layout.plane_count();
+        if expected_planes == 0 || expected_planes > 255 {
+            return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
+                expected: expected_planes,
+                actual: expected_planes,
+            }));
+        }
+
+        // Zero-Box fast path for always-resident CPU owners (e.g. `OwnedPlanes`).
+        if let Some(count) = self.picture.direct_plane_count() {
+            check(pulse)?;
+            if count != expected_planes {
+                return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
+                    expected: expected_planes,
+                    actual: count,
+                }));
+            }
+            if count <= MAX_INLINE_PLANES {
+                let first = self.picture.plane_view(0).ok_or(MapError::Layout(
+                    LayoutError::PlaneIndexOutOfBounds { index: 0, count },
+                ))?;
+                self.validate_plane(0, &first)?;
+                let mut planes = [first; MAX_INLINE_PLANES];
+                for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
+                    let plane = self.picture.plane_view(index).ok_or(MapError::Layout(
+                        LayoutError::PlaneIndexOutOfBounds { index, count },
+                    ))?;
+                    self.validate_plane(index, &plane)?;
+                    *slot = plane;
+                }
+                return self.finish_with_planar(&planes[..count], callback);
+            }
+            let mut planes = Vec::with_capacity(count);
+            for index in 0..count {
+                let plane = self.picture.plane_view(index).ok_or(MapError::Layout(
+                    LayoutError::PlaneIndexOutOfBounds { index, count },
+                ))?;
+                self.validate_plane(index, &plane)?;
+                planes.push(plane);
+            }
+            return self.finish_with_planar(&planes, callback);
+        }
+
         let mapped = self.map_controlled(pulse)?;
         let count = mapped.plane_count();
-        if count == 0 || count > 4 {
+        if count == 0 || count > 255 {
             return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
-                expected: self.interpretation.layout.plane_count(),
+                expected: expected_planes,
                 actual: count,
             }));
         }
-        let first =
-            mapped
-                .plane(0)
-                .ok_or(MapError::Layout(LayoutError::PlaneIndexOutOfBounds {
-                    index: 0,
-                    count,
-                }))?;
-        let mut planes = [first; 4];
-        for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
-            *slot = mapped.plane(index).ok_or(MapError::Layout(
-                LayoutError::PlaneIndexOutOfBounds { index, count },
-            ))?;
+        if count <= MAX_INLINE_PLANES {
+            let first =
+                mapped
+                    .plane(0)
+                    .ok_or(MapError::Layout(LayoutError::PlaneIndexOutOfBounds {
+                        index: 0,
+                        count,
+                    }))?;
+            let mut planes = [first; MAX_INLINE_PLANES];
+            for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
+                *slot = mapped.plane(index).ok_or(MapError::Layout(
+                    LayoutError::PlaneIndexOutOfBounds { index, count },
+                ))?;
+            }
+            return self.finish_with_planar(&planes[..count], callback);
         }
+        let mut planes = Vec::with_capacity(count);
+        for index in 0..count {
+            planes.push(mapped.plane(index).ok_or(MapError::Layout(
+                LayoutError::PlaneIndexOutOfBounds { index, count },
+            ))?);
+        }
+        self.finish_with_planar(&planes, callback)
+    }
+
+    fn finish_with_planar<T>(
+        &self,
+        planes: &[PlaneView<'_>],
+        callback: impl FnOnce(PlanarView<'_>) -> T,
+    ) -> Result<T, MapError> {
         let mut view = PlanarView::new_with_crop_origin(
             self.interpretation.geometry.coded_width,
             self.interpretation.geometry.coded_height,
             (0, 0),
             self.interpretation.layout.siting(),
-            &planes[..count],
+            planes,
         )
         .map_err(|err| MapError::Backend(Box::new(err)))?;
         if let Some(color_space) = self.interpretation.color_space.as_ref() {
@@ -261,11 +339,7 @@ impl Frame {
         Ok(callback(view))
     }
 
-    fn map_controlled(
-        &self,
-        pulse: Option<&dyn crate::Pulse>,
-    ) -> Result<Box<dyn MappedPlanes + '_>, MapError> {
-        check(pulse)?;
+    fn validate_interpretation(&self) -> Result<(), MapError> {
         let interpretation = &self.interpretation;
         let geometry = interpretation.geometry;
         if geometry.coded_width == 0
@@ -299,6 +373,40 @@ impl Frame {
         {
             return Err(MapError::AlphaInterpretation);
         }
+        Ok(())
+    }
+
+    fn validate_plane(&self, index: usize, plane: &PlaneView<'_>) -> Result<(), MapError> {
+        let interpretation = &self.interpretation;
+        let geometry = interpretation.geometry;
+        let spec = interpretation.layout.planes()[index];
+        if interpretation
+            .layout
+            .validate_plane_view(index, plane, geometry.coded_width, geometry.coded_height)
+            .is_err()
+        {
+            let expected_dimensions = interpretation
+                .layout
+                .plane_dimensions(index, geometry.coded_width, geometry.coded_height)
+                .expect("index from validated layout");
+            return Err(MapError::Component {
+                index,
+                expected_dimensions,
+                actual_dimensions: (plane.width(), plane.height()),
+                expected_format: spec,
+                actual_format: plane.format(),
+            });
+        }
+        Ok(())
+    }
+
+    fn map_controlled(
+        &self,
+        pulse: Option<&dyn crate::Pulse>,
+    ) -> Result<Box<dyn MappedPlanes + '_>, MapError> {
+        check(pulse)?;
+        self.validate_interpretation()?;
+        let interpretation = &self.interpretation;
         let mapped = self.picture.map()?;
         check(pulse)?;
         if mapped.plane_count() != interpretation.layout.plane_count() {
@@ -307,30 +415,14 @@ impl Frame {
                 actual: mapped.plane_count(),
             }));
         }
-        for (index, &spec) in interpretation.layout.planes().iter().enumerate() {
+        for index in 0..interpretation.layout.planes().len() {
             let plane = mapped.plane(index).ok_or(MapError::Layout(
                 LayoutError::PlaneIndexOutOfBounds {
                     index,
                     count: mapped.plane_count(),
                 },
             ))?;
-            if interpretation
-                .layout
-                .validate_plane_view(index, &plane, geometry.coded_width, geometry.coded_height)
-                .is_err()
-            {
-                let expected_dimensions = interpretation
-                    .layout
-                    .plane_dimensions(index, geometry.coded_width, geometry.coded_height)
-                    .expect("index from validated layout");
-                return Err(MapError::Component {
-                    index,
-                    expected_dimensions,
-                    actual_dimensions: (plane.width(), plane.height()),
-                    expected_format: spec,
-                    actual_format: plane.format(),
-                });
-            }
+            self.validate_plane(index, &plane)?;
         }
         Ok(mapped)
     }

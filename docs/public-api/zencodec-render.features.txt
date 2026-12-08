@@ -15,7 +15,7 @@
 #   inherent methods                           15
 #   struct fields                               2
 #   enum variants                               6
-#   trait roster entries (type × trait)         5
+#   trait roster entries (type × trait)        11
 #   auto-trait exceptions                       3
 #
 # per-module pub lines:
@@ -55,9 +55,9 @@ pub fn media::VideoRenderPlan::with_storage(self, zencodec::storage::StorageBudg
 
 ## trait impls (3 types)
 
-media::MediaBridgeError: Debug, Display, Error
-media::VideoCapturePlan: zencodec_media::adapt::CaptureFrame
-media::VideoRenderPlan: zencodec_media::adapt::RenderFrame
+media::MediaBridgeError: Debug, Display, Error, Forget, Move
+media::VideoCapturePlan: Forget, Move, zencodec_media::adapt::CaptureFrame
+media::VideoRenderPlan: Forget, Move, zencodec_media::adapt::RenderFrame
 
 ## auto traits
 

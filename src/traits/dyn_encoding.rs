@@ -134,10 +134,13 @@ pub trait DynRowEncoder: Send {
 
     /// Push borrowed native packed or planar samples; see [`RowEncoder::push_strip`].
     fn push_strip(&mut self, strip: zenpixels::Strip<'_>) -> Result<(), BoxedError> {
-        if strip.as_view().planes().is_some() {
-            self.push_planar(strip.into_planar_view()?)
-        } else {
-            self.push_rows(strip.into_pixel_view()?)
+        match strip {
+            zenpixels::Strip::Planar(planar) => self.push_planar(planar),
+            packed => {
+                self.push_rows(packed.into_pixel_view().ok_or_else(|| {
+                    Box::new(crate::UnsupportedOperation::PixelFormat) as BoxedError
+                })?)
+            }
         }
     }
 

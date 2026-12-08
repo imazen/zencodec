@@ -336,7 +336,7 @@ impl Samples<'_> {
     /// Distance between row starts in bytes.
     pub fn stride_bytes(&self) -> usize {
         match self {
-            Self::Pixels(p) => p.stride_bytes(),
+            Self::Pixels(p) => p.as_strided().map_or_else(|| p.row_bytes(), |(_, s)| s),
             Self::Values(p) => p.stride,
         }
     }

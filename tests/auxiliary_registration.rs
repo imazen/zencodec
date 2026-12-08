@@ -244,19 +244,16 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         PixelBuf::new(3, 2, PixelFormat::RGB8_SRGB).unwrap(),
         map.pixels,
         map.metadata.params,
-        Some(std::sync::Arc::new(alternate.clone())),
+        Some(alternate.clone()),
     )
     .unwrap()
     .with_orientation(Orientation::Rotate90);
     assert_eq!(pair.as_view().display_dimensions(), (2, 3));
     assert_eq!(pair.orientation(), Orientation::Rotate90);
-    assert_eq!(pair.alternate_color_space(), Some(&alternate));
+    let gm = pair.gain_map().unwrap();
+    assert_eq!(gm.alternate_color(), Some(&alternate));
     assert_eq!(
-        pair.gain_map_raster()
-            .unwrap()
-            .into_pixel_view()
-            .unwrap()
-            .row(0),
+        gm.gain_map().as_packed().unwrap().row(0),
         [0u16.to_ne_bytes(), 1023u16.to_ne_bytes()].concat()
     );
     let parts = pair.into_parts();
