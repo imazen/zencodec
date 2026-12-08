@@ -121,6 +121,10 @@ fn reconstruct(
     stop: SharedPulse,
 ) -> Result<(ImageOutput, Vec<usize>), Cause> {
     let options = JxlDecoderOptions::default()
+        .with_limits(
+            zenjxl_decoder::api::JxlDecoderLimits::default()
+                .with_max_codestream_level(zenjxl_decoder::api::JxlCodestreamLevel::Level10),
+        )
         .with_coalescing(false)
         .with_adjust_orientation(false)
         .with_render_spot_colors(false)

@@ -11,11 +11,16 @@ use zenpixels::{AlphaMode, Orientation, SampleType};
 
 pub(crate) fn expected_output(data: &[u8]) -> Vec<Vec<crate::jxl_items::Plane>> {
     let mut input = data;
-    let ProcessingResult::Complete { result: header } =
-        JxlDecoder::new(JxlDecoderOptions::default().with_adjust_orientation(false))
-            .process(&mut input)
-            .unwrap()
-    else {
+    let ProcessingResult::Complete { result: header } = JxlDecoder::new(
+        JxlDecoderOptions::default()
+            .with_limits(
+                zenjxl_decoder::api::JxlDecoderLimits::default()
+                    .with_max_codestream_level(zenjxl_decoder::api::JxlCodestreamLevel::Level10),
+            )
+            .with_adjust_orientation(false),
+    )
+    .process(&mut input)
+    .unwrap() else {
         panic!("incomplete fixture")
     };
     let mut frames = sequential(data, true).unwrap();
@@ -95,11 +100,17 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
     ] {
         let data = fixture(name);
         let mut input = data.as_slice();
-        let ProcessingResult::Complete { result: header } =
-            JxlDecoder::new(JxlDecoderOptions::default().with_adjust_orientation(false))
-                .process(&mut input)
-                .unwrap()
-        else {
+        let ProcessingResult::Complete { result: header } = JxlDecoder::new(
+            JxlDecoderOptions::default()
+                .with_limits(
+                    zenjxl_decoder::api::JxlDecoderLimits::default().with_max_codestream_level(
+                        zenjxl_decoder::api::JxlCodestreamLevel::Level10,
+                    ),
+                )
+                .with_adjust_orientation(false),
+        )
+        .process(&mut input)
+        .unwrap() else {
             panic!("incomplete fixture header {name}")
         };
         let info = header.basic_info().clone();
@@ -383,9 +394,17 @@ fn output_jxl_source_facts_survive_with_independent_hdr_precision_and_display() 
         let mut input = data.as_slice();
         let ProcessingResult::Complete {
             result: native_header,
-        } = JxlDecoder::new(JxlDecoderOptions::default().with_adjust_orientation(false))
-            .process(&mut input)
-            .unwrap()
+        } = JxlDecoder::new(
+            JxlDecoderOptions::default()
+                .with_limits(
+                    zenjxl_decoder::api::JxlDecoderLimits::default().with_max_codestream_level(
+                        zenjxl_decoder::api::JxlCodestreamLevel::Level10,
+                    ),
+                )
+                .with_adjust_orientation(false),
+        )
+        .process(&mut input)
+        .unwrap()
         else {
             panic!("incomplete fixture header {name}")
         };

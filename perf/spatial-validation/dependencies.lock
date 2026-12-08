@@ -361,7 +361,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jxl-encoder"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=a72ca72ad35ba484f686997c2c5df58eb8925e63#a72ca72ad35ba484f686997c2c5df58eb8925e63"
+source = "git+https://github.com/imazen/jxl-encoder?rev=ec761de5d70d02d03c0daa874131c1fc71e15b02#ec761de5d70d02d03c0daa874131c1fc71e15b02"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -379,7 +379,7 @@ dependencies = [
 [[package]]
 name = "jxl-encoder-macros"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=a72ca72ad35ba484f686997c2c5df58eb8925e63#a72ca72ad35ba484f686997c2c5df58eb8925e63"
+source = "git+https://github.com/imazen/jxl-encoder?rev=ec761de5d70d02d03c0daa874131c1fc71e15b02#ec761de5d70d02d03c0daa874131c1fc71e15b02"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "jxl-encoder-simd"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=a72ca72ad35ba484f686997c2c5df58eb8925e63#a72ca72ad35ba484f686997c2c5df58eb8925e63"
+source = "git+https://github.com/imazen/jxl-encoder?rev=ec761de5d70d02d03c0daa874131c1fc71e15b02#ec761de5d70d02d03c0daa874131c1fc71e15b02"
 dependencies = [
  "archmage",
  "libm",
@@ -1022,7 +1022,7 @@ dependencies = [
 [[package]]
 name = "zenjxl"
 version = "0.3.0"
-source = "git+https://github.com/imazen/zenjxl?rev=e5145ab5d2fc160afdd876268575a19945a03986#e5145ab5d2fc160afdd876268575a19945a03986"
+source = "git+https://github.com/imazen/zenjxl?rev=8d2ca97e4a49908e745da94d42dccc8f73f11f98#8d2ca97e4a49908e745da94d42dccc8f73f11f98"
 dependencies = [
  "bytemuck",
  "enough",
