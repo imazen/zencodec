@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-media.txt 740 lines (supported surface) | zencodec-media.features.txt 107 added (features: std) | zencodec-media.internal.txt 54 lines (54 hidden + 0 excluded-feature)
+# files: zencodec-media.txt 736 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 54 lines (54 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -18,8 +18,8 @@
 #   struct fields                             112
 #   enum variants                             125
 #   re-exports                                 28
-#   trait roster entries (type × trait)       447
-#   conditional trait impls (verbatim)          5
+#   trait roster entries (type × trait)       289
+#   conditional trait impls (verbatim)          3
 #   auto-trait-complete types                  58
 #   auto-trait exceptions                      22
 #
@@ -669,96 +669,92 @@ pub const fn track::VideoTrackInfo::new(u32, u32) -> Self
 pub const fn track::VideoTrackInfo::with_color(self, zenpixels::cicp::Cicp) -> Self
 pub const fn track::VideoTrackInfo::with_display(self, u32, u32) -> Self
 
-## trait impls (83 types)
+## trait impls (81 types)
 
-adapt::AdaptError<A, B>: Debug, Display, Forget, Move
-adapt::AnimationVideoEncoder<E, M, P>: Forget, Move
-adapt::Gray8: Clone, Debug, Default, Forget, Move, adapt::CaptureFrame, adapt::RenderFrame
-adapt::VideoAnimationDecoder<D, C, R>: Forget, Move
+adapt::AdaptError<A, B>: Debug, Display
+adapt::Gray8: Clone, Debug, Default, adapt::CaptureFrame, adapt::RenderFrame
 alloc::boxed::Box<D>: session::VideoDecoder
 alloc::boxed::Box<E>: session::VideoEncoder
-container::BoundedMuxerShim<M>: Forget, Move, container::DynMuxer
-container::DemuxEvent: Debug, Forget, Move
-container::DemuxProgress: Debug, Forget, Move
+container::BoundedMuxerShim<M>: container::DynMuxer
+container::DemuxEvent: Debug
+container::DemuxProgress: Debug
 container::DemuxStage<'_, D>: zencodec_io::stepper::ByteStepper
 container::DemuxStage<'a, D>: Debug
-container::DemuxerShim<D>: Forget, Move, container::Demuxer, container::DynDemuxer
-container::MuxHint: Clone, Copy, Debug, Default, Forget, Move
-container::MuxOffer: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::MuxTiming: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-container::MuxerShim<M>: Forget, Move, container::DynMuxer
-container::PacketWrite: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::SeekMode: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::SeekOffer: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::SeekResult: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::SeekScope: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::SeekStatus: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-container::SeekTarget: Clone, Copy, Debug, Forget, Move
-container::SeekableDemuxerShim<D>: Forget, Move, container::Demuxer, container::DynDemuxer
-frame::OwnedPlanes: Clone, Debug, Forget, Move, zencodec::frame_storage::Picture
-limits::MediaLimitExceeded: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-limits::MediaLimits: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-packet::Discard: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-packet::Packet: Clone, Debug, Forget, Move
-packet::PacketAddition: Clone, Debug, Forget, Move
-packet::PacketError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-packet::PacketPayload: Clone, Debug, Forget, Move
-packet::RandomAccess: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-policy::Error: Debug, Display, Error, Forget, Move
-policy::Stage: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-policy::VideoPolicyDecoder<D, R>: Forget, Move, session::VideoDecoder
-registry::ContainerId: Clone, Debug, Display, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-registry::ContainerProbe: Clone, Debug, Eq, Forget, Move, PartialEq
-registry::ContainerTag: Clone, Debug, Display, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-registry::DemuxNeeds: Clone, Debug, Default, Forget, Move
-registry::DemuxOffer: Clone, Debug, Forget, Move
-registry::DemuxRole: Forget, Move, zencodec::set::role::FactoryRole
-registry::MediaError: Debug, Display, Error, Forget, From<enough::reason::StopReason>, From<limits::MediaLimitExceeded>, From<session::SessionError<E>>, From<session::UnsupportedMedia>, Move
-registry::MuxNeeds: Clone, Debug, Forget, Move
-registry::MuxPlan: Clone, Debug, Forget, Move
-registry::MuxRole: Forget, Move, zencodec::set::role::FactoryRole
-registry::ProbeLimits: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-registry::TimingPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-registry::VideoDecodeNeeds: Clone, Debug, Forget, Move
-registry::VideoDecodePlan: Clone, Debug, Forget, Move
-registry::VideoDecodeRole: Forget, Move, zencodec::set::role::FactoryRole
-registry::VideoEncodeNeeds: Clone, Debug, Forget, Move
-registry::VideoEncodePlan: Clone, Debug, Forget, Move
-registry::VideoEncodeRole: Forget, Move, zencodec::set::role::FactoryRole
-resources::JobResources: Clone, Debug, Forget, Move
-session::CodecConfig: Clone, Debug, Forget, From<&track::TrackInfo>, Move
-session::FusedDecoder<D>: Forget, Move, session::VideoDecoder
-session::FusedEncoder<E>: Forget, Move, session::VideoEncoder
-session::ProtocolViolation: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-session::PumpError<U, D>: Debug, Display, Error, Forget, Move
-session::Receive<T>: Debug, Forget, Move
-session::SendStatus: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-session::SessionError<E>: Debug, Display, Error, Forget, From<enough::reason::StopReason>, Move
-session::UnsupportedMedia: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-session::VideoDecoderShim<D>: Forget, Move, session::VideoDecoder
-session::VideoEncoderShim<E>: Forget, Move, session::VideoEncoder
-session::VideoStreamInfo: Clone, Debug, Forget, Move
-timeline::EditRate: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-timeline::EditSegment: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-timeline::PresentationMap: Debug, Forget, Move
-timeline::TimelineError: Debug, Display, Error, Forget, Move
-timeline::TimingEvidence: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-timeline::TrackTiming: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-timeline::TrimTreatment: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-track::AudioTrackInfo: Clone, Debug, Eq, Forget, Move, PartialEq
-track::ChannelOrder: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-track::CodecId: Clone, Debug, Eq, Forget, Hash, Move, PartialEq
-track::CodecTag: Clone, Debug, Eq, Forget, Hash, Move, PartialEq
-track::TrackError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-track::TrackInfo: Clone, Debug, Forget, Move
-track::TrackInfoBuilder: Clone, Debug, Forget, Move
-track::TrackKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-track::VideoTrackInfo: Clone, Debug, Eq, Forget, Move, PartialEq
+container::DemuxerShim<D>: container::Demuxer, container::DynDemuxer
+container::MuxHint: Clone, Copy, Debug, Default
+container::MuxOffer: Clone, Copy, Debug, Eq, PartialEq
+container::MuxTiming: Clone, Copy, Debug, Eq, Hash, PartialEq
+container::MuxerShim<M>: container::DynMuxer
+container::PacketWrite: Clone, Copy, Debug, Eq, PartialEq
+container::SeekMode: Clone, Copy, Debug, Eq, PartialEq
+container::SeekOffer: Clone, Copy, Debug, Eq, PartialEq
+container::SeekResult: Clone, Copy, Debug, Eq, PartialEq
+container::SeekScope: Clone, Copy, Debug, Eq, PartialEq
+container::SeekStatus: Clone, Copy, Debug, Eq, PartialEq
+container::SeekTarget: Clone, Copy, Debug
+container::SeekableDemuxerShim<D>: container::Demuxer, container::DynDemuxer
+frame::OwnedPlanes: Clone, Debug, zencodec::frame_storage::Picture
+limits::MediaLimitExceeded: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+limits::MediaLimits: Clone, Copy, Debug, Default, Eq, PartialEq
+packet::Discard: Clone, Copy, Debug, Eq, PartialEq
+packet::Packet: Clone, Debug
+packet::PacketAddition: Clone, Debug
+packet::PacketError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+packet::PacketPayload: Clone, Debug
+packet::RandomAccess: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+policy::Error: Debug, Display, Error
+policy::Stage: Clone, Copy, Debug, Eq, PartialEq
+policy::VideoPolicyDecoder<D, R>: session::VideoDecoder
+registry::ContainerId: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
+registry::ContainerProbe: Clone, Debug, Eq, PartialEq
+registry::ContainerTag: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
+registry::DemuxNeeds: Clone, Debug, Default
+registry::DemuxOffer: Clone, Debug
+registry::DemuxRole: zencodec::set::role::FactoryRole
+registry::MediaError: Debug, Display, Error, From<enough::reason::StopReason>, From<limits::MediaLimitExceeded>, From<session::SessionError<E>>, From<session::UnsupportedMedia>
+registry::MuxNeeds: Clone, Debug
+registry::MuxPlan: Clone, Debug
+registry::MuxRole: zencodec::set::role::FactoryRole
+registry::ProbeLimits: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+registry::TimingPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+registry::VideoDecodeNeeds: Clone, Debug
+registry::VideoDecodePlan: Clone, Debug
+registry::VideoDecodeRole: zencodec::set::role::FactoryRole
+registry::VideoEncodeNeeds: Clone, Debug
+registry::VideoEncodePlan: Clone, Debug
+registry::VideoEncodeRole: zencodec::set::role::FactoryRole
+resources::JobResources: Clone, Debug
+session::CodecConfig: Clone, Debug, From<&track::TrackInfo>
+session::FusedDecoder<D>: session::VideoDecoder
+session::FusedEncoder<E>: session::VideoEncoder
+session::ProtocolViolation: Clone, Copy, Debug, Eq, PartialEq
+session::PumpError<U, D>: Debug, Display, Error
+session::Receive<T>: Debug
+session::SendStatus: Clone, Copy, Debug, Eq, PartialEq
+session::SessionError<E>: Debug, Display, Error, From<enough::reason::StopReason>
+session::UnsupportedMedia: Clone, Copy, Debug, Eq, PartialEq
+session::VideoDecoderShim<D>: session::VideoDecoder
+session::VideoEncoderShim<E>: session::VideoEncoder
+session::VideoStreamInfo: Clone, Debug
+timeline::EditRate: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+timeline::EditSegment: Clone, Copy, Debug, Eq, Hash, PartialEq
+timeline::PresentationMap: Debug
+timeline::TimelineError: Debug, Display, Error
+timeline::TimingEvidence: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+timeline::TrackTiming: Clone, Debug, Default, Eq, PartialEq
+timeline::TrimTreatment: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+track::AudioTrackInfo: Clone, Debug, Eq, PartialEq
+track::ChannelOrder: Clone, Copy, Debug, Eq, PartialEq
+track::CodecId: Clone, Debug, Eq, Hash, PartialEq
+track::CodecTag: Clone, Debug, Eq, Hash, PartialEq
+track::TrackError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+track::TrackInfo: Clone, Debug
+track::TrackInfoBuilder: Clone, Debug
+track::TrackKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+track::VideoTrackInfo: Clone, Debug, Eq, PartialEq
 impl<A, B> core::error::Error for adapt::AdaptError<A, B> where A: core::error::Error + 'static, B: core::error::Error + 'static
 impl<E, M, P> zencodec::traits::encoder::AnimationFrameEncoder for adapt::AnimationVideoEncoder<E, M, P> where E: session::VideoEncoder + core::marker::Send, M: container::Muxer + core::marker::Send, P: adapt::CaptureFrame + core::marker::Send
 impl<D, C, R> zencodec::traits::decoder::AnimationFrameDecoder for adapt::VideoAnimationDecoder<D, C, R> where D: container::Demuxer + core::marker::Send, C: session::VideoDecoder + core::marker::Send, R: adapt::RenderFrame + core::marker::Send
-impl<'a, D> core::marker::Forget for container::DemuxStage<'a, D> where D: ?core::marker::Sized
-impl<'a, D> core::marker::Move for container::DemuxStage<'a, D> where D: ?core::marker::Sized
 
 ## auto traits
 

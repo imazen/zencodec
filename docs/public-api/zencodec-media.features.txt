@@ -16,7 +16,7 @@
 #   struct fields                              15
 #   enum variants                              30
 #   re-exports                                  3
-#   trait roster entries (type × trait)        62
+#   trait roster entries (type × trait)        36
 #   auto-trait-complete types                   8
 #   auto-trait exceptions                       5
 #
@@ -117,21 +117,17 @@ pub fn staging::Staging::disk(std::fs::File, staging::DiskLimits, zencodec::stor
 pub fn staging::Staging::facts(&self) -> zencodec::operation::transition::StagingFacts
 pub fn staging::Staging::memory(zencodec::storage::StorageBudget) -> Self
 
-## trait impls (13 types)
+## trait impls (9 types)
 
-output::Failure: Debug, Display, Error, Forget, Move
-output::Output<M, D>: Forget, Move
-output::PreparedOutput<M, D>: Forget, Move
-output::Stage: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-output::Stats: Debug, Default, Forget, Move
-staged::Completed: Debug, Forget, Move
-staged::Failure: Debug, Display, Error, Forget, Move
-staged::Refusal: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-staged::Stage: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-staged::StagedEncode<E, M, D, R>: Forget, Move
-staging::DiskLimits: Clone, Copy, Debug, Forget, Move
-staging::Refusal: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-staging::Staging: Forget, Move
+output::Failure: Debug, Display, Error
+output::Stage: Clone, Copy, Debug, Eq, PartialEq
+output::Stats: Debug, Default
+staged::Completed: Debug
+staged::Failure: Debug, Display, Error
+staged::Refusal: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+staged::Stage: Clone, Copy, Debug, Eq, PartialEq
+staging::DiskLimits: Clone, Copy, Debug
+staging::Refusal: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 
 ## auto traits
 

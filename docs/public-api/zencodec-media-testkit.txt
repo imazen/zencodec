@@ -17,7 +17,7 @@
 #   inherent methods                            5
 #   struct fields                               4
 #   enum variants                               9
-#   trait roster entries (type × trait)        29
+#   trait roster entries (type × trait)        17
 #   auto-trait-complete types                   4
 #   auto-trait exceptions                       2
 #
@@ -73,12 +73,12 @@ pub type Conformance = core::result::Result<(), checks::Failure> [also: checks]
 
 ## trait impls (6 types)
 
-checks::Failure: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
-toy::ToyDecoder: Forget, Move, zencodec_media::session::VideoDecoder
-toy::ToyDemuxer: Forget, Move, zencodec_media::container::Demuxer
-toy::ToyEncoder: Forget, Move, zencodec_media::session::VideoEncoder
-toy::ToyError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-toy::ToyMuxer: Forget, Move, zencodec_media::container::Muxer
+checks::Failure: Clone, Debug, Display, Eq, Error, PartialEq
+toy::ToyDecoder: zencodec_media::session::VideoDecoder
+toy::ToyDemuxer: zencodec_media::container::Demuxer
+toy::ToyEncoder: zencodec_media::session::VideoEncoder
+toy::ToyError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+toy::ToyMuxer: zencodec_media::container::Muxer
 
 ## auto traits
 

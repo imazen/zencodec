@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 147 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 7 lines (7 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 141 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 7 lines (7 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -17,7 +17,7 @@
 #   inherent methods                            8
 #   struct fields                              15
 #   enum variants                              16
-#   trait roster entries (type × trait)        99
+#   trait roster entries (type × trait)        53
 #   auto-trait-complete types                  14
 #   auto-trait exceptions                       9
 #
@@ -140,33 +140,27 @@ pub fn check_streaming_output_honesty<E, D>(E, D, &TestImage) -> Conformance whe
 pub fn expected_color_authority(zencodec::format::ImageFormat, ColorSignalPresence) -> core::option::Option<zencodec::info::ColorAuthority>
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (26 types)
+## trait impls (20 types)
 
-ColorSignalPresence: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-DisplayFrameCase<'a>: Forget, Move
-ExpectedError: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-Failure: Clone, Debug, Display, Error, Forget, Move
-PrefixCase<'a>: Forget, Move
-PrefixOutcome<'a>: Forget, Move
-TestImage: Forget, Move
-TimingCase<'a>: Forget, Move
-pulse::Case: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-pulse::Limits: Clone, Copy, Debug, Forget, Move
-reference::RefAnimDec: Forget, Move, zencodec::traits::decoder::AnimationFrameDecoder
-reference::RefAnimEnc: Forget, Move, zencodec::traits::encoder::AnimationFrameEncoder
+ColorSignalPresence: Clone, Copy, Debug, Eq, Hash, PartialEq
+ExpectedError: Clone, Copy, Debug, Eq, PartialEq
+Failure: Clone, Debug, Display, Error
+pulse::Case: Clone, Copy, Debug, Eq, PartialEq
+pulse::Limits: Clone, Copy, Debug
+reference::RefAnimDec: zencodec::traits::decoder::AnimationFrameDecoder
+reference::RefAnimEnc: zencodec::traits::encoder::AnimationFrameEncoder
 reference::RefDec<'_>: zencodec::traits::decoder::Decode
-reference::RefDec<'a>: Debug, Forget, Move
-reference::RefDecodeJob: Forget, Move, zencodec::traits::decoding::DecodeJob<'a>
-reference::RefEnc: Forget, Move, zencodec::traits::encoder::Encoder
-reference::RefEncodeJob: Forget, Move, zencodec::traits::encoding::EncodeJob
-reference::RefError: Debug, Display, Error, Forget, From<enough::reason::StopReason>, From<zencodec::capabilities::UnsupportedOperation>, From<zencodec::limits::LimitExceeded>, Move, zencodec::error::CategorizedError
-reference::RefIncDec: Forget, Move, zencodec::traits::incremental::IncrementalDecode
-reference::RefRowEnc: Forget, Move, zencodec::traits::encoder::RowEncoder
+reference::RefDec<'a>: Debug
+reference::RefDecodeJob: zencodec::traits::decoding::DecodeJob<'a>
+reference::RefEnc: zencodec::traits::encoder::Encoder
+reference::RefEncodeJob: zencodec::traits::encoding::EncodeJob
+reference::RefError: Debug, Display, Error, From<enough::reason::StopReason>, From<zencodec::capabilities::UnsupportedOperation>, From<zencodec::limits::LimitExceeded>, zencodec::error::CategorizedError
+reference::RefIncDec: zencodec::traits::incremental::IncrementalDecode
+reference::RefRowEnc: zencodec::traits::encoder::RowEncoder
 reference::RefStreamDec<'_>: zencodec::traits::decoder::StreamingDecode
-reference::RefStreamDec<'a>: Forget, Move
-reference::ReferenceDecoderConfig: Clone, Debug, Default, Forget, Move, zencodec::traits::decoding::DecoderConfig
-reference::ReferenceEncoderConfig: Clone, Debug, Default, Forget, Move, zencodec::traits::encoding::EncoderConfig
-reference::ReferenceZcrDecoderConfig: Clone, Debug, Default, Forget, Move, zencodec::traits::decoding::DecoderConfig
+reference::ReferenceDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
+reference::ReferenceEncoderConfig: Clone, Debug, Default, zencodec::traits::encoding::EncoderConfig
+reference::ReferenceZcrDecoderConfig: Clone, Debug, Default, zencodec::traits::decoding::DecoderConfig
 whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits

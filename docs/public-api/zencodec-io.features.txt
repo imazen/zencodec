@@ -16,7 +16,7 @@
 #   inherent methods                           52
 #   struct fields                              33
 #   enum variants                              54
-#   trait roster entries (type × trait)       121
+#   trait roster entries (type × trait)        71
 #   auto-trait-complete types                  12
 #   auto-trait exceptions                      13
 #
@@ -225,35 +225,33 @@ pub fn write_pending_animation<A: zencodec::traits::encoder::AnimationFrameEncod
 pub fn write_pending_dyn(&mut (dyn zencodec::traits::dyn_encoding::DynRowEncoder + '_), &mut impl core::io::write::Write) -> core::io::error::Result<usize>
 pub type PumpError<E> = PumpFailure<zencodec::traits::incremental::StepError<E>>
 
-## trait impls (27 types)
+## trait impls (25 types)
 
-BufferPolicy: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-BufferedReadAt<R>: Forget, Move, zencodec::source::ReadAt
+BufferPolicy: Clone, Copy, Debug, Eq, PartialEq
+BufferedReadAt<R>: zencodec::source::ReadAt
 F: tokio_io::Compute
-FileReadAt: Forget, Move, zencodec::source::ReadAt
-PumpFailure<E>: Debug, Display, Error, Forget, Move
-ReadAtReader<S>: Debug, Forget, Move, Read, Seek
-ReadCursor: Debug, Forget, Move
-StdSourceError: Debug, Display, Error, Forget, From<core::io::error::Error>, From<zencodec::source::SourceError>, Move
-destination::Forward<W>: Forget, Move, Write, destination::Destination
-destination::SeekBack<W>: Forget, Move, Write, destination::Destination
-row_encode::Completed: Debug, Forget, Move
-row_encode::Description: Clone, Debug, Forget, Move, PartialEq
-row_encode::ExactDepthContradiction: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-row_encode::Failure: Debug, Display, Error, Forget, Move
-row_encode::Options: Forget, Move
+FileReadAt: zencodec::source::ReadAt
+PumpFailure<E>: Debug, Display, Error
+ReadAtReader<S>: Debug, Read, Seek
+ReadCursor: Debug
+StdSourceError: Debug, Display, Error, From<core::io::error::Error>, From<zencodec::source::SourceError>
+destination::Forward<W>: Write, destination::Destination
+destination::SeekBack<W>: Write, destination::Destination
+row_encode::Completed: Debug
+row_encode::Description: Clone, Debug, PartialEq
+row_encode::ExactDepthContradiction: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+row_encode::Failure: Debug, Display, Error
 row_encode::Raster<'_>: row_encode::Source
-row_encode::Raster<'a>: Forget, Move
-row_encode::Refusal: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-row_encode::Stage: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-tokio_io::AsyncCursor: Debug, Forget, Move
-tokio_io::AsyncDriveError<E>: Debug, Display, Error, Forget, Move
-tokio_io::AsyncReadSource<R>: Debug, Forget, Move, tokio_io::AsyncSource
-tokio_io::BridgeError: Debug, Display, Error, Forget, Move
-tokio_io::BytesSource: Clone, Debug, Forget, Move, tokio_io::AsyncSource
-tokio_io::ChannelRowSink: Debug, Forget, Move, zencodec::sink::DecodeRowSink
-tokio_io::Inline: Clone, Copy, Debug, Default, Forget, Move, tokio_io::Compute
-tokio_io::StripEvent: Debug, Forget, Move
+row_encode::Refusal: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+row_encode::Stage: Clone, Copy, Debug, Eq, PartialEq
+tokio_io::AsyncCursor: Debug
+tokio_io::AsyncDriveError<E>: Debug, Display, Error
+tokio_io::AsyncReadSource<R>: Debug, tokio_io::AsyncSource
+tokio_io::BridgeError: Debug, Display, Error
+tokio_io::BytesSource: Clone, Debug, tokio_io::AsyncSource
+tokio_io::ChannelRowSink: Debug, zencodec::sink::DecodeRowSink
+tokio_io::Inline: Clone, Copy, Debug, Default, tokio_io::Compute
+tokio_io::StripEvent: Debug
 
 ## auto traits
 

@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4111 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
+# files: zencodec.txt 4100 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -18,8 +18,8 @@
 #   struct fields                             610
 #   enum variants                             709
 #   re-exports                                 59
-#   trait roster entries (type × trait)      1992
-#   conditional trait impls (verbatim)         16
+#   trait roster entries (type × trait)      1378
+#   conditional trait impls (verbatim)         14
 #   auto-trait-complete types                 234
 #   auto-trait exceptions                      74
 #
@@ -3742,7 +3742,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (331 types)
+## trait impls (322 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3751,329 +3751,320 @@ pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Err
 (dyn core::error::Error + 'static): CodecErrorExt
 (dyn core::error::Error + core::marker::Send + 'static): CodecErrorExt
 (dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static): CodecErrorExt
-CodecError: Debug, Display, Error, Forget, Move, errors::CategorizedError
-CodecSet: Clone, Debug, Default, Forget, Move
-CodecSetError: Debug, Display, Error, Forget, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>, Move
-CodecSetIncrementalDecoder: Forget, Move, advanced::IncrementalDecode
+CodecError: Debug, Display, Error, errors::CategorizedError
+CodecSet: Clone, Debug, Default
+CodecSetError: Debug, Display, Error, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Sync + core::marker::Send)>>
+CodecSetIncrementalDecoder: advanced::IncrementalDecode
 E: CodecErrorExt
-ErrorCategory: Clone, Copy, Debug, Display, Eq, Forget, From<enough::reason::StopReason>, From<errors::ImageError>, From<errors::InternalKind>, From<errors::InvalidKind>, From<errors::PolicyKind>, From<errors::RequestError>, From<errors::ResourceError>, From<errors::UnsupportedImageKind>, From<resources::LimitKind>, Hash, Move, PartialEq
-IccRetention: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-ImageFormat: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-ImageFormatRegistry: Clone, Debug, Default, Forget, Move
-ImageInfo: Clone, Debug, Forget, Move, PartialEq
-ImageSequence: Clone, Debug, Default, Eq, Forget, Move, PartialEq
+ErrorCategory: Clone, Copy, Debug, Display, Eq, From<enough::reason::StopReason>, From<errors::ImageError>, From<errors::InternalKind>, From<errors::InvalidKind>, From<errors::PolicyKind>, From<errors::RequestError>, From<errors::ResourceError>, From<errors::UnsupportedImageKind>, From<resources::LimitKind>, Hash, PartialEq
+IccRetention: Clone, Copy, Debug, Eq, PartialEq
+ImageFormat: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+ImageFormatRegistry: Clone, Debug, Default
+ImageInfo: Clone, Debug, PartialEq
+ImageSequence: Clone, Debug, Default, Eq, PartialEq
 J: encode::RowEncodeStart
-LimitExceeded: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq, errors::CategorizedError
-Metadata: Clone, Debug, Default, Forget, From<&ImageInfo>, Move, PartialEq
-MetadataPolicy: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-OrientationHint: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-Resolution: Clone, Copy, Debug, Forget, Move, PartialEq
-ResolutionUnit: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-ResourceLimits: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-SourceColor: Clone, Debug, Default, Forget, Move, PartialEq
-ThreadingPolicy: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-TranscodeBarrier: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-UnsupportedOperation: Clone, Copy, Debug, Display, Eq, Error, Forget, Hash, Move, PartialEq, errors::CategorizedError
-advanced::BoundaryAction: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::BoundaryId: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::ColorCarriers: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-advanced::ControlError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-advanced::ControlledProgress: Clone, Debug, Forget, From<advanced::Progress>, Move
-advanced::DecodeBoundary: Clone, Debug, Eq, Forget, Move, PartialEq
-advanced::EncodeDeclaration: Clone, Debug, Forget, Move, PartialEq
-advanced::EncodePlan: Clone, Debug, Eq, Forget, Move, PartialEq
-advanced::EncodePlanError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-advanced::ErasedIncrementalDecoder<D>: Forget, Move, advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
-advanced::Extensions: Clone, Debug, Default, Forget, Move
-advanced::FusedIncrementalDecoder<D>: Debug, Forget, Move, advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
-advanced::ImageDecodeRole: Forget, Move, advanced::FactoryRole
-advanced::ImageEncodeRole: Forget, Move, advanced::FactoryRole
-advanced::ImageFormatDefinition: Debug, Eq, Forget, Hash, Move, PartialEq
-advanced::Input<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::InputRequest: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-advanced::InputRequirement: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::InputRetention: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-advanced::InterpretationFacts: Clone, Debug, Eq, Forget, Move, PartialEq
-advanced::InterpretationState: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::InterpretationUnavailable: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::MetadataFields: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::NamedFactory<R>: Clone, Debug, Forget, Move
-advanced::OrientationPlan: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::OutputPhase: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::OutputTiming: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-advanced::Progress: Clone, Debug, Eq, Forget, Move, PartialEq
-advanced::PullProgress: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::RegistrationError: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
-advanced::RegistrationId: AsRef<str>, Clone, Debug, Display, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-advanced::RowDemand<'a>: Forget, Move
-advanced::RowFillError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-advanced::RowStrip: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-advanced::SourcePasses: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-advanced::StepError<E>: Debug, Display, Error, Forget, From<enough::reason::StopReason>, Move
+LimitExceeded: Clone, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+Metadata: Clone, Debug, Default, From<&ImageInfo>, PartialEq
+MetadataPolicy: Clone, Copy, Debug, Eq, PartialEq
+OrientationHint: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+Resolution: Clone, Copy, Debug, PartialEq
+ResolutionUnit: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+ResourceLimits: Clone, Copy, Debug, Default, Eq, PartialEq
+SourceColor: Clone, Debug, Default, PartialEq
+ThreadingPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
+TranscodeBarrier: Clone, Copy, Debug, Eq, PartialEq
+UnsupportedOperation: Clone, Copy, Debug, Display, Eq, Error, Hash, PartialEq, errors::CategorizedError
+advanced::BoundaryAction: Clone, Copy, Debug, Eq, PartialEq
+advanced::BoundaryId: Clone, Copy, Debug, Eq, PartialEq
+advanced::ColorCarriers: Clone, Debug, Default, Eq, PartialEq
+advanced::ControlError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+advanced::ControlledProgress: Clone, Debug, From<advanced::Progress>
+advanced::DecodeBoundary: Clone, Debug, Eq, PartialEq
+advanced::EncodeDeclaration: Clone, Debug, PartialEq
+advanced::EncodePlan: Clone, Debug, Eq, PartialEq
+advanced::EncodePlanError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+advanced::ErasedIncrementalDecoder<D>: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
+advanced::Extensions: Clone, Debug, Default
+advanced::FusedIncrementalDecoder<D>: Debug, advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
+advanced::ImageDecodeRole: advanced::FactoryRole
+advanced::ImageEncodeRole: advanced::FactoryRole
+advanced::ImageFormatDefinition: Debug, Eq, Hash, PartialEq
+advanced::Input<'a>: Clone, Copy, Debug, Eq, PartialEq
+advanced::InputRequest: Clone, Copy, Debug, Eq, Hash, PartialEq
+advanced::InputRequirement: Clone, Copy, Debug, Eq, PartialEq
+advanced::InputRetention: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+advanced::InterpretationFacts: Clone, Debug, Eq, PartialEq
+advanced::InterpretationState: Clone, Copy, Debug, Eq, PartialEq
+advanced::InterpretationUnavailable: Clone, Copy, Debug, Eq, PartialEq
+advanced::MetadataFields: Clone, Copy, Debug, Eq, PartialEq
+advanced::NamedFactory<R>: Clone, Debug
+advanced::OrientationPlan: Clone, Copy, Debug, Eq, PartialEq
+advanced::OutputPhase: Clone, Copy, Debug, Eq, PartialEq
+advanced::OutputTiming: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+advanced::Progress: Clone, Debug, Eq, PartialEq
+advanced::PullProgress: Clone, Copy, Debug, Eq, PartialEq
+advanced::RegistrationError: Clone, Debug, Display, Eq, Error, PartialEq
+advanced::RegistrationId: AsRef<str>, Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
+advanced::RowFillError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+advanced::RowStrip: Clone, Copy, Debug, Eq, Hash, PartialEq
+advanced::SourcePasses: Clone, Copy, Debug, Eq, PartialEq
+advanced::StepError<E>: Debug, Display, Error, From<enough::reason::StopReason>
 advanced::StillDecodeExec<'_, T>: decode::Decode
-advanced::StillDecodeExec<'a, T>: Debug, Forget, Move
-advanced::StillDecodeJob<T>: Clone, Debug, Forget, Move, decode::DecodeJob<'a>
-advanced::StillDecoderConfig<T>: Clone, Debug, Default, Eq, Forget, Move, PartialEq, decode::DecoderConfig
-advanced::StillEncodeExec<T>: Clone, Debug, Forget, Move, encode::Encoder
-advanced::StillEncodeJob<T>: Clone, Debug, Forget, Move, encode::EncodeJob
-advanced::StillEncoderConfig<T>: Clone, Debug, Default, Eq, Forget, Move, PartialEq, encode::EncoderConfig
-advanced::StripDimensions: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-advanced::Supplements: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-advanced::Unsupported<E>: Forget, Move, advanced::IncrementalDecode, decode::AnimationFrameDecoder, decode::StreamingDecode, encode::AnimationFrameEncoder, encode::Encoder, encode::RowEncoder
+advanced::StillDecodeExec<'a, T>: Debug
+advanced::StillDecodeJob<T>: Clone, Debug, decode::DecodeJob<'a>
+advanced::StillDecoderConfig<T>: Clone, Debug, Default, Eq, PartialEq, decode::DecoderConfig
+advanced::StillEncodeExec<T>: Clone, Debug, encode::Encoder
+advanced::StillEncodeJob<T>: Clone, Debug, encode::EncodeJob
+advanced::StillEncoderConfig<T>: Clone, Debug, Default, Eq, PartialEq, encode::EncoderConfig
+advanced::StripDimensions: Clone, Copy, Debug, Eq, Hash, PartialEq
+advanced::Supplements: Clone, Debug, Default, Eq, PartialEq
+advanced::Unsupported<E>: advanced::IncrementalDecode, decode::AnimationFrameDecoder, decode::StreamingDecode, encode::AnimationFrameEncoder, encode::Encoder, encode::RowEncoder
 alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>: encode::RowEncodeStart
 alloc::boxed::Box<D>: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 alloc::boxed::Box<S>: source::DynReadAt
 alloc::boxed::Box<dyn encode::DynEncodeJob>: encode::RowEncodeStart
 animation::AnimationFrame<'_>: Debug
-animation::AnimationFrame<'a>: Forget, Move
-animation::FrameDuration: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-animation::OwnedAnimationFrame: Debug, Forget, Move
-animation::TimingError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-animation::TimingQuantizer: Clone, Debug, Forget, Move
-collection::CollectionError: Debug, Display, Error, Forget, Move
-collection::CollectionOpenContext: Clone, Debug, Forget, Move
-collection::CollectionOpenError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-collection::Composition: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-collection::Discovery<C>: Forget, Move, collection::Collection
-collection::DiscoveryExhausted: Debug, Display, Error, Forget, Move
-collection::DiscoveryMethod: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-collection::DiscoveryUsage: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
+animation::FrameDuration: Clone, Copy, Debug, Eq, Hash, PartialEq
+animation::OwnedAnimationFrame: Debug
+animation::TimingError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+animation::TimingQuantizer: Clone, Debug
+collection::CollectionError: Debug, Display, Error
+collection::CollectionOpenContext: Clone, Debug
+collection::CollectionOpenError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+collection::Composition: Clone, Copy, Debug, Eq, PartialEq
+collection::Discovery<C>: collection::Collection
+collection::DiscoveryExhausted: Debug, Display, Error
+collection::DiscoveryMethod: Clone, Copy, Debug, Eq, PartialEq
+collection::DiscoveryUsage: Clone, Copy, Debug, Default, Eq, PartialEq
 collection::ErasedCollection<'_>: collection::Collection
-collection::ErasedCollection<'a>: Forget, Move
-collection::ErasedCursor: Forget, Move
-collection::ImageDescription: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-collection::ImageId: Clone, Debug, Eq, Forget, Hash, Move, PartialEq
-collection::ImageRequest: Clone, Copy, Debug, Default, Forget, Move
-collection::OpenRequest: Clone, Debug, Forget, Move
-collection::Origin: Default, Forget, Move
-collection::RegionRequest: Clone, Copy, Debug, Default, Eq, Forget, From<zenpixels::layout::PixelRect>, Move, PartialEq
-collection::SelectionError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-color::CicpEmission: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-color::ColorAuthority: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-color::ColorEmitError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-color::ColorEmitFields: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-color::ColorEmitPlan: Clone, Debug, Forget, Move, PartialEq
-color::ColorEmitPolicy: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-color::IccDisposition: Clone, Debug, Eq, Forget, Move, PartialEq
-decode::BatchMeta: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-decode::ByteRange: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-decode::DecodeCapabilities: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-decode::DecodeDetails: Debug, Forget, Move
-decode::DecodeNegotiationPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-decode::DecodeOutput: Debug, Forget, Move
-decode::DecodeParams: Clone, Debug, Default, Forget, Move, PartialEq
-decode::DecodePolicy: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-decode::DecodeSelection<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-decode::DecoderStrips<D>: Forget, Move, zenpixels::stream::StripSource
-decode::DeferredColorDelivery: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-decode::EmbeddedMetadata: Clone, Debug, Default, Forget, Move, PartialEq
-decode::ErasedError: Debug, Display, Error, Forget, Move
-decode::Event: Clone, Debug, Eq, Forget, Move, PartialEq
-decode::FormatMatch: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-decode::FormatSelection<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-decode::FrameCompletion: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-decode::MetadataUpdate: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-decode::OutputInfo: Clone, Debug, Eq, Forget, Move, PartialEq
-decode::RowMetadata: Clone, Debug, Default, Forget, Move, PartialEq
-encode::AnimationOutputTiming: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-encode::BufferedEncode<E>: Debug, Forget, Move, encode::RowEncodeStart
-encode::BufferedEncodeJob<J>: Debug, Forget, Move, encode::RowEncodeStart
+collection::ImageDescription: Clone, Copy, Debug, Eq, PartialEq
+collection::ImageId: Clone, Debug, Eq, Hash, PartialEq
+collection::ImageRequest: Clone, Copy, Debug, Default
+collection::OpenRequest: Clone, Debug
+collection::Origin: Default
+collection::RegionRequest: Clone, Copy, Debug, Default, Eq, From<zenpixels::layout::PixelRect>, PartialEq
+collection::SelectionError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+color::CicpEmission: Clone, Copy, Debug, Default, Eq, PartialEq
+color::ColorAuthority: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+color::ColorEmitError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+color::ColorEmitFields: Clone, Copy, Debug, Default, Eq, PartialEq
+color::ColorEmitPlan: Clone, Debug, PartialEq
+color::ColorEmitPolicy: Clone, Copy, Debug, Default, Eq, PartialEq
+color::IccDisposition: Clone, Debug, Eq, PartialEq
+decode::BatchMeta: Clone, Copy, Debug, Eq, Hash, PartialEq
+decode::ByteRange: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+decode::DecodeCapabilities: Clone, Debug, Default, Eq, PartialEq
+decode::DecodeDetails: Debug
+decode::DecodeNegotiationPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+decode::DecodeOutput: Debug
+decode::DecodeParams: Clone, Debug, Default, PartialEq
+decode::DecodePolicy: Clone, Copy, Debug, Default, Eq, PartialEq
+decode::DecodeSelection<'a>: Clone, Copy, Debug, Eq, PartialEq
+decode::DecoderStrips<D>: zenpixels::stream::StripSource
+decode::DeferredColorDelivery: Clone, Copy, Debug, Eq, PartialEq
+decode::EmbeddedMetadata: Clone, Debug, Default, PartialEq
+decode::ErasedError: Debug, Display, Error
+decode::Event: Clone, Debug, Eq, PartialEq
+decode::FormatMatch: Clone, Copy, Debug, Eq, PartialEq
+decode::FormatSelection<'a>: Clone, Copy, Debug, Eq, PartialEq
+decode::FrameCompletion: Clone, Copy, Debug, Eq, PartialEq
+decode::MetadataUpdate: Clone, Copy, Debug, Eq, Hash, PartialEq
+decode::OutputInfo: Clone, Debug, Eq, PartialEq
+decode::RowMetadata: Clone, Debug, Default, PartialEq
+encode::AnimationOutputTiming: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+encode::BufferedEncode<E>: Debug, encode::RowEncodeStart
+encode::BufferedEncodeJob<J>: Debug, encode::RowEncodeStart
 encode::BufferedEncodeJob<alloc::boxed::Box<(dyn encode::DynEncodeJob + core::marker::Send)>>: encode::RowEncodeStart
 encode::BufferedEncodeJob<alloc::boxed::Box<dyn encode::DynEncodeJob>>: encode::RowEncodeStart
-encode::BufferedRowEncoder<E>: Debug, Forget, Move, encode::RowEncoder
-encode::BufferedRowError<E>: Debug, Display, Error, Forget, Move
-encode::CodecSetRowStart: Clone, Debug, Forget, Move, encode::RowEncodeStart
-encode::ConflictPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-encode::ConflictResolution: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-encode::CustomParamsError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq, errors::CategorizedError
-encode::DecodeComplexity: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-encode::DecodeComplexityError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq, errors::CategorizedError
-encode::DecodeComplexityOption: Clone, Copy, Debug, Forget, Move, PartialEq
-encode::DecodeComplexitySet: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-encode::DynOneShotAdapter: Debug, Forget, Move, encode::Encoder
-encode::DynRowAdapter: Debug, Forget, From<alloc::boxed::Box<dyn encode::DynRowEncoder>>, Move, encode::RowEncoder
-encode::Effort: Clone, Copy, Debug, Forget, Move, PartialEq
-encode::EffortError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq, errors::CategorizedError
-encode::EffortStep: Clone, Copy, Debug, Forget, Move, PartialEq
-encode::EffortSupport: Clone, Debug, Default, Forget, Move, PartialEq
-encode::EncodeCapabilities: Clone, Debug, Default, Forget, Move, PartialEq
-encode::EncodeMatchKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-encode::EncodeOrientation: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-encode::EncodeOutput: AsRef<[u8]>, Clone, Debug, Eq, Forget, Move, PartialEq
-encode::EncodeParams: Clone, Debug, Default, Forget, Move, PartialEq
-encode::EncodeParamsError: Debug, Display, Error, Forget, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>>, From<encode::CustomParamsError>, From<encode::DecodeComplexityError>, From<encode::EffortError>, From<encode::FidelityTargetError>, Move, errors::CategorizedError
-encode::EncodePolicy: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-encode::EncodeSelection<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-encode::Fidelity: Clone, Copy, Debug, Forget, Move, PartialEq
-encode::FidelityRejection: Clone, Copy, Debug, Forget, Move, PartialEq
-encode::FidelitySelectionError: Clone, Debug, Display, Error, Forget, Move, PartialEq
-encode::FidelityTargetError: Clone, Copy, Debug, Display, Error, Forget, Move, PartialEq
-encode::LossyTarget: Clone, Copy, Debug, Forget, Move, PartialEq
-encode::OperatingPoint: Clone, Debug, Forget, Move, PartialEq
-encode::OperatingPointCandidate: Clone, Debug, Forget, Move
-encode::OutputBuffer: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-encode::ParamsRejection: Debug, Forget, Move
-encode::ParamsRejectionStage: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-encode::ParamsSelection<C>: Debug, Forget, Move
-encode::ParamsSelectionError: Debug, Display, Error, Forget, Move
-encode::ResolutionAdjustment: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-encode::ResolutionAxis: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-encode::RowEncodeFn<F>: Debug, Forget, Move
-encode::StartedRowEncoder<R>: Debug, Forget, Move, encode::RowEncodeStart
-encode::StartedRowError: Debug, Display, Error, Forget, Move
-encode::WorkBudget: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+encode::BufferedRowEncoder<E>: Debug, encode::RowEncoder
+encode::BufferedRowError<E>: Debug, Display, Error
+encode::CodecSetRowStart: Clone, Debug, encode::RowEncodeStart
+encode::ConflictPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+encode::ConflictResolution: Clone, Copy, Debug, Eq, Hash, PartialEq
+encode::CustomParamsError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+encode::DecodeComplexity: Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd
+encode::DecodeComplexityError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+encode::DecodeComplexityOption: Clone, Copy, Debug, PartialEq
+encode::DecodeComplexitySet: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+encode::DynOneShotAdapter: Debug, encode::Encoder
+encode::DynRowAdapter: Debug, From<alloc::boxed::Box<dyn encode::DynRowEncoder>>, encode::RowEncoder
+encode::Effort: Clone, Copy, Debug, PartialEq
+encode::EffortError: Clone, Copy, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+encode::EffortStep: Clone, Copy, Debug, PartialEq
+encode::EffortSupport: Clone, Debug, Default, PartialEq
+encode::EncodeCapabilities: Clone, Debug, Default, PartialEq
+encode::EncodeMatchKind: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+encode::EncodeOrientation: Clone, Copy, Debug, Eq, PartialEq
+encode::EncodeOutput: AsRef<[u8]>, Clone, Debug, Eq, PartialEq
+encode::EncodeParams: Clone, Debug, Default, PartialEq
+encode::EncodeParamsError: Debug, Display, Error, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Sync + core::marker::Send)>>, From<encode::CustomParamsError>, From<encode::DecodeComplexityError>, From<encode::EffortError>, From<encode::FidelityTargetError>, errors::CategorizedError
+encode::EncodePolicy: Clone, Copy, Debug, Default, Eq, PartialEq
+encode::EncodeSelection<'a>: Clone, Copy, Debug, Eq, PartialEq
+encode::Fidelity: Clone, Copy, Debug, PartialEq
+encode::FidelityRejection: Clone, Copy, Debug, PartialEq
+encode::FidelitySelectionError: Clone, Debug, Display, Error, PartialEq
+encode::FidelityTargetError: Clone, Copy, Debug, Display, Error, PartialEq
+encode::LossyTarget: Clone, Copy, Debug, PartialEq
+encode::OperatingPoint: Clone, Debug, PartialEq
+encode::OperatingPointCandidate: Clone, Debug
+encode::OutputBuffer: Clone, Debug, Default, Eq, PartialEq
+encode::ParamsRejection: Debug
+encode::ParamsRejectionStage: Clone, Copy, Debug, Eq, Hash, PartialEq
+encode::ParamsSelection<C>: Debug
+encode::ParamsSelectionError: Debug, Display, Error
+encode::ResolutionAdjustment: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+encode::ResolutionAxis: Clone, Copy, Debug, Eq, Hash, PartialEq
+encode::RowEncodeFn<F>: Debug
+encode::StartedRowEncoder<R>: Debug, encode::RowEncodeStart
+encode::StartedRowError: Debug, Display, Error
+encode::WorkBudget: Clone, Copy, Debug, Eq, Hash, PartialEq
 enough::reason::StopReason: errors::CategorizedError
-errors::CodecIoKind: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-errors::ImageError: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-errors::InternalKind: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-errors::InvalidKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-errors::PolicyKind: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-errors::RequestError: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-errors::ResolutionError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-errors::ResourceError: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-errors::StreamOffset: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-errors::UnsupportedImageKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-estimate::ComputeEnvironment: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-estimate::ContentClass: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-estimate::ImageCharacteristics: Clone, Debug, Eq, Forget, Move, PartialEq
-estimate::ResourceEstimate: Clone, Copy, Debug, Forget, Move, PartialEq
-estimate::SimdTier: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-estimate::ThreadingInformation: Clone, Copy, Debug, Forget, Move, PartialEq
-exif::ByteOrder: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-exif::ClassicTiff<'a>: Clone, Copy, Debug, Forget, Move
-exif::ExifPolicy: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-exif::RawIfdEntry<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-exif::Retention: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-frame::ColorClaim: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-frame::Frame: Clone, Debug, Forget, Move
-frame::FrameGeometry: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-frame::FrameInterpretation: Clone, Debug, Eq, Forget, Move, PartialEq
-frame::FrameTiming: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-frame::MapError: Debug, Display, Error, Forget, Move
-frame::Presentation: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-gainmap::DecodedGainMap: Debug, Forget, Move
-gainmap::GainMapInfo: Clone, Debug, Eq, Forget, Move, PartialEq
-gainmap::GainMapIngestError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-gainmap::GainMapPresence: Clone, Debug, Default, Eq, Forget, Move, PartialEq
-gainmap::GainMapRender: Clone, Copy, Debug, Default, Forget, Move, PartialEq
-gainmap::GainMapSource: Clone, Debug, Forget, Move
-helpers::CicpDisplay: Display, Forget, Move
-helpers::WholeFileIncremental<J>: Forget, Move
-image::Auxiliary: Clone, Debug, Forget, Move, PartialEq
-image::AuxiliaryGrid: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-image::AuxiliaryKind: Clone, Debug, Forget, Move, PartialEq
-image::ColorContribution: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-image::GeometryError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-image::ImageGeometry: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-image::ImageInterpretation: Clone, Debug, Forget, Move
-image::ImageOutput: Clone, Debug, Forget, Move
-image::Meaning: Clone, Debug, Forget, Move, PartialEq
-image::OutputError: Debug, Display, Error, Forget, Move
-image::Placement: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-image::PlacementError: Debug, Display, Error, Forget, Move
-image::PlacementOverlap: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-image::Plane<'a>: Forget, Move
-image::Row<'a>: Forget, Move
-image::Samples<'a>: Forget, Move
-image::SourceSampleFormat: Clone, Debug, Eq, Forget, Move, PartialEq
-image::ValueSlice<'a>: Clone, Copy, Debug, Forget, Move
-image::Values: Debug, Forget, Move
-inventory::Disposition: Clone, Copy, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-inventory::Inventory: Clone, Debug, Display, Eq, Forget, Move, PartialEq
-inventory::InventoryError: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq, errors::CategorizedError
-inventory::MetadataKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-inventory::Part: Clone, Debug, Eq, Forget, Move, PartialEq
-inventory::PartId: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-inventory::PartKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-inventory::PartTag: Clone, Debug, Display, Eq, Forget, Hash, Move, PartialEq
-inventory::UnconsumedPart<'a>: Clone, Debug, Eq, Forget, Move, PartialEq
-metadata_rewrite::Action: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-metadata_rewrite::Compression: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-metadata_rewrite::Entry: Clone, Debug, Eq, Forget, Move, PartialEq
-metadata_rewrite::Error: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
-metadata_rewrite::Plan<'a>: Debug, Forget, Move
-metadata_rewrite::RewriteRequest<'a>: Clone, Forget, Move
+errors::CodecIoKind: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+errors::ImageError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+errors::InternalKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+errors::InvalidKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+errors::PolicyKind: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+errors::RequestError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+errors::ResolutionError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+errors::ResourceError: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+errors::StreamOffset: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+errors::UnsupportedImageKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+estimate::ComputeEnvironment: Clone, Copy, Debug, Default, Eq, PartialEq
+estimate::ContentClass: Clone, Copy, Debug, Eq, Hash, PartialEq
+estimate::ImageCharacteristics: Clone, Debug, Eq, PartialEq
+estimate::ResourceEstimate: Clone, Copy, Debug, PartialEq
+estimate::SimdTier: Clone, Copy, Debug, Eq, Hash, PartialEq
+estimate::ThreadingInformation: Clone, Copy, Debug, PartialEq
+exif::ByteOrder: Clone, Copy, Debug, Eq, PartialEq
+exif::ClassicTiff<'a>: Clone, Copy, Debug
+exif::ExifPolicy: Clone, Copy, Debug, Eq, PartialEq
+exif::RawIfdEntry<'a>: Clone, Copy, Debug, Eq, PartialEq
+exif::Retention: Clone, Copy, Debug, Eq, PartialEq
+frame::ColorClaim: Clone, Copy, Debug, Default, Eq, PartialEq
+frame::Frame: Clone, Debug
+frame::FrameGeometry: Clone, Copy, Debug, Eq, Hash, PartialEq
+frame::FrameInterpretation: Clone, Debug, Eq, PartialEq
+frame::FrameTiming: Clone, Copy, Debug, Default, Eq, PartialEq
+frame::MapError: Debug, Display, Error
+frame::Presentation: Clone, Copy, Debug, Default, Eq, PartialEq
+gainmap::DecodedGainMap: Debug
+gainmap::GainMapInfo: Clone, Debug, Eq, PartialEq
+gainmap::GainMapIngestError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+gainmap::GainMapPresence: Clone, Debug, Default, Eq, PartialEq
+gainmap::GainMapRender: Clone, Copy, Debug, Default, PartialEq
+gainmap::GainMapSource: Clone, Debug
+helpers::CicpDisplay: Display
+image::Auxiliary: Clone, Debug, PartialEq
+image::AuxiliaryGrid: Clone, Copy, Debug, Default, Eq, PartialEq
+image::AuxiliaryKind: Clone, Debug, PartialEq
+image::ColorContribution: Clone, Copy, Debug, Eq, PartialEq
+image::GeometryError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+image::ImageGeometry: Clone, Copy, Debug, Eq, PartialEq
+image::ImageInterpretation: Clone, Debug
+image::ImageOutput: Clone, Debug
+image::Meaning: Clone, Debug, PartialEq
+image::OutputError: Debug, Display, Error
+image::Placement: Clone, Copy, Debug, Eq, PartialEq
+image::PlacementError: Debug, Display, Error
+image::PlacementOverlap: Clone, Copy, Debug, Eq, PartialEq
+image::SourceSampleFormat: Clone, Debug, Eq, PartialEq
+image::ValueSlice<'a>: Clone, Copy, Debug
+image::Values: Debug
+inventory::Disposition: Clone, Copy, Debug, Display, Eq, Hash, PartialEq
+inventory::Inventory: Clone, Debug, Display, Eq, PartialEq
+inventory::InventoryError: Clone, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+inventory::MetadataKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+inventory::Part: Clone, Debug, Eq, PartialEq
+inventory::PartId: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+inventory::PartKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+inventory::PartTag: Clone, Debug, Display, Eq, Hash, PartialEq
+inventory::UnconsumedPart<'a>: Clone, Debug, Eq, PartialEq
+metadata_rewrite::Action: Clone, Copy, Debug, Eq, PartialEq
+metadata_rewrite::Compression: Clone, Copy, Debug, Eq, PartialEq
+metadata_rewrite::Entry: Clone, Debug, Eq, PartialEq
+metadata_rewrite::Error: Clone, Debug, Display, Eq, Error, PartialEq
+metadata_rewrite::Plan<'a>: Debug
+metadata_rewrite::RewriteRequest<'a>: Clone
 operation::BoundPolicy<R>: Clone, Copy, Debug, operation::OperationPolicy
-operation::BoundaryOffer: Clone, Copy, Debug, Forget, Move
-operation::CheckedCollection<C, R>: Forget, Move
+operation::BoundaryOffer: Clone, Copy, Debug
 operation::Choice<'_, T>: Clone, Copy
-operation::Choice<'a, T>: Debug, Forget, Move
-operation::ChoiceId: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
+operation::Choice<'a, T>: Debug
+operation::ChoiceId: Clone, Copy, Debug, Eq, PartialEq
 operation::Choices<'_, T>: Clone, Copy
-operation::Choices<'a, T>: Debug, Forget, Move
-operation::CollectionOperationError: Debug, Display, Error, Forget, Move
-operation::CollectionStage: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::Decision: Debug, Forget, Move
-operation::DecisionCode: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::DecisionContext: Clone, Debug, Forget, Move
-operation::DecisionRecord: Clone, Debug, Forget, Move
-operation::Decline: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-operation::DecodeOptions: Clone, Debug, Default, Forget, Move
-operation::DestinationFacts: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::EncodeEvidence: Clone, Copy, Debug, Forget, Move
-operation::EncodeFacts: Clone, Debug, Forget, Move
-operation::EncodeOffer: Clone, Copy, Debug, Forget, Move
-operation::EncodeOptions: Clone, Debug, Forget, Move
-operation::EncodeRouteFacts: Clone, Debug, Forget, Move
-operation::EncodeRouteOffer: Clone, Copy, Debug, Forget, Move
-operation::FrameConversionOffer: Clone, Copy, Debug, Forget, Move
-operation::FrameRoute: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::FrameRouteFacts: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::FrameRouteOffer: Clone, Copy, Debug, Forget, Move
-operation::FrameRouteState: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-operation::FrameSummary: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::ImageSummary: Clone, Debug, Forget, Move
-operation::InputAcquisition: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-operation::MetadataTransfer: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::OperationError: Debug, Display, Error, Forget, Move
-operation::OperationReport: Clone, Debug, Default, Forget, Move
-operation::Outcome<T>: Debug, Deref, Forget, Move
-operation::OutputSchedule: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::OutputScheduleFacts: Clone, Copy, Debug, Forget, Move
-operation::OutputScheduleOffer: Clone, Copy, Debug, Forget, Move
-operation::OutputSource: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::PolicyFailure: Debug, Display, Error, Forget, Move
-operation::PolicyRequirement: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::PolicySet: Clone, Copy, Debug, Default, Forget, Move, operation::OperationPolicy
-operation::PreparedEncode: Debug, Forget, Move
-operation::PreparedSendEncode: Debug, Forget, Move
-operation::PublicationOffer: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::Question<'a>: Clone, Debug, Forget, Move
-operation::ReplayEvidence: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-operation::RequirementEvidence: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::RouteRejection: Debug, Forget, Move
-operation::Selection: Clone, Debug, Forget, Move
-operation::StagingFacts: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::StagingKind: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-operation::TranscodeOffer: Clone, Debug, Forget, Move
-operation::UnmetRequirements: Clone, Copy, Debug, Default, Display, Eq, Error, Forget, Move, PartialEq
-output_patch::OutputAccess: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-output_patch::OutputFinish<T>: Debug, Default, Forget, Move
-output_patch::Patch: Clone, Debug, Eq, Forget, Move, PartialEq
-output_patch::PatchError: Clone, Copy, Debug, Display, Eq, Error, Forget, Move, PartialEq
-plane::PlanarMatchKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, Ord, PartialEq, PartialOrd
-plane::PlanarNegotiationPolicy: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-plane::PlanarSelection<'a>: Clone, Copy, Debug, Eq, Forget, Move, PartialEq
-resources::AllocPreference: Clone, Copy, Debug, Default, Eq, Forget, Move, PartialEq
-resources::LimitKind: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-source::AccessPattern: Clone, Copy, Debug, Default, Eq, Forget, Hash, Move, PartialEq
-source::Acquisition: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-source::ByteOffer: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-source::NativeBound<T>: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-source::ReadAtShim<S>: Forget, Move, source::DynReadAt
+operation::Choices<'a, T>: Debug
+operation::CollectionOperationError: Debug, Display, Error
+operation::CollectionStage: Clone, Copy, Debug, Eq, PartialEq
+operation::Decision: Debug
+operation::DecisionCode: Clone, Copy, Debug, Eq, PartialEq
+operation::DecisionContext: Clone, Debug
+operation::DecisionRecord: Clone, Debug
+operation::Decline: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+operation::DecodeOptions: Clone, Debug, Default
+operation::DestinationFacts: Clone, Copy, Debug, Eq, PartialEq
+operation::EncodeEvidence: Clone, Copy, Debug
+operation::EncodeFacts: Clone, Debug
+operation::EncodeOffer: Clone, Copy, Debug
+operation::EncodeOptions: Clone, Debug
+operation::EncodeRouteFacts: Clone, Debug
+operation::EncodeRouteOffer: Clone, Copy, Debug
+operation::FrameConversionOffer: Clone, Copy, Debug
+operation::FrameRoute: Clone, Copy, Debug, Eq, PartialEq
+operation::FrameRouteFacts: Clone, Copy, Debug, Eq, PartialEq
+operation::FrameRouteOffer: Clone, Copy, Debug
+operation::FrameRouteState: Clone, Copy, Debug, Default, Eq, PartialEq
+operation::FrameSummary: Clone, Copy, Debug, Eq, PartialEq
+operation::ImageSummary: Clone, Debug
+operation::InputAcquisition: Clone, Copy, Debug, Default, Eq, PartialEq
+operation::MetadataTransfer: Clone, Copy, Debug, Eq, PartialEq
+operation::OperationError: Debug, Display, Error
+operation::OperationReport: Clone, Debug, Default
+operation::Outcome<T>: Debug, Deref
+operation::OutputSchedule: Clone, Copy, Debug, Eq, PartialEq
+operation::OutputScheduleFacts: Clone, Copy, Debug
+operation::OutputScheduleOffer: Clone, Copy, Debug
+operation::OutputSource: Clone, Copy, Debug, Eq, PartialEq
+operation::PolicyFailure: Debug, Display, Error
+operation::PolicyRequirement: Clone, Copy, Debug, Eq, PartialEq
+operation::PolicySet: Clone, Copy, Debug, Default, operation::OperationPolicy
+operation::PreparedEncode: Debug
+operation::PreparedSendEncode: Debug
+operation::PublicationOffer: Clone, Copy, Debug, Eq, PartialEq
+operation::Question<'a>: Clone, Debug
+operation::ReplayEvidence: Clone, Copy, Debug, Default, Eq, PartialEq
+operation::RequirementEvidence: Clone, Copy, Debug, Eq, PartialEq
+operation::RouteRejection: Debug
+operation::Selection: Clone, Debug
+operation::StagingFacts: Clone, Copy, Debug, Eq, PartialEq
+operation::StagingKind: Clone, Copy, Debug, Eq, PartialEq
+operation::TranscodeOffer: Clone, Debug
+operation::UnmetRequirements: Clone, Copy, Debug, Default, Display, Eq, Error, PartialEq
+output_patch::OutputAccess: Clone, Copy, Debug, Eq, PartialEq
+output_patch::OutputFinish<T>: Debug, Default
+output_patch::Patch: Clone, Debug, Eq, PartialEq
+output_patch::PatchError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+plane::PlanarMatchKind: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+plane::PlanarNegotiationPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+plane::PlanarSelection<'a>: Clone, Copy, Debug, Eq, PartialEq
+resources::AllocPreference: Clone, Copy, Debug, Default, Eq, PartialEq
+resources::LimitKind: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::AccessPattern: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+source::Acquisition: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::ByteOffer: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::NativeBound<T>: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::ReadAtShim<S>: source::DynReadAt
 source::SliceReadAt<'_>: source::ReadAt
-source::SliceReadAt<'a>: Clone, Debug, Forget, Move
-source::SourceAccess: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-source::SourceError: Clone, Debug, Display, Eq, Error, Forget, Move, PartialEq
-storage::BudgetError: Debug, Display, Error, Forget, Move
-storage::OwnedStorage<T>: Debug, Forget, Move, zenpixels::storage::ByteStorage, zenpixels::storage::ByteStorageMut
-storage::PreparedStorage<T>: Debug, Forget, Move
-storage::SharedStorage<T>: Clone, Debug, Forget, Move, zenpixels::storage::ByteStorage
-storage::StorageBudget: Clone, Debug, Forget, Move
-storage::StorageReservation: Debug, Drop, Forget, Move
-time::Rounding: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-time::TimeBase: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
-time::Timestamp: Clone, Copy, Debug, Eq, Forget, Hash, Move, PartialEq
+source::SliceReadAt<'a>: Clone, Debug
+source::SourceAccess: Clone, Copy, Debug, Eq, Hash, PartialEq
+source::SourceError: Clone, Debug, Display, Eq, Error, PartialEq
+storage::BudgetError: Debug, Display, Error
+storage::OwnedStorage<T>: Debug, zenpixels::storage::ByteStorage, zenpixels::storage::ByteStorageMut
+storage::PreparedStorage<T>: Debug
+storage::SharedStorage<T>: Clone, Debug, zenpixels::storage::ByteStorage
+storage::StorageBudget: Clone, Debug
+storage::StorageReservation: Debug, Drop
+time::Rounding: Clone, Copy, Debug, Eq, Hash, PartialEq
+time::TimeBase: Clone, Copy, Debug, Eq, Hash, PartialEq
+time::Timestamp: Clone, Copy, Debug, Eq, Hash, PartialEq
 whereat::at::At<E>: errors::CategorizedError
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
@@ -4083,8 +4074,6 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 impl<C> encode::DynEncoderConfig for C where C: encode::EncoderConfig + 'static, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
 impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::ops::function::FnOnce(&advanced::EncodeDeclaration) -> core::result::Result<R, E>, R: encode::RowEncoder, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<J, E> advanced::IncrementalDecode for helpers::WholeFileIncremental<J> where J: for<'a> decode::DecodeJob<'a, Error = E> + core::marker::Send + 'static, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-impl<R> core::marker::Forget for operation::BoundPolicy<R> where R: ?core::marker::Sized
-impl<R> core::marker::Move for operation::BoundPolicy<R> where R: ?core::marker::Sized
 impl<F, E> operation::OperationPolicy for F where F: core::ops::function::FnMut(operation::Question<'_>) -> core::result::Result<operation::Decision, whereat::at::At<E>>, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<F, E> operation::PolicyResolver for F where F: core::ops::function::FnMut(operation::Question<'_>) -> core::result::Result<operation::Decision, whereat::at::At<E>>, E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 impl<C> decode::DynDecoderConfig for C where C: decode::DecoderConfig + 'static

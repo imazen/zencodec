@@ -320,7 +320,7 @@ fn frame_with_planar_supports_five_plane_cmyka_and_video_decode_needs_negotiatio
         Some(nv12.clone())
     );
     assert_eq!(
-        negotiate_planar_layout(&i420, &[nv12.clone()])
+        negotiate_planar_layout(&i420, std::slice::from_ref(&nv12))
             .unwrap()
             .layout,
         &nv12
