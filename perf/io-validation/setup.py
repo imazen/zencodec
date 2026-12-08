@@ -10,9 +10,9 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent / "vendor"
 PINS = [
-    ("imazen/zenavif", "97ff99d66382f3a31ba674b44b0bb4fdfee2e7d2", ["zenmp4"]),
-    ("imazen/zenextras", "a640d197f1e6e4729c33b7b482025386a12b89e6", ["zenivf", "zenwebm"]),
-    ("imazen/zenbitmaps", "89c25f910a9fe7c8bd5d8ea3f7319b61dfcf937a", [""]),
+    ("imazen/zenavif", "717289b697b68e8cc99b368ad8ce77b50b51a410", ["zenmp4"]),
+    ("imazen/zenextras", "351a82a019b64d99e9861a4789bf4025854d0324", ["zenivf", "zenwebm"]),
+    ("imazen/zenbitmaps", "e8fea2bf0a24b4a92cd13ec941c39c6949145fe4", [""]),
 ]
 
 

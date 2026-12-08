@@ -82,12 +82,11 @@ fn http_snapshot_collection_factory_preserves_positional_selection() {
         let output = images.decode(&root, &ImageRequest::new());
         if mode == "stable" {
             final_read = attempts.get();
-            assert_eq!(
+            assert!(
                 output
                     .unwrap()
-                    .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
-                    .unwrap(),
-                refs[0].bytes
+                    .with_pixels(|p| p.tight_bytes_eq(&refs[0].bytes))
+                    .unwrap()
             );
         } else {
             let expected = match mode {
@@ -182,12 +181,7 @@ fn http_snapshot_render_first_matches_slice_and_rejects_late_source_faults() {
             assert_eq!(images.report().decisions().count(), 1);
             drop(images);
             drop(source);
-            assert_eq!(
-                output
-                    .with_pixels(|p| p.as_strided().expect("contiguous view").0.to_vec())
-                    .unwrap(),
-                expected
-            );
+            assert!(output.with_pixels(|p| p.tight_bytes_eq(&expected)).unwrap());
             drop(output);
         } else {
             let kind = match mode {

@@ -248,15 +248,7 @@ fn native_output_plan_admission_and_interpretation_refusal_release_destination()
                 },
             )
             .unwrap();
-            let (bytes, stride) = pixels.as_strided().expect("contiguous view");
-            let changed = PixelView::new(
-                bytes,
-                pixels.width(),
-                pixels.height(),
-                stride,
-                &changed_format,
-            )
-            .unwrap();
+            let changed = pixels.clone().with_format(&changed_format).unwrap();
             let error = convert(changed, &plan, &origin, &pool).err().unwrap();
             assert_eq!(
                 zencodec::find_cause::<zenpixels_convert::ConvertError>(error.as_ref()),
@@ -914,7 +906,7 @@ fn native_output_plan_late_backend_failure_or_unwind_drops_unpublished_storage()
                 }
                 assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
                 assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
-                assert_eq!(pixels.as_strided().expect("contiguous view").0, original);
+                assert!(pixels.tight_bytes_eq(&original));
             }
         })
         .unwrap();

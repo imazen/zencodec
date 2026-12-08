@@ -54,4 +54,4 @@ bench = false
 
 # Standalone workspace: inherit the same pixel cohort as the codec traits.
 [patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "060f89ce8cb7be40be0db0ecfe585ca1dfd07127" }
+zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "52d4042aa341d08cd59bdefe504f350493092282" }

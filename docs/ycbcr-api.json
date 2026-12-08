@@ -1,6 +1,6 @@
 {
   "repository": "imazen/zenpixels",
-  "revision": "060f89ce8cb7be40be0db0ecfe585ca1dfd07127",
+  "revision": "52d4042aa341d08cd59bdefe504f350493092282",
   "sources": [
     {
       "path": "zenpixels/src/sample/plane.rs",
@@ -22,14 +22,14 @@
     },
     {
       "path": "zenpixels-convert/src/planar.rs",
-      "line": 55,
-      "source_sha256": "b8f91603d091a6a762be4c69a9dde611c178e08af0636586dad704d5ba68878c",
+      "line": 59,
+      "source_sha256": "98fda85096bdab36a655217f2c043012edbd5741fdfd9ed779308f8960f385ff",
       "code": "pub struct PlanarReconstructionOptions {\n    /// Chroma upsampling kernel (`Nearest` default; `Bilinear` for smooth siting-exact upsampling).\n    pub upsample: ChromaUpsample,\n    /// Optional fallback [`ChromaSiting`] used when `upsample == ChromaUpsample::Bilinear`,\n    /// a chroma axis is subsampled, and `src.chroma_siting() == ChromaSiting::Unknown`.\n    ///\n    /// When `None`, `Bilinear` refuses subsampled views with `ChromaSiting::Unknown` rather\n    /// than silently guessing a siting.\n    pub unknown_siting_fallback: Option<ChromaSiting>,\n}"
     },
     {
       "path": "zenpixels-convert/src/planar.rs",
-      "line": 734,
-      "source_sha256": "b8f91603d091a6a762be4c69a9dde611c178e08af0636586dad704d5ba68878c",
+      "line": 771,
+      "source_sha256": "98fda85096bdab36a655217f2c043012edbd5741fdfd9ed779308f8960f385ff",
       "code": "pub fn reconstruct_planar_f32(\n    src: &PlanarView<'_>,\n    options: &PlanarReconstructionOptions,\n) -> Result<PixelBuf, At<ConvertError>>;\n\npub fn reconstruct_planar_into(\n    src: &PlanarView<'_>,\n    dst: &mut PixelViewMut<'_>,\n    options: &PlanarReconstructionOptions,\n) -> Result<(), At<ConvertError>>;"
     }
   ],

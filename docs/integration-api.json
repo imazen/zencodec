@@ -1,6 +1,6 @@
 {
   "repository": "imazen/zenpipe",
-  "revision": "614efe97ed5d3187394766dec6cfc047c321e9e7",
+  "revision": "1bf8e54cdfe477d0a348437ed00b4dc963a3a46d",
   "path": "zencodecs/src/checked_transcode.rs",
   "related_paths": [
     "zencodecs/src/checked_transcode/asynchronous.rs",
