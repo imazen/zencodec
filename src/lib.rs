@@ -238,7 +238,7 @@ pub mod encode {
     pub use crate::negotiate::{
         EncodeMatchKind, EncodeSelection, best_encode_format, best_encode_layout,
         can_represent_losslessly, effective_channel_bits, negotiate_encode_format,
-        negotiate_encode_format_lossless,
+        negotiate_encode_format_lossless, retarget_format_layout,
     };
     pub use crate::operating_point::{
         ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError,
@@ -307,7 +307,7 @@ pub mod decode {
         can_represent_losslessly, effective_channel_bits, is_format_available,
         negotiate_decode_target, negotiate_pixel_format, negotiate_pixel_format_for_depth,
         negotiate_pixel_format_from_source, negotiate_pixel_format_from_source_with,
-        negotiate_pixel_format_match,
+        negotiate_pixel_format_match, retarget_format_layout,
     };
 
     // Source encoding detection

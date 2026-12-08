@@ -7,8 +7,7 @@
 #[cfg(test)]
 use crate::helpers::codec_spec;
 use zenpixels::{
-    AlphaMode, BitPacking, ColorSpace, PixelFormat, SampleClaims, SampleLayout, SampleType,
-    Transfer,
+    AlphaMode, BitPacking, PixelFormat, SampleClaims, SampleLayout, SampleType, Transfer,
 };
 
 /// Select the best output pixel format from available options.
@@ -136,37 +135,10 @@ pub fn negotiate_pixel_format_for_depth(
     available: &[PixelFormat],
     source_bits: u8,
 ) -> Option<PixelFormat> {
-    use zenpixels::{BitPacking, SampleType};
     if !(1..=64).contains(&source_bits) {
         return None;
     }
-    let precision = |spec: &PixelFormat| -> u8 {
-        let layout = spec.layout();
-        match layout.sample() {
-            SampleType::F16 => 11,
-            SampleType::F32 => 24,
-            SampleType::F64 => 53,
-            sample => match layout.packing() {
-                BitPacking::Full => sample.bits(),
-                BitPacking::Lsb { bits }
-                | BitPacking::Msb { bits }
-                | BitPacking::Shifted { bits, .. } => bits.get(),
-                BitPacking::Bitfields { bits, .. } => {
-                    let color_channels = layout
-                        .order()
-                        .channels()
-                        .saturating_sub(usize::from(layout.order().has_alpha_slot()));
-                    bits.into_iter()
-                        .take(color_channels)
-                        .filter(|&b| b > 0)
-                        .min()
-                        .unwrap_or(0)
-                }
-                _ => sample.bits(),
-            },
-        }
-    };
-    let sufficient = |entry: &&PixelFormat| precision(entry) >= source_bits;
+    let sufficient = |entry: &&PixelFormat| effective_channel_bits(entry) >= source_bits;
     if preferred.is_empty() {
         return available
             .iter()
@@ -278,34 +250,29 @@ pub fn effective_channel_bits(format: &PixelFormat) -> u8 {
         SampleType::F16 => 11,
         SampleType::F32 => 24,
         SampleType::F64 => 53,
-        sample => match layout.packing() {
-            BitPacking::Full => sample.bits(),
-            BitPacking::Lsb { bits }
-            | BitPacking::Msb { bits }
-            | BitPacking::Shifted { bits, .. } => bits.get(),
+        _ => match layout.packing() {
             BitPacking::Bitfields { bits, .. } => {
-                let color_channels = layout
-                    .order()
-                    .channels()
-                    .saturating_sub(usize::from(layout.order().has_alpha_slot()));
+                let color_channels = layout.order().color_channels() as usize;
                 bits.into_iter()
                     .take(color_channels)
                     .filter(|&b| b > 0)
                     .min()
                     .unwrap_or(0)
             }
-            _ => sample.bits(),
+            _ => format.effective_bits(),
         },
     }
 }
 
-fn format_transfer(format: &PixelFormat) -> Option<Transfer> {
-    match format.color() {
-        ColorSpace::Rgb { transfer, .. }
-        | ColorSpace::RgbCustom { transfer, .. }
-        | ColorSpace::Gray { transfer, .. } => Some(*transfer),
-        _ => None,
-    }
+/// Retarget `source` to `target` layout while preserving color interpretation and
+/// adapting alpha (`added_alpha` when introducing an alpha slot).
+#[must_use]
+pub fn retarget_format_layout(
+    source: &PixelFormat,
+    target: SampleLayout,
+    added_alpha: AlphaMode,
+) -> Option<PixelFormat> {
+    source.with_layout_adapting_alpha(target, added_alpha).ok()
 }
 
 fn has_live_alpha(format: &PixelFormat) -> bool {
@@ -316,7 +283,7 @@ fn has_live_alpha(format: &PixelFormat) -> bool {
 }
 
 fn is_hdr_source(format: &PixelFormat) -> bool {
-    format_transfer(format).is_some_and(Transfer::is_hdr)
+    format.transfer().is_some_and(Transfer::is_hdr)
 }
 
 fn layout_preserving_lossless(
@@ -368,7 +335,7 @@ fn layout_preserving_lossless(
         }
         if check_color_transfer
             && !dst_sample.is_float()
-            && format_transfer(candidate).is_some_and(|t| !t.is_hdr())
+            && candidate.transfer().is_some_and(|t| !t.is_hdr())
         {
             return false;
         }
@@ -415,7 +382,7 @@ fn sane_requested_reduction(
             return false;
         }
         if !candidate.layout().sample().is_float()
-            && format_transfer(candidate).is_some_and(|t| !t.is_hdr())
+            && candidate.transfer().is_some_and(|t| !t.is_hdr())
         {
             return false;
         }
@@ -632,7 +599,7 @@ fn encode_candidate_key(
     }
     if is_hdr_source(source)
         && !cand.layout().sample().is_float()
-        && (dst_bits <= 8 || format_transfer(cand).is_some_and(|t| !t.is_hdr()))
+        && (dst_bits <= 8 || cand.transfer().is_some_and(|t| !t.is_hdr()))
     {
         loss_mask |= 1 << 1;
     }

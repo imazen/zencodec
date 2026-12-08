@@ -6,14 +6,14 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4100 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
+# files: zencodec.txt 4101 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
 #   pub types (struct/enum/trait/alias)       496
 #   pub consts/statics                        517
-#   free functions                            126
+#   free functions                            128
 #   inherent methods                         1332
 #   struct fields                             610
 #   enum variants                             709
@@ -29,8 +29,8 @@
 #   animation                        57
 #   collection                       96
 #   color                            30
-#   decode                          354
-#   encode                          517
+#   decode                          355
+#   encode                          518
 #   errors                          122
 #   estimate                         61
 #   exif                             43
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3689 lines)
+## items (3690 lines)
 
 pub mod zencodec
 pub use At
@@ -1018,6 +1018,7 @@ pub fn decode::negotiate_pixel_format_for_depth(&[zenpixels::color::PixelFormat]
 pub fn decode::negotiate_pixel_format_from_source<'a>(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat]) -> core::option::Option<decode::DecodeSelection<'a>>
 pub fn decode::negotiate_pixel_format_from_source_with<'a>(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat], zenpixels::claims::SampleClaims, decode::DecodeNegotiationPolicy) -> core::option::Option<decode::DecodeSelection<'a>>
 pub fn decode::negotiate_pixel_format_match<'a>(&[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat]) -> core::option::Option<decode::FormatSelection<'a>>
+pub fn decode::retarget_format_layout(&zenpixels::color::PixelFormat, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode) -> core::option::Option<zenpixels::color::PixelFormat> [also: encode]
 pub type decode::BoxedError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)> [also: encode]
 pub type decode::DynControlledDecoder = (dyn advanced::ControlledIncrementalDecode<Error = decode::ErasedError> + core::marker::Send) [also: advanced]
 pub type decode::DynIncrementalDecoder = (dyn advanced::IncrementalDecode<Error = decode::ErasedError> + core::marker::Send)
