@@ -1,14 +1,33 @@
-# zencodec-testkit [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zencodec/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zencodec/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zencodec-testkit?style=flat-square)](https://crates.io/crates/zencodec-testkit) [![lib.rs](https://img.shields.io/crates/v/zencodec-testkit?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zencodec-testkit) [![docs.rs](https://img.shields.io/docsrs/zencodec-testkit?style=flat-square)](https://docs.rs/zencodec-testkit) [![license](https://img.shields.io/crates/l/zencodec-testkit?style=flat-square)](#license)
+# zencodec-testkit
 
-The testkit versions independently from zencodec and may make breaking changes
-to implementor tests. The upcoming 0.3.0 requires zencodec 0.3.0; construct
-reference decode jobs through the config's `job()` method instead of the former
-`RefDecodeJob` unit value. See the [changelog](https://github.com/imazen/zencodec/blob/main/CHANGELOG.md#zencodec-testkit).
+Conformance test harness for [`zencodec`](https://crates.io/crates/zencodec) 0.2 codec implementations. Add it as a dev-dependency to verify that your `EncoderConfig` and `DecoderConfig` honor the shared codec contract.
 
-Conformance test harness for [`zencodec`](https://crates.io/crates/zencodec) codec
-implementations. A codec crate (`zenjpeg`, `zenpng`, `zenwebp`, …) adds this as a
-`dev-dependency` and runs the checks against its own `EncoderConfig` /
-`DecoderConfig` to verify it honors the shared contract.
+## Quick start
+
+```toml
+[dev-dependencies]
+zencodec-testkit = "0.2"
+```
+
+```rust,ignore
+use zencodec_testkit as tk;
+
+#[test]
+fn my_codec_is_conformant() {
+    // Run the default checks; add applicable fixture-driven checks below.
+    tk::check_all(MyEncoderConfig::new(), MyDecoderConfig).expect("conformance failed");
+}
+
+#[test]
+fn my_codec_privacy() {
+    // Or call individual checks for control over image sizes / frames.
+    let img = tk::TestImage::rgba8_gradient(64, 48);
+    tk::check_metadata_no_leak(MyEncoderConfig::new(), MyDecoderConfig, &img)
+        .expect("metadata leaked past the policy");
+}
+```
+
+## What it checks
 
 The checks target the parts of the contract that are easy to get subtly wrong and
 expensive to ship wrong:
@@ -92,26 +111,6 @@ implementing the traits. (An internal `minimal` codec — one-shot only, every
 optional capability declared false — exercises the false-direction branches.)
 
 [`MetadataPolicy`]: https://docs.rs/zencodec/latest/zencodec/enum.MetadataPolicy.html
-
-## Usage
-
-```rust,ignore
-use zencodec_testkit as tk;
-
-#[test]
-fn my_codec_is_conformant() {
-    // Run the default checks; add applicable fixture-driven checks below.
-    tk::check_all(MyEncoderConfig::new(), MyDecoderConfig).expect("conformance failed");
-}
-
-#[test]
-fn my_codec_privacy() {
-    // Or call individual checks for control over image sizes / frames.
-    let img = tk::TestImage::rgba8_gradient(64, 48);
-    tk::check_metadata_no_leak(MyEncoderConfig::new(), MyDecoderConfig, &img)
-        .expect("metadata leaked past the policy");
-}
-```
 
 ## License
 

@@ -17,120 +17,38 @@
   </picture>
 </a>
 
-zencodec is the shared trait crate that defines the common API for all zen\* image codecs.
+`zencodec` defines the shared decode and encode traits for all `zen*` image codecs. Write your image pipeline once and swap between JPEG, PNG, WebP, GIF, AVIF, and JPEG XL without rewriting callers.
 
-zencodec contains no pixel encoding or decoding logic — that lives in the individual codec crates. It keeps color, orientation, and codec-facing contracts always on: CICP/ICC emission policy (with profile identification and CICP helpers delegated to `zenpixels`), bounded classic-TIFF EXIF orientation reading/patching, lightweight `metadata_rewrite` plans, `GainMapInfo`/`DecodedGainMap` (backed by `zenpixels::GainMapMetadata`), and format detection via magic bytes. Full EXIF IFD tree parsing/filtering/serialization, XMP, and ISO 21496-1 wire parsing/serialization live strictly above `zencodec` in the optional `zenmeta` crate so apps only pay that binary weight when needed. `no_std` compatible (requires `alloc`), zero `libm`, `forbid(unsafe_code)`.
+- **Unified codec traits** — one `Config → Job → Encoder/Decoder` shape across every `zen*` codec, plus [`CodecSet`] for multi-format dispatch.
+- **Streaming & sans-I/O** — one-shot, row/strip streaming, animation, and push/pull incremental decoding over any byte source.
+- **Limits & cancellation** — attach pixel caps, memory limits, and cooperative cancellation per job for untrusted input.
+- **Clean crate split** — core traits stay small; I/O drivers, full metadata parsing, video sessions, and rendering live in focused companion crates.
 
-Import as `zencodec` — `zencodec::encode`, `zencodec::decode`, and the shared
-types (metadata, limits, format detection, color emission) at the root.
+[Visual guide](https://imazen.github.io/zencodec/) — consumer, adapter, and implementor journeys, with tested examples and an interactive transport lab. Explore the interactive [Type & Architecture Atlas](https://imazen.github.io/zencodec/atlas.html) to see how all 8 workspace crates and `zenpixels` fit together. [Guide source and checks](https://github.com/imazen/zencodec/blob/main/docs/SITE.md).
 
-[Visual guide](https://imazen.github.io/zencodec/) — consumer, adapter, and implementor journeys, with tested examples and an interactive transport lab. Explore the interactive [Type & Architecture Atlas](https://imazen.github.io/zencodec/atlas.html) to see how all 8 workspace crates and `zenpixels` nest together. [Guide source and checks](https://github.com/imazen/zencodec/blob/main/docs/SITE.md).
+## Workspace crates
 
-## zenpixels 0.6 and the unpublished zencodec 0.2 API
-
-Import `PixelFormat`, `SampleLayout`, `PixelView`, `PixelViewMut`, `PixelBuf`,
-`PixelRect`, and `GainMapMetadata` directly from `zenpixels`. A `PixelFormat`
-describes both memory layout and current color. A decoded owner also carries
-source provenance through `DecodeOutput::buffer()`. Borrow with
-`PixelBuf::as_view()`. Use `PixelBuf::from_bytes` when adopting byte storage
-and propagate the constructor error. Advertise supported formats in an explicit
-static slice via `supported_pixel_formats()`.
-
-Native frame adapters share stack-allocated `PlanarLayout`, `PlanarView`, and
-`PlaneBuf` directly from `zenpixels 0.6` (re-exported through `zencodec::plane`),
-keeping chroma siting, code placement, float value mapping, and accounted plane
-owners with zero translation glue in `zencodec-render`. Simple still-only codecs
-can implement [`zencodec::advanced::StillEncoder`] /
-[`zencodec::advanced::StillDecoder`] with [`StillEncoderConfig`] /
-[`StillDecoderConfig`] instead of writing the three-layer trait stack by hand.
-The workspace keeps its exact 8 crates (`zencodec`, `zencodec-io`,
-`zencodec-coroutine`, `zencodec-media`, `zencodec-render`, optional `zenmeta`,
-`zencodec-testkit`, `zencodec-media-testkit`) with zero new crates added.
-
-Borrow packed or primary-planar strips with `StreamingDecode::next_strip()`,
-then pass them to `RowEncoder::push_strip()`. Packed-only codecs inherit a
-`push_rows()` fallback; native planar input requires an explicit implementation.
-`DecoderStrips` adapts a decoder and its negotiated `RasterInfo` to
-`zenpixels::StripSource`. Async writers borrow `pending_output()` across the
-write and call `consume_output(n)` after completion. See
-[the native strip contract](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md).
-
-### Complete strip forwarding
-
-This function uses the unpublished 0.2 traits. Supply the decoder's negotiated
-format and an encode job configured for its native color/sampling. It declares
-geometry, starts the row encoder, forwards borrowed strips, drains output and
-writes the finish tail:
-
-```rust
-use std::{error::Error, io::Write};
-use zencodec::decode::StreamingDecode;
-use zencodec::encode::{EncodeDeclaration, EncodeJob, RowEncoder};
-use zenpixels::PixelFormat;
-
-fn forward_strips<D: StreamingDecode, J: EncodeJob, W: Write>(
-    decoder: &mut D,
-    job: J,
-    negotiated_format: PixelFormat,
-    writer: &mut W,
-) -> Result<(), Box<dyn Error>> {
-    fn drain<E: RowEncoder, W: Write>(encoder: &mut E, writer: &mut W)
-        -> Result<(), std::io::Error>
-    {
-        let pending = encoder.pending_output();
-        let n = pending.len();
-        writer.write_all(pending)?;
-        encoder.consume_output(n);
-        Ok(())
-    }
-
-    let declaration = EncodeDeclaration::new(
-        decoder.info().width,
-        decoder.info().height,
-        negotiated_format,
-    );
-    let mut encoder = job.row_encoder(&declaration)?;
-    if !encoder.plan().timing.streams() {
-        return Err("this forwarder requires streaming encoder output".into());
-    }
-    drain(&mut encoder, writer)?; // the header can already be pending
-    while let Some(entry) = decoder.next_strip()? {
-        encoder.push_strip(entry.strip)?;
-        drain(&mut encoder, writer)?;
-    }
-    let finished = encoder.finish_output()?;
-    if !finished.patches.is_empty() {
-        return Err("forward-only output cannot apply finish patches".into());
-    }
-    writer.write_all(finished.tail.data())?;
-    Ok(())
-}
-```
-
-For unknown HTTP Content-Length, `Input::new(offset, bytes)` remains open-ended;
-after body EOF, send any remaining bytes with `with_total_len(total_received)`,
-or an empty input at that final offset, and drive through `Event::Done`.
-`IncrementalDecode` has no `eof()` method. `EncoderSink` starts at `begin`, before
-native subsampling is visible: preconfigure matching sampling or use a custom
-sink that stores the declaration and starts lazily on its first planar strip.
-See [EOF and planar startup details](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md).
+| Crate | Purpose |
+|:--|:--|
+| [`zencodec`](https://crates.io/crates/zencodec) | Shared image decode/encode traits, metadata carriers, limits, and format detection |
+| [`zenmeta`](https://crates.io/crates/zenmeta) | EXIF IFD parsing/filtering, XMP, ISO 21496-1 gain-map wire codecs, and metadata auditing |
+| [`zencodec-io`](https://crates.io/crates/zencodec-io) | Drivers that run decoders and encoders over slices, `ReadAt` sources, streams, and async I/O |
+| [`zencodec-coroutine`](https://crates.io/crates/zencodec-coroutine) | Write incremental decoders as straight-line `async` code |
+| [`zencodec-media`](https://crates.io/crates/zencodec-media) | Packets, tracks, frame ownership, codec sessions, and sans-I/O container traits for video |
+| [`zencodec-render`](https://crates.io/crates/zencodec-render) | Oriented canvas projection and color-managed rendering for decoded images |
+| [`zencodec-testkit`](https://crates.io/crates/zencodec-testkit) | Conformance test harness for image codec implementations |
+| [`zencodec-media-testkit`](https://crates.io/crates/zencodec-media-testkit) | Conformance test harness for `zencodec-media` sessions and containers |
 
 ## Quick start
 
-This checkout prepares the unpublished 0.2 API. The examples below use that
-API, including Pulse. Use the repository's pinned example workspaces while the
-paired codec and zenpixels releases are being qualified; their root manifests
-keep one copy of the shared types. For the published API, see
-[the 0.1.26 documentation](https://docs.rs/zencodec/0.1.26/zencodec/).
+```toml
+[dependencies]
+zencodec = "0.2"
+```
 
-[Current generated reference](https://imazen.github.io/zencodec/reference.html)
-and [code-first examples](https://imazen.github.io/zencodec/code.html) show the
-repository signatures. [Release gates](https://github.com/imazen/zencodec/blob/main/docs/release-candidate.md) distinguish
-qualified paths from remaining integration work.
-
-zencodec defines the traits; a concrete codec crate (here `zenjpeg`) supplies the
+`zencodec` defines the traits; a concrete codec crate (here `zenjpeg`) supplies the
 pixels. The three-layer `Config → Job → Encoder/Decoder` shape is identical across
-every zen\* codec, so swapping `zenjpeg` for `zenwebp`, `zengif`, `zenavif`, …
+every `zen*` codec, so swapping `zenjpeg` for `zenwebp`, `zengif`, `zenavif`, …
 changes only the config type:
 
 ```rust,ignore
@@ -250,6 +168,72 @@ DynDecoderConfig → DynDecodeJob → DynDecoder / DynStreamingDecoder / DynAnim
 ```
 
 Blanket impls generate the dyn API automatically — codec authors implement the generic traits and get dyn dispatch for free.
+
+## Native strip streaming & `zenpixels` integration
+
+Import `PixelFormat`, `SampleLayout`, `PixelView`, `PixelViewMut`, `PixelBuf`,
+`PixelRect`, and `GainMapMetadata` directly from `zenpixels`. Native frame
+adapters share stack-allocated `PlanarLayout`, `PlanarView`, and `PlaneBuf`
+(re-exported through `zencodec::plane`), while simple still-only codecs can
+implement `zencodec::advanced::StillEncoder` / `StillDecoder` instead of
+writing the full three-layer trait stack by hand.
+
+Borrow packed or primary-planar strips with `StreamingDecode::next_strip()`,
+then pass them to `RowEncoder::push_strip()`. Async writers borrow
+`pending_output()` across the write and call `consume_output(n)` after
+completion. See [the native strip contract](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md).
+
+```rust
+use std::{error::Error, io::Write};
+use zencodec::decode::StreamingDecode;
+use zencodec::encode::{EncodeDeclaration, EncodeJob, RowEncoder};
+use zenpixels::PixelFormat;
+
+fn forward_strips<D: StreamingDecode, J: EncodeJob, W: Write>(
+    decoder: &mut D,
+    job: J,
+    negotiated_format: PixelFormat,
+    writer: &mut W,
+) -> Result<(), Box<dyn Error>> {
+    fn drain<E: RowEncoder, W: Write>(encoder: &mut E, writer: &mut W)
+        -> Result<(), std::io::Error>
+    {
+        let pending = encoder.pending_output();
+        let n = pending.len();
+        writer.write_all(pending)?;
+        encoder.consume_output(n);
+        Ok(())
+    }
+
+    let declaration = EncodeDeclaration::new(
+        decoder.info().width,
+        decoder.info().height,
+        negotiated_format,
+    );
+    let mut encoder = job.row_encoder(&declaration)?;
+    if !encoder.plan().timing.streams() {
+        return Err("this forwarder requires streaming encoder output".into());
+    }
+    drain(&mut encoder, writer)?; // the header can already be pending
+    while let Some(entry) = decoder.next_strip()? {
+        encoder.push_strip(entry.strip)?;
+        drain(&mut encoder, writer)?;
+    }
+    let finished = encoder.finish_output()?;
+    if !finished.patches.is_empty() {
+        return Err("forward-only output cannot apply finish patches".into());
+    }
+    writer.write_all(finished.tail.data())?;
+    Ok(())
+}
+```
+
+For unknown HTTP Content-Length, `Input::new(offset, bytes)` remains open-ended;
+after body EOF, send any remaining bytes with `with_total_len(total_received)`,
+or an empty input at that final offset, and drive through `Event::Done`.
+See [EOF and planar startup details](https://github.com/imazen/zencodec/blob/main/docs/native-strip-streaming.md),
+the [generated API reference](https://imazen.github.io/zencodec/reference.html),
+and [code-first examples](https://imazen.github.io/zencodec/code.html).
 
 ## Untrusted input: limits, cancellation, errors
 
