@@ -9,6 +9,7 @@ members = [
     "zenmeta",
     "zencodec-media",
     "zencodec-media-testkit",
+    "zencodec-render",
 ]
 # `fuzz/` is its own cargo-fuzz package (separate lockfile + targets); excluding
 # it lets `cargo fuzz build/run` resolve it standalone instead of erroring that
@@ -16,7 +17,7 @@ members = [
 # `apidoc/` is the CI-free public-API snapshot runner: excluded so plain
 # `cargo test` and every CI job never compile its dependency tree or run
 # rustdoc. Regenerate via `just api-doc`.
-exclude = ["fuzz", "apidoc", "zencodec-render"]
+exclude = ["fuzz", "apidoc"]
 resolver = "3"
 
 [package]
@@ -35,6 +36,7 @@ repository = "https://github.com/imazen/zencodec"
 readme = "README.crates.md"
 include = [
     "/src/**",
+    "/docs/native-strip-streaming.md",
     "/README.crates.md",
     "/CHANGELOG.md",
     "/LICENSE*",
@@ -55,8 +57,7 @@ std = ["zenpixels/std"]
 
 [dependencies]
 bytemuck = { version = "1.21", default-features = false, features = ["extern_crate_alloc", "derive"] }
-# Registry requirement with the integration source pinned at the workspace root.
-zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["icc"] }
+zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["icc"] }
 enough = "0.4.4"
 how-far = { version = "0.1.0", default-features = false }
 whereat = { version = "0.1.5" }
@@ -65,7 +66,7 @@ spin = { version = "0.12.3", default-features = false, features = ["once", "spin
 
 [dev-dependencies]
 almost-enough = { version = "0.4.4", default-features = false, features = ["alloc"] }
-zenpixels-convert = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["gainmap", "icc-db"] }
+zenpixels-convert = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["gainmap", "icc-db"] }
 zenmeta = { path = "zenmeta", features = ["gainmap", "audit", "xmp", "apple", "inventory", "rewrite"] }
 tokio = { version = "1", features = ["rt", "io-util", "macros"] }
 zenbench = "0.1.12"
@@ -77,10 +78,3 @@ moxcms = { version = ">=0.8.1, <0.10", features = ["options"] }
 [[bench]]
 name = "frame_policy"
 harness = false
-
-
-# The 0.5 integration cohort. Downstream workspace roots must repeat the patches
-# until their registry versions provide the same APIs.
-[patch.crates-io]
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }

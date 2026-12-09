@@ -397,12 +397,12 @@ fn animation_render_to_sink() {
             let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
-            Ok(zenpixels::PixelViewMut::new_with_format_cow(
+            Ok(zenpixels::PixelViewMut::new(
                 &mut self.buf,
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .unwrap())
         }
@@ -520,12 +520,12 @@ fn dyn_decode_push_decode() {
             let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
-            Ok(zenpixels::PixelViewMut::new_with_format_cow(
+            Ok(zenpixels::PixelViewMut::new(
                 &mut self.buf,
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .unwrap())
         }
@@ -1012,15 +1012,13 @@ fn animation_frame_to_owned_strips_padding() {
         }
     }
 
-    let ps =
-        PixelView::new_with_format_cow(&data, w, h, stride, zenpixels::FormatCow::from_owned(desc))
-            .unwrap();
+    let ps = PixelView::new(&data, w, h, stride, desc).unwrap();
     let frame = AnimationFrame::new(ps, 100, 0);
     let owned = frame.try_to_owned_frame().unwrap();
 
     // Owned should have tight stride (no padding)
     let owned_ps = owned.pixels();
-    assert_eq!(owned_ps.stride_bytes(), row_bytes);
+    assert_eq!(owned_ps.as_strided().unwrap().1, row_bytes);
     assert_eq!(owned_ps.width(), w);
     assert_eq!(owned_ps.height(), h);
 
@@ -1737,12 +1735,12 @@ fn dyn_animation_frame_decoder_render_to_sink() {
             let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
-            Ok(zenpixels::PixelViewMut::new_with_format_cow(
+            Ok(zenpixels::PixelViewMut::new(
                 &mut self.buf,
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .unwrap())
         }
@@ -1860,12 +1858,12 @@ fn push_decoder_sink_finish_error_propagates() {
             let bpp = descriptor.layout().bytes_per_pixel();
             let stride = width as usize * bpp;
             self.buf.resize(height as usize * stride, 0);
-            Ok(zenpixels::PixelViewMut::new_with_format_cow(
+            Ok(zenpixels::PixelViewMut::new(
                 &mut self.buf,
                 width,
                 height,
                 stride,
-                zenpixels::FormatCow::from_owned(descriptor.clone()),
+                descriptor.clone(),
             )
             .unwrap())
         }
@@ -2387,12 +2385,12 @@ fn still_push_reports_the_actual_crop_and_transform() {
                 self.geometry,
                 Some((strip.width, strip.height, spec.clone()))
             );
-            Ok(zenpixels::PixelViewMut::new_with_format_cow(
+            Ok(zenpixels::PixelViewMut::new(
                 &mut self.data,
                 strip.width,
                 strip.height,
                 8,
-                zenpixels::FormatCow::from_owned(spec.clone()),
+                spec.clone(),
             )?)
         }
         fn finish(&mut self) -> Result<(), zencodec::decode::SinkError> {
@@ -2474,12 +2472,12 @@ fn rational_animation_completion_and_erased_borrow_preserve_source_frame() {
         ) -> Result<zenpixels::PixelViewMut<'_>, SinkError> {
             assert_eq!((strip.y, strip.height, strip.width), (0, 1, 2));
             self.calls.push("rows");
-            Ok(zenpixels::PixelViewMut::new_with_format_cow(
+            Ok(zenpixels::PixelViewMut::new(
                 &mut self.bytes,
                 strip.width,
                 strip.height,
                 8,
-                zenpixels::FormatCow::from_owned(spec.clone()),
+                spec.clone(),
             )?)
         }
         fn finish(&mut self) -> Result<(), SinkError> {

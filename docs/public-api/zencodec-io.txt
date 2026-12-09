@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-io.txt 224 lines (supported surface) | zencodec-io.features.txt 234 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
+# files: zencodec-io.txt 225 lines (supported surface) | zencodec-io.features.txt 235 added (features: std,tokio) | zencodec-io.internal.txt 18 lines (18 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -14,7 +14,7 @@
 #   pub types (struct/enum/trait/alias)        30
 #   pub consts/statics                         15
 #   free functions                              5
-#   inherent methods                           81
+#   inherent methods                           82
 #   struct fields                              18
 #   enum variants                              36
 #   trait roster entries (type × trait)        69
@@ -22,9 +22,9 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                          186
+#   (root)                          187
 
-## items (186 lines)
+## items (187 lines)
 
 pub mod zencodec_io
 #[non_exhaustive] pub enum ControlledEvent
@@ -86,18 +86,19 @@ pub Yield::Output(O)
 pub fn Yield<O>::into_inner(self) -> O
 pub fn Yield<O>::is_finished(&self) -> bool
 pub struct CollectSink
-pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::buffer::PixelView<'_>>
+pub fn CollectSink::as_pixel_view(&self) -> core::option::Option<zenpixels::pixel::view::PixelView<'_>>
 pub fn CollectSink::bytes(&self) -> &[u8]
 pub fn CollectSink::finished(&self) -> bool
 pub fn CollectSink::height(&self) -> u32
-pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::buffer::PixelBuf>
+pub fn CollectSink::into_buffer(self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub fn CollectSink::into_reusable_storage(self) -> core::option::Option<zenpixels::storage::PixelStorage>
 pub fn CollectSink::new() -> Self
 pub fn CollectSink::pixel_format(&self) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn CollectSink::reset_reusing_storage(&mut self)
 pub fn CollectSink::rows_written(&self) -> u64
-pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::buffer::PixelBuf>
+pub fn CollectSink::to_buffer(&self) -> core::option::Option<zenpixels::pixel::buf::PixelBuf>
 pub fn CollectSink::width(&self) -> u32
+pub fn CollectSink::with_deferred_color(self) -> core::result::Result<Self, zencodec::sink::SinkError>
 pub fn CollectSink::with_reusable_storage(zenpixels::storage::PixelStorage) -> Self
 pub struct ControlledStepper<'a, D, S>
 pub fn ControlledStepper<'a, D, S>::info(&self) -> core::option::Option<&zencodec::info::ImageInfo>

@@ -33,7 +33,7 @@ struct Owner {
 impl PackedImageOwner for Owner {
     fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
         let mode = self.mode.load(Ordering::SeqCst);
-        let pixels = PixelView::new_with_format_cow(
+        let pixels = PixelView::new(
             self.pixels.as_slice(),
             if mode == 1 { 1 } else { 2 },
             2,
@@ -45,20 +45,18 @@ impl PackedImageOwner for Owner {
                 else {
                     panic!("expected a real RGB profile");
                 };
-                zenpixels::FormatCow::from_owned(
-                    PixelFormat::new(
-                        zenpixels::SampleLayout::RGB8,
-                        ColorSpace::Icc {
-                            profile: Arc::from(profile.as_ref()),
-                            color_channels: 3,
-                            alpha: zenpixels::AlphaMode::None,
-                            intent: zenpixels::RenderingIntent::RelativeColorimetric,
-                        },
-                    )
-                    .unwrap(),
+                PixelFormat::new(
+                    zenpixels::SampleLayout::RGB8,
+                    ColorSpace::icc(
+                        Arc::from(profile.as_ref()),
+                        3,
+                        zenpixels::AlphaMode::None,
+                        zenpixels::RenderingIntent::RelativeColorimetric,
+                    ),
                 )
+                .unwrap()
             } else {
-                zenpixels::FormatCow::Borrowed(&zenpixels::formats::RGB8_SRGB)
+                PixelFormat::RGB8_SRGB
             },
         )
         .unwrap();

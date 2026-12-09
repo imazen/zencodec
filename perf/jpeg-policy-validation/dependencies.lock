@@ -1222,7 +1222,7 @@ dependencies = [
 [[package]]
 name = "zencodecs"
 version = "0.1.0"
-source = "git+https://github.com/imazen/zenpipe?rev=555702206a7c64bfa58b76e82706cc1e81dce3c5#555702206a7c64bfa58b76e82706cc1e81dce3c5"
+source = "git+https://github.com/imazen/zenpipe?rev=ff5fee87cbdecf8f751115df54ba1602de814672#ff5fee87cbdecf8f751115df54ba1602de814672"
 dependencies = [
  "bytemuck",
  "enough",
@@ -1244,8 +1244,9 @@ dependencies = [
 
 [[package]]
 name = "zenflate"
-version = "0.4.1"
-source = "git+https://github.com/imazen/zenflate?rev=7270e38faca9cdbae793938fa229d40ac4fe4c39#7270e38faca9cdbae793938fa229d40ac4fe4c39"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0009f72be513a6c97ad44ed5f5090715922700aae9bfebf4c2934a0a773e2cf0"
 dependencies = [
  "archmage",
  "enough",
@@ -1254,7 +1255,7 @@ dependencies = [
 [[package]]
 name = "zenjpeg"
 version = "0.9.0"
-source = "git+https://github.com/imazen/zenjpeg?rev=0a2d8858a4aa4e13e06b9e9e4f512bf86df44388#0a2d8858a4aa4e13e06b9e9e4f512bf86df44388"
+source = "git+https://github.com/imazen/zenjpeg?rev=9cba8e86279b7dd4dfb9396aca22230720296b4d#9cba8e86279b7dd4dfb9396aca22230720296b4d"
 dependencies = [
  "aligned-vec",
  "archmage",
@@ -1290,8 +1291,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "bytemuck",
  "imgref",
@@ -1301,8 +1302,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.5.0"
-source = "git+https://github.com/imazen/zenpixels?rev=08f3753ff9a776c84a38269a6b750316946c6d14#08f3753ff9a776c84a38269a6b750316946c6d14"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -1323,7 +1324,7 @@ dependencies = [
 [[package]]
 name = "zenpng"
 version = "0.2.0"
-source = "git+https://github.com/imazen/zenpng?rev=e8211bbee2abb87b90761725fdbb2884012a4ad8#e8211bbee2abb87b90761725fdbb2884012a4ad8"
+source = "git+https://github.com/imazen/zenpng?rev=5abbf4a873c3b1a6c6463e92d35be234e3ce876f#5abbf4a873c3b1a6c6463e92d35be234e3ce876f"
 dependencies = [
  "almost-enough",
  "archmage",
@@ -1366,14 +1367,14 @@ dependencies = [
 [[package]]
 name = "zenyuv"
 version = "0.1.3"
-source = "git+https://github.com/imazen/zenjpeg?rev=0a2d8858a4aa4e13e06b9e9e4f512bf86df44388#0a2d8858a4aa4e13e06b9e9e4f512bf86df44388"
+source = "git+https://github.com/imazen/zenjpeg?rev=9cba8e86279b7dd4dfb9396aca22230720296b4d#9cba8e86279b7dd4dfb9396aca22230720296b4d"
 dependencies = [
  "archmage",
  "imgref",
  "libm",
- "linear-srgb",
  "magetypes",
  "safe_unaligned_simd",
+ "whereat",
 ]
 
 [[package]]
@@ -1381,3 +1382,8 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "zenflate"
+version = "0.4.1"
+source = "git+https://github.com/imazen/zenflate?rev=7270e38faca9cdbae793938fa229d40ac4fe4c39#7270e38faca9cdbae793938fa229d40ac4fe4c39"

@@ -322,12 +322,12 @@ fn raw_collection_native_samples_and_owner_bound_policy_match_independent_layers
                                 zenpixels::ChannelOrder::Cmyk,
                             )
                             .unwrap(),
-                            zenpixels::ColorSpace::Cmyk {
-                                inverted: false,
-                                alpha: zenpixels::AlphaMode::None,
-                                icc: crate::image_items::color_icc(pixels.format().color())
+                            zenpixels::ColorSpace::cmyk(
+                                false,
+                                zenpixels::AlphaMode::None,
+                                crate::image_items::color_icc(pixels.format().color())
                                     .map(std::sync::Arc::from),
-                            },
+                            ),
                         )
                         .unwrap();
                         assert!(

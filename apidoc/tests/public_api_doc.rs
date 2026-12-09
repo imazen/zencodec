@@ -11,11 +11,7 @@ fn public_api_surface_docs_are_current() {
             "zencodec-testkit",
             "zencodec-media-testkit",
             "zenmeta",
+            "zencodec-render",
         ])
-        .run();
-    zenutils_apidoc::ApiDoc::new()
-        .workspace_dir("../zencodec-render")
-        .crates(["zencodec-render"])
-        .out_dir("../docs/public-api")
         .run();
 }

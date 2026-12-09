@@ -69,6 +69,10 @@ pub(super) fn complete<T, U>(result: ProcessingResult<T, U>) -> Result<T, Failur
 
 fn options() -> JxlDecoderOptions {
     JxlDecoderOptions::default()
+        .with_limits(
+            zenjxl_decoder::api::JxlDecoderLimits::default()
+                .with_max_codestream_level(zenjxl_decoder::api::JxlCodestreamLevel::Level10),
+        )
         .with_adjust_orientation(false)
         .with_dither_u8(false)
 }
@@ -431,7 +435,7 @@ pub(super) fn decode_next_details(
         decoder,
         planes,
         timecode,
-        layer,
+        layer: layer?,
         name: header.name,
     })
 }

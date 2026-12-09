@@ -77,7 +77,10 @@ fn exact(source: &ImageOutput, output: &ImageOutput) {
         let (bytes, bpp) = match (&original.samples, &actual.samples) {
             (Samples::Pixels(a), Samples::Pixels(b)) => {
                 assert_eq!(a.format(), b.format());
-                (b.as_strided_bytes(), b.format().layout().bytes_per_pixel())
+                (
+                    b.as_strided().expect("contiguous view").0,
+                    b.format().layout().bytes_per_pixel(),
+                )
             }
             (Samples::Values(a), Samples::Values(b)) => {
                 assert_eq!(a.grid(), AuxiliaryGrid::ColorSamples);
@@ -519,13 +522,13 @@ fn synthetic_with_grid(
     interpretation.timing = Some(zencodec::frame::FrameTiming::default());
     let format = PixelFormat::new(
         SampleLayout::try_new(SampleType::F32, ChannelOrder::Rgba).unwrap(),
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::Premultiplied,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::Premultiplied,
+            None,
+        ),
     )
     .unwrap();
     let stride = width as usize * 16 + 16;

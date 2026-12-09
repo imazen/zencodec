@@ -425,14 +425,8 @@ impl<'a> StreamingDecode for MockStreamDec<'a> {
         }
         let desc = descriptor_for_bpp(self.bpp);
         let row_data = &self.data[offset..offset + row_bytes];
-        let ps = PixelView::new_with_format_cow(
-            row_data,
-            self.width,
-            1,
-            row_bytes,
-            zenpixels::FormatCow::from_owned(desc),
-        )
-        .map_err(|e| MockError::InvalidData(format!("slice: {e}")))?;
+        let ps = PixelView::new(row_data, self.width, 1, row_bytes, desc)
+            .map_err(|e| MockError::InvalidData(format!("slice: {e}")))?;
         let y = self.current_row;
         self.current_row += 1;
         Ok(Some((y, ps)))
@@ -519,12 +513,12 @@ impl AnimationFrameDecoder for MockAnimationFrameDec {
         let desc = descriptor_for_bpp(self.bpp);
         let row_bytes = self.width as usize * self.bpp as usize;
 
-        let ps = PixelView::new_with_format_cow(
+        let ps = PixelView::new(
             &self.data[pixel_start..pixel_end],
             self.width,
             self.height,
             row_bytes,
-            zenpixels::FormatCow::from_owned(desc),
+            desc,
         )
         .map_err(|e| MockError::InvalidData(format!("frame slice: {e}")))?;
 

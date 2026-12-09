@@ -34,6 +34,10 @@ def source_inputs(root, directory):
     # README as a documentation input even when it is not embedded by rustdoc.
     if (base / "README.md").is_file():
         files.append(base / "README.md")
+    # The decode module embeds this packaged contract, including doctests.
+    native_contract = base / "docs/native-strip-streaming.md"
+    if directory == ".":
+        files.append(native_contract)
     return files
 
 
@@ -90,7 +94,7 @@ def source_details(rustdoc, root, directory):
         filename = Path(span["filename"])
         if filename.is_absolute():
             filename = filename.relative_to(root)
-        elif directory == "zencodec-render":
+        elif not (root / filename).is_file() and (root / directory / filename).is_file():
             filename = Path(directory) / filename
         source = root / filename
         if not source.is_file():

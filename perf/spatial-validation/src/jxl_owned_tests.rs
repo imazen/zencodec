@@ -26,7 +26,7 @@ use zencodec::{
     storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenjxl_decoder::api::{JxlColorType, JxlDecoderOptions, JxlOutputBuffer};
-use zenpixels::{ChannelOrder, FormatCow, PixelFormat, PixelView, SampleType};
+use zenpixels::{ChannelOrder, PixelFormat, PixelView, SampleType};
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -42,12 +42,12 @@ struct Owner {
 impl PackedImageOwner for Owner {
     fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
         let (storage, layout) = &self.planes[0];
-        PixelView::new_with_format_cow(
+        PixelView::new(
             storage.as_slice(),
             layout.width,
             layout.height,
             layout.stride,
-            FormatCow::Borrowed(&self.format),
+            &self.format,
         )
         .map_err(|e| {
             At::wrap(OutputError::Mapping(zencodec::frame::MapError::Backend(
@@ -121,6 +121,10 @@ fn reconstruct(
     stop: SharedPulse,
 ) -> Result<(ImageOutput, Vec<usize>), Cause> {
     let options = JxlDecoderOptions::default()
+        .with_limits(
+            zenjxl_decoder::api::JxlDecoderLimits::default()
+                .with_max_codestream_level(zenjxl_decoder::api::JxlCodestreamLevel::Level10),
+        )
         .with_coalescing(false)
         .with_adjust_orientation(false)
         .with_render_spot_colors(false)
@@ -223,7 +227,10 @@ fn check_owner(name: &str) {
     assert_eq!(mapped_planes(&image), mapped_planes(&expected));
     image
         .with_pixels(|pixels| {
-            assert_eq!(pixels.as_strided_bytes().as_ptr() as usize, addresses[0]);
+            assert_eq!(
+                pixels.as_strided().expect("contiguous view").0.as_ptr() as usize,
+                addresses[0]
+            );
             let copy = zenpixels_convert::RowPlan::build(
                 pixels.format(),
                 pixels.format(),

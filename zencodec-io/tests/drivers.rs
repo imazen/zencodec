@@ -82,26 +82,12 @@ fn minitile_decoder() -> Dec {
         let stride = w as usize * 4;
         ctx.write_rows(
             BatchMeta::final_rows(0),
-            &PixelView::new_with_format_cow(
-                &tile0,
-                w,
-                2,
-                stride,
-                zenpixels::FormatCow::from_owned(RGBA),
-            )
-            .unwrap(),
+            &PixelView::new(&tile0, w, 2, stride, RGBA).unwrap(),
         )
         .await?;
         ctx.write_rows(
             BatchMeta::final_rows(2),
-            &PixelView::new_with_format_cow(
-                &tile1,
-                w,
-                2,
-                stride,
-                zenpixels::FormatCow::from_owned(RGBA),
-            )
-            .unwrap(),
+            &PixelView::new(&tile1, w, 2, stride, RGBA).unwrap(),
         )
         .await?;
         Ok(OutputInfo::full_decode(w, h, RGBA))
@@ -129,14 +115,7 @@ fn sequential_decoder() -> Dec {
         for y in 0..rows {
             let mut row = [0u8; 8];
             ctx.read_exact(&mut row).await?;
-            let s = PixelView::new_with_format_cow(
-                &row,
-                2,
-                1,
-                8,
-                zenpixels::FormatCow::from_owned(RGBA),
-            )
-            .unwrap();
+            let s = PixelView::new(&row, 2, 1, 8, RGBA).unwrap();
             ctx.write_rows(BatchMeta::final_rows(y), &s).await?;
         }
         Ok(OutputInfo::full_decode(2, rows, RGBA))
@@ -938,14 +917,7 @@ fn no_per_call_control_during_resume_keeps_a_retained_stop_terminal() {
             .await?;
             ctx.write_rows(
                 BatchMeta::final_rows(0),
-                &PixelView::new_with_format_cow(
-                    &[9; 8],
-                    2,
-                    1,
-                    8,
-                    zenpixels::FormatCow::from_owned(RGBA),
-                )
-                .unwrap(),
+                &PixelView::new(&[9; 8], 2, 1, 8, RGBA).unwrap(),
             )
             .await?;
             Ok::<_, CoroutineError>(OutputInfo::full_decode(2, 1, RGBA))

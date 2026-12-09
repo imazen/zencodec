@@ -20,46 +20,35 @@ pub const fn codec_spec(layout: SampleLayout) -> PixelFormat {
         AlphaMode::None
     };
     let color = if order.is_rgb_family() {
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Unknown,
-            range: SignalRange::Full,
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Unknown,
+            SignalRange::Full,
             alpha,
-            diffuse_white: None,
-        }
+            None,
+        )
     } else if order.is_gray_family() {
-        ColorSpace::Gray {
-            transfer: Transfer::Unknown,
-            range: SignalRange::Full,
-            alpha,
-            diffuse_white: None,
-        }
+        ColorSpace::gray(Transfer::Unknown, SignalRange::Full, alpha, None)
     } else if order.is_cmyk_family() {
-        ColorSpace::Cmyk {
-            inverted: matches!(
+        ColorSpace::cmyk(
+            matches!(
                 order,
                 ChannelOrder::CmykInverted | ChannelOrder::CmykaInverted
             ),
             alpha,
-            icc: None,
-        }
+            None,
+        )
     } else if order.is_oklab_family() {
-        ColorSpace::Oklab { alpha }
+        ColorSpace::oklab(alpha)
     } else {
-        ColorSpace::Untagged {
-            total_channels: order.channels() as u8,
-            alpha,
-        }
+        ColorSpace::untagged(order.channels() as u8, alpha)
     };
     PixelFormat::new_const(layout, color)
 }
 
 #[cfg(test)]
 pub(crate) fn signal_range(spec: &PixelFormat) -> SignalRange {
-    match *spec.color() {
-        ColorSpace::Rgb { range, .. } | ColorSpace::Gray { range, .. } => range,
-        _ => SignalRange::Full,
-    }
+    spec.range().unwrap_or(SignalRange::Full)
 }
 
 pub(crate) fn has_alpha(spec: &PixelFormat) -> bool {
@@ -70,17 +59,12 @@ pub(crate) fn has_alpha(spec: &PixelFormat) -> bool {
 // A class-valid ICC remains in the actual operation's spec.
 pub(crate) fn redacted_spec(spec: &PixelFormat) -> PixelFormat {
     let color = match *spec.color() {
-        ColorSpace::Icc { alpha, .. } => ColorSpace::Untagged {
-            total_channels: spec.layout().channels() as u8,
-            alpha,
-        },
+        ColorSpace::Icc { alpha, .. } => {
+            ColorSpace::untagged(spec.layout().channels() as u8, alpha)
+        }
         ColorSpace::Cmyk {
             inverted, alpha, ..
-        } => ColorSpace::Cmyk {
-            inverted,
-            alpha,
-            icc: None,
-        },
+        } => ColorSpace::cmyk(inverted, alpha, None),
         _ => return spec.clone(),
     };
     PixelFormat::new_const(spec.layout(), color)

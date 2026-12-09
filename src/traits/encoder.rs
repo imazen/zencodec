@@ -122,6 +122,26 @@ pub trait RowEncoder: Sized {
         Err(Self::reject(crate::UnsupportedOperation::RowLevelEncode))
     }
 
+    /// Push a borrowed packed or native primary-planar strip without materializing RGB.
+    /// Packed-only encoders automatically route packed strips to `push_rows` and
+    /// refuse primary planes before changing state. No color conversion is implicit.
+    fn push_strip(&mut self, strip: zenpixels::Strip<'_>) -> Result<(), Self::Error> {
+        match strip {
+            zenpixels::Strip::Planar(planar) => self.push_planar(planar),
+            packed => self.push_rows(
+                packed
+                    .into_pixel_view()
+                    .ok_or_else(|| Self::reject(crate::UnsupportedOperation::PixelFormat))?,
+            ),
+        }
+    }
+
+    /// Push native primary planes, retaining sampling, strides and color interpretation.
+    /// Default refuses; codecs supporting native planes override this method.
+    fn push_planar(&mut self, _planes: zenpixels::PlanarView<'_>) -> Result<(), Self::Error> {
+        Err(Self::reject(crate::UnsupportedOperation::PixelFormat))
+    }
+
     /// Push scanline rows incrementally, permitting destructive in-place
     /// modification of the caller's strip buffer.
     ///

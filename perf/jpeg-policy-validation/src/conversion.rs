@@ -268,12 +268,12 @@ fn migration_framebuffer_refuses_transparency_and_unresolved_color() {
     );
     let icc_format = PixelFormat::new(
         SampleLayout::BGRA8,
-        ColorSpace::Icc {
-            profile: fixtures::profile().into(),
-            color_channels: 3,
-            alpha: AlphaMode::Straight,
-            intent: RenderingIntent::default(),
-        },
+        ColorSpace::icc(
+            fixtures::profile().into(),
+            3,
+            AlphaMode::Straight,
+            RenderingIntent::default(),
+        ),
     )
     .unwrap();
     let view = PixelView::new(&data, 7, 5, 40, &icc_format).unwrap();

@@ -189,17 +189,14 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         GainMapIngestError, GainMapMetadata, SignedFraction, UnsignedFraction,
     };
     use zenpixels::{
-        AlphaMode, BitPacking, ColorSpace, DualLayerHdrBuf, Orientation, PixelBuf, PixelFormat,
+        AlphaMode, BitPacking, ColorSpace, ImageBuf, Orientation, PixelBuf, PixelFormat,
         SampleLayout,
     };
     let spec = PixelFormat::new(
         SampleLayout::GRAY16
             .try_with_packing(BitPacking::U10_LSB)
             .unwrap(),
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
     let comp = GainMapComponent::new(
@@ -240,23 +237,24 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         .unwrap()
         .to_color_space(AlphaMode::None)
         .unwrap();
-    let pair = DualLayerHdrBuf::new_with_alternate_color(
+    let pair = ImageBuf::with_gain_map(
         PixelBuf::new(3, 2, PixelFormat::RGB8_SRGB).unwrap(),
         map.pixels,
         map.metadata.params,
-        alternate.clone(),
+        Some(alternate.clone()),
     )
     .unwrap()
     .with_orientation(Orientation::Rotate90);
     assert_eq!(pair.as_view().display_dimensions(), (2, 3));
-    let parts = pair.into_parts();
-    assert_eq!(parts.orientation, Orientation::Rotate90);
-    assert_eq!(parts.alternate_color_space, Some(alternate));
+    assert_eq!(pair.orientation(), Orientation::Rotate90);
+    let gm = pair.gain_map().unwrap();
+    assert_eq!(gm.alternate_color(), Some(&alternate));
     assert_eq!(
-        parts.gain_map.as_view().row(0),
+        gm.gain_map().as_packed().unwrap().row(0),
         [0u16.to_ne_bytes(), 1023u16.to_ne_bytes()].concat()
     );
-    assert!(DualLayerHdrBuf::from_parts(parts).is_ok());
+    let parts = pair.into_parts();
+    assert!(ImageBuf::from_parts(parts.0, parts.1).is_ok());
     assert!(zenpixels::GainMapMetadata::sdr_to_hdr_stops(2.0).is_some());
     assert!(zenpixels::GainMapMetadata::sdr_to_hdr_stops(f32::NAN).is_none());
 

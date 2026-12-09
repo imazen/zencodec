@@ -134,7 +134,12 @@ fn cancellation_native_timeout_preserves_reason() {
     let data = fixture("conformance_test_images/blendmodes.jxl");
     let error = zenjxl_decoder::decode_with(
         &data,
-        zenjxl_decoder::api::JxlDecoderOptions::default().with_stop(std::sync::Arc::new(Deadline)),
+        zenjxl_decoder::api::JxlDecoderOptions::default()
+            .with_limits(
+                zenjxl_decoder::api::JxlDecoderLimits::default()
+                    .with_max_codestream_level(zenjxl_decoder::api::JxlCodestreamLevel::Level10),
+            )
+            .with_stop(std::sync::Arc::new(Deadline)),
     )
     .err()
     .expect("native deadline must stop work");

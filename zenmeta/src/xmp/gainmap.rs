@@ -733,7 +733,7 @@ mod tests {
             GainMapColorSpace::Base,
         )
         .unwrap();
-        let backward = hdr_base.with_backward_direction(true).unwrap();
+        let backward = hdr_base.clone().with_backward_direction(true).unwrap();
         for unsupported in [alternate, backward, hdr_base] {
             assert!(generate_xmp(&unsupported, 80).is_err());
             assert!(generate_gainmap_xmp(&unsupported).is_err());
@@ -939,7 +939,7 @@ mod tests {
         )
         .unwrap();
         assert!(generate_gainmap_xmp(&hdr_base).is_err());
-        let backward = hdr_base.with_backward_direction(true).unwrap();
+        let backward = hdr_base.clone().with_backward_direction(true).unwrap();
         assert!(generate_gainmap_xmp(&backward).is_err());
 
         let alt_space = GainMapMetadata::new(

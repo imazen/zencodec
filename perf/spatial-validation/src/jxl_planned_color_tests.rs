@@ -8,7 +8,7 @@ use zencodec::{
     source::{ReadAtShim, SliceReadAt},
     storage::{BudgetError, SharedStorage, StorageBudget},
 };
-use zenpixels::{ColorOrigin, FormatCow, SampleLayout, SampleType};
+use zenpixels::{ColorOrigin, SampleLayout, SampleType};
 use zenpixels_convert::ResolvedSignaling;
 
 #[cfg(feature = "cms_oracle")]
@@ -51,12 +51,12 @@ struct ColorStage {
 }
 impl ColorStage {
     fn pixels(&self) -> PixelView<'_> {
-        PixelView::new_with_format_cow(
+        PixelView::new(
             bytemuck::cast_slice(self.data.as_slice()),
             self.width,
             self.rows,
             self.stride,
-            FormatCow::Borrowed(&self.format),
+            &self.format,
         )
         .unwrap()
     }
@@ -162,8 +162,8 @@ fn native_output_plan_all_layers_write_exact_color_into_admitted_storage() {
                     let color = convert(pixels.clone(), &plan, &origin, &output_pool).unwrap();
                     let view = color.pixels();
                     assert_ne!(
-                        view.as_strided_bytes().as_ptr(),
-                        pixels.as_strided_bytes().as_ptr()
+                        view.as_strided().expect("contiguous view").0.as_ptr(),
+                        pixels.as_strided().expect("contiguous view").0.as_ptr()
                     );
                     assert_eq!(view.format(), pixels.format());
                     for y in 0..pixels.height() {
@@ -241,21 +241,10 @@ fn native_output_plan_admission_and_interpretation_refusal_release_destination()
             let pool = StorageBudget::new(256 * 1024 * 1024, 1);
             let changed_format = PixelFormat::new(
                 pixels.format().layout(),
-                zenpixels::ColorSpace::Cmyk {
-                    inverted: true,
-                    alpha: zenpixels::AlphaMode::None,
-                    icc: None,
-                },
+                zenpixels::ColorSpace::cmyk(true, zenpixels::AlphaMode::None, None),
             )
             .unwrap();
-            let changed = PixelView::new(
-                pixels.as_strided_bytes(),
-                pixels.width(),
-                pixels.height(),
-                pixels.stride_bytes(),
-                &changed_format,
-            )
-            .unwrap();
+            let changed = pixels.clone().with_format(&changed_format).unwrap();
             let error = convert(changed, &plan, &origin, &pool).err().unwrap();
             assert_eq!(
                 zencodec::find_cause::<zenpixels_convert::ConvertError>(error.as_ref()),
@@ -471,8 +460,14 @@ fn native_output_plan_owner_retention_requires_matching_signaling_too() {
                 assert_eq!(plan.is_identity(), format == PixelFormat::RGB8_SRGB);
                 if plan.is_identity() {
                     assert_eq!(
-                        ready.pixels().as_view().as_strided_bytes().as_ptr(),
-                        pixels.as_strided_bytes().as_ptr()
+                        ready
+                            .pixels()
+                            .as_view()
+                            .as_strided()
+                            .expect("contiguous view")
+                            .0
+                            .as_ptr(),
+                        pixels.as_strided().expect("contiguous view").0.as_ptr()
                     );
                     assert_eq!(ready.cicp(), Some(Cicp::SRGB));
                 }
@@ -687,8 +682,8 @@ fn native_output_owner_required_descriptor_preserves_premultiplication() {
             let ready = plan.execute_view(pixels.clone(), &origin).unwrap();
             let borrowed = ready.pixels().as_view();
             assert_eq!(
-                borrowed.as_strided_bytes().as_ptr(),
-                pixels.as_strided_bytes().as_ptr()
+                borrowed.as_strided().expect("contiguous view").0.as_ptr(),
+                pixels.as_strided().expect("contiguous view").0.as_ptr()
             );
             assert_eq!(borrowed.format(), pixels.format());
             let color = convert(pixels.clone(), &plan, &origin, &destination).unwrap();
@@ -872,7 +867,7 @@ fn native_output_plan_late_backend_failure_or_unwind_drops_unpublished_storage()
     let image = images.decode(&id, &ImageRequest::new()).unwrap();
     image
         .with_pixels(|pixels| {
-            let original = pixels.as_strided_bytes().to_vec();
+            let original = pixels.to_contiguous_bytes().unwrap().into_owned();
             let target = PixelFormat::new_const(SampleLayout::RGBF32, zenpixels::ColorSpace::SRGB);
             let origin = ColorOrigin::assumed();
             for unwind in [false, true] {
@@ -907,7 +902,7 @@ fn native_output_plan_late_backend_failure_or_unwind_drops_unpublished_storage()
                 }
                 assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
                 assert_eq!((pool.reserved_bytes(), pool.reserved_objects()), (0, 0));
-                assert_eq!(pixels.as_strided_bytes(), original);
+                assert!(pixels.tight_bytes_eq(&original));
             }
         })
         .unwrap();

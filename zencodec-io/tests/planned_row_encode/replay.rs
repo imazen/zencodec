@@ -157,12 +157,12 @@ impl RowEncoder for PullEncoder {
             1
         };
         for _ in 0..repeats {
-            let rows = PixelViewMut::new_with_format_cow(
+            let rows = PixelViewMut::new(
                 &mut bytes,
                 desc.width,
                 count,
                 stride,
-                zenpixels::FormatCow::from_owned(desc.pixel_format.clone()),
+                desc.pixel_format.clone(),
             )
             .unwrap();
             let first = if self.job.behavior == Behavior::SkipRow {

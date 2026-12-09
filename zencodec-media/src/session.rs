@@ -263,7 +263,7 @@ impl From<&TrackInfo> for CodecConfig {
             private: t.codec_private().cloned(),
             epoch: t.config_epoch(),
             time_base: t.time_base(),
-            video: t.video_info().copied(),
+            video: t.video_info().cloned(),
             timing: Arc::clone(t.timing()),
         }
     }

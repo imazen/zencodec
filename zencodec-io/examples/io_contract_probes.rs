@@ -314,8 +314,7 @@ fn file_error_provenance() {
 async fn main() {
     file_error_provenance();
     let data = [7u8; 4];
-    let px = PixelView::new_with_format_cow(&data, 1, 1, 4, zenpixels::FormatCow::from_owned(DESC))
-        .unwrap();
+    let px = PixelView::new(&data, 1, 1, 4, DESC).unwrap();
     let encoded = OneShot.encode(px).unwrap();
     assert_eq!(encoded.data(), data);
     println!("one_shot_encode written={}", encoded.len());

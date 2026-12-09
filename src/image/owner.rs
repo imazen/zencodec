@@ -117,7 +117,9 @@ impl ImageOutput {
             return Err(fail(OutputError::Geometry));
         }
         let descriptor = pixels.format().clone();
-        let stride = pixels.stride_bytes();
+        let (_, stride) = pixels
+            .as_strided()
+            .ok_or_else(|| fail(OutputError::Geometry))?;
         let hdr = pixels.hdr();
         let mut extras = Vec::new();
         extras.try_reserve_exact(auxiliaries.len()).map_err(|e| {
@@ -212,9 +214,10 @@ impl<P: PackedImageOwner> ImageStorage for Held<P> {
     }
     fn map(&self) -> Result<Box<dyn MappedImage + '_>, Failure> {
         let pixels = self.owner.pixels()?;
-        if (pixels.width(), pixels.height(), pixels.stride_bytes())
-            != (self.width, self.height, self.stride)
-        {
+        let Some((_, stride)) = pixels.as_strided() else {
+            return Err(fail(OutputError::Geometry));
+        };
+        if (pixels.width(), pixels.height(), stride) != (self.width, self.height, self.stride) {
             return Err(fail(OutputError::Geometry));
         }
         if pixels.format() != &self.descriptor || pixels.hdr() != self.hdr {
@@ -357,12 +360,12 @@ mod tests {
                 icc[36..40].copy_from_slice(b"acsp");
                 PixelFormat::new(
                     zenpixels::SampleLayout::RGB8,
-                    zenpixels::ColorSpace::Icc {
-                        profile: Arc::from(icc),
-                        color_channels: 3,
-                        alpha: AlphaMode::None,
-                        intent: zenpixels::RenderingIntent::RelativeColorimetric,
-                    },
+                    zenpixels::ColorSpace::icc(
+                        Arc::from(icc),
+                        3,
+                        AlphaMode::None,
+                        zenpixels::RenderingIntent::RelativeColorimetric,
+                    ),
                 )
                 .unwrap()
             } else if mode == 2 {
@@ -372,12 +375,12 @@ mod tests {
             } else {
                 PixelFormat::RGB8_SRGB
             };
-            let pixels = PixelView::new_with_format_cow(
+            let pixels = PixelView::new(
                 &self.pixels,
                 if mode == 1 { 1 } else { 2 },
                 2,
                 if mode == 7 { 12 } else { 9 },
-                zenpixels::FormatCow::from_owned(descriptor),
+                descriptor,
             )
             .unwrap();
             Ok(pixels)

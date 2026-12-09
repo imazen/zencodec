@@ -226,14 +226,7 @@ fn storage_admission_precedes_initialization_and_row_publication() {
                 ctx.read_exact_at(0, &mut pixels).await?;
                 ctx.write_rows(
                     BatchMeta::final_rows(0),
-                    &PixelView::new_with_format_cow(
-                        &pixels,
-                        2,
-                        2,
-                        12,
-                        zenpixels::FormatCow::from_owned(RGBA),
-                    )
-                    .unwrap(),
+                    &PixelView::new(&pixels, 2, 2, 12, RGBA).unwrap(),
                 )
                 .await?;
                 Ok::<_, CoroutineError>(OutputInfo::full_decode(2, 2, RGBA))
@@ -344,14 +337,7 @@ fn decoder(work: Arc<AtomicUsize>, early: bool, change_final: bool) -> Box<DynCo
             if early {
                 ctx.write_rows(
                     BatchMeta::final_rows(0),
-                    &PixelView::new_with_format_cow(
-                        &[0; 16],
-                        2,
-                        2,
-                        8,
-                        zenpixels::FormatCow::from_owned(RGBA),
-                    )
-                    .unwrap(),
+                    &PixelView::new(&[0; 16], 2, 2, 8, RGBA).unwrap(),
                 )
                 .await?;
             }
@@ -377,14 +363,7 @@ fn decoder(work: Arc<AtomicUsize>, early: bool, change_final: bool) -> Box<DynCo
             ctx.read_exact_at(1, &mut rows).await?;
             ctx.write_rows(
                 BatchMeta::final_rows(0),
-                &PixelView::new_with_format_cow(
-                    &rows,
-                    2,
-                    2,
-                    12,
-                    zenpixels::FormatCow::from_owned(RGBA),
-                )
-                .unwrap(),
+                &PixelView::new(&rows, 2, 2, 12, RGBA).unwrap(),
             )
             .await?;
             Ok::<_, CoroutineError>(OutputInfo::full_decode(2, 2, RGBA))

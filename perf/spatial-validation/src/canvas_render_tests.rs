@@ -353,13 +353,13 @@ fn p3_named_format(source: &ImageOutput) -> PixelFormat {
             };
             PixelFormat::new(
                 layout,
-                ColorSpace::Rgb {
-                    primaries: Primaries::DisplayP3,
-                    transfer: Transfer::Srgb,
-                    range: SignalRange::Full,
+                ColorSpace::rgb(
+                    Primaries::DisplayP3,
+                    Transfer::Srgb,
+                    SignalRange::Full,
                     alpha,
-                    diffuse_white: None,
-                },
+                    None,
+                ),
             )
             .unwrap()
         })

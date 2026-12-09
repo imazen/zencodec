@@ -191,6 +191,18 @@ pub trait DynStreamingDecoder: Send {
     /// Pull the next batch of scanlines.
     fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, BoxedError>;
 
+    /// Lend a native packed or planar strip; see [`StreamingDecode::next_strip`].
+    fn next_strip(&mut self) -> Result<Option<zenpixels::StripEntry<'_>>, BoxedError> {
+        self.next_batch().map(|batch| {
+            batch.map(|(start_y, pixels)| zenpixels::StripEntry {
+                start_y,
+                strip: zenpixels::Strip::Packed(
+                    pixels.bands().next().expect("contiguous PixelView"),
+                ),
+            })
+        })
+    }
+
     /// Image metadata, available after construction.
     fn info(&self) -> &ImageInfo;
 }
@@ -207,6 +219,10 @@ pub(super) struct StreamingDecoderShim<S>(pub(super) S);
 impl<S: StreamingDecode + Send> DynStreamingDecoder for StreamingDecoderShim<S> {
     fn next_batch(&mut self) -> Result<Option<(u32, PixelView<'_>)>, BoxedError> {
         self.0.next_batch().map_err(|e| Box::new(e) as BoxedError)
+    }
+
+    fn next_strip(&mut self) -> Result<Option<zenpixels::StripEntry<'_>>, BoxedError> {
+        self.0.next_strip().map_err(|e| Box::new(e) as BoxedError)
     }
 
     fn info(&self) -> &ImageInfo {

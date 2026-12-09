@@ -82,27 +82,22 @@ impl Region {
         let sample_layout =
             SampleLayout::try_new(sample, order).map_err(|_| InterpretationError::Samples)?;
         let color_space = if let Some(icc) = self.icc {
-            ColorSpace::Icc {
-                profile: Arc::<[u8]>::from(icc),
-                color_channels: if order.is_gray_family() { 1 } else { 3 },
+            ColorSpace::icc(
+                Arc::<[u8]>::from(icc),
+                if order.is_gray_family() { 1 } else { 3 },
                 alpha,
-                intent: RenderingIntent::RelativeColorimetric,
-            }
+                RenderingIntent::RelativeColorimetric,
+            )
         } else if order.is_gray_family() {
-            ColorSpace::Gray {
-                transfer: Transfer::Unknown,
-                range: SignalRange::Full,
-                alpha,
-                diffuse_white: None,
-            }
+            ColorSpace::gray(Transfer::Unknown, SignalRange::Full, alpha, None)
         } else {
-            ColorSpace::Rgb {
-                primaries: Primaries::Unknown,
-                transfer: Transfer::Unknown,
-                range: SignalRange::Full,
+            ColorSpace::rgb(
+                Primaries::Unknown,
+                Transfer::Unknown,
+                SignalRange::Full,
                 alpha,
-                diffuse_white: None,
-            }
+                None,
+            )
         };
         let format = PixelFormat::new(sample_layout, color_space)?;
         let orientation = Orientation::from_exif(

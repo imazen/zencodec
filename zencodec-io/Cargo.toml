@@ -8,8 +8,11 @@ description = "Drivers that run zencodec incremental and pull-based decoders ove
 categories = ["multimedia::images"]
 keywords = ["image", "codec", "streaming", "sans-io"]
 repository = "https://github.com/imazen/zencodec"
+readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE*"]
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
@@ -20,7 +23,7 @@ tokio = ["std", "dep:tokio"]
 
 [dependencies]
 zencodec = { path = "..", version = ">=0.2.0, <0.4.0" }
-zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false }
+zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false }
 enough = "0.4.4"
 how-far = { version = "0.1.0", default-features = false }
 tokio = { version = "1.53.3", default-features = false, features = ["sync", "io-util", "macros"], optional = true }

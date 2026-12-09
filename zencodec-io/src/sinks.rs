@@ -4,11 +4,12 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use zencodec::decode::{
-    BatchMeta, DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions,
+    BatchMeta, DecodeRowSink, DeferredColorDelivery, RowMetadata, RowStrip, SinkError,
+    StripDimensions,
 };
 use zenpixels::{
-    ByteStorage, ByteStorageMut, PixelBuf, PixelBufParts, PixelFormat, PixelStorage, PixelView,
-    PixelViewMut,
+    ByteStorageMut, ColorSpace, PixelBuf, PixelBufParts, PixelFormat, PixelStorage, PixelView,
+    PixelViewMut, Primaries, SignalRange, Transfer,
 };
 
 #[derive(Default)]
@@ -17,6 +18,15 @@ enum StripMetaState {
     None,
     Default,
     Custom(RowMetadata),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DeferredColorState {
+    #[default]
+    Inactive,
+    Pending,
+    Finished,
+    Failed,
 }
 
 /// A sink that collects every final row into one tightly packed image.
@@ -48,12 +58,30 @@ pub struct CollectSink {
     unique_rows: u32,
     finished: bool,
     metadata: StripMetaState,
+    deferred_color_allowed: bool,
+    deferred_color: DeferredColorState,
 }
 
 impl CollectSink {
     /// An empty sink.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Opt in to retaining packed samples with unresolved color meaning.
+    ///
+    /// Allowed only before any begin. Typed access is hidden while pending
+    /// and after failure; raw bytes remain incomplete/uninterpreted storage.
+    /// Finalization changes the descriptor/provenance without copying pixels.
+    /// Packed RGB, Gray and CMYK storage is supported; native planar delivery
+    /// is declined. Ordinary begin is unchanged.
+    /// Reset clears the lifecycle but retains this explicit opt-in.
+    pub fn with_deferred_color(mut self) -> Result<Self, SinkError> {
+        if self.data.is_some() || self.deferred_color != DeferredColorState::Inactive {
+            return Err("CollectSink: deferred color must be enabled before begin".into());
+        }
+        self.deferred_color_allowed = true;
+        Ok(self)
     }
 
     /// A sink pre-loaded with a reusable [`PixelStorage`] backing.
@@ -86,6 +114,7 @@ impl CollectSink {
         self.unique_rows = 0;
         self.finished = false;
         self.metadata = StripMetaState::None;
+        self.deferred_color = DeferredColorState::Inactive;
     }
 
     /// Reclaim the underlying [`PixelStorage`], whether from an active/finished
@@ -104,9 +133,11 @@ impl CollectSink {
         self.height
     }
 
-    /// Output pixel format, once `begin` has been called.
+    /// Output pixel format (hidden while deferred color is pending or failed), once `begin` has been called.
     pub fn pixel_format(&self) -> Option<PixelFormat> {
-        self.data.as_ref().map(|parts| parts.format.clone())
+        self.typed_access_allowed()
+            .then(|| self.data.as_ref().map(|parts| parts.format.clone()))
+            .flatten()
     }
 
     /// Rows written so far (a row written twice counts twice).
@@ -119,7 +150,10 @@ impl CollectSink {
         self.finished
     }
 
-    /// The collected pixels, tightly packed.
+    /// Raw collected storage, tightly packed.
+    ///
+    /// While deferred color is pending or failed these bytes are incomplete,
+    /// uninterpreted storage, not an authoritative typed image.
     pub fn bytes(&self) -> &[u8] {
         self.data.as_ref().map_or(&[], |buffer| {
             &buffer.storage.as_bytes()[buffer.byte_offset..buffer.byte_offset + self.used_bytes]
@@ -128,6 +162,9 @@ impl CollectSink {
 
     /// A zero-copy view of the collected image.
     pub fn as_pixel_view(&self) -> Option<PixelView<'_>> {
+        if !self.typed_access_allowed() {
+            return None;
+        }
         let parts = self.data.as_ref()?;
         let view = PixelView::new(
             &parts.storage.as_bytes()[parts.byte_offset..parts.byte_offset + self.used_bytes],
@@ -150,6 +187,9 @@ impl CollectSink {
     /// decoder's later validation succeeded. Pixel evidence and provenance are
     /// retained. Container metadata remains in the decoder's completion details.
     pub fn into_buffer(self) -> Option<PixelBuf> {
+        if !self.typed_access_allowed() {
+            return None;
+        }
         let parts = self.finished.then_some(self.data).flatten()?;
         let buffer = PixelBuf::from_parts(parts).ok()?;
         Some(match self.metadata {
@@ -163,148 +203,12 @@ impl CollectSink {
         self.as_pixel_view()?.to_tight_buf().ok()
     }
 
-    #[cold]
-    fn ensure_coverage_bitmap(&mut self) -> Result<(), SinkError> {
-        if !self.covered_rows.is_empty() {
-            return Ok(());
-        }
-        let words = usize::try_from(u64::from(self.height).div_ceil(64))
-            .map_err(|_| SinkError::from("CollectSink: coverage too large"))?;
-        self.covered_rows.try_reserve_exact(words)?;
-        self.covered_rows.resize(words, 0);
-        let full_words = (self.contiguous_rows / 64) as usize;
-        for word in &mut self.covered_rows[..full_words] {
-            *word = !0u64;
-        }
-        let rem = self.contiguous_rows % 64;
-        if rem != 0 {
-            self.covered_rows[full_words] = (1u64 << rem) - 1;
-        }
-        Ok(())
-    }
-
-    #[cold]
-    fn mark_bitmap_rows(&mut self, y: u32, height: u32) {
-        for row in y..y + height {
-            let word = &mut self.covered_rows[(row / 64) as usize];
-            let bit = 1u64 << (row % 64);
-            if *word & bit == 0 {
-                self.unique_rows += 1;
-                *word |= bit;
-            }
-        }
-    }
-
-    #[inline]
-    fn provide_buffer_inner(
+    fn begin_storage(
         &mut self,
-        meta: BatchMeta,
-        size: StripDimensions,
-        descriptor: &PixelFormat,
-        metadata: Option<&RowMetadata>,
-    ) -> Result<PixelViewMut<'_>, SinkError> {
-        let StripDimensions { width, height } = size;
-        if !meta.is_final {
-            return Err("CollectSink: provisional rows are not admitted".into());
-        }
-        let y = meta.y;
-        if self.finished {
-            return Err("CollectSink: rows after finish".into());
-        }
-        let Some(parts) = self.data.as_ref() else {
-            return Err("CollectSink: rows before begin".into());
-        };
-        if width != self.width || descriptor != &parts.format {
-            return Err(format!(
-                "CollectSink: strip {width}x{height} {:?} does not match image {}x{} {:?}",
-                descriptor.layout(),
-                self.width,
-                self.height,
-                parts.format.layout()
-            )
-            .into());
-        }
-        let end = y
-            .checked_add(height)
-            .filter(|end| *end <= self.height)
-            .ok_or_else(|| {
-                SinkError::from(format!(
-                    "CollectSink: rows {y}..{} exceed height {}",
-                    y as u64 + height as u64,
-                    self.height
-                ))
-            })?;
-
-        let sequential = height == 0 || (self.covered_rows.is_empty() && y == self.contiguous_rows);
-        if !sequential {
-            self.ensure_coverage_bitmap()?;
-        }
-
-        if height != 0 {
-            match (&mut self.metadata, metadata) {
-                (StripMetaState::None, None) => {
-                    self.metadata = StripMetaState::Default;
-                }
-                (StripMetaState::Default, None) => {}
-                (StripMetaState::Custom(prior), None) => {
-                    prior.merge(&RowMetadata::default())?;
-                }
-                (StripMetaState::None, Some(m)) => {
-                    self.metadata = StripMetaState::Custom(m.clone());
-                }
-                (StripMetaState::Default, Some(m)) => {
-                    let mut prior = RowMetadata::default();
-                    prior.merge(m)?;
-                    self.metadata = StripMetaState::Custom(prior);
-                }
-                (StripMetaState::Custom(prior), Some(m)) => {
-                    prior.merge(m)?;
-                }
-            }
-
-            if sequential {
-                self.contiguous_rows = end;
-                self.unique_rows = end;
-            } else {
-                self.mark_bitmap_rows(y, height);
-            }
-            self.rows_written += height as u64;
-        }
-
-        let parts = self.data.as_mut().expect("checked above");
-        let start = parts.byte_offset + y as usize * parts.stride_bytes;
-        let limit = parts.byte_offset + self.used_bytes;
-        let rows = PixelViewMut::new(
-            &mut parts.storage.as_bytes_mut()[start..limit],
-            width,
-            height,
-            parts.stride_bytes,
-            &parts.format,
-        )?;
-        Ok(match metadata {
-            Some(m) => rows.with_hdr(m.hdr),
-            None => rows,
-        })
-    }
-}
-
-impl core::fmt::Debug for CollectSink {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("CollectSink")
-            .field("width", &self.width)
-            .field("height", &self.height)
-            .field(
-                "layout",
-                &self.data.as_ref().map(|parts| parts.format.layout()),
-            )
-            .field("rows_written", &self.rows_written)
-            .field("finished", &self.finished)
-            .finish_non_exhaustive()
-    }
-}
-
-impl DecodeRowSink for CollectSink {
-    fn begin(&mut self, width: u32, height: u32, descriptor: PixelFormat) -> Result<(), SinkError> {
+        width: u32,
+        height: u32,
+        descriptor: PixelFormat,
+    ) -> Result<(), SinkError> {
         if self.data.is_some() {
             return Err("CollectSink: begin called twice".into());
         }
@@ -377,6 +281,304 @@ impl DecodeRowSink for CollectSink {
         Ok(())
     }
 
+    fn validate_deferred_completion(
+        &self,
+        output: &zencodec::decode::OutputInfo,
+    ) -> Result<(), SinkError> {
+        if self.deferred_color != DeferredColorState::Pending || self.finished {
+            return Err("CollectSink: no pending deferred color completion".into());
+        }
+        let parts = self
+            .data
+            .as_ref()
+            .ok_or("CollectSink: finish before begin")?;
+        if self.unique_rows != self.height {
+            return Err("CollectSink: finish before every row was supplied".into());
+        }
+        output.native_format.validate()?;
+        let before = parts.format.color();
+        let after = output.native_format.color();
+        // ICC profiles have an implicit full signal range. Source interpretation
+        // can change, but the already-written codes and alpha semantics cannot.
+        if output.width != self.width
+            || output.height != self.height
+            || output.native_format.layout() != parts.format.layout()
+            || before.alpha() != after.alpha()
+            || before.range().unwrap_or(SignalRange::Full)
+                != after.range().unwrap_or(SignalRange::Full)
+            || output.has_alpha != output.native_format.layout().order().has_alpha_slot()
+        {
+            return Err("CollectSink: deferred completion changed physical sample facts".into());
+        }
+        Ok(())
+    }
+
+    fn typed_access_allowed(&self) -> bool {
+        matches!(
+            self.deferred_color,
+            DeferredColorState::Inactive | DeferredColorState::Finished
+        )
+    }
+
+    fn fail_deferred_color(&mut self) {
+        if self.deferred_color != DeferredColorState::Inactive {
+            self.deferred_color = DeferredColorState::Failed;
+            self.finished = false;
+        }
+    }
+
+    #[cold]
+    fn ensure_coverage_bitmap(&mut self) -> Result<(), SinkError> {
+        if !self.covered_rows.is_empty() {
+            return Ok(());
+        }
+        let words = usize::try_from(u64::from(self.height).div_ceil(64))
+            .map_err(|_| SinkError::from("CollectSink: coverage too large"))?;
+        self.covered_rows.try_reserve_exact(words)?;
+        self.covered_rows.resize(words, 0);
+        let full_words = (self.contiguous_rows / 64) as usize;
+        for word in &mut self.covered_rows[..full_words] {
+            *word = !0u64;
+        }
+        let rem = self.contiguous_rows % 64;
+        if rem != 0 {
+            self.covered_rows[full_words] = (1u64 << rem) - 1;
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn mark_bitmap_rows(&mut self, y: u32, height: u32) {
+        for row in y..y + height {
+            let word = &mut self.covered_rows[(row / 64) as usize];
+            let bit = 1u64 << (row % 64);
+            if *word & bit == 0 {
+                self.unique_rows += 1;
+                *word |= bit;
+            }
+        }
+    }
+
+    #[inline]
+    fn provide_buffer_inner(
+        &mut self,
+        meta: BatchMeta,
+        size: StripDimensions,
+        descriptor: &PixelFormat,
+        metadata: Option<&RowMetadata>,
+    ) -> Result<PixelViewMut<'_>, SinkError> {
+        if let Err(error) = self.admit_buffer(meta, size, descriptor, metadata) {
+            self.fail_deferred_color();
+            return Err(error);
+        }
+        let StripDimensions { width, height } = size;
+        let y = meta.y;
+        let parts = self.data.as_mut().expect("admitted above");
+        let start = parts.byte_offset + y as usize * parts.stride_bytes;
+        let limit = parts.byte_offset + self.used_bytes;
+        let rows = match PixelViewMut::new(
+            &mut parts.storage.as_bytes_mut()[start..limit],
+            width,
+            height,
+            parts.stride_bytes,
+            &parts.format,
+        ) {
+            Ok(rows) => rows,
+            Err(error) => {
+                // The loan borrows data, so poison the disjoint lifecycle
+                // fields here rather than borrowing the whole sink again.
+                if self.deferred_color != DeferredColorState::Inactive {
+                    self.deferred_color = DeferredColorState::Failed;
+                    self.finished = false;
+                }
+                return Err(error.into());
+            }
+        };
+        Ok(match metadata {
+            Some(m) => rows.with_hdr(m.hdr.clone()),
+            None => rows,
+        })
+    }
+
+    fn admit_buffer(
+        &mut self,
+        meta: BatchMeta,
+        size: StripDimensions,
+        descriptor: &PixelFormat,
+        metadata: Option<&RowMetadata>,
+    ) -> Result<(), SinkError> {
+        let StripDimensions { width, height } = size;
+        if self.deferred_color == DeferredColorState::Failed {
+            return Err("CollectSink: deferred color operation failed".into());
+        }
+        if self.deferred_color == DeferredColorState::Pending && height == 0 {
+            return Err("CollectSink: zero-height deferred loan".into());
+        }
+        if self.deferred_color == DeferredColorState::Pending
+            && metadata.is_some_and(|m| m.origin.is_some())
+        {
+            return Err(
+                "CollectSink: source provenance is unresolved until deferred completion".into(),
+            );
+        }
+        if !meta.is_final {
+            return Err("CollectSink: provisional rows are not admitted".into());
+        }
+        let y = meta.y;
+        if self.finished {
+            return Err("CollectSink: rows after finish".into());
+        }
+        let Some(parts) = self.data.as_ref() else {
+            return Err("CollectSink: rows before begin".into());
+        };
+        if width != self.width || descriptor != &parts.format {
+            return Err(format!(
+                "CollectSink: strip {width}x{height} {:?} does not match image {}x{} {:?}",
+                descriptor.layout(),
+                self.width,
+                self.height,
+                parts.format.layout()
+            )
+            .into());
+        }
+        let end = y
+            .checked_add(height)
+            .filter(|end| *end <= self.height)
+            .ok_or_else(|| {
+                SinkError::from(format!(
+                    "CollectSink: rows {y}..{} exceed height {}",
+                    y as u64 + height as u64,
+                    self.height
+                ))
+            })?;
+
+        let sequential = height == 0 || (self.covered_rows.is_empty() && y == self.contiguous_rows);
+        if !sequential {
+            self.ensure_coverage_bitmap()?;
+        }
+
+        if height != 0 {
+            match (&mut self.metadata, metadata) {
+                (StripMetaState::None, None) => {
+                    self.metadata = StripMetaState::Default;
+                }
+                (StripMetaState::Default, None) => {}
+                (StripMetaState::Custom(prior), None) => {
+                    prior.merge(&RowMetadata::default())?;
+                }
+                (StripMetaState::None, Some(m)) => {
+                    self.metadata = StripMetaState::Custom(m.clone());
+                }
+                (StripMetaState::Default, Some(m)) => {
+                    let mut prior = RowMetadata::default();
+                    prior.merge(m)?;
+                    self.metadata = StripMetaState::Custom(prior);
+                }
+                (StripMetaState::Custom(prior), Some(m)) => {
+                    prior.merge(m)?;
+                }
+            }
+
+            if sequential {
+                self.contiguous_rows = end;
+                self.unique_rows = end;
+            } else {
+                self.mark_bitmap_rows(y, height);
+            }
+            self.rows_written += height as u64;
+        }
+
+        Ok(())
+    }
+}
+
+impl core::fmt::Debug for CollectSink {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CollectSink")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field(
+                "layout",
+                &self.data.as_ref().map(|parts| parts.format.layout()),
+            )
+            .field("rows_written", &self.rows_written)
+            .field("finished", &self.finished)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DecodeRowSink for CollectSink {
+    fn prefers_direct_write(&self) -> bool {
+        true
+    }
+    fn begin(&mut self, width: u32, height: u32, descriptor: PixelFormat) -> Result<(), SinkError> {
+        if self.deferred_color != DeferredColorState::Inactive {
+            self.fail_deferred_color();
+            return Err("CollectSink: ordinary begin during a deferred color lifecycle".into());
+        }
+        self.begin_storage(width, height, descriptor)
+    }
+
+    fn begin_deferred_color(
+        &mut self,
+        width: u32,
+        height: u32,
+        delivery: DeferredColorDelivery,
+        provisional_format: PixelFormat,
+        _header_info: &zencodec::ImageInfo,
+    ) -> Result<bool, SinkError> {
+        if self.data.is_some() || self.deferred_color != DeferredColorState::Inactive {
+            self.fail_deferred_color();
+            return Err("CollectSink: deferred color begin called after begin".into());
+        }
+        if !self.deferred_color_allowed || delivery != DeferredColorDelivery::Packed {
+            return Ok(false);
+        }
+        // Admission may not assert source color that could still change.
+        if !matches!(
+            provisional_format.color(),
+            ColorSpace::Rgb {
+                primaries: Primaries::Unknown,
+                transfer: Transfer::Unknown,
+                ..
+            } | ColorSpace::Gray {
+                transfer: Transfer::Unknown,
+                ..
+            } | ColorSpace::Cmyk { icc: None, .. }
+        ) {
+            self.deferred_color = DeferredColorState::Failed;
+            return Err("CollectSink: deferred format must leave source color unresolved".into());
+        }
+        if let Err(error) = self.begin_storage(width, height, provisional_format) {
+            self.deferred_color = DeferredColorState::Failed;
+            return Err(error);
+        }
+        self.deferred_color = DeferredColorState::Pending;
+        Ok(true)
+    }
+
+    fn finish_deferred_color(
+        &mut self,
+        output: &zencodec::decode::OutputInfo,
+        info: &zencodec::ImageInfo,
+    ) -> Result<(), SinkError> {
+        if let Err(error) = self.validate_deferred_completion(output) {
+            self.fail_deferred_color();
+            return Err(error);
+        }
+        // All validation precedes this descriptor/provenance assignment.
+        let mut metadata = match &self.metadata {
+            StripMetaState::Custom(m) => m.clone(),
+            StripMetaState::None | StripMetaState::Default => RowMetadata::default(),
+        };
+        metadata.origin = Some(info.source_color.color_origin());
+        self.data.as_mut().expect("validated above").format = output.native_format.clone();
+        self.metadata = StripMetaState::Custom(metadata);
+        self.deferred_color = DeferredColorState::Finished;
+        self.finished = true;
+        Ok(())
+    }
+
     fn provide_next_buffer(
         &mut self,
         strip: RowStrip,
@@ -400,7 +602,47 @@ impl DecodeRowSink for CollectSink {
         self.provide_buffer_inner(meta, size, descriptor, Some(metadata))
     }
 
+    fn push_rows(&mut self, meta: BatchMeta, rows: PixelView<'_>) -> Result<(), SinkError> {
+        // Capture helper preflight errors too: overflow can refuse before
+        // any of the sink's buffer callbacks are reached.
+        let result = zencodec::helpers::copy_rows_to_sink(self, meta, &rows);
+        if result.is_err() {
+            self.fail_deferred_color();
+        }
+        result
+    }
+
+    fn push_strip(
+        &mut self,
+        meta: BatchMeta,
+        strip: zenpixels::Strip<'_>,
+    ) -> Result<(), SinkError> {
+        match strip.into_pixel_view() {
+            Some(rows) => self.push_rows(meta, rows),
+            None => {
+                self.fail_deferred_color();
+                Err(alloc::boxed::Box::new(
+                    zencodec::UnsupportedOperation::PixelFormat,
+                ))
+            }
+        }
+    }
+
+    fn provide_pass_buffer(
+        &mut self,
+        _meta: BatchMeta,
+        _size: StripDimensions,
+        _format: &PixelFormat,
+    ) -> Result<PixelViewMut<'_>, SinkError> {
+        self.fail_deferred_color();
+        Err("this sink does not accept provisional rows".into())
+    }
+
     fn finish(&mut self) -> Result<(), SinkError> {
+        if self.deferred_color != DeferredColorState::Inactive {
+            self.fail_deferred_color();
+            return Err("CollectSink: deferred color requires authoritative completion".into());
+        }
         if self.finished {
             return Err("CollectSink: finish called twice".into());
         }
@@ -482,7 +724,7 @@ mod tests {
             }
             sink.finish().unwrap();
             let buffer = sink.into_buffer().unwrap();
-            assert_eq!(buffer.as_view().as_strided_bytes().as_ptr(), original);
+            assert_eq!(buffer.as_view().as_strided().unwrap().0.as_ptr(), original);
             assert_eq!(buffer.format().clone(), descriptor);
             for y in 0..2 {
                 assert!(buffer.as_view().row(y).iter().all(|b| *b == 37 + y as u8));
@@ -559,7 +801,7 @@ mod metadata_tests {
             let mut buffer = PixelBuf::from_typed(alloc::vec![sample], 1, 1, spec.clone())
                 .unwrap()
                 .with_origin(origin.clone())
-                .with_hdr(hdr);
+                .with_hdr(hdr.clone());
             buffer.assume_claims(SampleClaims::NONE.with_depth(
                 ExactDepth::new(SampleType::U16, SignalRange::Full, bits, 16).unwrap(),
             ));
@@ -700,7 +942,7 @@ mod metadata_tests {
         }
         sink2.finish().unwrap();
         let buf = sink2.into_buffer().unwrap();
-        assert_eq!(buf.as_view().as_strided_bytes().as_ptr(), ptr1);
+        assert_eq!(buf.as_view().as_strided().unwrap().0.as_ptr(), ptr1);
         assert_eq!(buf.as_view().width(), 6);
         assert_eq!(buf.as_view().height(), 6);
     }

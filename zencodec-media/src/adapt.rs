@@ -179,6 +179,7 @@ impl CaptureFrame for Gray8 {
         let (w, h) = (pixels.width(), pixels.height());
         if config
             .video
+            .as_ref()
             .is_some_and(|v| (v.coded_width, v.coded_height) != (w, h))
         {
             return Err(convert_error("frame size differs from the encoder's"));
@@ -590,11 +591,11 @@ impl<E: VideoEncoder, M: Muxer, P: CaptureFrame> AnimationVideoEncoder<E, M, P> 
         self.capture
             .validate_input(&descriptor, cfg)
             .map_err(AdaptError::Convert)?;
-        let video = cfg.video.ok_or(AdaptError::Shape)?;
+        let video = cfg.video.as_ref().ok_or(AdaptError::Shape)?;
         if (video.coded_width, video.coded_height) != (width, height) {
             return Err(AdaptError::Shape);
         }
-        let track = TrackInfo::video(0, cfg.codec.clone(), cfg.time_base, video)
+        let track = TrackInfo::video(0, cfg.codec.clone(), cfg.time_base, video.clone())
             .build()
             .map_err(|_| AdaptError::Shape)?;
         let timing = self

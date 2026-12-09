@@ -64,7 +64,12 @@ fn native_cmyk_finalization_identity_preserves_samples_and_current_profile() {
     let profile = icc(&buffer);
     assert_eq!(&profile[16..20], b"CMYK");
     let origin = ColorOrigin::from_icc(profile.clone());
-    let original = buffer.as_view().as_strided_bytes().to_vec();
+    let original = buffer
+        .as_view()
+        .as_strided()
+        .expect("contiguous view")
+        .0
+        .to_vec();
     for signaling in [
         OutputSignaling::PreserveOrigin,
         OutputSignaling::ExplicitIcc(profile.clone()),
@@ -89,7 +94,10 @@ fn native_cmyk_finalization_identity_preserves_samples_and_current_profile() {
         for y in 0..converted.height() {
             assert_eq!(converted.row(y), buffer.as_view().row(y));
         }
-        assert_eq!(buffer.as_view().as_strided_bytes(), original);
+        assert_eq!(
+            buffer.as_view().as_strided().expect("contiguous view").0,
+            original
+        );
         jxl_packaged_storage::assert_charges(&storage, &[&image]);
     }
 }
@@ -99,7 +107,12 @@ fn native_cmyk_finalization_float_cmyk_requires_cms_and_policy() {
     let (image, storage) = native_cmyk(Composition::Uncomposited);
     let buffer = image.with_pixels(stage_for_finalizer).unwrap();
     let origin = ColorOrigin::from_icc(icc(&buffer));
-    let original = buffer.as_view().as_strided_bytes().to_vec();
+    let original = buffer
+        .as_view()
+        .as_strided()
+        .expect("contiguous view")
+        .0
+        .to_vec();
     let target = PixelFormat::new_const(zenpixels::SampleLayout::RGBF32, ColorSpace::SRGB);
 
     // Without a CMS, CMYK -> RGBF32 refuses with CmsRequired.
@@ -115,7 +128,10 @@ fn native_cmyk_finalization_float_cmyk_requires_cms_and_policy() {
         matches!(no_cms.error(), ConvertError::CmsRequired),
         "{no_cms:?}"
     );
-    assert_eq!(buffer.as_view().as_strided_bytes(), original);
+    assert_eq!(
+        buffer.as_view().as_strided().expect("contiguous view").0,
+        original
+    );
     jxl_packaged_storage::assert_charges(&storage, &[&image]);
 
     // With MoxCms but GamutPolicy::Forbid, cross-profile gamut narrowing refuses.
@@ -133,7 +149,10 @@ fn native_cmyk_finalization_float_cmyk_requires_cms_and_policy() {
         matches!(forbid_gamut.error(), ConvertError::GamutLossForbidden),
         "{forbid_gamut:?}"
     );
-    assert_eq!(buffer.as_view().as_strided_bytes(), original);
+    assert_eq!(
+        buffer.as_view().as_strided().expect("contiguous view").0,
+        original
+    );
     jxl_packaged_storage::assert_charges(&storage, &[&image]);
 
     // With MoxCms and PreserveExtended, zenpixels-convert 0.5 converts F32 inverted CMYK -> RGBF32 sRGB.
@@ -161,7 +180,10 @@ fn native_cmyk_finalization_float_cmyk_requires_cms_and_policy() {
         }
     }
     assert!(nonzero > 0, "CMYK->sRGB conversion produced all zeros");
-    assert_eq!(buffer.as_view().as_strided_bytes(), original);
+    assert_eq!(
+        buffer.as_view().as_strided().expect("contiguous view").0,
+        original
+    );
     jxl_packaged_storage::assert_charges(&storage, &[&image]);
 }
 
@@ -169,10 +191,15 @@ fn native_cmyk_finalization_float_cmyk_requires_cms_and_policy() {
 fn native_cmyk_finalization_copies_are_outside_the_decode_output_pool() {
     let (image, storage) = native_cmyk(Composition::Uncomposited);
     let original_address = image
-        .with_pixels(|p| p.as_strided_bytes().as_ptr() as usize)
+        .with_pixels(|p| p.as_strided().expect("contiguous view").0.as_ptr() as usize)
         .unwrap();
     let buffer = image.with_pixels(stage_for_finalizer).unwrap();
-    let staged_address = buffer.as_view().as_strided_bytes().as_ptr() as usize;
+    let staged_address = buffer
+        .as_view()
+        .as_strided()
+        .expect("contiguous view")
+        .0
+        .as_ptr() as usize;
     let plan = OutputPlan::build(
         buffer.format(),
         buffer.format(),
@@ -185,7 +212,13 @@ fn native_cmyk_finalization_copies_are_outside_the_decode_output_pool() {
         .clone()
         .with_origin(ColorOrigin::from_icc(icc(&buffer)));
     let ready = plan.execute_buf(cloned).unwrap();
-    let finalized_address = ready.pixels().as_view().as_strided_bytes().as_ptr() as usize;
+    let finalized_address = ready
+        .pixels()
+        .as_view()
+        .as_strided()
+        .expect("contiguous view")
+        .0
+        .as_ptr() as usize;
     assert_ne!(original_address, staged_address);
     assert_ne!(original_address, finalized_address);
     assert_ne!(staged_address, finalized_address);
@@ -207,16 +240,12 @@ fn native_cmyk_finalization_origin_cannot_replace_missing_current_profile() {
     let origin = ColorOrigin::from_icc(icc(&buffer));
     let unprofiled_format = PixelFormat::new(
         buffer.format().layout(),
-        ColorSpace::Cmyk {
-            inverted: true,
-            alpha: AlphaMode::None,
-            icc: None,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, None),
     )
     .unwrap();
     let width = buffer.width();
     let height = buffer.height();
-    let stride = buffer.stride_bytes();
+    let stride = buffer.as_strided().expect("contiguous buffer").1;
     let mut unprofiled = PixelBuf::from_storage_parts(
         zenpixels::PixelStorage::from(vec![0xa5u8; stride * height as usize]),
         0,
@@ -232,7 +261,12 @@ fn native_cmyk_finalization_origin_cannot_replace_missing_current_profile() {
             .row_mut(y)
             .copy_from_slice(buffer.as_view().row(y));
     }
-    let original = unprofiled.as_view().as_strided_bytes().to_vec();
+    let original = unprofiled
+        .as_view()
+        .as_strided()
+        .expect("contiguous view")
+        .0
+        .to_vec();
     let policy = ConvertPolicy::lossless().with_cms(Arc::new(MoxCms));
     let error = OutputPlan::build(
         unprofiled.format(),
@@ -247,6 +281,13 @@ fn native_cmyk_finalization_origin_cannot_replace_missing_current_profile() {
         matches!(error.error(), ConvertError::OutputSignalingMismatch),
         "{error:?}"
     );
-    assert_eq!(unprofiled.as_view().as_strided_bytes(), original);
+    assert_eq!(
+        unprofiled
+            .as_view()
+            .as_strided()
+            .expect("contiguous view")
+            .0,
+        original
+    );
     jxl_packaged_storage::assert_charges(&storage, &[&image]);
 }

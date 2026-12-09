@@ -36,7 +36,7 @@ pub use control::{
     DecodeBoundary, DynControlledDecoder, InterpretationFacts, InterpretationState,
     InterpretationUnavailable, erase_controlled,
 };
-pub use decoder::{AnimationFrameDecoder, Decode, StreamingDecode};
+pub use decoder::{AnimationFrameDecoder, Decode, DecoderStrips, StreamingDecode};
 pub use decoding::{DecodeJob, DecodeParams, DecoderConfig};
 pub use dyn_decoding::{
     DynAnimationFrameDecoder, DynDecodeJob, DynDecoder, DynDecoderConfig, DynStreamingDecoder,

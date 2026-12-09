@@ -81,23 +81,9 @@ fn minitile_decoder() -> Dec {
             ctx.read_many_at(&mut reqs).await?;
         }
         let stride = w as usize * 4;
-        let s0 = PixelView::new_with_format_cow(
-            &tile0,
-            w,
-            2,
-            stride,
-            zenpixels::FormatCow::from_owned(RGBA),
-        )
-        .unwrap();
+        let s0 = PixelView::new(&tile0, w, 2, stride, RGBA).unwrap();
         ctx.write_rows(BatchMeta::final_rows(0), &s0).await?;
-        let s1 = PixelView::new_with_format_cow(
-            &tile1,
-            w,
-            2,
-            stride,
-            zenpixels::FormatCow::from_owned(RGBA),
-        )
-        .unwrap();
+        let s1 = PixelView::new(&tile1, w, 2, stride, RGBA).unwrap();
         ctx.write_rows(BatchMeta::final_rows(2), &s1).await?;
         Ok(OutputInfo::full_decode(w, h, RGBA))
     })
@@ -114,9 +100,7 @@ fn sequential_decoder() -> Dec {
         ctx.announce(MetadataUpdate::HeaderReady).await?;
         let mut row = [0u8; 8];
         ctx.read_exact(&mut row).await?;
-        let s =
-            PixelView::new_with_format_cow(&row, 2, 1, 8, zenpixels::FormatCow::from_owned(RGBA))
-                .unwrap();
+        let s = PixelView::new(&row, 2, 1, 8, RGBA).unwrap();
         ctx.write_rows(BatchMeta::final_rows(0), &s).await?;
         Ok(OutputInfo::full_decode(2, 1, RGBA))
     })
@@ -343,9 +327,7 @@ fn input_cap_bounds_memory() {
             ctx.read_exact(&mut b).await?;
             ctx.set_info(ImageInfo::new(2, 1, ImageFormat::Png));
             ctx.set_output_pixel_format(RGBA);
-            let s =
-                PixelView::new_with_format_cow(&b, 2, 1, 8, zenpixels::FormatCow::from_owned(RGBA))
-                    .unwrap();
+            let s = PixelView::new(&b, 2, 1, 8, RGBA).unwrap();
             ctx.write_rows(BatchMeta::final_rows(0), &s).await?;
             Ok(OutputInfo::full_decode(2, 1, RGBA))
         })
@@ -424,14 +406,7 @@ fn gap_bytes_between_ranges_are_not_retained() {
             let px = [0u8; 4];
             ctx.write_rows(
                 BatchMeta::final_rows(0),
-                &PixelView::new_with_format_cow(
-                    &px,
-                    1,
-                    1,
-                    4,
-                    zenpixels::FormatCow::from_owned(RGBA),
-                )
-                .unwrap(),
+                &PixelView::new(&px, 1, 1, 4, RGBA).unwrap(),
             )
             .await?;
             Ok(OutputInfo::full_decode(1, 1, RGBA))
@@ -559,12 +534,12 @@ impl DecodeRowSink for PassSink {
         let stride = size.width as usize * descriptor.layout().bytes_per_pixel();
         self.scratch = vec![0u8; stride * size.height as usize];
         self.passes.push((meta, Vec::new()));
-        PixelViewMut::new_with_format_cow(
+        PixelViewMut::new(
             &mut self.scratch,
             size.width,
             size.height,
             stride,
-            zenpixels::FormatCow::from_owned(descriptor.clone()),
+            descriptor.clone(),
         )
         .map_err(|e| e.to_string().into())
     }
@@ -587,20 +562,11 @@ fn provisional_rows_reach_only_a_sink_that_accepts_them() {
         let coarse = [128u8; 4];
         let fine = [200u8; 4];
         if ctx.accepts_provisional() {
-            let s = PixelView::new_with_format_cow(
-                &coarse,
-                1,
-                1,
-                4,
-                zenpixels::FormatCow::from_owned(RGBA),
-            )
-            .unwrap();
+            let s = PixelView::new(&coarse, 1, 1, 4, RGBA).unwrap();
             ctx.write_rows(BatchMeta::new(0, false).with_pass(0), &s)
                 .await?;
         }
-        let s =
-            PixelView::new_with_format_cow(&fine, 1, 1, 4, zenpixels::FormatCow::from_owned(RGBA))
-                .unwrap();
+        let s = PixelView::new(&fine, 1, 1, 4, RGBA).unwrap();
         ctx.write_rows(BatchMeta::new(0, true).with_pass(1), &s)
             .await?;
         Ok(OutputInfo::full_decode(1, 1, RGBA))
@@ -628,8 +594,7 @@ fn rows_before_the_header_are_an_error() {
         let px = [0u8; 4];
         ctx.write_rows(
             BatchMeta::final_rows(0),
-            &PixelView::new_with_format_cow(&px, 1, 1, 4, zenpixels::FormatCow::from_owned(RGBA))
-                .unwrap(),
+            &PixelView::new(&px, 1, 1, 4, RGBA).unwrap(),
         )
         .await?;
         Ok(OutputInfo::full_decode(1, 1, RGBA))
@@ -696,14 +661,7 @@ fn rows_deposited_in_the_final_poll_are_delivered() {
             ctx.set_output_pixel_format(RGBA);
             ctx.announce(MetadataUpdate::HeaderReady).await?;
             let row = [1u8, 2, 3, 4, 5, 6, 7, 8];
-            let s = PixelView::new_with_format_cow(
-                &row,
-                2,
-                1,
-                8,
-                zenpixels::FormatCow::from_owned(RGBA),
-            )
-            .unwrap();
+            let s = PixelView::new(&row, 2, 1, 8, RGBA).unwrap();
             {
                 let fut = ctx.write_rows(BatchMeta::final_rows(0), &s);
                 let mut fut = core::pin::pin!(fut);

@@ -243,10 +243,12 @@ impl<E: VideoEncoder, M: Muxer, D: Destination, R: OperationPolicy> StagedEncode
                 .clone();
             let video = config
                 .video
+                .as_ref()
                 .ok_or_else(|| invalid(Refusal::VideoConfigurationRequired))?;
-            let mut track = TrackInfo::video(0, config.codec.clone(), config.time_base, video)
-                .with_config_epoch(config.epoch)
-                .with_timing((*config.timing).clone());
+            let mut track =
+                TrackInfo::video(0, config.codec.clone(), config.time_base, video.clone())
+                    .with_config_epoch(config.epoch)
+                    .with_timing((*config.timing).clone());
             if let Some(private) = &config.private {
                 track = track.with_codec_private(private.clone());
             }

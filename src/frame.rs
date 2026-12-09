@@ -4,13 +4,15 @@
 //! operations. Mapping borrows native storage without conversion. Media codec
 //! sessions and accounted software allocations stay outside this crate.
 
-pub use crate::frame_storage::{Frame, MapError, MappedPlanes, Picture, Presentation};
+pub use crate::frame_storage::{Frame, MapError, MappedPlanes, OwnedPlanes, Picture, Presentation};
 use crate::sample::SampleEncoding;
 use crate::time::Timestamp;
 use core::fmt;
 use zenpixels::{AlphaMode, Cicp, ColorSpace};
 
-pub use zenpixels::{PixelRect, PlanarLayout, PlanarView, PlaneFormat, PlaneRole, PlaneView};
+pub use zenpixels::{
+    PixelRect, PlanarBuf, PlanarLayout, PlanarView, PlaneFormat, PlaneRole, PlaneView,
+};
 
 /// The shape of a decoded picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

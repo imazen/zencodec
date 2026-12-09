@@ -26,12 +26,12 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
     let stride = w as usize * 4;
     let px = pixels(w, h, 3);
     let rows = |y: u32| {
-        PixelView::new_with_format_cow(
+        PixelView::new(
             &px[y as usize * stride..][..strip as usize * stride],
             w,
             strip,
             stride,
-            zenpixels::FormatCow::from_owned(DESC),
+            DESC,
         )
         .unwrap()
     };
@@ -91,16 +91,7 @@ fn dyn_encoder_streams_what_the_typed_encoder_does() {
 fn dyn_animation_encoder_streams_what_the_typed_encoder_does() {
     let (w, h) = (12u32, 8u32);
     let frames: Vec<Vec<u8>> = (0..3).map(|i| pixels(w, h, i * 40)).collect();
-    let frame = |i: usize| {
-        PixelView::new_with_format_cow(
-            &frames[i],
-            w,
-            h,
-            w as usize * 4,
-            zenpixels::FormatCow::from_owned(DESC),
-        )
-        .unwrap()
-    };
+    let frame = |i: usize| PixelView::new(&frames[i], w, h, w as usize * 4, DESC).unwrap();
     let mut typed = ReferenceEncoderConfig::new()
         .job()
         .with_loop_count(Some(0))

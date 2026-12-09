@@ -233,7 +233,7 @@ fn encode_from_a_foreign_pixel_format() {
 #[test]
 fn convert_a_decoded_image_to_another_format() {
     use zenpixels::PeakSource;
-    use zenpixels_convert::{ConvertPolicy, ImagePlan};
+    use zenpixels_convert::{ConvertPolicy, PixelPlan};
 
     let codecs = codecs();
     let file = codecs.encode(ImageFormat::Pnm, rgb8(&RGB)).unwrap();
@@ -242,7 +242,7 @@ fn convert_a_decoded_image_to_another_format() {
     // whatever a downstream consumer wants (here BGRA8, e.g. for a GPU upload).
     let image = codecs.decode(file.data()).unwrap();
     let target = PixelFormat::BGRA8_SRGB;
-    let conversion = ImagePlan::build(
+    let conversion = PixelPlan::build(
         image.buffer().format(),
         &target,
         &ConvertPolicy::lossless(),

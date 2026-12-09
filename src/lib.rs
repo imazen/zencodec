@@ -235,7 +235,11 @@ pub mod encode {
     pub use crate::fidelity::{
         Fidelity, FidelityRejection, FidelitySelectionError, FidelityTargetError, LossyTarget,
     };
-    pub use crate::negotiate::{best_encode_format, best_encode_layout};
+    pub use crate::negotiate::{
+        EncodeMatchKind, EncodeSelection, best_encode_format, best_encode_layout,
+        can_represent_losslessly, effective_channel_bits, negotiate_encode_format,
+        negotiate_encode_format_lossless, retarget_format_layout,
+    };
     pub use crate::operating_point::{
         ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError,
         EncodeParamsError, OperatingPoint, OperatingPointCandidate, ParamsRejection,
@@ -268,6 +272,7 @@ pub mod encode {
 ///
 /// Codec implementors implement the generic traits. Dispatch callers
 /// use the `Dyn*` variants for codec-agnostic operation.
+#[doc = include_str!("../docs/native-strip-streaming.md")]
 pub mod decode {
     pub use crate::traits::{
         BoundaryAction, BoundaryId, ControlError, ControlledIncrementalDecode, ControlledProgress,
@@ -277,8 +282,8 @@ pub mod decode {
     // Traits — config, job, execution
     pub use crate::traits::{
         AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecoderConfig,
-        ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input, InputRequest,
-        MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
+        DecoderStrips, ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input,
+        InputRequest, MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch
@@ -292,12 +297,17 @@ pub mod decode {
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
     pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::policy::DecodePolicy;
-    pub use crate::sink::{DecodeRowSink, RowMetadata, RowStrip, SinkError, StripDimensions};
+    pub use crate::sink::{
+        DecodeRowSink, DeferredColorDelivery, RowMetadata, RowStrip, SinkError, StripDimensions,
+    };
     pub use crate::traits::ByteRange;
 
     pub use crate::negotiate::{
-        FormatMatch, FormatSelection, is_format_available, negotiate_pixel_format,
-        negotiate_pixel_format_for_depth, negotiate_pixel_format_match,
+        DecodeNegotiationPolicy, DecodeSelection, FormatMatch, FormatSelection,
+        can_represent_losslessly, effective_channel_bits, is_format_available,
+        negotiate_decode_target, negotiate_pixel_format, negotiate_pixel_format_for_depth,
+        negotiate_pixel_format_from_source, negotiate_pixel_format_from_source_with,
+        negotiate_pixel_format_match, retarget_format_layout,
     };
 
     // Source encoding detection

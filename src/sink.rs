@@ -35,6 +35,19 @@ use zenpixels::{ColorOrigin, HdrMetadata, PixelFormat, PixelView, PixelViewMut, 
 /// Boxed error type for sink failures.
 pub type SinkError = Box<dyn core::error::Error + Send + Sync>;
 
+/// Physical delivery admitted by an explicit deferred-color sink lifecycle.
+///
+/// Samples are final; their color meaning and source provenance are unresolved.
+/// This is independent of progressive sample refinement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DeferredColorDelivery {
+    /// Packed rows or direct packed buffer loans.
+    Packed,
+    /// Native planar strips with their separately validated physical grid.
+    NativePlanar,
+}
+
 /// Location and size of a horizontal strip requested from a [`DecodeRowSink`].
 ///
 /// Using a named struct avoids swapping `width` and `height` across sink
@@ -142,7 +155,9 @@ impl RowMetadata {
 
     /// Attach the metadata to the unchanged samples copied into this view.
     pub fn attach<'a>(&'a self, view: PixelView<'a>) -> PixelView<'a> {
-        let view = view.with_assumed_claims(self.claims).with_hdr(self.hdr);
+        let view = view
+            .with_assumed_claims(self.claims)
+            .with_hdr(self.hdr.clone());
         match &self.origin {
             Some(origin) => view.with_origin(origin),
             None => view,
@@ -186,7 +201,7 @@ impl RowMetadata {
 ///
 /// ```
 /// use zencodec::decode::{DecodeRowSink, RowStrip};
-/// use zenpixels::{PixelFormat, PixelViewMut, FormatCow};
+/// use zenpixels::{PixelFormat, PixelViewMut};
 ///
 /// struct CollectSink {
 ///     buf: Vec<u8>,
@@ -202,12 +217,12 @@ impl RowMetadata {
 ///         let stride = strip.width as usize * bpp;
 ///         let needed = strip.height as usize * stride;
 ///         self.buf.resize(needed, 0);
-///         Ok(PixelViewMut::new_with_format_cow(
+///         Ok(PixelViewMut::new(
 ///             &mut self.buf,
 ///             strip.width,
 ///             strip.height,
 ///             stride,
-///             FormatCow::from_owned(format.clone()),
+///             format.clone(),
 ///         )
 ///         .expect("buffer sized correctly"))
 ///     }
@@ -227,6 +242,60 @@ pub trait DecodeRowSink {
         Ok(())
     }
 
+    /// Admit final samples whose color meaning is not yet authoritative.
+    ///
+    /// Called before any ordinary begin, sample delivery or output. The header
+    /// snapshot is provisional: absence of a carrier does not prove final
+    /// absence, completeness, or container-wide inventory. The format must
+    /// describe the physical storage without asserting unresolved primaries,
+    /// transfer or ICC. Native planes must retain their explicit physical grid.
+    ///
+    /// Ok(false) declines with no effects, including no allocation commitment,
+    /// encoder startup, loan or implicit begin. Err is a terminal sink failure,
+    /// never permission to retry another route. Only Ok(true) starts this
+    /// lifecycle; no ordinary begin follows it.
+    ///
+    /// After acceptance, existing row/strip methods deliver final sample values
+    /// using the unchanged provisional descriptor, without provisional source
+    /// color claims in RowMetadata. Completion uses finish_deferred_color,
+    /// replacing ordinary finish, before Done. Geometry, layout, packing,
+    /// alpha, sampling and range cannot change at completion. Only color
+    /// meaning/provenance may change; no already-delivered sample may change.
+    ///
+    /// Sinks and policy/transforming wrappers decline by default. Admission
+    /// must never be forwarded implicitly through an uninterpreting wrapper.
+    fn begin_deferred_color(
+        &mut self,
+        _width: u32,
+        _height: u32,
+        _delivery: DeferredColorDelivery,
+        _provisional_format: PixelFormat,
+        _header_info: &crate::ImageInfo,
+    ) -> Result<bool, SinkError> {
+        Ok(false)
+    }
+
+    /// Finalize an accepted deferred-color lifecycle with authoritative facts.
+    ///
+    /// The output format describes the delivered samples; info supplies final
+    /// primary-image source metadata, which can differ from current color after
+    /// an explicit conversion. Neither argument certifies complete container
+    /// inventory, auxiliary images, privacy inspection or transport EOF.
+    ///
+    /// Validate all fixed physical facts and complete row coverage before
+    /// committing completion. Finalization errors terminate the operation:
+    /// no fallback after samples and no successful Done. Do not publish a
+    /// retained buffer or encoder tail until the decoder/driver also succeeds.
+    /// A native encoder must withhold its success/EOI tail until that boundary.
+    /// The default refuses rather than discarding these final facts.
+    fn finish_deferred_color(
+        &mut self,
+        _output: &crate::OutputInfo,
+        _info: &crate::ImageInfo,
+    ) -> Result<(), SinkError> {
+        Err("sink does not support deferred-color completion".into())
+    }
+
     /// Largest strip the sink can lend without growing its admitted storage.
     ///
     /// Read after `begin`, before requesting a buffer. A decoder or copying
@@ -239,6 +308,14 @@ pub trait DecodeRowSink {
     /// refuse that request rather than silently grow beyond their allowance.
     fn max_buffer_rows(&self) -> core::num::NonZeroU32 {
         core::num::NonZeroU32::MAX
+    }
+
+    /// Prefer decoding straight into sink-owned strided buffers. Codecs that
+    /// support direct reconstruction can avoid their intermediate packed strip.
+    /// The default retains lending delivery through `push_rows`/`push_strip`;
+    /// forwarding sinks should keep it. This is a preference, not a requirement.
+    fn prefers_direct_write(&self) -> bool {
+        false
     }
 
     /// Provide a mutable pixel buffer for decoded rows `strip.y .. strip.y + strip.height`.
@@ -278,7 +355,7 @@ pub trait DecodeRowSink {
         } else {
             self.provide_pass_buffer(meta, size, format)?
         };
-        Ok(view.with_hdr(metadata.hdr))
+        Ok(view.with_hdr(metadata.hdr.clone()))
     }
 
     /// Deliver already-decoded rows directly by reference without forcing the
@@ -303,6 +380,20 @@ pub trait DecodeRowSink {
         rows: PixelView<'_>,
     ) -> Result<(), SinkError> {
         crate::helpers::copy_rows_to_sink_inner(self, meta, &rows)
+    }
+
+    /// Receive a borrowed packed or native planar strip. The default preserves
+    /// existing packed sinks; planar-aware consumers override this method.
+    /// No conversion or planar-to-packed allocation happens implicitly.
+    fn push_strip(
+        &mut self,
+        meta: crate::decode::BatchMeta,
+        strip: zenpixels::Strip<'_>,
+    ) -> Result<(), SinkError> {
+        let rows = strip.into_pixel_view().ok_or_else(|| {
+            alloc::boxed::Box::new(crate::UnsupportedOperation::PixelFormat) as SinkError
+        })?;
+        self.push_rows(meta, rows)
     }
 
     /// Called once after the last strip has been fully written.
@@ -390,12 +481,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -427,7 +518,7 @@ mod tests {
             let mut ps = sink
                 .provide_next_buffer(RowStrip::new(y, width, h), &desc)
                 .unwrap();
-            assert_eq!(ps.stride_bytes(), 30);
+            assert_eq!(ps.as_view().as_strided().unwrap().1, 30);
             for row in 0..h {
                 let row_data = ps.row_mut(row);
                 assert_eq!(row_data.len(), width as usize * bpp);
@@ -461,12 +552,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -477,7 +568,7 @@ mod tests {
             let ps = sink
                 .provide_next_buffer(RowStrip::new(0, 10, 8), &PixelFormat::RGB8_SRGB)
                 .unwrap();
-            assert_eq!(ps.stride_bytes(), 30);
+            assert_eq!(ps.as_view().as_strided().unwrap().1, 30);
             assert_eq!(ps.width(), 10);
             assert_eq!(ps.height(), 8);
             sink.finish().unwrap();
@@ -505,12 +596,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -576,12 +667,12 @@ mod tests {
                     0
                 };
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -593,7 +684,7 @@ mod tests {
         let ps = sink
             .provide_next_buffer(RowStrip::new(0, 10, 4), &PixelFormat::RGBA8_SRGB)
             .unwrap();
-        assert_eq!(ps.stride_bytes(), 64);
+        assert_eq!(ps.as_view().as_strided().unwrap().1, 64);
         assert_eq!(ps.width(), 10);
         assert_eq!(ps.height(), 4);
         assert_eq!(ps.format().clone(), PixelFormat::RGBA8_SRGB);
@@ -647,12 +738,12 @@ mod tests {
                 let stride = strip.width as usize * bpp;
                 let needed = strip.height as usize * stride;
                 self.buf.resize(needed, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -718,12 +809,12 @@ mod tests {
             ) -> Result<PixelViewMut<'_>, SinkError> {
                 let stride = strip.width as usize * format.layout().bytes_per_pixel();
                 self.buf.resize(strip.height as usize * stride, 0);
-                Ok(PixelViewMut::new_with_format_cow(
+                Ok(PixelViewMut::new(
                     &mut self.buf,
                     strip.width,
                     strip.height,
                     stride,
-                    zenpixels::FormatCow::from_owned(format.clone()),
+                    format.clone(),
                 )
                 .expect("valid buffer"))
             }
@@ -748,7 +839,7 @@ mod tests {
         let view = PixelView::new(&raw, 1, 5, 3, &format)
             .unwrap()
             .with_origin(&origin)
-            .with_hdr(hdr);
+            .with_hdr(hdr.clone());
 
         let mut sink = RecordingSink {
             buf: Vec::new(),

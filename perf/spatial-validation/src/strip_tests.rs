@@ -143,7 +143,10 @@ fn qualify<C: colortype::ColorType>(
                     let allocation = output.bytes.as_ptr();
                     let raster = output.into_pixels().unwrap();
                     let pixels = raster.pixels.as_view();
-                    assert_eq!(pixels.as_strided_bytes().as_ptr(), allocation);
+                    assert_eq!(
+                        pixels.as_strided().expect("contiguous view").0.as_ptr(),
+                        allocation
+                    );
                     assert_eq!(pixels.width(), region.width);
                     assert_eq!(pixels.height(), region.height);
                     assert_eq!(pixels.as_contiguous_bytes().unwrap(), expected);
@@ -172,7 +175,7 @@ fn qualify<C: colortype::ColorType>(
                         None,
                     )
                     .unwrap();
-                    let mut row = vec![0xa5; pixels.stride_bytes() + 13];
+                    let mut row = vec![0xa5; pixels.as_strided().expect("contiguous view").1 + 13];
                     for y in 0..pixels.height() {
                         copy.convert_row(pixels.row(y), &mut row, pixels.width())
                             .unwrap();
@@ -182,7 +185,10 @@ fn qualify<C: colortype::ColorType>(
                     let image = raster.into_image().unwrap();
                     image
                         .with_pixels(|pixels| {
-                            assert_eq!(pixels.as_strided_bytes().as_ptr(), allocation);
+                            assert_eq!(
+                                pixels.as_strided().expect("contiguous view").0.as_ptr(),
+                                allocation
+                            );
                             assert_eq!(pixels.as_contiguous_bytes().unwrap(), expected);
                         })
                         .unwrap();

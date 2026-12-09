@@ -17,8 +17,8 @@
 #   struct fields                              33
 #   enum variants                              54
 #   trait roster entries (type × trait)        71
-#   auto-trait-complete types                  13
-#   auto-trait exceptions                      12
+#   auto-trait-complete types                  12
+#   auto-trait exceptions                      13
 #
 # per-module pub lines:
 #   (root)                           61
@@ -96,14 +96,14 @@ pub fn row_encode::Options::with_batch_rows(self, core::num::nonzero::NonZeroU32
 pub fn row_encode::Options::with_disk_staging(self, std::fs::File, core::num::nonzero::NonZeroUsize) -> core::io::error::Result<Self>
 pub fn row_encode::Options::with_raw_disk_staging(self, std::fs::File, u64) -> core::io::error::Result<Self>
 pub struct row_encode::Raster<'a>(_, _)
-pub fn row_encode::Raster<'a>::new(zenpixels::buffer::PixelView<'a>) -> Self
+pub fn row_encode::Raster<'a>::new(zenpixels::pixel::view::PixelView<'a>) -> Self
 pub fn row_encode::Raster<'a>::with_exact_depth(self, zenpixels::sample::exact::ExactDepth) -> Self
 pub trait row_encode::Source
 pub type row_encode::Source::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
-pub fn row_encode::Source::borrowed_pixels(&self) -> core::option::Option<zenpixels::buffer::PixelView<'_>>
+pub fn row_encode::Source::borrowed_pixels(&self) -> core::option::Option<zenpixels::pixel::view::PixelView<'_>>
 pub fn row_encode::Source::description(&self) -> row_encode::Description
 pub fn row_encode::Source::mechanism(&self) -> zencodec::operation::scheduling::OutputSource
-pub fn row_encode::Source::read_rows(&mut self, u32, zenpixels::buffer::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
+pub fn row_encode::Source::read_rows(&mut self, u32, zenpixels::pixel::view::PixelViewMut<'_>, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), Self::Error>
 pub fn row_encode::Source::replay_identity(&self) -> core::result::Result<core::option::Option<[u64; 4]>, Self::Error>
 pub fn row_encode::Source::supports_positional_replay(&self) -> bool
 pub fn row_encode::encode<E: zencodec::row_start::RowEncodeStart, S: row_encode::Source, W: core::io::write::Write, R: zencodec::operation::binding::OperationPolicy>(E, S, W, R, row_encode::Options, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<row_encode::Completed, whereat::at::At<row_encode::Failure>>
@@ -129,7 +129,7 @@ pub tokio_io::StripEvent::Begin::width: u32
 pub tokio_io::StripEvent::Finish
 pub tokio_io::StripEvent::Strip
 pub tokio_io::StripEvent::Strip::meta: zencodec::traits::incremental::BatchMeta
-pub tokio_io::StripEvent::Strip::pixels: zenpixels::buffer::PixelBuf
+pub tokio_io::StripEvent::Strip::pixels: zenpixels::pixel::buf::PixelBuf
 pub struct tokio_io::AsyncCursor
 pub fn tokio_io::AsyncCursor::bind_reposition(&mut self, &zencodec::source::SourceAccess, zencodec::source::AccessPattern, zencodec::traits::incremental::InputRequest) -> core::result::Result<(), InputError>
 pub fn tokio_io::AsyncCursor::into_scratch(self) -> IoScratch
@@ -255,7 +255,7 @@ tokio_io::StripEvent: Debug
 
 ## auto traits
 
-13 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+12 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 BufferedReadAt<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 PumpFailure<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 ReadAtReader<S>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
@@ -263,6 +263,7 @@ StdSourceError: !RefUnwindSafe !UnwindSafe
 destination::Forward<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 destination::SeekBack<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 row_encode::Failure: !RefUnwindSafe !UnwindSafe
+row_encode::Raster<'a>: !RefUnwindSafe !UnwindSafe
 tokio_io::AsyncDriveError<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 tokio_io::AsyncReadSource<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 tokio_io::BridgeError: !RefUnwindSafe !UnwindSafe

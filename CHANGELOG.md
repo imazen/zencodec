@@ -2,7 +2,82 @@
 
 [![commits since latest release](https://img.shields.io/github/commits-since/imazen/zencodec/latest?style=flat-square)](https://github.com/imazen/zencodec/releases)
 
-## Native image selection (unreleased experiment)
+## [Unreleased]
+
+### QUEUED BREAKING CHANGES
+
+None.
+
+## [0.2.0] - 2026-12-09
+
+Workspace release of `zencodec 0.2.0` and `zencodec-testkit 0.2.0`, alongside the initial `0.1.0` releases of `zenmeta`, `zencodec-io`, `zencodec-coroutine`, `zencodec-media`, `zencodec-media-testkit`, and `zencodec-render`, built on `zenpixels` and `zenpixels-convert` `0.6.0`.
+
+### Deferred-color delivery
+
+- Make deferred collector loan-construction, push preflight, native-strip and
+  provisional-delivery errors terminal until explicit reset; preserve ordinary
+  collector recovery and pixel storage.
+
+- Add explicit default-refused deferred-color sink admission/completion and a
+  Packed/NativePlanar delivery kind. An opted-in CollectSink hides pending typed
+  access and finalizes descriptor/provenance without copying samples.
+  Generic encoder and policy/forwarding sink admission stays unchanged.
+
+### QUEUED BREAKING CHANGES
+
+#### zencodec / zencodec-io / zenmeta
+
+- Migrate to zenpixels and zenpixels-convert 0.6, including `Slab` storage and
+  `ImageBuf`/`ImageView` gain-map groups. (`f2334060`)
+- Add borrowed packed/primary-planar `Strip` delivery to streaming and dyn
+  decoder/encoder traits, `DecoderStrips` as a `StripSource`, and native
+  planar forwarding in `EncoderSink`. Existing packed implementations retain
+  their default adapters. Direct-write sinks can opt into caller-buffer
+  reconstruction with `prefers_direct_write`. (`f2334060`)
+
+### Documentation and integration
+
+#### Native API provenance
+
+- Recapture YCbCr source provenance at pixel `15c63d81` and paired integration
+  provenance at zenpipe `1ba63cc6`, retaining the extracted API content and
+  mandatory manifest-revision/checksum equality gates.
+
+#### Native JPEG harness
+
+- Align the selected JPEG/PNG checked-transcode harness and lock with pixel
+  0.6 `15c63d81`, zenpipe `1ba63cc6`, JPEG `fbc9099e`, and PNG `792bff84`.
+  Preserve the candidate framework paths. Qualification remains blocked on
+  two unchanged whole-input/EOF row-delivery assertions; no expectation or
+  production codec behavior is changed by these pins.
+
+#### Native I/O and AV1 harnesses
+
+- Align standalone pixel/converter pins and qualification locks with 0.6
+  `15c63d81`, AVIF/MP4 `865f7529`, bitmap `db163d90`, and UltraHDR `91581ee3`.
+  Retain the candidate framework paths and existing IVF/WebM sources; adapt
+  stale QOI/admission fixture callers without changing samples or assertions.
+
+#### zencodec / zencodec-render
+
+- Compile the complete borrowed-strip forwarding and Input EOF examples,
+  package the embedded contract, and invalidate source catalogs when it changes.
+  Pin the pixel cohort to reviewed git `15c63d81` and refresh the standalone
+  render lock used by CI. (`1dea8590`)
+
+### Fixed
+
+#### zencodec-io
+
+- Include pending caller-buffer rows in planar strip bounds before flushing.
+  Invalid pushes preserve pending rows and encoded output. (`de73c291`)
+
+#### zencodec / zencodec-render
+
+- Pin zenpixels and zenpixels-convert 0.6 to audited git revision `31d2025e`
+  instead of sibling development paths. (`de73c291`)
+
+### Native image selection (unreleased experiment)
 
 ### QUEUED BREAKING CHANGES
 
@@ -729,14 +804,14 @@
   reject foreign cursors, cycles and exhausted discovery allowances explicitly.
   This candidate is not yet part of the public API.
 
-## API guide (unreleased)
+### API guide (unreleased)
 
 - Keep a visible Changes & why record for video, required density, the shared
   resolver and positional I/O, with each role’s consequences, extracted
   signatures, qualification evidence and open scope. Execute the new required
   density example against pinned native PNG/JPEG and checked-transcode adapters.
 
-## Native frame policy (unreleased)
+### Native frame policy (unreleased)
 
 - Qualify native AV1 plane admission before publication policy. The executable
   guide configures the decoder's scoped picture-byte allowance; refused native
@@ -762,7 +837,7 @@ see [the density contract](docs/resolution-contract.md#independent-arithmetic-or
 
 Changes are grouped by package. zenmeta has its own [changelog](zenmeta/CHANGELOG.md).
 
-## zencodec-testkit
+### zencodec-testkit
 
 ### [Unreleased]
 
@@ -998,7 +1073,7 @@ removes that whole class).
 - README: badge row, orientation + error-classification check descriptions,
   `minimal` reframed as internal; LICENSE files included in the package.
 
-## zencodec-io
+### zencodec-io
 
 ### [Unreleased]
 
@@ -1121,7 +1196,7 @@ removes that whole class).
   cancellation and progress. The input window is zeroed once and compacts only when
   its tail is full (`56ba65fa`).
 
-## zencodec-coroutine
+### zencodec-coroutine
 
 ### [Unreleased]
 
@@ -1135,7 +1210,7 @@ None.
 
 - Controlled construction and awaited interpretation boundaries block affected output until final adoption, reject changed final facts, and poison failed/unwound sessions. Legacy execution refuses controlled sessions. Row copying now reserves fallibly and refuses unapproved output before allocation. This does not add a native or whole-operation memory bound.
 
-## Workspace
+### Workspace
 
 ### [Unreleased]
 
@@ -1158,7 +1233,7 @@ None.
   experiment, with a failing-before/fixed-after regression. Public APIs are unchanged.
 - `zencodec-coroutine` delivers rows or metadata deposited during the future's final poll before reporting completion (`39662bdf`).
 
-## zencodec-media
+### zencodec-media
 
 ### [Unreleased]
 
@@ -1199,11 +1274,10 @@ None.
   after failure. Both fused session wrappers remain failed across a caught
   backend/stop unwind; a successful decoder reset still reopens the decoder.
 
-## zencodec
+### zencodec
 
 - Clarify that allocation preferences govern failure handling and do not imply separate success paths or a universal performance difference.
 
-## [Unreleased]
 
 - Add `CheckedCollection::decode_with` for adapter processing before the single
   publication decision. Preserve concrete transform errors, recoverable request

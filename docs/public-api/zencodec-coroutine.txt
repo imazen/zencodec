@@ -58,7 +58,7 @@ pub fn CoroutineContext::seek(&mut self, u64)
 pub fn CoroutineContext::set_details(&mut self, zencodec::output::DecodeDetails)
 pub fn CoroutineContext::set_info(&mut self, zencodec::info::ImageInfo)
 pub fn CoroutineContext::set_output_pixel_format(&mut self, zenpixels::color::PixelFormat)
-pub fn CoroutineContext::write_rows<'a>(&'a mut self, zencodec::traits::incremental::BatchMeta, &zenpixels::buffer::PixelView<'_>) -> impl core::future::future::Future<Output = core::result::Result<(), CoroutineError>> + 'a
+pub fn CoroutineContext::write_rows<'a>(&'a mut self, zencodec::traits::incremental::BatchMeta, &zenpixels::pixel::view::PixelView<'_>) -> impl core::future::future::Future<Output = core::result::Result<(), CoroutineError>> + 'a
 pub struct CoroutineDecoder<F, E>
 pub fn CoroutineDecoder<BoxFuture<E>, E>::boxed<Fut>(impl core::ops::function::FnOnce(CoroutineContext) -> Fut) -> Self where Fut: core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static
 pub fn CoroutineDecoder<BoxFuture<E>, E>::boxed_with_options<Fut>(usize, zencodec::source::AccessPattern, impl core::ops::function::FnOnce(CoroutineContext) -> Fut) -> Self where Fut: core::future::future::Future<Output = core::result::Result<zencodec::output_info::OutputInfo, E>> + core::marker::Send + 'static

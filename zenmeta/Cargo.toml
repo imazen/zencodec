@@ -5,9 +5,14 @@ edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0 OR MIT"
 description = "Shared image metadata inspection, retention and inventory implementation"
+categories = ["multimedia::images"]
+keywords = ["image", "exif", "xmp", "metadata", "gainmap"]
 repository = "https://github.com/imazen/zencodec"
 readme = "README.md"
 include = ["/src/**", "/README.md", "/CHANGELOG.md", "/PROVENANCE.md", "/LICENSE-*"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
@@ -21,7 +26,7 @@ xmp = ["dep:roxmltree"]
 
 [dependencies]
 zencodec = { path = "..", version = ">=0.2.0, <0.4.0", default-features = false }
-zenpixels = { version = ">=0.5.0, <0.6.0", default-features = false, features = ["icc"] }
+zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["icc"] }
 roxmltree = { version = "0.21.1", default-features = false, features = ["positions"], optional = true }
 
 [[test]]

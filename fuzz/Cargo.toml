@@ -51,7 +51,3 @@ path = "fuzz_targets/exif_author.rs"
 test = false
 doc = false
 bench = false
-
-# Standalone workspace: inherit the same pixel cohort as the codec traits.
-[patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "08f3753ff9a776c84a38269a6b750316946c6d14" }

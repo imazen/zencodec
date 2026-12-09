@@ -688,12 +688,12 @@ mod descriptor_diagnostics {
         let marker: alloc::sync::Arc<[u8]> = profile.into();
         let request = PixelFormat::new(
             SampleLayout::RGB8,
-            ColorSpace::Icc {
-                profile: marker.clone(),
-                color_channels: 3,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                marker.clone(),
+                3,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
         .unwrap();
         let failure = OperationError::OutputPixelFormat {

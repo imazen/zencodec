@@ -233,12 +233,10 @@ fn convert(
         if planes.iter().any(|p| p.format().sample() != SampleType::U8) {
             return Err(Refusal::Mapping);
         }
-        let [ys, us, vs] = [
-            planes[0].stride_bytes(),
-            planes[1].stride_bytes(),
-            planes[2].stride_bytes(),
-        ];
-        let [y, u, v] = [planes[0].data(), planes[1].data(), planes[2].data()];
+        let (y, ys) = planes[0].to_strided_bytes().map_err(|_| Refusal::Mapping)?;
+        let (u, us) = planes[1].to_strided_bytes().map_err(|_| Refusal::Mapping)?;
+        let (v, vs) = planes[2].to_strided_bytes().map_err(|_| Refusal::Mapping)?;
+        let (y, u, v): (&[u8], &[u8], &[u8]) = (&y, &u, &v);
         let mut scratch = Vec::new();
         scratch
             .try_reserve_exact(scratch_len)
@@ -306,20 +304,16 @@ fn convert(
             }
         }
     } else {
-        if planes
-            .iter()
-            .any(|p| p.format().sample() != SampleType::U16 || !p.stride_bytes().is_multiple_of(2))
-        {
-            return Err(Refusal::Mapping);
-        }
-        let [ys, us, vs] = [
-            planes[0].stride_bytes() / 2,
-            planes[1].stride_bytes() / 2,
-            planes[2].stride_bytes() / 2,
-        ];
-        let y: &[u16] = bytemuck::try_cast_slice(planes[0].data()).map_err(|_| Refusal::Mapping)?;
-        let u: &[u16] = bytemuck::try_cast_slice(planes[1].data()).map_err(|_| Refusal::Mapping)?;
-        let v: &[u16] = bytemuck::try_cast_slice(planes[2].data()).map_err(|_| Refusal::Mapping)?;
+        let (y, ys) = planes[0]
+            .to_strided_samples::<u16>()
+            .map_err(|_| Refusal::Mapping)?;
+        let (u, us) = planes[1]
+            .to_strided_samples::<u16>()
+            .map_err(|_| Refusal::Mapping)?;
+        let (v, vs) = planes[2]
+            .to_strided_samples::<u16>()
+            .map_err(|_| Refusal::Mapping)?;
+        let (y, u, v): (&[u16], &[u16], &[u16]) = (&y, &u, &v);
         let mut scratch = Vec::new();
         scratch
             .try_reserve_exact(scratch_len)

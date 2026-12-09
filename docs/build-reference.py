@@ -17,13 +17,9 @@ env["RUSTDOCFLAGS"] = (env.get("RUSTDOCFLAGS", "") + " -D warnings --default-the
 if not (root / "Cargo.lock").exists():
     subprocess.run(["cargo", "metadata", "--all-features", "--format-version", "1"],
                    cwd=root, env=env, stdout=subprocess.DEVNULL, check=True)
-renderer_lock = root / "zencodec-render/Cargo.lock"
-if not renderer_lock.exists():
-    shutil.copyfile(root / "zencodec-render/dependencies.lock", renderer_lock)
-for selection in [["--workspace"], ["--manifest-path", "zencodec-render/Cargo.toml"]]:
-    subprocess.run(["cargo", "doc", *selection, "--all-features", "--no-deps",
-                    "--locked", "--target-dir", str(target)],
-                   cwd=root, env=env, check=True)
+subprocess.run(["cargo", "doc", "--workspace", "--all-features", "--no-deps",
+                "--locked", "--target-dir", str(target)],
+               cwd=root, env=env, check=True)
 packages = ["zencodec", "zencodec-io", "zencodec-coroutine", "zenmeta",
             "zencodec-testkit", "zencodec-media", "zencodec-media-testkit", "zencodec-render"]
 for package in packages:

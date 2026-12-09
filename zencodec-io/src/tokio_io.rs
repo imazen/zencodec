@@ -1866,7 +1866,7 @@ impl ChannelRowSink {
             PixelBuf::new(width, height, descriptor.clone())?,
             metadata.clone(),
         ));
-        Ok(pixels.as_view_mut().with_hdr(metadata.hdr))
+        Ok(pixels.as_view_mut().with_hdr(metadata.hdr.clone()))
     }
 }
 

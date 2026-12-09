@@ -720,14 +720,7 @@ fn registry_job_uses_the_shared_planned_driver_without_a_caller_bridge() {
     let s = Setup::new();
     let codecs = zencodec::CodecSet::new().with_encoder(Config(s.job()));
     let bytes = [7; 12];
-    let pixels = PixelView::new_with_format_cow(
-        &bytes,
-        2,
-        2,
-        6,
-        zenpixels::FormatCow::from_owned(PixelFormat::RGB8_DISPLAY_P3),
-    )
-    .unwrap();
+    let pixels = PixelView::new(&bytes, 2, 2, 6, PixelFormat::RGB8_DISPLAY_P3).unwrap();
     let mut output = Vec::new();
     let done = registry_job_to_writer(
         &codecs,
@@ -758,14 +751,7 @@ fn retained_raster_rows_reach_native_push_without_copying_or_padding_changes() {
         for batch in [1, 2] {
             let setup = Setup::new();
             let bytes = [1, 2, 3, 4, 5, 6, 99, 98, 97, 7, 8, 9, 10, 11, 12];
-            let pixels = PixelView::new_with_format_cow(
-                &bytes,
-                2,
-                2,
-                9,
-                zenpixels::FormatCow::from_owned(PixelFormat::RGB8_DISPLAY_P3),
-            )
-            .unwrap();
+            let pixels = PixelView::new(&bytes, 2, 2, 9, PixelFormat::RGB8_DISPLAY_P3).unwrap();
             let expected = (0..2)
                 .map(|row| pixels.row(row).as_ptr() as usize)
                 .collect::<Vec<_>>();

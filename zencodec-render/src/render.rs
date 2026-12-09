@@ -10,8 +10,8 @@ use zencodec::{
     storage::{BudgetError, SharedStorage, StorageBudget},
 };
 use zenpixels::{
-    Cicp, ColorOrigin, ColorSpace, FormatCow, HdrMetadata, PixelFormat, PixelRect, PixelView,
-    Primaries, RenderingIntent, SignalRange, Transfer,
+    Cicp, ColorOrigin, ColorSpace, HdrMetadata, PixelFormat, PixelRect, PixelView, Primaries,
+    RenderingIntent, SignalRange, Transfer,
 };
 use zenpixels_convert::{
     CmsBackend, CmsBinding, CmsChoice, CmsQuote, ColorServices, ConvertError, ConvertPolicy,
@@ -47,7 +47,7 @@ impl Default for RenderRequest {
             target: ColorTarget::Named(Cicp::new(1, 13, 0, true)),
             required: PixelFormat::RGBA8_SRGB,
             region: None,
-            conversion: ConvertPolicy::permissive(),
+            conversion: ConvertPolicy::canvas_render(),
         }
     }
 }
@@ -136,19 +136,19 @@ struct Color {
 }
 impl PackedImageOwner for Color {
     fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
-        let mut pixels = PixelView::new_with_format_cow(
+        let mut pixels = PixelView::new(
             bytemuck::cast_slice(self.data.as_slice()),
             self.width,
             self.rows,
             self.stride,
-            FormatCow::Borrowed(&self.format),
+            &self.format,
         )
         .map_err(|cause| {
             At::wrap(OutputError::Mapping(zencodec::frame::MapError::Backend(
                 Box::new(cause),
             )))
         })?
-        .with_hdr(self.hdr);
+        .with_hdr(self.hdr.clone());
         if let Some(origin) = &self.origin {
             pixels = pixels.with_origin(origin);
         }
@@ -276,22 +276,11 @@ impl Renderer {
                     SignalRange::Narrow
                 };
                 if layout.order().is_gray_family() {
-                    ColorSpace::Gray {
-                        transfer,
-                        alpha,
-                        range,
-                        diffuse_white: None,
-                    }
+                    ColorSpace::gray(transfer, range, alpha, None)
                 } else {
                     let primaries = Primaries::from_cicp(cicp.color_primaries)
                         .ok_or_else(|| Box::new(At::wrap(ConvertError::UnsupportedRoute)))?;
-                    ColorSpace::Rgb {
-                        primaries,
-                        transfer,
-                        alpha,
-                        range,
-                        diffuse_white: None,
-                    }
+                    ColorSpace::rgb(primaries, transfer, range, alpha, None)
                 }
             }
             ColorTarget::Icc(profile) => ColorSpace::from_icc(

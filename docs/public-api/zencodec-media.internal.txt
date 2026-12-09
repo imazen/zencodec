@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           21
-#   trait roster entries (type × trait)        35
+#   trait roster entries (type × trait)        33
 #
 # per-module pub lines:
 #   container                         5
@@ -44,7 +44,7 @@ pub fn track::CodecId::assert_fields_are_eq(&self)
 pub fn track::CodecTag::assert_fields_are_eq(&self)
 pub fn track::VideoTrackInfo::assert_fields_are_eq(&self)
 
-## trait impls (35 types)
+## trait impls (33 types)
 
 container::MuxHint: TrivialClone
 container::MuxOffer: TrivialClone
@@ -76,8 +76,6 @@ timeline::EditRate: TrivialClone
 timeline::EditSegment: TrivialClone
 timeline::TimingEvidence: TrivialClone
 timeline::TrimTreatment: TrivialClone
-track::AudioTrackInfo: TrivialClone
 track::ChannelOrder: TrivialClone
 track::TrackError: TrivialClone
 track::TrackKind: TrivialClone
-track::VideoTrackInfo: TrivialClone

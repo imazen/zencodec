@@ -6,38 +6,38 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-media.txt 733 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 56 lines (56 hidden + 0 excluded-feature)
+# files: zencodec-media.txt 732 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 54 lines (54 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                12
-#   pub types (struct/enum/trait/alias)       103
+#   pub types (struct/enum/trait/alias)       102
 #   pub consts/statics                         54
 #   free functions                             11
 #   inherent methods                          181
 #   struct fields                             112
 #   enum variants                             125
-#   re-exports                                 28
-#   trait roster entries (type × trait)       291
+#   re-exports                                 30
+#   trait roster entries (type × trait)       286
 #   conditional trait impls (verbatim)          3
 #   auto-trait-complete types                  58
-#   auto-trait exceptions                      22
+#   auto-trait exceptions                      21
 #
 # per-module pub lines:
 #   (root)                           62
 #   adapt                            27
 #   container                       105
-#   frame                            17
+#   frame                            16
 #   limits                           16
 #   packet                           55
 #   policy                            9
-#   registry                        104
+#   registry                        106
 #   resources                        18
 #   session                          93
 #   timeline                         58
 #   track                            62
 
-## items (626 lines)
+## items (627 lines)
 
 pub mod zencodec_media
 pub mod adapt
@@ -63,11 +63,11 @@ pub fn adapt::VideoAnimationDecoder<D, C, R>::demuxer(&self) -> &D
 pub fn adapt::VideoAnimationDecoder<D, C, R>::frames_decoded(&self) -> u64
 pub fn adapt::VideoAnimationDecoder<D, C, R>::new(alloc::rcs::arc::Arc<[u8]>, D, C, R, zencodec::animation::FrameDuration, usize) -> Self
 pub trait adapt::CaptureFrame
-pub fn adapt::CaptureFrame::capture(&mut self, &zenpixels::buffer::PixelView<'_>, &session::CodecConfig, zencodec::frame::FrameTiming) -> core::result::Result<zencodec::frame_storage::Frame, zencodec::traits::BoxedError>
+pub fn adapt::CaptureFrame::capture(&mut self, &zenpixels::pixel::view::PixelView<'_>, &session::CodecConfig, zencodec::frame::FrameTiming) -> core::result::Result<zencodec::frame_storage::Frame, zencodec::traits::BoxedError>
 pub fn adapt::CaptureFrame::validate_input(&self, &zenpixels::color::PixelFormat, &session::CodecConfig) -> core::result::Result<(), zencodec::traits::BoxedError>
 pub trait adapt::RenderFrame
 pub fn adapt::RenderFrame::canvas_pixel_format(&self, &track::TrackInfo) -> core::result::Result<zenpixels::color::PixelFormat, zencodec::traits::BoxedError>
-pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::buffer::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
+pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
 pub mod container
 pub use container::AccessPattern
 pub use container::ByteRange
@@ -195,16 +195,15 @@ pub use frame::FrameInterpretation
 pub use frame::FrameTiming
 pub use frame::MapError
 pub use frame::MappedPlanes
+pub use frame::OwnedPlanes
 pub use frame::Picture
 pub use frame::PixelRect
+pub use frame::PlanarBuf
 pub use frame::PlanarLayout
 pub use frame::PlanarView
 pub use frame::PlaneFormat
 pub use frame::PlaneRole
 pub use frame::Presentation
-pub struct frame::OwnedPlanes
-pub fn frame::OwnedPlanes::new(alloc::vec::Vec<zenpixels::buffer::PlaneBuf>) -> Self
-pub fn frame::OwnedPlanes::planes(&self) -> &[zenpixels::buffer::PlaneBuf]
 pub mod limits
 #[non_exhaustive] pub struct limits::MediaLimitExceeded
 pub limits::MediaLimitExceeded::kind: zencodec::limits::LimitKind
@@ -367,7 +366,9 @@ pub const fn registry::ProbeLimits::new(usize, u32) -> Self
 pub registry::VideoDecodeNeeds::accepted_layouts: alloc::rcs::arc::Arc<[zenpixels::layout::PlanarLayout]>
 pub registry::VideoDecodeNeeds::max_held_pictures: usize
 pub registry::VideoDecodeNeeds::maximum_coded_extent: (u32, u32)
+pub fn registry::VideoDecodeNeeds::negotiate_layout(&self, &zenpixels::layout::PlanarLayout, zencodec::plane::PlanarNegotiationPolicy) -> core::option::Option<zenpixels::layout::PlanarLayout>
 pub fn registry::VideoDecodeNeeds::new((u32, u32), usize) -> Self
+pub fn registry::VideoDecodeNeeds::with_accepted_layouts(self, impl core::convert::Into<alloc::rcs::arc::Arc<[zenpixels::layout::PlanarLayout]>>) -> Self
 #[non_exhaustive] pub struct registry::VideoDecodePlan
 pub registry::VideoDecodePlan::config: session::CodecConfig
 pub registry::VideoDecodePlan::is_send: bool
@@ -666,7 +667,7 @@ pub const fn track::VideoTrackInfo::new(u32, u32) -> Self
 pub const fn track::VideoTrackInfo::with_color(self, zenpixels::cicp::Cicp) -> Self
 pub const fn track::VideoTrackInfo::with_display(self, u32, u32) -> Self
 
-## trait impls (81 types)
+## trait impls (80 types)
 
 adapt::AdaptError<A, B>: Debug, Display
 adapt::Gray8: Clone, Debug, Default, adapt::CaptureFrame, adapt::RenderFrame
@@ -690,7 +691,6 @@ container::SeekScope: Clone, Copy, Debug, Eq, PartialEq
 container::SeekStatus: Clone, Copy, Debug, Eq, PartialEq
 container::SeekTarget: Clone, Copy, Debug
 container::SeekableDemuxerShim<D>: container::Demuxer, container::DynDemuxer
-frame::OwnedPlanes: Clone, Debug, zencodec::frame_storage::Picture
 limits::MediaLimitExceeded: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 limits::MediaLimits: Clone, Copy, Debug, Default, Eq, PartialEq
 packet::Discard: Clone, Copy, Debug, Eq, PartialEq
@@ -740,7 +740,7 @@ timeline::TimelineError: Debug, Display, Error
 timeline::TimingEvidence: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 timeline::TrackTiming: Clone, Debug, Default, Eq, PartialEq
 timeline::TrimTreatment: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
-track::AudioTrackInfo: Clone, Copy, Debug, Eq, PartialEq
+track::AudioTrackInfo: Clone, Debug, Eq, PartialEq
 track::ChannelOrder: Clone, Copy, Debug, Eq, PartialEq
 track::CodecId: Clone, Debug, Eq, Hash, PartialEq
 track::CodecTag: Clone, Debug, Eq, Hash, PartialEq
@@ -748,7 +748,7 @@ track::TrackError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 track::TrackInfo: Clone, Debug
 track::TrackInfoBuilder: Clone, Debug
 track::TrackKind: Clone, Copy, Debug, Eq, Hash, PartialEq
-track::VideoTrackInfo: Clone, Copy, Debug, Eq, PartialEq
+track::VideoTrackInfo: Clone, Debug, Eq, PartialEq
 impl<A, B> core::error::Error for adapt::AdaptError<A, B> where A: core::error::Error + 'static, B: core::error::Error + 'static
 impl<E, M, P> zencodec::traits::encoder::AnimationFrameEncoder for adapt::AnimationVideoEncoder<E, M, P> where E: session::VideoEncoder + core::marker::Send, M: container::Muxer + core::marker::Send, P: adapt::CaptureFrame + core::marker::Send
 impl<D, C, R> zencodec::traits::decoder::AnimationFrameDecoder for adapt::VideoAnimationDecoder<D, C, R> where D: container::Demuxer + core::marker::Send, C: session::VideoDecoder + core::marker::Send, R: adapt::RenderFrame + core::marker::Send
@@ -764,7 +764,6 @@ container::DemuxStage<'a, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindS
 container::DemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::MuxerShim<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::SeekableDemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
-frame::OwnedPlanes: !RefUnwindSafe !UnwindSafe
 policy::Error: !RefUnwindSafe !UnwindSafe
 policy::VideoPolicyDecoder<D, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 registry::MediaError: !RefUnwindSafe !UnwindSafe

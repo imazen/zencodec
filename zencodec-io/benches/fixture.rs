@@ -211,14 +211,7 @@ pub fn coroutine_sequential(strip_rows: u32) -> Coro {
                 let rows = (h - y).min(strip_rows);
                 let n = rows as usize * row;
                 ctx.read_exact(&mut strip[..n]).await?;
-                let s = PixelView::new_with_format_cow(
-                    &strip[..n],
-                    w,
-                    rows,
-                    row,
-                    zenpixels::FormatCow::from_owned(DESC),
-                )
-                .unwrap();
+                let s = PixelView::new(&strip[..n], w, rows, row, DESC).unwrap();
                 ctx.write_rows(BatchMeta::final_rows(y), &s).await?;
                 y += rows;
             }
@@ -247,14 +240,7 @@ pub fn coroutine_ranges(strip_rows: u32) -> Coro {
                 let n = rows as usize * row;
                 let at = HEADER as u64 + y as u64 * row as u64;
                 ctx.read_exact_at(at, &mut strip[..n]).await?;
-                let s = PixelView::new_with_format_cow(
-                    &strip[..n],
-                    w,
-                    rows,
-                    row,
-                    zenpixels::FormatCow::from_owned(DESC),
-                )
-                .unwrap();
+                let s = PixelView::new(&strip[..n], w, rows, row, DESC).unwrap();
                 ctx.write_rows(BatchMeta::final_rows(y), &s).await?;
                 y += rows;
             }
@@ -281,7 +267,7 @@ pub fn coroutine_controlled(strip_rows: u32, input_cap: usize, admitted: bool) -
                 let rows = (h - y).min(strip_rows);
                 let n = rows as usize * row;
                 ctx.read_exact(&mut strip[..n]).await?;
-                ctx.write_rows(BatchMeta::final_rows(y), &PixelView::new_with_format_cow(&strip[..n], w, rows, row, zenpixels::FormatCow::from_owned(DESC)).unwrap()).await?;
+                ctx.write_rows(BatchMeta::final_rows(y), &PixelView::new(&strip[..n], w, rows, row, DESC).unwrap()).await?;
                 y += rows;
             }
             Ok(OutputInfo::full_decode(w, h, DESC))
