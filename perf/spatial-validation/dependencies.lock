@@ -361,7 +361,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jxl-encoder"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=db98054d19e0d0e167b23379dfe1e4a3c0ed1298#db98054d19e0d0e167b23379dfe1e4a3c0ed1298"
+source = "git+https://github.com/imazen/jxl-encoder?rev=21b586c18b8d1a63ef7e3d72a222c533862ba7a6#21b586c18b8d1a63ef7e3d72a222c533862ba7a6"
 dependencies = [
  "archmage",
  "bytemuck",
@@ -379,7 +379,7 @@ dependencies = [
 [[package]]
 name = "jxl-encoder-macros"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=db98054d19e0d0e167b23379dfe1e4a3c0ed1298#db98054d19e0d0e167b23379dfe1e4a3c0ed1298"
+source = "git+https://github.com/imazen/jxl-encoder?rev=21b586c18b8d1a63ef7e3d72a222c533862ba7a6#21b586c18b8d1a63ef7e3d72a222c533862ba7a6"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "jxl-encoder-simd"
 version = "0.5.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=db98054d19e0d0e167b23379dfe1e4a3c0ed1298#db98054d19e0d0e167b23379dfe1e4a3c0ed1298"
+source = "git+https://github.com/imazen/jxl-encoder?rev=21b586c18b8d1a63ef7e3d72a222c533862ba7a6#21b586c18b8d1a63ef7e3d72a222c533862ba7a6"
 dependencies = [
  "archmage",
  "libm",
@@ -1022,7 +1022,7 @@ dependencies = [
 [[package]]
 name = "zenjxl"
 version = "0.3.0"
-source = "git+https://github.com/imazen/zenjxl?rev=b57a965754940650a39157ba257474ace6ff943f#b57a965754940650a39157ba257474ace6ff943f"
+source = "git+https://github.com/imazen/zenjxl?rev=1e9618ec87ac134edea2c8eea681e8dcc968300d#1e9618ec87ac134edea2c8eea681e8dcc968300d"
 dependencies = [
  "bytemuck",
  "enough",
@@ -1041,7 +1041,7 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder"
 version = "0.4.0"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21#091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=e2700cdecf47cf1b98259f99c7303ca429dc8d59#e2700cdecf47cf1b98259f99c7303ca429dc8d59"
 dependencies = [
  "aligned-vec",
  "archmage",
@@ -1064,7 +1064,7 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder-macros"
 version = "0.3.9"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21#091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=e2700cdecf47cf1b98259f99c7303ca429dc8d59#e2700cdecf47cf1b98259f99c7303ca429dc8d59"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1074,7 +1074,7 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder-simd"
 version = "0.3.9"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21#091c976f4a7b0796efb87c5c5fd9cb0dff8cdf21"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=e2700cdecf47cf1b98259f99c7303ca429dc8d59#e2700cdecf47cf1b98259f99c7303ca429dc8d59"
 dependencies = [
  "archmage",
  "pastey",
@@ -1091,7 +1091,7 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=12a0f5bb1a8f924c467194f42a6543da6f5e52dc#12a0f5bb1a8f924c467194f42a6543da6f5e52dc"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "bytemuck",
  "rgb",
@@ -1101,7 +1101,7 @@ dependencies = [
 [[package]]
 name = "zenpixels-convert"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=12a0f5bb1a8f924c467194f42a6543da6f5e52dc#12a0f5bb1a8f924c467194f42a6543da6f5e52dc"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "archmage",
  "bytemuck",

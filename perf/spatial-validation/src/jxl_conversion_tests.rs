@@ -240,11 +240,7 @@ fn native_cmyk_finalization_origin_cannot_replace_missing_current_profile() {
     let origin = ColorOrigin::from_icc(icc(&buffer));
     let unprofiled_format = PixelFormat::new(
         buffer.format().layout(),
-        ColorSpace::Cmyk {
-            inverted: true,
-            alpha: AlphaMode::None,
-            icc: None,
-        },
+        ColorSpace::cmyk(true, AlphaMode::None, None),
     )
     .unwrap();
     let width = buffer.width();

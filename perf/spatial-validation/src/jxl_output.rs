@@ -87,19 +87,15 @@ pub fn adopt(
     let color_space = if order.is_cmyk_family() {
         // Native JXL values have reversed ink polarity. An ICC profile alone
         // does not declare this; preserve it in the converter's format input.
-        ColorSpace::Cmyk {
-            inverted: true,
-            alpha: AlphaMode::None,
-            icc: Some(Arc::<[u8]>::from(icc)),
-        }
+        ColorSpace::cmyk(true, AlphaMode::None, Some(Arc::<[u8]>::from(icc)))
     } else {
         let color_channels = if order.is_gray_family() { 1 } else { 3 };
-        ColorSpace::Icc {
-            profile: Arc::<[u8]>::from(icc),
+        ColorSpace::icc(
+            Arc::<[u8]>::from(icc),
             color_channels,
             alpha,
-            intent: RenderingIntent::RelativeColorimetric,
-        }
+            RenderingIntent::RelativeColorimetric,
+        )
     };
     let pixel_format = PixelFormat::new(sample_layout, color_space)?;
     let pixels = PixelBuf::from_storage_parts(

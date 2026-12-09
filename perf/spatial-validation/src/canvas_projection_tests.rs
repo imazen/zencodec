@@ -522,13 +522,13 @@ fn synthetic_with_grid(
     interpretation.timing = Some(zencodec::frame::FrameTiming::default());
     let format = PixelFormat::new(
         SampleLayout::try_new(SampleType::F32, ChannelOrder::Rgba).unwrap(),
-        ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: AlphaMode::Premultiplied,
-            diffuse_white: None,
-        },
+        ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Linear,
+            SignalRange::Full,
+            AlphaMode::Premultiplied,
+            None,
+        ),
     )
     .unwrap();
     let stride = width as usize * 16 + 16;

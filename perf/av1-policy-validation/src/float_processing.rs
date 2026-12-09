@@ -245,10 +245,10 @@ fn qualify_gamma(samples: &[[f32; 3]], width: u32, rows: u32) -> GammaTrace {
 pub(super) fn qualify(source: PixelView<'_>) -> Measurements {
     let linear = convert(&source, true, false, source.height()).active();
     assert_eq!(
-        ConvertPolicy::default().gamut,
+        ConvertPolicy::default().gamut(),
         GamutPolicy::PreserveExtended
     );
-    assert_eq!(ConvertPolicy::permissive().gamut, GamutPolicy::Clip);
+    assert_eq!(ConvertPolicy::permissive().gamut(), GamutPolicy::Clip);
     let clipped = convert(&source, true, true, source.height()).active();
     assert!(clipped.iter().flatten().all(|v| (0.0..=1.0).contains(v)));
     for batch in [1, 2, 4] {

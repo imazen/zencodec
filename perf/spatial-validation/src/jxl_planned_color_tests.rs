@@ -241,11 +241,7 @@ fn native_output_plan_admission_and_interpretation_refusal_release_destination()
             let pool = StorageBudget::new(256 * 1024 * 1024, 1);
             let changed_format = PixelFormat::new(
                 pixels.format().layout(),
-                zenpixels::ColorSpace::Cmyk {
-                    inverted: true,
-                    alpha: zenpixels::AlphaMode::None,
-                    icc: None,
-                },
+                zenpixels::ColorSpace::cmyk(true, zenpixels::AlphaMode::None, None),
             )
             .unwrap();
             let changed = pixels.clone().with_format(&changed_format).unwrap();

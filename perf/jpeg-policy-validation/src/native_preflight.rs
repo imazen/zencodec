@@ -158,12 +158,12 @@ fn current_color_context_is_checked_before_startup() {
         ));
     let matching = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: profile.into(),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::default(),
-        },
+        ColorSpace::icc(
+            profile.into(),
+            3,
+            AlphaMode::None,
+            RenderingIntent::default(),
+        ),
     )
     .unwrap();
     let bt2020_profile = match SynthesizedIcc::for_cicp(zencodec::Cicp::new(9, 13, 0, true)) {
@@ -172,12 +172,12 @@ fn current_color_context_is_checked_before_startup() {
     };
     let bt2020_icc = PixelFormat::new(
         SampleLayout::RGB8,
-        ColorSpace::Icc {
-            profile: bt2020_profile.into(),
-            color_channels: 3,
-            alpha: AlphaMode::None,
-            intent: RenderingIntent::default(),
-        },
+        ColorSpace::icc(
+            bt2020_profile.into(),
+            3,
+            AlphaMode::None,
+            RenderingIntent::default(),
+        ),
     )
     .unwrap();
     let linear_p3 = PixelFormat::RGB8_DISPLAY_P3
