@@ -196,10 +196,7 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         SampleLayout::GRAY16
             .try_with_packing(BitPacking::U10_LSB)
             .unwrap(),
-        ColorSpace::Untagged {
-            total_channels: 1,
-            alpha: AlphaMode::None,
-        },
+        ColorSpace::untagged(1, AlphaMode::None),
     )
     .unwrap();
     let comp = GainMapComponent::new(

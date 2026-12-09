@@ -403,30 +403,30 @@ impl Frame {
         self.validate_interpretation()?;
         let expected_planes = self.interpretation.layout.plane_count();
         if expected_planes == 0 || expected_planes > 255 {
-            return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
-                expected: expected_planes,
-                actual: expected_planes,
-            }));
+            return Err(MapError::Layout(LayoutError::plane_count_mismatch(
+                expected_planes,
+                expected_planes,
+            )));
         }
 
         // Zero-Box fast path for always-resident CPU owners (e.g. `OwnedPlanes`).
         if let Some(count) = self.picture.direct_plane_count() {
             check(pulse)?;
             if count != expected_planes {
-                return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
-                    expected: expected_planes,
-                    actual: count,
-                }));
+                return Err(MapError::Layout(LayoutError::plane_count_mismatch(
+                    expected_planes,
+                    count,
+                )));
             }
             if count <= MAX_INLINE_PLANES {
                 let first = self.picture.plane_view(0).ok_or(MapError::Layout(
-                    LayoutError::PlaneIndexOutOfBounds { index: 0, count },
+                    LayoutError::plane_index_out_of_bounds(0, count),
                 ))?;
                 self.validate_plane(0, &first)?;
                 let mut planes = [first; MAX_INLINE_PLANES];
                 for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
                     let plane = self.picture.plane_view(index).ok_or(MapError::Layout(
-                        LayoutError::PlaneIndexOutOfBounds { index, count },
+                        LayoutError::plane_index_out_of_bounds(index, count),
                     ))?;
                     self.validate_plane(index, &plane)?;
                     *slot = plane;
@@ -436,7 +436,7 @@ impl Frame {
             let mut planes = Vec::with_capacity(count);
             for index in 0..count {
                 let plane = self.picture.plane_view(index).ok_or(MapError::Layout(
-                    LayoutError::PlaneIndexOutOfBounds { index, count },
+                    LayoutError::plane_index_out_of_bounds(index, count),
                 ))?;
                 self.validate_plane(index, &plane)?;
                 planes.push(plane);
@@ -447,23 +447,22 @@ impl Frame {
         let mapped = self.map_controlled(pulse)?;
         let count = mapped.plane_count();
         if count == 0 || count > 255 {
-            return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
-                expected: expected_planes,
-                actual: count,
-            }));
+            return Err(MapError::Layout(LayoutError::plane_count_mismatch(
+                expected_planes,
+                count,
+            )));
         }
         if count <= MAX_INLINE_PLANES {
             let first =
                 mapped
                     .plane(0)
-                    .ok_or(MapError::Layout(LayoutError::PlaneIndexOutOfBounds {
-                        index: 0,
-                        count,
-                    }))?;
+                    .ok_or(MapError::Layout(LayoutError::plane_index_out_of_bounds(
+                        0, count,
+                    )))?;
             let mut planes = [first; MAX_INLINE_PLANES];
             for (index, slot) in planes.iter_mut().enumerate().take(count).skip(1) {
                 *slot = mapped.plane(index).ok_or(MapError::Layout(
-                    LayoutError::PlaneIndexOutOfBounds { index, count },
+                    LayoutError::plane_index_out_of_bounds(index, count),
                 ))?;
             }
             return self.finish_with_planar(&planes[..count], callback);
@@ -471,7 +470,7 @@ impl Frame {
         let mut planes = Vec::with_capacity(count);
         for index in 0..count {
             planes.push(mapped.plane(index).ok_or(MapError::Layout(
-                LayoutError::PlaneIndexOutOfBounds { index, count },
+                LayoutError::plane_index_out_of_bounds(index, count),
             ))?);
         }
         self.finish_with_planar(&planes, callback)
@@ -625,17 +624,14 @@ impl Frame {
         let mapped = self.picture.map()?;
         check(pulse)?;
         if mapped.plane_count() != interpretation.layout.plane_count() {
-            return Err(MapError::Layout(LayoutError::PlaneCountMismatch {
-                expected: interpretation.layout.plane_count(),
-                actual: mapped.plane_count(),
-            }));
+            return Err(MapError::Layout(LayoutError::plane_count_mismatch(
+                interpretation.layout.plane_count(),
+                mapped.plane_count(),
+            )));
         }
         for index in 0..interpretation.layout.planes().len() {
             let plane = mapped.plane(index).ok_or(MapError::Layout(
-                LayoutError::PlaneIndexOutOfBounds {
-                    index,
-                    count: mapped.plane_count(),
-                },
+                LayoutError::plane_index_out_of_bounds(index, mapped.plane_count()),
             ))?;
             self.validate_plane(index, &plane)?;
         }
@@ -726,13 +722,13 @@ mod tests {
         let (y, cb, cr) = make_yuv420_planes(8, 6);
         let a_fmt = PlaneFormat::new(PlaneRole::Alpha, SampleType::U8);
         let a = PlaneBuf::from_samples(vec![200u8; 48], 8, 6, a_fmt).unwrap();
-        let color = ColorSpace::Rgb {
-            primaries: Primaries::Bt709,
-            transfer: Transfer::Srgb,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::Premultiplied,
-            diffuse_white: None,
-        };
+        let color = ColorSpace::rgb(
+            Primaries::Bt709,
+            Transfer::Srgb,
+            SignalRange::Narrow,
+            AlphaMode::Premultiplied,
+            None,
+        );
         let planar =
             PlanarBuf::new_with_crop_origin(8, 6, (0, 0), ChromaSiting::Left, vec![y, cb, cr, a])
                 .unwrap()
@@ -816,13 +812,13 @@ mod tests {
         let mut geom = FrameGeometry::full(10, 8);
         geom.crop = PixelRect::new(1, 3, 5, 4);
         let cicp = Cicp::new(9, 16, 9, false);
-        let color = ColorSpace::Rgb {
-            primaries: Primaries::Bt2020,
-            transfer: Transfer::Pq,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::Straight,
-            diffuse_white: None,
-        };
+        let color = ColorSpace::rgb(
+            Primaries::Bt2020,
+            Transfer::Pq,
+            SignalRange::Narrow,
+            AlphaMode::Straight,
+            None,
+        );
         let interp = FrameInterpretation::new(geom, layout)
             .with_color(ColorClaim::new(None, None, Some(cicp)))
             .with_color_space(color.clone())

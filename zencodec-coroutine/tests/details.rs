@@ -428,12 +428,12 @@ fn distinct_icc_interpretation_after_adoption_fails_before_rows() {
         bytes[82] = id;
         PixelFormat::new(
             SampleLayout::GRAY8,
-            ColorSpace::Icc {
-                profile: Arc::from(bytes),
-                color_channels: 1,
-                alpha: AlphaMode::None,
-                intent: RenderingIntent::RelativeColorimetric,
-            },
+            ColorSpace::icc(
+                Arc::from(bytes),
+                1,
+                AlphaMode::None,
+                RenderingIntent::RelativeColorimetric,
+            ),
         )
         .unwrap()
     };

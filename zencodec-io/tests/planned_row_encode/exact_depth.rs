@@ -953,12 +953,7 @@ fn full_range_color_and_alpha_depth_reach_native_begin_and_rows_independently() 
 #[test]
 fn contradictory_layout_alpha_or_range_refused_at_format_construction() {
     use zenpixels::{AlphaMode, ColorError, ColorSpace, SampleLayout, Transfer};
-    let gray = ColorSpace::Gray {
-        transfer: Transfer::Srgb,
-        range: SignalRange::Full,
-        alpha: AlphaMode::None,
-        diffuse_white: None,
-    };
+    let gray = ColorSpace::gray(Transfer::Srgb, SignalRange::Full, AlphaMode::None, None);
     for (result, expected) in [
         (
             PixelFormat::new(SampleLayout::RGB8, gray),

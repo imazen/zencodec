@@ -223,7 +223,7 @@ impl DecodedGainMap {
             ChannelOrder::Rgb => 3,
             _ => return Err(GainMapIngestError::Layout),
         };
-        if !matches!(spec.color(), ColorSpace::Untagged { total_channels: count, alpha: AlphaMode::None } if *count == channels)
+        if !matches!(spec.color(), ColorSpace::Untagged { total_channels: count, alpha: AlphaMode::None, .. } if *count == channels)
             || pixels.width() == 0
             || pixels.height() == 0
         {
@@ -319,10 +319,7 @@ mod tests {
 
         let untagged_gray8 = PixelFormat::new_const(
             SampleLayout::GRAY8,
-            ColorSpace::Untagged {
-                total_channels: 1,
-                alpha: AlphaMode::None,
-            },
+            ColorSpace::untagged(1, AlphaMode::None),
         );
         let gray8 = PixelBuf::from_bytes(vec![128; 4], 2, 2, untagged_gray8.clone()).unwrap();
         let gm = DecodedGainMap::try_new(gray8, info.clone()).unwrap();

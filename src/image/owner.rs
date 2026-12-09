@@ -360,12 +360,12 @@ mod tests {
                 icc[36..40].copy_from_slice(b"acsp");
                 PixelFormat::new(
                     zenpixels::SampleLayout::RGB8,
-                    zenpixels::ColorSpace::Icc {
-                        profile: Arc::from(icc),
-                        color_channels: 3,
-                        alpha: AlphaMode::None,
-                        intent: zenpixels::RenderingIntent::RelativeColorimetric,
-                    },
+                    zenpixels::ColorSpace::icc(
+                        Arc::from(icc),
+                        3,
+                        AlphaMode::None,
+                        zenpixels::RenderingIntent::RelativeColorimetric,
+                    ),
                 )
                 .unwrap()
             } else if mode == 2 {

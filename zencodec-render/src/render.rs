@@ -276,22 +276,11 @@ impl Renderer {
                     SignalRange::Narrow
                 };
                 if layout.order().is_gray_family() {
-                    ColorSpace::Gray {
-                        transfer,
-                        alpha,
-                        range,
-                        diffuse_white: None,
-                    }
+                    ColorSpace::gray(transfer, range, alpha, None)
                 } else {
                     let primaries = Primaries::from_cicp(cicp.color_primaries)
                         .ok_or_else(|| Box::new(At::wrap(ConvertError::UnsupportedRoute)))?;
-                    ColorSpace::Rgb {
-                        primaries,
-                        transfer,
-                        alpha,
-                        range,
-                        diffuse_white: None,
-                    }
+                    ColorSpace::rgb(primaries, transfer, range, alpha, None)
                 }
             }
             ColorTarget::Icc(profile) => ColorSpace::from_icc(

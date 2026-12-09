@@ -47,12 +47,12 @@ impl PackedImageOwner for Owner {
                 };
                 PixelFormat::new(
                     zenpixels::SampleLayout::RGB8,
-                    ColorSpace::Icc {
-                        profile: Arc::from(profile.as_ref()),
-                        color_channels: 3,
-                        alpha: zenpixels::AlphaMode::None,
-                        intent: zenpixels::RenderingIntent::RelativeColorimetric,
-                    },
+                    ColorSpace::icc(
+                        Arc::from(profile.as_ref()),
+                        3,
+                        zenpixels::AlphaMode::None,
+                        zenpixels::RenderingIntent::RelativeColorimetric,
+                    ),
                 )
                 .unwrap()
             } else {

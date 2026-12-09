@@ -318,23 +318,12 @@ impl RenderFrame for VideoRenderPlan {
         let transfer = Transfer::from_cicp(cicp.transfer_characteristics)
             .ok_or_else(|| box_err(MediaBridgeError::Convert(ConvertError::UnsupportedRoute)))?;
         let src_color = if is_mono {
-            ColorSpace::Gray {
-                transfer,
-                range,
-                alpha,
-                diffuse_white: None,
-            }
+            ColorSpace::gray(transfer, range, alpha, None)
         } else {
             let primaries = Primaries::from_cicp(cicp.color_primaries).ok_or_else(|| {
                 box_err(MediaBridgeError::Convert(ConvertError::UnsupportedRoute))
             })?;
-            ColorSpace::Rgb {
-                primaries,
-                transfer,
-                range,
-                alpha,
-                diffuse_white: None,
-            }
+            ColorSpace::rgb(primaries, transfer, range, alpha, None)
         };
 
         // Always validate the caller's ConvertPolicy + ColorServices against the true
@@ -361,11 +350,11 @@ impl RenderFrame for VideoRenderPlan {
             .clone()
             .with_color_services(&self.color_services);
         let _policy_check = RowPlan::build(&reconstructed_src_fmt, canvas.format(), &policy, None)
-            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+            .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
 
         let dst_bits = canvas.format().layout().sample().bits();
         let depth_reduces = max_src_sample.is_float() || max_code_bits > dst_bits;
-        let quantization_matches_direct = !depth_reduces || policy.depth == DepthPolicy::Round;
+        let quantization_matches_direct = !depth_reduces || policy.depth() == DepthPolicy::Round;
 
         let mut planar = PlanarView::new_with_crop_origin(
             win.width,
@@ -399,6 +388,7 @@ impl RenderFrame for VideoRenderPlan {
                         range: SignalRange::Full,
                         alpha: da,
                         diffuse_white: dw,
+                        ..
                     },
                 ) => {
                     sp == dp
@@ -421,6 +411,7 @@ impl RenderFrame for VideoRenderPlan {
                         range: SignalRange::Full,
                         alpha: da,
                         diffuse_white: dw,
+                        ..
                     },
                 ) => {
                     st == dt
@@ -513,7 +504,7 @@ impl RenderFrame for VideoRenderPlan {
                             direct_ok = false;
                             break;
                         }
-                        return Err(box_err(MediaBridgeError::Convert(*err.error())));
+                        return Err(box_err(MediaBridgeError::Convert(err.error().clone())));
                     }
                     let v = strip_chunk.as_view();
                     for dy in 0..strip_rows {
@@ -540,7 +531,7 @@ impl RenderFrame for VideoRenderPlan {
         };
         let f32_fmt = planar
             .reconstructed_format(f32_layout)
-            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+            .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
         let strip_h = STRIP_LUMA_ROWS.min(crop.height);
         let src_bpp = f32_fmt.layout().bytes_per_pixel();
         let f32_stride = (win.width as usize)
@@ -570,16 +561,17 @@ impl RenderFrame for VideoRenderPlan {
         // Adapt only the internal F32 intermediate policy so valid integer-to-integer routes
         // (e.g. 8-bit narrow -> 8-bit full under DepthPolicy::Forbid) aren't falsely rejected
         // because the intermediate happens to be F32.
-        let mut f32_policy = policy;
-        f32_policy.range = RangePolicy::Convert;
-        if f32_policy.depth == DepthPolicy::Forbid {
-            f32_policy.depth = DepthPolicy::Round;
+        let mut f32_policy = policy.with_range(RangePolicy::Convert);
+        if f32_policy.depth() == DepthPolicy::Forbid {
+            f32_policy = f32_policy.with_depth(DepthPolicy::Round);
         }
         if !max_src_sample.is_float() {
-            f32_policy.source_claims.float = FloatClaims::UNIT_INTERVAL;
+            let mut claims = f32_policy.source_claims();
+            claims.float = FloatClaims::UNIT_INTERVAL;
+            f32_policy = f32_policy.with_source_claims(claims);
         }
         let row_plan = RowPlan::build(&f32_fmt, canvas.format(), &f32_policy, None)
-            .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+            .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
 
         let w = canvas.width();
         let h = canvas.height();
@@ -590,7 +582,7 @@ impl RenderFrame for VideoRenderPlan {
         // Preserve absolute coded-frame coordinates `(crop.x + x, crop.y + y)` on BOTH axes
         // so spatially-indexed quantization (`DepthPolicy::OrderedDither`, 4×4 Bayer phase)
         // matches full-frame reconstruction followed by cropping with 0-bit exactness.
-        let x_phase_lead = if f32_policy.depth == DepthPolicy::OrderedDither {
+        let x_phase_lead = if f32_policy.depth() == DepthPolicy::OrderedDither {
             (crop.x as usize) & 3
         } else {
             0
@@ -621,7 +613,7 @@ impl RenderFrame for VideoRenderPlan {
                 .map_err(|e| box_err(MediaBridgeError::Backend(Box::new(e))))?;
             planar
                 .reconstruct_rows_into(crop_off_y + y0, &mut chunk_vm, &self.reconstruction)
-                .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
             let f32_view = chunk_vm.as_view();
 
             if x_phase_lead == 0 {
@@ -634,7 +626,7 @@ impl RenderFrame for VideoRenderPlan {
                             &mut canvas.row_mut(y0 + dy)[..dst_row_bytes],
                             w,
                         )
-                        .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                        .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
                 }
             } else {
                 let padded_w = w
@@ -681,7 +673,7 @@ impl RenderFrame for VideoRenderPlan {
                     src_pad[src_lead_bytes..].copy_from_slice(src_row);
                     row_plan
                         .convert_row_at(crop.y + y0 + dy, src_pad, dst_pad, padded_w)
-                        .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                        .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
                     canvas.row_mut(y0 + dy)[..dst_row_bytes]
                         .copy_from_slice(&dst_pad[dst_lead_bytes..]);
                 }
@@ -861,7 +853,7 @@ impl VideoCapturePlan {
             .with_color_services(&self.color_services);
         let plan =
             PlanarCapturePlan::build_with_options(src_format, spec, &policy, self.options, None)
-                .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
         let layout = build_media_planar_layout(&self.planes, plan.resolved_siting())?;
         // Never invent a bitstream color claim prior to encode: preserve any independently
         // sourced container color claim (`video.color`) and record `self.signal` as the
@@ -1040,7 +1032,7 @@ impl CaptureFrame for VideoCapturePlan {
             };
             let mut scratch = CaptureScratch::from_f64_slice(scratch_slice);
             plan.execute(pixels.clone(), &mut dst_view, &mut scratch)
-                .map_err(|e| box_err(MediaBridgeError::Convert(*e.error())))?;
+                .map_err(|e| box_err(MediaBridgeError::Convert(e.error().clone())))?;
         }
 
         let shared = slab.freeze();

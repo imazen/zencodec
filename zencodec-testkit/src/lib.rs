@@ -2154,10 +2154,7 @@ fn gain_map_spec(channels: u8) -> PixelFormat {
     };
     PixelFormat::new_const(
         layout,
-        ColorSpace::Untagged {
-            total_channels: channels,
-            alpha: zenpixels::AlphaMode::None,
-        },
+        ColorSpace::untagged(channels, zenpixels::AlphaMode::None),
     )
 }
 
@@ -5253,12 +5250,12 @@ mod tests {
         let icc = |profile: Arc<[u8]>, spec: PixelFormat, color_channels| {
             PixelFormat::new(
                 spec.layout(),
-                ColorSpace::Icc {
+                ColorSpace::icc(
                     profile,
                     color_channels,
-                    alpha: spec.color().alpha(),
-                    intent: RenderingIntent::RelativeColorimetric,
-                },
+                    spec.color().alpha(),
+                    RenderingIntent::RelativeColorimetric,
+                ),
             )
         };
 

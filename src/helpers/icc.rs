@@ -37,11 +37,7 @@ pub fn pixel_format_for_decoded_pixels(
         {
             return PixelFormat::new(
                 layout,
-                ColorSpace::Cmyk {
-                    inverted,
-                    alpha,
-                    icc: Some(profile.clone()),
-                },
+                ColorSpace::cmyk(inverted, alpha, Some(profile.clone())),
             );
         }
         let is_rgb_or_gray = matches!(icc_class, Some(IccColorSpace::Rgb)) && order.is_rgb_family()
@@ -631,6 +627,7 @@ mod checked_class_tests {
                 color_channels: count,
                 alpha,
                 intent,
+                ..
             } = correct.color()
             else {
                 panic!("matching profile was discarded");
@@ -641,12 +638,7 @@ mod checked_class_tests {
             assert_eq!(*intent, RenderingIntent::RelativeColorimetric);
             assert!(pixel_format_for_decoded_pixels(invalid, &source, None).is_err());
         }
-        let wrong = ColorSpace::Gray {
-            transfer: Transfer::Pq,
-            range: SignalRange::Narrow,
-            alpha: AlphaMode::Straight,
-            diffuse_white: None,
-        };
+        let wrong = ColorSpace::gray(Transfer::Pq, SignalRange::Narrow, AlphaMode::Straight, None);
         assert!(
             pixel_format_for_decoded_pixels(
                 SampleLayout::RGBA8,

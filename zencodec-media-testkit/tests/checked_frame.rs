@@ -85,12 +85,12 @@ fn context_and_alpha_lending_preserve_odd_coded_geometry_strides_and_payloads() 
     profile[16..20].copy_from_slice(b"RGB ");
     profile[36..40].copy_from_slice(b"acsp");
     profile[64..87].copy_from_slice(b"private profile payload");
-    let color_space = ColorSpace::Icc {
-        profile: Arc::from(profile),
-        color_channels: 3,
-        alpha: AlphaMode::Straight,
-        intent: RenderingIntent::RelativeColorimetric,
-    };
+    let color_space = ColorSpace::icc(
+        Arc::from(profile),
+        3,
+        AlphaMode::Straight,
+        RenderingIntent::RelativeColorimetric,
+    );
     let mut geometry = FrameGeometry::full(5, 3);
     geometry.crop = Rect {
         x: 1,

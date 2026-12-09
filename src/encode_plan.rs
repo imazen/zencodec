@@ -484,12 +484,12 @@ mod tests {
         profile[12..20].copy_from_slice(b"mntrRGB ");
         profile[36..40].copy_from_slice(b"acsp");
         let profile: Arc<[u8]> = Arc::from(profile);
-        let context = ColorSpace::Icc {
-            profile: profile.clone(),
-            color_channels: 3,
-            alpha: zenpixels::AlphaMode::None,
-            intent: zenpixels::RenderingIntent::RelativeColorimetric,
-        };
+        let context = ColorSpace::icc(
+            profile.clone(),
+            3,
+            zenpixels::AlphaMode::None,
+            zenpixels::RenderingIntent::RelativeColorimetric,
+        );
         let declaration = EncodeDeclaration::new(3, 4, PixelFormat::RGB8_SRGB)
             .with_color(context)
             .unwrap();

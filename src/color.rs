@@ -288,15 +288,9 @@ pub fn resolve_color_emit(
             range,
             alpha,
             ..
-        } => ColorSpace::Rgb {
-            primaries: *primaries,
-            transfer: *transfer,
-            range: *range,
-            alpha: *alpha,
-            diffuse_white: None,
-        }
-        .project_cicp()
-        .ok(),
+        } => ColorSpace::rgb(*primaries, *transfer, *range, *alpha, None)
+            .project_cicp()
+            .ok(),
         ColorSpace::Gray {
             transfer, range, ..
         } => transfer
@@ -490,12 +484,12 @@ mod tests {
 
     fn current_color(source: &SourceColor) -> ColorSpace {
         match source.authoritative() {
-            Some(AuthoritativeColor::Icc(profile)) => ColorSpace::Icc {
-                profile: profile.clone(),
-                color_channels: 3,
-                alpha: zenpixels::AlphaMode::None,
-                intent: zenpixels::RenderingIntent::RelativeColorimetric,
-            },
+            Some(AuthoritativeColor::Icc(profile)) => ColorSpace::icc(
+                profile.clone(),
+                3,
+                zenpixels::AlphaMode::None,
+                zenpixels::RenderingIntent::RelativeColorimetric,
+            ),
             Some(AuthoritativeColor::Cicp(c)) => c
                 .to_color_space(zenpixels::AlphaMode::None)
                 .unwrap_or_else(|_| {
@@ -548,10 +542,7 @@ mod tests {
             1,
             PixelFormat::new(
                 SampleLayout::GRAY8,
-                ColorSpace::Untagged {
-                    total_channels: 1,
-                    alpha: AlphaMode::None,
-                },
+                ColorSpace::untagged(1, AlphaMode::None),
             )
             .unwrap(),
         )
@@ -582,12 +573,12 @@ mod tests {
 
     #[test]
     fn anchored_gray_color_can_synthesize_gray_icc() {
-        let gray = ColorSpace::Gray {
-            transfer: Transfer::Linear,
-            range: SignalRange::Full,
-            alpha: zenpixels::AlphaMode::None,
-            diffuse_white: Some(zenpixels::DiffuseWhite::BT2408),
-        };
+        let gray = ColorSpace::gray(
+            Transfer::Linear,
+            SignalRange::Full,
+            zenpixels::AlphaMode::None,
+            Some(zenpixels::DiffuseWhite::BT2408),
+        );
         let plan = resolve_color_emit(
             &SourceColor::default(),
             &gray,
@@ -609,13 +600,13 @@ mod tests {
         let jpeg_plan = |transfer, range| {
             resolve_color_emit(
                 &source,
-                &ColorSpace::Rgb {
-                    primaries: Primaries::AdobeRgb,
+                &ColorSpace::rgb(
+                    Primaries::AdobeRgb,
                     transfer,
                     range,
-                    alpha: zenpixels::AlphaMode::None,
-                    diffuse_white: None,
-                },
+                    zenpixels::AlphaMode::None,
+                    None,
+                ),
                 &caps_jpeg(),
                 ColorEmitPolicy::Balanced,
             )
@@ -783,12 +774,7 @@ mod tests {
         use zenpixels_convert::icc_profiles::SynthesizedIcc;
         let source = src_cicp(Cicp::new(1, 8, 0, true));
         for alpha in [AlphaMode::None, AlphaMode::Straight] {
-            let color = ColorSpace::Gray {
-                transfer: Transfer::Linear,
-                alpha,
-                range: SignalRange::Full,
-                diffuse_white: None,
-            };
+            let color = ColorSpace::gray(Transfer::Linear, SignalRange::Full, alpha, None);
             let plan = resolve_color_emit(&source, &color, &caps_png(), ColorEmitPolicy::Balanced)
                 .unwrap();
             assert_eq!(plan.cicp, None);
