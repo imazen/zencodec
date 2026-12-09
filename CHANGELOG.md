@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### QUEUED BREAKING CHANGES
+
+None.
+
+## [0.2.0] - 2026-12-09
+
+Workspace release of `zencodec 0.2.0` and `zencodec-testkit 0.2.0`, alongside the initial `0.1.0` releases of `zenmeta`, `zencodec-io`, `zencodec-coroutine`, `zencodec-media`, `zencodec-media-testkit`, and `zencodec-render`, built on `zenpixels` and `zenpixels-convert` `0.6.0`.
+
 ### Deferred-color delivery
 
 - Make deferred collector loan-construction, push preflight, native-strip and
@@ -69,7 +77,7 @@
 - Pin zenpixels and zenpixels-convert 0.6 to audited git revision `31d2025e`
   instead of sibling development paths. (`de73c291`)
 
-## Native image selection (unreleased experiment)
+### Native image selection (unreleased experiment)
 
 ### QUEUED BREAKING CHANGES
 
@@ -796,14 +804,14 @@
   reject foreign cursors, cycles and exhausted discovery allowances explicitly.
   This candidate is not yet part of the public API.
 
-## API guide (unreleased)
+### API guide (unreleased)
 
 - Keep a visible Changes & why record for video, required density, the shared
   resolver and positional I/O, with each role’s consequences, extracted
   signatures, qualification evidence and open scope. Execute the new required
   density example against pinned native PNG/JPEG and checked-transcode adapters.
 
-## Native frame policy (unreleased)
+### Native frame policy (unreleased)
 
 - Qualify native AV1 plane admission before publication policy. The executable
   guide configures the decoder's scoped picture-byte allowance; refused native
@@ -829,7 +837,7 @@ see [the density contract](docs/resolution-contract.md#independent-arithmetic-or
 
 Changes are grouped by package. zenmeta has its own [changelog](zenmeta/CHANGELOG.md).
 
-## zencodec-testkit
+### zencodec-testkit
 
 ### [Unreleased]
 
@@ -1065,7 +1073,7 @@ removes that whole class).
 - README: badge row, orientation + error-classification check descriptions,
   `minimal` reframed as internal; LICENSE files included in the package.
 
-## zencodec-io
+### zencodec-io
 
 ### [Unreleased]
 
@@ -1188,7 +1196,7 @@ removes that whole class).
   cancellation and progress. The input window is zeroed once and compacts only when
   its tail is full (`56ba65fa`).
 
-## zencodec-coroutine
+### zencodec-coroutine
 
 ### [Unreleased]
 
@@ -1202,7 +1210,7 @@ None.
 
 - Controlled construction and awaited interpretation boundaries block affected output until final adoption, reject changed final facts, and poison failed/unwound sessions. Legacy execution refuses controlled sessions. Row copying now reserves fallibly and refuses unapproved output before allocation. This does not add a native or whole-operation memory bound.
 
-## Workspace
+### Workspace
 
 ### [Unreleased]
 
@@ -1225,7 +1233,7 @@ None.
   experiment, with a failing-before/fixed-after regression. Public APIs are unchanged.
 - `zencodec-coroutine` delivers rows or metadata deposited during the future's final poll before reporting completion (`39662bdf`).
 
-## zencodec-media
+### zencodec-media
 
 ### [Unreleased]
 
@@ -1266,11 +1274,10 @@ None.
   after failure. Both fused session wrappers remain failed across a caught
   backend/stop unwind; a successful decoder reset still reopens the decoder.
 
-## zencodec
+### zencodec
 
 - Clarify that allocation preferences govern failure handling and do not imply separate success paths or a universal performance difference.
 
-## [Unreleased]
 
 - Add `CheckedCollection::decode_with` for adapter processing before the single
   publication decision. Preserve concrete transform errors, recoverable request
