@@ -9,6 +9,7 @@ members = [
     "zenmeta",
     "zencodec-media",
     "zencodec-media-testkit",
+    "zencodec-render",
 ]
 # `fuzz/` is its own cargo-fuzz package (separate lockfile + targets); excluding
 # it lets `cargo fuzz build/run` resolve it standalone instead of erroring that
@@ -16,7 +17,7 @@ members = [
 # `apidoc/` is the CI-free public-API snapshot runner: excluded so plain
 # `cargo test` and every CI job never compile its dependency tree or run
 # rustdoc. Regenerate via `just api-doc`.
-exclude = ["fuzz", "apidoc", "zencodec-render"]
+exclude = ["fuzz", "apidoc"]
 resolver = "3"
 
 [package]
@@ -56,7 +57,6 @@ std = ["zenpixels/std"]
 
 [dependencies]
 bytemuck = { version = "1.21", default-features = false, features = ["extern_crate_alloc", "derive"] }
-# Registry requirement with the integration source pinned at the workspace root.
 zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["icc"] }
 enough = "0.4.4"
 how-far = { version = "0.1.0", default-features = false }
@@ -78,10 +78,3 @@ moxcms = { version = ">=0.8.1, <0.10", features = ["options"] }
 [[bench]]
 name = "frame_policy"
 harness = false
-
-
-# The 0.6 integration cohort. Downstream workspace roots must repeat the patches
-# until their registry versions provide the same APIs.
-[patch.crates-io]
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "e7de5fd72f3e7c71799a92b413422f8f6e5eeb76" }
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "e7de5fd72f3e7c71799a92b413422f8f6e5eeb76" }

@@ -197,17 +197,16 @@ jobs:
           cp perf/spatial-validation/dependencies.lock perf/spatial-validation/Cargo.lock
           timeout --kill-after=15s 10m cargo test --manifest-path perf/spatial-validation/Cargo.toml --features cms_oracle,old_jpeg --locked -- --nocapture --test-threads=1
           timeout --kill-after=15s 5m cargo clippy --manifest-path perf/spatial-validation/Cargo.toml --features cms_oracle,old_jpeg --all-targets --locked -- -D warnings
-      - name: Check standalone renderer and its example
+      - name: Check renderer and its example
         timeout-minutes: 5
         run: |
-          cp zencodec-render/dependencies.lock zencodec-render/Cargo.lock
-          timeout --kill-after=15s 2m cargo check --manifest-path zencodec-render/Cargo.toml --no-default-features --locked
-          timeout --kill-after=15s 2m cargo clippy --manifest-path zencodec-render/Cargo.toml --all-targets --locked -- -D warnings
-          timeout --kill-after=15s 2m cargo test --manifest-path zencodec-render/Cargo.toml --locked
+          timeout --kill-after=15s 2m cargo check -p zencodec-render --no-default-features --locked
+          timeout --kill-after=15s 2m cargo clippy -p zencodec-render --all-targets --locked -- -D warnings
+          timeout --kill-after=15s 2m cargo test -p zencodec-render --locked
       - uses: dtolnay/rust-toolchain@1.89.0
       - name: Check renderer MSRV
         timeout-minutes: 3
-        run: timeout --kill-after=15s 2m cargo +1.89.0 check --manifest-path zencodec-render/Cargo.toml --no-default-features --locked
+        run: timeout --kill-after=15s 2m cargo +1.89.0 check -p zencodec-render --no-default-features --locked
       - name: Retain independent layer evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -252,7 +251,6 @@ jobs:
           ZEN_API_DOC_TOOLCHAIN: nightly-2026-10-06
           CARGO_BUILD_JOBS: 2
         run: |
-          cp zencodec-render/dependencies.lock zencodec-render/Cargo.lock
           cargo +stable test --manifest-path apidoc/Cargo.toml
       - name: Cache generated signature-browser data
         uses: actions/cache@v6
@@ -264,7 +262,6 @@ jobs:
         env:
           CARGO_BUILD_JOBS: 2
         run: |
-          cp zencodec-render/dependencies.lock zencodec-render/Cargo.lock
           python3 docs/build-reference.py
       - run: npm ci --prefix docs --ignore-scripts
       - name: Check source catalog ownership

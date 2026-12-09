@@ -8,8 +8,11 @@ description = "Drivers that run zencodec incremental and pull-based decoders ove
 categories = ["multimedia::images"]
 keywords = ["image", "codec", "streaming", "sans-io"]
 repository = "https://github.com/imazen/zencodec"
+readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE*"]
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []

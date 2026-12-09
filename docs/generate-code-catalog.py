@@ -94,7 +94,7 @@ def source_details(rustdoc, root, directory):
         filename = Path(span["filename"])
         if filename.is_absolute():
             filename = filename.relative_to(root)
-        elif directory == "zencodec-render":
+        elif not (root / filename).is_file() and (root / directory / filename).is_file():
             filename = Path(directory) / filename
         source = root / filename
         if not source.is_file():

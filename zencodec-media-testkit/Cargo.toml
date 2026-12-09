@@ -8,8 +8,11 @@ description = "Conformance checks and reference implementations for zencodec-med
 categories = ["multimedia::video", "development-tools::testing"]
 keywords = ["video", "codec", "conformance", "testing"]
 repository = "https://github.com/imazen/zencodec"
+readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE*"]
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 zencodec = { path = "..", version = ">=0.2.0, <0.4.0" }

@@ -5,9 +5,14 @@ edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0 OR MIT"
 description = "Shared image metadata inspection, retention and inventory implementation"
+categories = ["multimedia::images"]
+keywords = ["image", "exif", "xmp", "metadata", "gainmap"]
 repository = "https://github.com/imazen/zencodec"
 readme = "README.md"
 include = ["/src/**", "/README.md", "/CHANGELOG.md", "/PROVENANCE.md", "/LICENSE-*"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []

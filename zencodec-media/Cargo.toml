@@ -8,10 +8,11 @@ description = "Media contracts for zen codecs: packets, tracks, frames, codec se
 categories = ["multimedia::video", "multimedia::images"]
 keywords = ["video", "codec", "container", "sans-io", "media"]
 repository = "https://github.com/imazen/zencodec"
+readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE*"]
-# Unpublished until a real codec and container exercise it (see
-# docs/media-design.md).
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []

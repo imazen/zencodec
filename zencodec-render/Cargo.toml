@@ -2,15 +2,17 @@
 name = "zencodec-render"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "Apache-2.0 OR MIT"
 description = "Checked canvas rendering and color conversion for zencodec collections"
+categories = ["multimedia::images", "graphics"]
+keywords = ["image", "codec", "render", "color", "canvas"]
 repository = "https://github.com/imazen/zencodec"
-publish = false
+readme = "README.md"
+include = ["/src/**", "/README.md", "/LICENSE*"]
 
-# Isolated while the converter contract is on a review revision. Basic codec
-# consumers do not acquire rendering/CMS dependencies. Release removes patches.
-[workspace]
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 default = []
@@ -22,10 +24,6 @@ zencodec-media = { path = "../zencodec-media", version = ">=0.1.0, <0.2.0", opti
 zenpixels = { version = ">=0.6.0, <0.8.0", default-features = false }
 zenpixels-convert = { version = ">=0.6.0, <0.8.0", default-features = false, features = ["hdr-transfers"] }
 bytemuck = { version = "1.25.2", default-features = false }
-
-[patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "e7de5fd72f3e7c71799a92b413422f8f6e5eeb76" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "e7de5fd72f3e7c71799a92b413422f8f6e5eeb76" }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -8,7 +8,11 @@ description = "Conformance test harness for zencodec codec implementations"
 categories = ["multimedia::images", "development-tools::testing"]
 keywords = ["image", "codec", "conformance", "testing"]
 repository = "https://github.com/imazen/zencodec"
+readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE*"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 # Path for in-workspace development; version so a future `cargo publish` resolves

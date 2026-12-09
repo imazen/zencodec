@@ -8,8 +8,11 @@ description = "Write zencodec incremental decoders as straight-line async code; 
 categories = ["multimedia::images"]
 keywords = ["image", "codec", "sans-io", "coroutine"]
 repository = "https://github.com/imazen/zencodec"
+readme = "README.md"
 include = ["/src/**", "/README.md", "/LICENSE*"]
-publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 zencodec = { path = "..", version = ">=0.2.0, <0.4.0" }
