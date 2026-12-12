@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Testkit
+
+- Add packet-paced HTTP/1.1, HTTP/2, and HTTP/3 response-body schedules for
+  incremental decode conformance and wall-time benchmarks.
+
 ### QUEUED BREAKING CHANGES
 
 None.

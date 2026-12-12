@@ -6,29 +6,58 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 141 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 7 lines (7 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 175 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                 3
-#   pub types (struct/enum/trait/alias)        28
-#   pub consts/statics                          3
+#   pub modules                                 4
+#   pub types (struct/enum/trait/alias)        34
+#   pub consts/statics                          8
 #   free functions                             43
-#   inherent methods                            8
+#   inherent methods                           13
 #   struct fields                              15
-#   enum variants                              16
-#   trait roster entries (type × trait)        53
-#   auto-trait-complete types                  14
+#   enum variants                              27
+#   trait roster entries (type × trait)        78
+#   auto-trait-complete types                  20
 #   auto-trait exceptions                       9
 #
 # per-module pub lines:
-#   (root)                           86
+#   (root)                           92
+#   http                             22
 #   pulse                             9
 #   reference                        21
 
-## items (111 lines)
+## items (139 lines)
 
 pub mod zencodec_testkit
+pub mod http
+#[non_exhaustive] pub enum http::Connection
+pub http::Connection::Cold
+pub http::Connection::Resumed
+pub http::Connection::Reused
+#[non_exhaustive] pub enum http::HttpScheduleError
+pub http::HttpScheduleError::Allocation
+pub http::HttpScheduleError::BodyLengthMismatch
+pub http::HttpScheduleError::InvalidPacketSize
+pub http::HttpScheduleError::TimeOverflow
+pub http::HttpScheduleError::UnknownResponse
+#[non_exhaustive] pub enum http::HttpVersion
+pub http::HttpVersion::Http1
+pub http::HttpVersion::Http2
+pub http::HttpVersion::Http3
+pub struct http::BodyDelivery
+pub const fn http::BodyDelivery::at(&self) -> core::time::Duration
+pub const fn http::BodyDelivery::range(&self) -> core::ops::range::Range<usize>
+pub const fn http::BodyDelivery::response(&self) -> usize
+pub struct http::HttpProfile
+pub const fn http::HttpProfile::new(http::HttpVersion, core::time::Duration, core::num::nonzero::NonZeroU64) -> Self
+pub fn http::HttpProfile::schedule(&self, &[usize]) -> core::result::Result<http::HttpSchedule, whereat::at::At<http::HttpScheduleError>>
+pub fn http::HttpProfile::schedule_with_delay(&self, &[usize], impl core::ops::function::FnMut(usize, usize) -> core::time::Duration) -> core::result::Result<http::HttpSchedule, whereat::at::At<http::HttpScheduleError>>
+pub const fn http::HttpProfile::with_connection(self, http::Connection) -> Self
+pub fn http::HttpProfile::with_packet_size(self, u16, u16) -> core::result::Result<Self, whereat::at::At<http::HttpScheduleError>>
+pub struct http::HttpSchedule
+pub fn http::HttpSchedule::deliveries(&self) -> &[http::BodyDelivery]
+pub fn http::HttpSchedule::reader<'a>(&'a self, usize, &'a [u8], impl core::ops::function::FnMut(core::time::Duration) -> core::io::error::Result<()> + 'a) -> core::result::Result<impl alloc::io::read::Read + 'a, whereat::at::At<http::HttpScheduleError>>
 pub mod pulse
 #[non_exhaustive] pub enum pulse::Case
 pub pulse::Case::StopAt
@@ -140,11 +169,17 @@ pub fn check_streaming_output_honesty<E, D>(E, D, &TestImage) -> Conformance whe
 pub fn expected_color_authority(zencodec::format::ImageFormat, ColorSignalPresence) -> core::option::Option<zencodec::info::ColorAuthority>
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (20 types)
+## trait impls (26 types)
 
 ColorSignalPresence: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExpectedError: Clone, Copy, Debug, Eq, PartialEq
 Failure: Clone, Debug, Display, Error
+http::BodyDelivery: Clone, Copy, Debug
+http::Connection: Clone, Copy, Debug, Default, Eq, PartialEq
+http::HttpProfile: Clone, Copy, Debug
+http::HttpSchedule: Debug
+http::HttpScheduleError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+http::HttpVersion: Clone, Copy, Debug, Eq, PartialEq
 pulse::Case: Clone, Copy, Debug, Eq, PartialEq
 pulse::Limits: Clone, Copy, Debug
 reference::RefAnimDec: zencodec::traits::decoder::AnimationFrameDecoder
@@ -165,7 +200,7 @@ whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits
 
-14 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+20 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 DisplayFrameCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixOutcome<'a>: !RefUnwindSafe !UnwindSafe

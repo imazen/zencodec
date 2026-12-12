@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                            3
-#   trait roster entries (type × trait)         4
+#   trait roster entries (type × trait)         9
 #
 # per-module pub lines:
 #   (root)                            2
@@ -22,9 +22,14 @@ pub fn ColorSignalPresence::assert_fields_are_eq(&self)
 pub fn ExpectedError::assert_fields_are_eq(&self)
 pub fn pulse::Case::assert_fields_are_eq(&self)
 
-## trait impls (4 types)
+## trait impls (9 types)
 
 ColorSignalPresence: TrivialClone
 ExpectedError: TrivialClone
+http::BodyDelivery: TrivialClone
+http::Connection: TrivialClone
+http::HttpProfile: TrivialClone
+http::HttpScheduleError: TrivialClone
+http::HttpVersion: TrivialClone
 pulse::Case: TrivialClone
 pulse::Limits: TrivialClone

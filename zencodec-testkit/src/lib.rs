@@ -79,6 +79,9 @@
 //! [`EncoderConfig`]: zencodec::encode::EncoderConfig
 //! [`DecoderConfig`]: zencodec::decode::DecoderConfig
 
+whereat::define_at_crate_info!(path = "zencodec-testkit");
+
+pub mod http;
 mod preparation;
 pub mod pulse;
 
