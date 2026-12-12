@@ -196,3 +196,32 @@ preferably inspect with an independent
 decoder. Opaque bytes and typed values must match exactly. Additional metadata,
 privacy, output timing, and correct refusal need separate controls; an encode
 error is not automatically accepted as an unsupported result.
+
+## HTTP response delivery
+
+Use `http::HttpProfile` to run a decoder against packet-paced bodies on one
+simulated connection. Set the link rate, RTT, packet budget, and connection
+state. `schedule_with_delay` adds scripted jitter or a recovery gap at selected
+packet offsets. Include a second response when testing how it competes for the
+link or gets held behind a packet loss.
+
+- HTTP/1.1 delivers responses in order on one TCP connection.
+- HTTP/2 interleaves response DATA frames. A TCP gap holds up later bytes from
+  every response on that connection.
+- HTTP/3 interleaves QUIC datagrams. Later bytes on an affected response wait
+  for that response's missing bytes while other responses can keep making
+  progress.
+
+Use `schedule.reader(response, bytes, wait_until)` with
+`zencodec_io::pump_read_to_sink`. Advance a virtual clock in conformance tests.
+For wall-time benchmarks, replay the same deadlines with a monotonic clock
+and compare decoding as bytes arrive with waiting for the last delivery.
+`schedule.deliveries()` also exposes the ranges and deadlines to an async
+driver or independent producer.
+
+The model captures body delivery with approximate packet overhead and initial
+congestion flights. It omits wire framing, ACK traffic, TLS records, flow
+control, and congestion response to loss. Script recovery delays from a trace
+when testing a particular network path. See [HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html),
+[HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html),
+and [QUIC](https://www.rfc-editor.org/rfc/rfc9000.html).
