@@ -16,8 +16,12 @@
 //! in a lossless container — becomes a direct, top-level choice.
 //!
 //! **Scope.** Blind, single-pass: a calibrated target maps to a native dial in
-//! one encode, no re-encode loop. Closed-loop targeting is reserved (see
-//! [`LossyTarget`]).
+//! one encode, no re-encode loop. Closed-loop targeting (iteratively steering a
+//! codec with a `zenpsy-api` spatial error map or incremental `PatchSession`)
+//! plugs into concrete codec configurations via dependency injection so
+//! `zencodec` stays independent of metric crates; see
+//! `docs/perceptual-maps-and-codec-roles.md` for the six-role encoder contract,
+//! spatial map adaptation rules, and JPEG XL VarDCT case study.
 
 /// The encode-fidelity request.
 ///
