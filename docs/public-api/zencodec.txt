@@ -6,31 +6,31 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4379 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 262 lines (262 hidden + 0 excluded-feature)
+# files: zencodec.txt 4440 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 263 lines (263 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                27
-#   pub types (struct/enum/trait/alias)       518
-#   pub consts/statics                        586
+#   pub types (struct/enum/trait/alias)       523
+#   pub consts/statics                        590
 #   free functions                            128
-#   inherent methods                         1417
+#   inherent methods                         1466
 #   struct fields                             686
-#   enum variants                             777
+#   enum variants                             783
 #   re-exports                                 61
-#   trait roster entries (type × trait)      1423
+#   trait roster entries (type × trait)      1432
 #   conditional trait impls (verbatim)         17
-#   auto-trait-complete types                 241
+#   auto-trait-complete types                 243
 #   auto-trait exceptions                      75
 #
 # per-module pub lines:
-#   (root)                         1103
+#   (root)                         1108
 #   advanced                        286
 #   animation                        57
 #   collection                       96
 #   color                            30
-#   decode                          405
-#   encode                          576
+#   decode                          419
+#   encode                          586
 #   errors                          146
 #   estimate                         61
 #   exif                             43
@@ -42,16 +42,16 @@
 #   metadata_rewrite                 58
 #   operation                       316
 #   output_patch                     16
-#   params                           99
+#   params                          119
 #   plane                            27
-#   prelude                         297
+#   prelude                         312
 #   resources                        69
 #   sample                           10
 #   source                           56
 #   storage                          40
 #   time                             22
 
-## items (3955 lines)
+## items (4014 lines)
 
 pub mod zencodec
 pub use At
@@ -594,6 +594,9 @@ pub decode::MetadataUpdate::ColorReady
 pub decode::MetadataUpdate::HeaderReady
 pub decode::MetadataUpdate::Updated
 pub const fn decode::MetadataUpdate::is_header_ready(&self) -> bool
+#[non_exhaustive] pub enum decode::NamespacePolicy [also: encode, params]
+pub decode::NamespacePolicy::IgnoreForeign
+pub decode::NamespacePolicy::RejectForeign
 #[non_exhaustive] pub enum decode::ParamKind [also: encode, params]
 pub decode::ParamKind::Bool
 pub decode::ParamKind::Enum(&'static [&'static str])
@@ -605,6 +608,7 @@ pub decode::ParamKind::Int::max: i64
 pub decode::ParamKind::Int::min: i64
 pub decode::ParamKind::Str
 pub const fn params::ParamKind::expected_type_name(&self) -> &'static str [also: (root)]
+pub fn params::ParamKind::parse_str(&self, &str) -> core::result::Result<params::ParamValue, alloc::borrow::Cow<'static, str>>
 #[non_exhaustive] pub enum decode::ParamParseError [also: encode, errors, params]
 pub decode::ParamParseError::ConflictingKeys
 pub decode::ParamParseError::ConflictingKeys::first: &'static str
@@ -782,6 +786,7 @@ pub const fn decode::DecodeParams::with_orientation(self, OrientationHint) -> Se
 pub const fn decode::DecodeParams::with_prefer_streaming(self, bool) -> Self
 pub const fn decode::DecodeParams::with_start_frame_index(self, u32) -> Self
 pub fn decode::DecodeParams::from_param_map(&params::ParamMap) -> core::result::Result<(decode::DecodeParams, params::ParamMap), params::ParamParseError>
+pub fn decode::DecodeParams::split_param_map_for_schema(&params::ParamMap, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<params::SplitDecodeMap, params::ParamParseError>
 pub const fn decode::DecodeParams::standard_param_schema() -> &'static [params::ParamDescriptor]
 #[non_exhaustive] pub struct decode::DecodePolicy
 pub decode::DecodePolicy::allow_animation: core::option::Option<bool>
@@ -898,6 +903,7 @@ pub const fn params::ParamDescriptor::float(&'static str, f64, f64, &'static str
 pub const fn params::ParamDescriptor::int(&'static str, i64, i64, &'static str) -> Self [also: (root)]
 pub const fn params::ParamDescriptor::key(&self) -> &'static str [also: (root)]
 pub const fn params::ParamDescriptor::kind(&self) -> params::ParamKind [also: (root)]
+pub fn params::ParamDescriptor::parse_str(&self, &str) -> core::result::Result<params::ParamValue, params::ParamParseError>
 pub const fn params::ParamDescriptor::str(&'static str, &'static str) -> Self [also: (root)]
 pub fn params::ParamDescriptor::validate(&self, &params::ParamValue) -> core::result::Result<(), params::ParamParseError>
 pub const fn params::ParamDescriptor::with_default(self, params::ParamScalar) -> Self [also: (root)]
@@ -907,6 +913,8 @@ pub const fn params::ParamDescriptor::with_default_int(self, i64) -> Self [also:
 pub const fn params::ParamDescriptor::with_default_str(self, &'static str) -> Self [also: (root)]
 pub struct decode::ParamMap [also: encode, params]
 pub fn params::ParamMap::contains_key(&self, &str) -> bool
+pub fn params::ParamMap::from_str_pairs_for_decode<'a, I>(I, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<Self, params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn params::ParamMap::from_str_pairs_for_encode<'a, I>(I, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<Self, params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn params::ParamMap::get(&self, &str) -> core::option::Option<&params::ParamValue>
 pub fn params::ParamMap::get_bool(&self, &str) -> core::option::Option<bool>
 pub fn params::ParamMap::get_f64(&self, &str) -> core::option::Option<f64>
@@ -956,6 +964,11 @@ pub fn SourceColor::with_color_authority(self, color::ColorAuthority) -> Self
 pub fn SourceColor::with_content_light_level(self, zenpixels::hdr::ContentLightLevel) -> Self
 pub fn SourceColor::with_icc_profile(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
 pub fn SourceColor::with_mastering_display(self, zenpixels::hdr::MasteringDisplay) -> Self
+pub struct decode::SplitDecodeMap [also: params]
+pub const fn params::SplitDecodeMap::custom(&self) -> &params::ParamMap [also: (root)]
+pub fn params::SplitDecodeMap::ignored_foreign_namespaces(&self) -> &[alloc::boxed::Box<str>]
+pub fn params::SplitDecodeMap::into_parts(self) -> (decode::DecodeParams, params::ParamMap, alloc::vec::Vec<alloc::boxed::Box<str>>)
+pub const fn params::SplitDecodeMap::standard(&self) -> &decode::DecodeParams [also: (root)]
 pub struct decode::StripDimensions [also: advanced]
 pub decode::StripDimensions::height: u32
 pub decode::StripDimensions::width: u32
@@ -1024,6 +1037,7 @@ pub trait decode::DecoderConfig: core::clone::Clone + core::marker::Send + core:
 pub type decode::DecoderConfig::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub type decode::DecoderConfig::Job<'a>: decode::DecodeJob<'a, Error = Self::Error> + 'static
 pub fn decode::DecoderConfig::capabilities() -> &'static decode::DecodeCapabilities
+pub fn decode::DecoderConfig::custom_param_schema(&self) -> &'static [params::ParamDescriptor]
 pub fn decode::DecoderConfig::decode(self, &[u8]) -> core::result::Result<decode::DecodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn decode::DecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn decode::DecoderConfig::formats() -> &'static [ImageFormat]
@@ -1031,6 +1045,11 @@ pub fn decode::DecoderConfig::job<'a>(self) -> Self::Job
 pub fn decode::DecoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn decode::DecoderConfig::probe(&self, &[u8]) -> core::result::Result<ImageInfo, Self::Error> where Self: core::marker::Sized
 pub fn decode::DecoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn decode::DecoderConfig::try_apply_custom_params(self, &params::ParamMap) -> core::result::Result<Self, params::ParamParseError>
+pub fn decode::DecoderConfig::try_with_param_map(self, &params::ParamMap) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError>
+pub fn decode::DecoderConfig::try_with_param_map_policy(self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError>
+pub fn decode::DecoderConfig::try_with_str_params<'a, I>(self, I) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn decode::DecoderConfig::try_with_str_params_policy<'a, I>(self, I, params::NamespacePolicy) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn decode::DecoderConfig::with_prefer_streaming(self, bool) -> Self
 pub trait decode::DynAnimationFrameDecoder: core::marker::Send [also: prelude]
 pub fn decode::DynAnimationFrameDecoder::as_any(&self) -> &dyn core::any::Any
@@ -1070,8 +1089,11 @@ pub fn decode::DynDecoder::prepare_output(&mut self) -> core::result::Result<cor
 pub trait decode::DynDecoderConfig: core::marker::Send + core::marker::Sync [also: prelude]
 pub fn decode::DynDecoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn decode::DynDecoderConfig::capabilities(&self) -> &'static decode::DecodeCapabilities
+pub fn decode::DynDecoderConfig::dyn_custom_param_schema(&self) -> &'static [params::ParamDescriptor]
 pub fn decode::DynDecoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
 pub fn decode::DynDecoderConfig::dyn_job_with(&self, &decode::DecodeParams) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
+pub fn decode::DynDecoderConfig::dyn_job_with_param_map(&self, &params::ParamMap) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>, params::ParamParseError>
+pub fn decode::DynDecoderConfig::dyn_job_with_param_map_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>, params::ParamParseError>
 pub fn decode::DynDecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn decode::DynDecoderConfig::formats(&self) -> &'static [ImageFormat]
 pub fn decode::DynDecoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
@@ -1255,6 +1277,8 @@ pub encode::LossyTarget::ApproxSsim2(f32)
 pub encode::LossyTarget::ApproxZensimA(f32)
 pub encode::LossyTarget::ApproxZensimB(f32)
 pub encode::LossyTarget::CodecSpecificQuality(f32)
+pub encode::NamespacePolicy::IgnoreForeign
+pub encode::NamespacePolicy::RejectForeign
 #[non_exhaustive] pub enum encode::OutputPhase [also: advanced]
 pub encode::OutputPhase::AnyPass
 pub encode::OutputPhase::FinalPass
@@ -1267,6 +1291,7 @@ pub encode::ParamKind::Int
 pub encode::ParamKind::Int::max: i64
 pub encode::ParamKind::Int::min: i64
 pub encode::ParamKind::Str
+pub fn params::ParamKind::parse_str(&self, &str) -> core::result::Result<params::ParamValue, alloc::borrow::Cow<'static, str>>
 pub encode::ParamParseError::ConflictingKeys
 pub encode::ParamParseError::ConflictingKeys::first: &'static str
 pub encode::ParamParseError::ConflictingKeys::second: &'static str
@@ -1541,6 +1566,7 @@ pub const fn encode::EncodeParams::with_fidelity(self, encode::Fidelity) -> Self
 pub const fn encode::EncodeParams::with_generic_effort(self, i32) -> Self
 pub const fn encode::EncodeParams::with_prefer_streaming(self, bool) -> Self
 pub fn encode::EncodeParams::split_param_map(&params::ParamMap, core::option::Option<ImageFormat>) -> core::result::Result<params::SplitEncodeMap, params::ParamParseError>
+pub fn encode::EncodeParams::split_param_map_for_schema(&params::ParamMap, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<params::SplitEncodeMap, params::ParamParseError>
 pub const fn encode::EncodeParams::standard_param_schema() -> &'static [params::ParamDescriptor]
 #[non_exhaustive] pub struct encode::EncodePlan [also: advanced]
 pub encode::EncodePlan::carriers: core::option::Option<advanced::ColorCarriers>
@@ -1633,8 +1659,11 @@ pub fn encode::OutputBuffer::vec_mut(&mut self) -> &mut alloc::vec::Vec<u8>
 pub fn encode::OutputBuffer::with_capacity(usize) -> Self
 pub struct encode::OutputTiming [also: advanced]
 pub const advanced::OutputTiming::AT_FINISH: Self
+pub fn params::ParamDescriptor::parse_str(&self, &str) -> core::result::Result<params::ParamValue, params::ParamParseError>
 pub fn params::ParamDescriptor::validate(&self, &params::ParamValue) -> core::result::Result<(), params::ParamParseError>
 pub fn params::ParamMap::contains_key(&self, &str) -> bool
+pub fn params::ParamMap::from_str_pairs_for_decode<'a, I>(I, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<Self, params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn params::ParamMap::from_str_pairs_for_encode<'a, I>(I, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<Self, params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn params::ParamMap::get(&self, &str) -> core::option::Option<&params::ParamValue>
 pub fn params::ParamMap::get_bool(&self, &str) -> core::option::Option<bool>
 pub fn params::ParamMap::get_f64(&self, &str) -> core::option::Option<f64>
@@ -1740,6 +1769,7 @@ pub fn encode::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeC
 pub fn encode::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
 pub fn encode::DynEncoderConfig::dyn_custom_param_schema(&self) -> &'static [params::ParamDescriptor]
 pub fn encode::DynEncoderConfig::dyn_encode_params_from_map(&self, &params::ParamMap) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
+pub fn encode::DynEncoderConfig::dyn_encode_params_from_map_with_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>
 pub fn encode::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::dyn_parse_custom_params(&self, &params::ParamMap) -> core::result::Result<core::option::Option<alloc::rcs::arc::Arc<dyn encode::CustomCodecParams>>, params::ParamParseError>
@@ -1748,6 +1778,7 @@ pub fn encode::DynEncoderConfig::dyn_supported_decode_complexities_with(&self, &
 pub fn encode::DynEncoderConfig::dyn_supported_efforts(&self) -> encode::EffortSupport
 pub fn encode::DynEncoderConfig::dyn_supported_efforts_with(&self, &encode::EncodeParams) -> core::result::Result<encode::EffortSupport, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::dyn_with_param_map(&self, &params::ParamMap) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
+pub fn encode::DynEncoderConfig::dyn_with_param_map_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::dyn_with_params(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::DynEncoderConfig::estimate_encode_resources_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, encode::EncodeParamsError>
@@ -1826,6 +1857,7 @@ pub fn encode::EncoderConfig::decode_complexity(&self) -> core::option::Option<e
 pub fn encode::EncoderConfig::effort(&self) -> core::option::Option<encode::Effort>
 pub fn encode::EncoderConfig::encode(self, zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn encode::EncoderConfig::encode_params_from_map(&self, &params::ParamMap) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
+pub fn encode::EncoderConfig::encode_params_from_map_with_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
 pub fn encode::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::EncoderConfig::format() -> ImageFormat
 pub fn encode::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
@@ -1843,7 +1875,10 @@ pub fn encode::EncoderConfig::try_with_decode_complexity(self, encode::DecodeCom
 pub fn encode::EncoderConfig::try_with_effort(self, encode::Effort) -> core::result::Result<Self, encode::EffortError>
 pub fn encode::EncoderConfig::try_with_fidelity(self, encode::Fidelity) -> core::result::Result<Self, encode::FidelityTargetError>
 pub fn encode::EncoderConfig::try_with_param_map(self, &params::ParamMap) -> core::result::Result<Self, encode::EncodeParamsError>
+pub fn encode::EncoderConfig::try_with_param_map_policy(self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<Self, encode::EncodeParamsError>
 pub fn encode::EncoderConfig::try_with_params(self, &encode::EncodeParams) -> core::result::Result<Self, encode::EncodeParamsError>
+pub fn encode::EncoderConfig::try_with_str_params<'a, I>(self, I) -> core::result::Result<Self, encode::EncodeParamsError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn encode::EncoderConfig::try_with_str_params_policy<'a, I>(self, I, params::NamespacePolicy) -> core::result::Result<Self, encode::EncodeParamsError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn encode::EncoderConfig::with_alpha_quality(self, f32) -> Self
 pub fn encode::EncoderConfig::with_fidelity(self, encode::Fidelity) -> Self
 pub fn encode::EncoderConfig::with_generic_effort(self, i32) -> Self
@@ -3005,6 +3040,8 @@ pub struct output_patch::Patch
 pub output_patch::Patch::bytes: alloc::vec::Vec<u8>
 pub output_patch::Patch::offset: u64
 pub mod params
+pub params::NamespacePolicy::IgnoreForeign
+pub params::NamespacePolicy::RejectForeign
 pub params::ParamKind::Bool
 pub params::ParamKind::Enum(&'static [&'static str])
 pub params::ParamKind::Float
@@ -3014,6 +3051,7 @@ pub params::ParamKind::Int
 pub params::ParamKind::Int::max: i64
 pub params::ParamKind::Int::min: i64
 pub params::ParamKind::Str
+pub fn params::ParamKind::parse_str(&self, &str) -> core::result::Result<params::ParamValue, alloc::borrow::Cow<'static, str>>
 pub params::ParamParseError::ConflictingKeys
 pub params::ParamParseError::ConflictingKeys::first: &'static str
 pub params::ParamParseError::ConflictingKeys::second: &'static str
@@ -3047,8 +3085,11 @@ pub params::ParamValue::Int(i64)
 pub params::ParamValue::Str(alloc::borrow::Cow<'static, str>)
 pub fn params::ParamValue::as_f64(&self) -> core::option::Option<f64>
 pub fn params::ParamValue::as_str(&self) -> core::option::Option<&str>
+pub fn params::ParamDescriptor::parse_str(&self, &str) -> core::result::Result<params::ParamValue, params::ParamParseError>
 pub fn params::ParamDescriptor::validate(&self, &params::ParamValue) -> core::result::Result<(), params::ParamParseError>
 pub fn params::ParamMap::contains_key(&self, &str) -> bool
+pub fn params::ParamMap::from_str_pairs_for_decode<'a, I>(I, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<Self, params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn params::ParamMap::from_str_pairs_for_encode<'a, I>(I, core::option::Option<ImageFormat>, &[params::ParamDescriptor], params::NamespacePolicy) -> core::result::Result<Self, params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn params::ParamMap::get(&self, &str) -> core::option::Option<&params::ParamValue>
 pub fn params::ParamMap::get_bool(&self, &str) -> core::option::Option<bool>
 pub fn params::ParamMap::get_f64(&self, &str) -> core::option::Option<f64>
@@ -3061,6 +3102,8 @@ pub fn params::ParamMap::len(&self) -> usize
 pub fn params::ParamMap::remove(&mut self, &str) -> core::option::Option<params::ParamValue>
 pub fn params::ParamMap::validate_against_schema(&self, &[params::ParamDescriptor]) -> core::result::Result<(), params::ParamParseError>
 pub fn params::ParamMap::with(self, impl core::convert::Into<alloc::boxed::Box<str>>, impl core::convert::Into<params::ParamValue>) -> Self
+pub fn params::SplitDecodeMap::ignored_foreign_namespaces(&self) -> &[alloc::boxed::Box<str>]
+pub fn params::SplitDecodeMap::into_parts(self) -> (decode::DecodeParams, params::ParamMap, alloc::vec::Vec<alloc::boxed::Box<str>>)
 pub fn params::SplitEncodeMap::ignored_foreign_namespaces(&self) -> &[alloc::boxed::Box<str>]
 pub fn params::SplitEncodeMap::into_parts(self) -> (encode::EncodeParams, params::ParamMap, alloc::vec::Vec<alloc::boxed::Box<str>>)
 pub mod plane
@@ -3148,6 +3191,7 @@ pub fn prelude::DecodeJob::wrap_sink_error(decode::SinkError) -> Self::Error
 pub type prelude::DecoderConfig::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
 pub type prelude::DecoderConfig::Job<'a>: decode::DecodeJob<'a, Error = Self::Error> + 'static
 pub fn prelude::DecoderConfig::capabilities() -> &'static decode::DecodeCapabilities
+pub fn prelude::DecoderConfig::custom_param_schema(&self) -> &'static [params::ParamDescriptor]
 pub fn prelude::DecoderConfig::decode(self, &[u8]) -> core::result::Result<decode::DecodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn prelude::DecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::DecoderConfig::formats() -> &'static [ImageFormat]
@@ -3155,6 +3199,11 @@ pub fn prelude::DecoderConfig::job<'a>(self) -> Self::Job
 pub fn prelude::DecoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn prelude::DecoderConfig::probe(&self, &[u8]) -> core::result::Result<ImageInfo, Self::Error> where Self: core::marker::Sized
 pub fn prelude::DecoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
+pub fn prelude::DecoderConfig::try_apply_custom_params(self, &params::ParamMap) -> core::result::Result<Self, params::ParamParseError>
+pub fn prelude::DecoderConfig::try_with_param_map(self, &params::ParamMap) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError>
+pub fn prelude::DecoderConfig::try_with_param_map_policy(self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError>
+pub fn prelude::DecoderConfig::try_with_str_params<'a, I>(self, I) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn prelude::DecoderConfig::try_with_str_params_policy<'a, I>(self, I, params::NamespacePolicy) -> core::result::Result<(Self, decode::DecodeParams), params::ParamParseError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn prelude::DecoderConfig::with_prefer_streaming(self, bool) -> Self
 pub fn prelude::DynAnimationFrameDecoder::as_any(&self) -> &dyn core::any::Any
 pub fn prelude::DynAnimationFrameDecoder::as_any_mut(&mut self) -> &mut dyn core::any::Any
@@ -3200,8 +3249,11 @@ pub fn prelude::DynDecoder::decode(alloc::boxed::Box<Self>) -> core::result::Res
 pub fn prelude::DynDecoder::prepare_output(&mut self) -> core::result::Result<core::option::Option<zenpixels::color::PixelFormat>, encode::BoxedError>
 pub fn prelude::DynDecoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn prelude::DynDecoderConfig::capabilities(&self) -> &'static decode::DecodeCapabilities
+pub fn prelude::DynDecoderConfig::dyn_custom_param_schema(&self) -> &'static [params::ParamDescriptor]
 pub fn prelude::DynDecoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
 pub fn prelude::DynDecoderConfig::dyn_job_with(&self, &decode::DecodeParams) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
+pub fn prelude::DynDecoderConfig::dyn_job_with_param_map(&self, &params::ParamMap) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>, params::ParamParseError>
+pub fn prelude::DynDecoderConfig::dyn_job_with_param_map_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>, params::ParamParseError>
 pub fn prelude::DynDecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::DynDecoderConfig::formats(&self) -> &'static [ImageFormat]
 pub fn prelude::DynDecoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
@@ -3234,6 +3286,7 @@ pub fn prelude::DynEncoderConfig::capabilities(&self) -> &'static encode::Encode
 pub fn prelude::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
 pub fn prelude::DynEncoderConfig::dyn_custom_param_schema(&self) -> &'static [params::ParamDescriptor]
 pub fn prelude::DynEncoderConfig::dyn_encode_params_from_map(&self, &params::ParamMap) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
+pub fn prelude::DynEncoderConfig::dyn_encode_params_from_map_with_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>
 pub fn prelude::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::dyn_parse_custom_params(&self, &params::ParamMap) -> core::result::Result<core::option::Option<alloc::rcs::arc::Arc<dyn encode::CustomCodecParams>>, params::ParamParseError>
@@ -3242,6 +3295,7 @@ pub fn prelude::DynEncoderConfig::dyn_supported_decode_complexities_with(&self, 
 pub fn prelude::DynEncoderConfig::dyn_supported_efforts(&self) -> encode::EffortSupport
 pub fn prelude::DynEncoderConfig::dyn_supported_efforts_with(&self, &encode::EncodeParams) -> core::result::Result<encode::EffortSupport, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::dyn_with_param_map(&self, &params::ParamMap) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
+pub fn prelude::DynEncoderConfig::dyn_with_param_map_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::dyn_with_params(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<dyn encode::DynEncoderConfig>, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::DynEncoderConfig::estimate_encode_resources_with(&self, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> core::result::Result<estimate::ResourceEstimate, encode::EncodeParamsError>
@@ -3317,6 +3371,7 @@ pub fn prelude::EncoderConfig::decode_complexity(&self) -> core::option::Option<
 pub fn prelude::EncoderConfig::effort(&self) -> core::option::Option<encode::Effort>
 pub fn prelude::EncoderConfig::encode(self, zenpixels::pixel::view::PixelView<'_>) -> core::result::Result<encode::EncodeOutput, Self::Error> where Self: core::marker::Sized
 pub fn prelude::EncoderConfig::encode_params_from_map(&self, &params::ParamMap) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
+pub fn prelude::EncoderConfig::encode_params_from_map_with_policy(&self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<encode::EncodeParams, encode::EncodeParamsError>
 pub fn prelude::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::EncoderConfig::format() -> ImageFormat
 pub fn prelude::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
@@ -3334,7 +3389,10 @@ pub fn prelude::EncoderConfig::try_with_decode_complexity(self, encode::DecodeCo
 pub fn prelude::EncoderConfig::try_with_effort(self, encode::Effort) -> core::result::Result<Self, encode::EffortError>
 pub fn prelude::EncoderConfig::try_with_fidelity(self, encode::Fidelity) -> core::result::Result<Self, encode::FidelityTargetError>
 pub fn prelude::EncoderConfig::try_with_param_map(self, &params::ParamMap) -> core::result::Result<Self, encode::EncodeParamsError>
+pub fn prelude::EncoderConfig::try_with_param_map_policy(self, &params::ParamMap, params::NamespacePolicy) -> core::result::Result<Self, encode::EncodeParamsError>
 pub fn prelude::EncoderConfig::try_with_params(self, &encode::EncodeParams) -> core::result::Result<Self, encode::EncodeParamsError>
+pub fn prelude::EncoderConfig::try_with_str_params<'a, I>(self, I) -> core::result::Result<Self, encode::EncodeParamsError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
+pub fn prelude::EncoderConfig::try_with_str_params_policy<'a, I>(self, I, params::NamespacePolicy) -> core::result::Result<Self, encode::EncodeParamsError> where I: core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a str)>
 pub fn prelude::EncoderConfig::with_alpha_quality(self, f32) -> Self
 pub fn prelude::EncoderConfig::with_fidelity(self, encode::Fidelity) -> Self
 pub fn prelude::EncoderConfig::with_generic_effort(self, i32) -> Self
@@ -3798,6 +3856,7 @@ pub fn CodecSet::decode_job_with<'a>(&'a self, ImageFormat, &decode::DecodeParam
 pub fn CodecSet::decode_preferring_formats<'a>(&'a self, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
 pub fn CodecSet::decode_with_format<'a>(&'a self, ImageFormat, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
 pub fn CodecSet::decoder_for(&self, ImageFormat) -> core::option::Option<&dyn decode::DynDecoderConfig>
+pub fn CodecSet::decoder_param_schema(&self, ImageFormat) -> core::option::Option<&'static [params::ParamDescriptor]>
 pub fn CodecSet::decoders_for(&self, ImageFormat) -> impl core::iter::traits::iterator::Iterator<Item = &dyn decode::DynDecoderConfig> + '_
 pub fn CodecSet::detect(&self, &[u8]) -> core::option::Option<ImageFormat>
 pub fn CodecSet::encodable_formats(&self) -> impl core::iter::traits::iterator::Iterator<Item = ImageFormat> + '_
@@ -4009,7 +4068,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (331 types)
+## trait impls (333 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -4310,12 +4369,14 @@ output_patch::OutputAccess: Clone, Copy, Debug, Eq, PartialEq
 output_patch::OutputFinish<T>: Debug, Default
 output_patch::Patch: Clone, Debug, Eq, PartialEq
 output_patch::PatchError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+params::NamespacePolicy: Clone, Copy, Debug, Default, Eq, PartialEq
 params::ParamDescriptor: Clone, Copy, Debug, PartialEq
 params::ParamKind: Clone, Copy, Debug, PartialEq
 params::ParamMap: Clone, Debug, Default, PartialEq
 params::ParamParseError: Clone, Debug, Display, Error, PartialEq, errors::CategorizedError
 params::ParamScalar: Clone, Copy, Debug, Display, PartialEq
 params::ParamValue: Clone, Debug, Display, From<&'static str>, From<alloc::borrow::Cow<'static, str>>, From<alloc::string::String>, From<bool>, From<f32>, From<f64>, From<i32>, From<i64>, From<params::ParamScalar>, From<u32>, PartialEq
+params::SplitDecodeMap: Clone, Debug, PartialEq
 params::SplitEncodeMap: Clone, Debug, PartialEq
 plane::PlanarMatchKind: Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 plane::PlanarNegotiationPolicy: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
@@ -4362,7 +4423,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-241 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+243 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe

@@ -1241,12 +1241,31 @@ pub trait DynEncoderConfig: Send + Sync {
     }
 
     /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) into validated
-    /// [`EncodeParams`](crate::encode::EncodeParams) for this encoder's format.
+    /// [`EncodeParams`](crate::encode::EncodeParams) for this encoder's format
+    /// under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign).
     fn dyn_encode_params_from_map(
         &self,
         map: &crate::params::ParamMap,
     ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
-        let split = crate::encode::EncodeParams::split_param_map(map, Some(self.format()))?;
+        self.dyn_encode_params_from_map_with_policy(
+            map,
+            crate::params::NamespacePolicy::RejectForeign,
+        )
+    }
+
+    /// Like [`dyn_encode_params_from_map`](Self::dyn_encode_params_from_map),
+    /// with an explicit [`NamespacePolicy`](crate::params::NamespacePolicy).
+    fn dyn_encode_params_from_map_with_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
+        let split = crate::encode::EncodeParams::split_param_map_for_schema(
+            map,
+            Some(self.format()),
+            self.dyn_custom_param_schema(),
+            policy,
+        )?;
         let mut params = split.standard().clone();
         if !split.custom().is_empty()
             && let Some(custom) = self.dyn_parse_custom_params(split.custom())?
@@ -1262,7 +1281,17 @@ pub trait DynEncoderConfig: Send + Sync {
         &self,
         map: &crate::params::ParamMap,
     ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
-        let params = self.dyn_encode_params_from_map(map)?;
+        self.dyn_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Like [`dyn_with_param_map`](Self::dyn_with_param_map), with an explicit
+    /// [`NamespacePolicy`](crate::params::NamespacePolicy).
+    fn dyn_with_param_map_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
+        let params = self.dyn_encode_params_from_map_with_policy(map, policy)?;
         self.dyn_with_params(&params)
     }
 
@@ -1276,8 +1305,12 @@ pub trait DynEncoderConfig: Send + Sync {
     ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
         let params = self.dyn_encode_params_from_map(map)?;
         let mut point = self.resolve_operating_point_with(&params, image)?;
-        if let Ok(split) = crate::encode::EncodeParams::split_param_map(map, Some(self.format()))
-            && !split.ignored_foreign_namespaces().is_empty()
+        if let Ok(split) = crate::encode::EncodeParams::split_param_map_for_schema(
+            map,
+            Some(self.format()),
+            self.dyn_custom_param_schema(),
+            crate::params::NamespacePolicy::RejectForeign,
+        ) && !split.ignored_foreign_namespaces().is_empty()
         {
             point =
                 point.with_adjustment(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
@@ -1424,11 +1457,29 @@ where
         EncoderConfig::encode_params_from_map(self, map)
     }
 
+    fn dyn_encode_params_from_map_with_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
+        EncoderConfig::encode_params_from_map_with_policy(self, map, policy)
+    }
+
     fn dyn_with_param_map(
         &self,
         map: &crate::params::ParamMap,
     ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
         Ok(Box::new(self.clone().try_with_param_map(map)?))
+    }
+
+    fn dyn_with_param_map_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
+        Ok(Box::new(
+            self.clone().try_with_param_map_policy(map, policy)?,
+        ))
     }
 
     fn resolve_operating_point_from_map(
@@ -1438,8 +1489,12 @@ where
     ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
         let params = EncoderConfig::encode_params_from_map(self, map)?;
         let mut point = EncoderConfig::try_resolve_operating_point_with(self, &params, image)?;
-        if let Ok(split) = crate::encode::EncodeParams::split_param_map(map, Some(C::format()))
-            && !split.ignored_foreign_namespaces().is_empty()
+        if let Ok(split) = crate::encode::EncodeParams::split_param_map_for_schema(
+            map,
+            Some(C::format()),
+            EncoderConfig::custom_param_schema(self),
+            crate::params::NamespacePolicy::RejectForeign,
+        ) && !split.ignored_foreign_namespaces().is_empty()
         {
             point =
                 point.with_adjustment(crate::encode::ResolutionAdjustment::IgnoredUnsupported {

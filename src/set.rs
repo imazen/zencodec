@@ -628,6 +628,16 @@ impl CodecSet {
         self.encoder_entry(format).map(|e| e.config())
     }
 
+    /// Static custom-parameter schema declared by the registered decoder for
+    /// `format`, or `None` if no decoder is registered for `format`.
+    pub fn decoder_param_schema(
+        &self,
+        format: ImageFormat,
+    ) -> Option<&'static [crate::params::ParamDescriptor]> {
+        self.decoder_for(format)
+            .map(DynDecoderConfig::dyn_custom_param_schema)
+    }
+
     /// Static custom-parameter schema declared by the registered encoder for
     /// `format`, or `None` if no encoder is registered for `format`.
     pub fn encoder_param_schema(

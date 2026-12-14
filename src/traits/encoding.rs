@@ -654,12 +654,32 @@ pub trait EncoderConfig: Clone + Send + Sync {
 
     /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) (standard keys,
     /// `<fmt>.<subkey>` format-namespaced keys, and codec-specific custom keys)
-    /// into a validated [`EncodeParams`] for this encoder.
+    /// into a validated [`EncodeParams`] for this encoder under
+    /// [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign).
     fn encode_params_from_map(
         &self,
         map: &crate::params::ParamMap,
     ) -> Result<EncodeParams, EncodeParamsError> {
-        let split = EncodeParams::split_param_map(map, Some(Self::format()))?;
+        self.encode_params_from_map_with_policy(map, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Like [`encode_params_from_map`](Self::encode_params_from_map), with an
+    /// explicit [`NamespacePolicy`](crate::params::NamespacePolicy) controlling
+    /// foreign `<other_fmt>.*` keys (e.g.
+    /// [`NamespacePolicy::IgnoreForeign`](crate::params::NamespacePolicy::IgnoreForeign)
+    /// for shared multi-codec parameter maps while keeping
+    /// [`ConflictPolicy::Strict`] on this codec).
+    fn encode_params_from_map_with_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<EncodeParams, EncodeParamsError> {
+        let split = EncodeParams::split_param_map_for_schema(
+            map,
+            Some(Self::format()),
+            self.custom_param_schema(),
+            policy,
+        )?;
         let mut params = split.standard().clone();
         if !split.custom().is_empty()
             && let Some(custom) = self.parse_custom_params(split.custom())?
@@ -670,11 +690,54 @@ pub trait EncoderConfig: Clone + Send + Sync {
     }
 
     /// Parse `map` via [`encode_params_from_map`](Self::encode_params_from_map)
+    /// (under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign))
     /// and atomically apply the resulting [`EncodeParams`] to `self` via
     /// [`try_with_params`](Self::try_with_params).
     fn try_with_param_map(self, map: &crate::params::ParamMap) -> Result<Self, EncodeParamsError> {
-        let params = self.encode_params_from_map(map)?;
+        self.try_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Parse `map` via
+    /// [`encode_params_from_map_with_policy`](Self::encode_params_from_map_with_policy)
+    /// and atomically apply the resulting [`EncodeParams`] to `self` via
+    /// [`try_with_params`](Self::try_with_params).
+    fn try_with_param_map_policy(
+        self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<Self, EncodeParamsError> {
+        let params = self.encode_params_from_map_with_policy(map, policy)?;
         self.try_with_params(&params)
+    }
+
+    /// Parse canonical string `(key, value)` pairs using this encoder's schema
+    /// under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign)
+    /// and atomically apply them to `self`.
+    fn try_with_str_params<'a, I>(self, pairs: I) -> Result<Self, EncodeParamsError>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        self.try_with_str_params_policy(pairs, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Parse canonical string `(key, value)` pairs using this encoder's schema
+    /// under an explicit [`NamespacePolicy`](crate::params::NamespacePolicy)
+    /// and atomically apply them to `self`.
+    fn try_with_str_params_policy<'a, I>(
+        self,
+        pairs: I,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<Self, EncodeParamsError>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        let map = crate::params::ParamMap::from_str_pairs_for_encode(
+            pairs,
+            Some(Self::format()),
+            self.custom_param_schema(),
+            policy,
+        )?;
+        self.try_with_param_map_policy(&map, policy)
     }
 
     /// Atomically apply `params` to a clone of `self` and resolve its effective

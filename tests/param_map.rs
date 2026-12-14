@@ -13,13 +13,16 @@ use alloc::vec;
 use core::any::Any;
 use core::error::Error;
 
-use zencodec::decode::{DecodeParams, GainMapRender};
+use zencodec::decode::{
+    Decode, DecodeCapabilities, DecodeJob, DecodeOutput, DecodeParams, DecoderConfig,
+    DynDecoderConfig, GainMapRender, SplitDecodeMap,
+};
 use zencodec::encode::{
     BoxedError, ConflictPolicy, CustomCodecParams, CustomParamsError, DecodeComplexity,
     DynEncodeJob, DynEncoderConfig, Effort, EncodeCapabilities, EncodeDeclaration, EncodeJob,
     EncodeOutput, EncodeParams, EncodeParamsError, Encoder, EncoderConfig, Fidelity,
-    OperatingPoint, ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar, ParamValue,
-    ResolutionAdjustment, ResolutionAxis, Unsupported, custom_params_eq,
+    NamespacePolicy, OperatingPoint, ParamDescriptor, ParamKind, ParamMap, ParamParseError,
+    ParamScalar, ParamValue, ResolutionAdjustment, ResolutionAxis, Unsupported, custom_params_eq,
 };
 use zencodec::errors::{CategorizedError, ErrorCategory, InvalidKind, RequestError};
 use zencodec::estimate::ImageCharacteristics;
@@ -309,9 +312,16 @@ impl CustomCodecParams for WebpCustomParams {
     }
 }
 
+static WEBP_CAPS: EncodeCapabilities = EncodeCapabilities::new()
+    .with_lossy(true)
+    .with_lossless(true)
+    .with_effort_range(0, 6);
+
 #[derive(Clone, Debug)]
 struct MockWebpEncoderConfig {
     fidelity: Fidelity,
+    generic_effort: Option<i32>,
+    alpha_quality: Option<f32>,
     custom: WebpCustomParams,
 }
 
@@ -319,6 +329,8 @@ impl Default for MockWebpEncoderConfig {
     fn default() -> Self {
         Self {
             fidelity: Fidelity::codec_quality(75.0),
+            generic_effort: None,
+            alpha_quality: None,
             custom: WebpCustomParams::default(),
         }
     }
@@ -386,6 +398,10 @@ impl EncoderConfig for MockWebpEncoderConfig {
         &RGB8_FORMATS
     }
 
+    fn capabilities() -> &'static EncodeCapabilities {
+        &WEBP_CAPS
+    }
+
     fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
         self.fidelity = fidelity;
         self
@@ -393,6 +409,24 @@ impl EncoderConfig for MockWebpEncoderConfig {
 
     fn resolved_target_fidelity(&self) -> Option<Fidelity> {
         Some(self.fidelity)
+    }
+
+    fn with_generic_effort(mut self, effort: i32) -> Self {
+        self.generic_effort = Some(effort);
+        self
+    }
+
+    fn generic_effort(&self) -> Option<i32> {
+        self.generic_effort
+    }
+
+    fn with_alpha_quality(mut self, quality: f32) -> Self {
+        self.alpha_quality = Some(quality);
+        self
+    }
+
+    fn alpha_quality(&self) -> Option<f32> {
+        self.alpha_quality
     }
 
     fn custom_param_schema(&self) -> &'static [ParamDescriptor] {
@@ -428,6 +462,12 @@ impl EncoderConfig for MockWebpEncoderConfig {
         }
         if let Some(fidelity) = params.fidelity() {
             self = self.try_with_fidelity(fidelity)?;
+        }
+        if let Some(ge) = params.generic_effort() {
+            self = self.with_generic_effort(ge);
+        }
+        if let Some(aq) = params.alpha_quality() {
+            self = self.with_alpha_quality(aq);
         }
         Ok(self)
     }
@@ -740,11 +780,33 @@ fn split_param_map_standard_keys_and_conflicts() {
         EncodeParams::split_param_map(&ParamMap::new().with("fidelity", "lossless"), None).unwrap();
     assert_eq!(s_l2.standard().fidelity(), Some(Fidelity::Lossless));
 
-    // lossless=false rejected
-    assert!(matches!(
-        EncodeParams::split_param_map(&ParamMap::new().with("lossless", false), None),
-        Err(ParamParseError::InvalidValue { ref key, .. }) if key.as_ref() == "lossless"
-    ));
+    // lossless=false leaves lossy template default intact (fidelity = None)
+    let s_l_false =
+        EncodeParams::split_param_map(&ParamMap::new().with("lossless", false), None).unwrap();
+    assert_eq!(s_l_false.standard().fidelity(), None);
+
+    // lossless=false coexists with same-scope lossy target, conflicts with fidelity="lossless"
+    let s_l_coexist = EncodeParams::split_param_map(
+        &ParamMap::new().with("lossless", false).with("quality", 80),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        s_l_coexist.standard().fidelity(),
+        Some(Fidelity::codec_quality(80.0))
+    );
+    assert_eq!(
+        EncodeParams::split_param_map(
+            &ParamMap::new()
+                .with("lossless", false)
+                .with("fidelity", "lossless"),
+            None
+        ),
+        Err(ParamParseError::ConflictingKeys {
+            first: "fidelity",
+            second: "lossless",
+        })
+    );
 
     // Mutually exclusive fidelity keys rejected with ConflictingKeys
     assert_eq!(
@@ -1152,4 +1214,1206 @@ fn concrete_and_dyn_encoder_config_with_param_map_and_manual_dyn() {
             known_keys: vec![],
         }
     );
+}
+
+// ===========================================================================
+// Mock PNG / JPEG / WebP (extended) codecs & JPEG decoder for RIAPI tests
+// ===========================================================================
+
+static PNG_SCHEMA: [ParamDescriptor; 2] = [
+    ParamDescriptor::int("quality", 0, 100, "Lossy palette quantization quality")
+        .with_default_int(80),
+    ParamDescriptor::int(
+        "min_quality",
+        0,
+        100,
+        "Minimum palette quantization quality",
+    )
+    .with_default_int(0),
+];
+
+#[derive(Clone, Debug, PartialEq)]
+struct PngCustomParams {
+    quality: Option<i64>,
+    min_quality: Option<i64>,
+}
+
+impl CustomCodecParams for PngCustomParams {
+    fn format(&self) -> ImageFormat {
+        ImageFormat::Png
+    }
+
+    fn type_name(&self) -> &'static str {
+        "test::PngCustomParams"
+    }
+
+    fn dyn_eq(&self, other: &dyn CustomCodecParams) -> bool {
+        custom_params_eq(self, other)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct MockPngEncoderConfig {
+    fidelity: Option<Fidelity>,
+    generic_effort: Option<i32>,
+    custom: Option<PngCustomParams>,
+}
+
+struct MockPngJob;
+struct MockPngEnc;
+
+impl Encoder for MockPngEnc {
+    type Error = UnsupportedOperation;
+    fn reject(op: UnsupportedOperation) -> Self::Error {
+        op
+    }
+    fn encode(self, _pixels: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+        Ok(EncodeOutput::new(Vec::new(), ImageFormat::Png))
+    }
+}
+
+impl EncodeJob for MockPngJob {
+    type Error = UnsupportedOperation;
+    type Enc = MockPngEnc;
+    type RowEnc = Unsupported<UnsupportedOperation>;
+    type AnimationFrameEnc = Unsupported<UnsupportedOperation>;
+    fn with_pulse(self, _: SharedPulse) -> Self {
+        self
+    }
+    fn with_limits(self, _: ResourceLimits) -> Self {
+        self
+    }
+    fn with_unfiltered_metadata(self, _: Metadata) -> Self {
+        self
+    }
+    fn encoder(self) -> Result<Self::Enc, Self::Error> {
+        Ok(MockPngEnc)
+    }
+    fn row_encoder(self, _: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
+        Err(UnsupportedOperation::RowLevelEncode)
+    }
+    fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
+        Err(UnsupportedOperation::AnimationEncode)
+    }
+}
+
+impl EncoderConfig for MockPngEncoderConfig {
+    type Error = UnsupportedOperation;
+    type Job = MockPngJob;
+
+    fn format() -> ImageFormat {
+        ImageFormat::Png
+    }
+
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        &RGB8_FORMATS
+    }
+
+    fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
+        self
+    }
+
+    fn resolved_target_fidelity(&self) -> Option<Fidelity> {
+        self.fidelity
+    }
+
+    fn with_generic_effort(mut self, effort: i32) -> Self {
+        self.generic_effort = Some(effort);
+        self
+    }
+
+    fn generic_effort(&self) -> Option<i32> {
+        self.generic_effort
+    }
+
+    fn custom_param_schema(&self) -> &'static [ParamDescriptor] {
+        &PNG_SCHEMA
+    }
+
+    fn parse_custom_params(
+        &self,
+        map: &ParamMap,
+    ) -> Result<Option<Arc<dyn CustomCodecParams>>, ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        if map.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Arc::new(PngCustomParams {
+            quality: map.get_i64("quality"),
+            min_quality: map.get_i64("min_quality"),
+        })))
+    }
+
+    fn try_with_params(mut self, params: &EncodeParams) -> Result<Self, EncodeParamsError> {
+        let policy = params.conflict_policy();
+        let (custom, _) = policy.extract_custom::<PngCustomParams>(params)?;
+        if let Some(c) = custom {
+            self.custom = Some(c.clone());
+        }
+        if let Some(fidelity) = params.fidelity() {
+            self = self.try_with_fidelity(fidelity)?;
+        }
+        if let Some(ge) = params.generic_effort() {
+            self = self.with_generic_effort(ge);
+        }
+        Ok(self)
+    }
+
+    fn job(self) -> Self::Job {
+        MockPngJob
+    }
+}
+
+static JPEG_ENC_SCHEMA: [ParamDescriptor; 1] =
+    [
+        ParamDescriptor::bool("progressive", "Enable progressive JPEG scans")
+            .with_default_bool(true),
+    ];
+
+#[derive(Clone, Debug, PartialEq)]
+struct JpegCustomParams {
+    progressive: bool,
+}
+
+impl CustomCodecParams for JpegCustomParams {
+    fn format(&self) -> ImageFormat {
+        ImageFormat::Jpeg
+    }
+
+    fn type_name(&self) -> &'static str {
+        "test::JpegCustomParams"
+    }
+
+    fn dyn_eq(&self, other: &dyn CustomCodecParams) -> bool {
+        custom_params_eq(self, other)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct MockJpegEncoderConfig {
+    fidelity: Fidelity,
+    generic_effort: Option<i32>,
+    effort: Option<Effort>,
+    alpha_quality: Option<f32>,
+    progressive: bool,
+}
+
+impl Default for MockJpegEncoderConfig {
+    fn default() -> Self {
+        Self {
+            fidelity: Fidelity::codec_quality(85.0),
+            generic_effort: None,
+            effort: None,
+            alpha_quality: None,
+            progressive: false,
+        }
+    }
+}
+
+impl EncoderConfig for MockJpegEncoderConfig {
+    type Error = UnsupportedOperation;
+    type Job = MockPngJob;
+
+    fn format() -> ImageFormat {
+        ImageFormat::Jpeg
+    }
+
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        &RGB8_FORMATS
+    }
+
+    fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+        self.fidelity = fidelity;
+        self
+    }
+
+    fn resolved_target_fidelity(&self) -> Option<Fidelity> {
+        Some(self.fidelity)
+    }
+
+    fn with_generic_effort(mut self, effort: i32) -> Self {
+        self.generic_effort = Some(effort);
+        self
+    }
+
+    fn generic_effort(&self) -> Option<i32> {
+        self.generic_effort
+    }
+
+    fn try_with_effort(mut self, effort: Effort) -> Result<Self, zencodec::encode::EffortError> {
+        effort.validate()?;
+        self.effort = Some(effort);
+        Ok(self)
+    }
+
+    fn effort(&self) -> Option<Effort> {
+        self.effort
+    }
+
+    fn with_alpha_quality(mut self, quality: f32) -> Self {
+        self.alpha_quality = Some(quality);
+        self
+    }
+
+    fn alpha_quality(&self) -> Option<f32> {
+        self.alpha_quality
+    }
+
+    fn custom_param_schema(&self) -> &'static [ParamDescriptor] {
+        &JPEG_ENC_SCHEMA
+    }
+
+    fn parse_custom_params(
+        &self,
+        map: &ParamMap,
+    ) -> Result<Option<Arc<dyn CustomCodecParams>>, ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        if let Some(p) = map.get_bool("progressive") {
+            return Ok(Some(Arc::new(JpegCustomParams { progressive: p })));
+        }
+        Ok(None)
+    }
+
+    fn try_with_params(mut self, params: &EncodeParams) -> Result<Self, EncodeParamsError> {
+        let policy = params.conflict_policy();
+        let (custom, _) = policy.extract_custom::<JpegCustomParams>(params)?;
+        if let Some(c) = custom {
+            self.progressive = c.progressive;
+        }
+        if let Some(fidelity) = params.fidelity() {
+            self = self.try_with_fidelity(fidelity)?;
+        }
+        if let Some(ge) = params.generic_effort() {
+            self = self.with_generic_effort(ge);
+        }
+        if let Some(e) = params.effort() {
+            self = self.try_with_effort(e)?;
+        }
+        if let Some(aq) = params.alpha_quality() {
+            self = self.with_alpha_quality(aq);
+        }
+        Ok(self)
+    }
+
+    fn job(self) -> Self::Job {
+        MockPngJob
+    }
+}
+
+static JPEG_DEC_SCHEMA: [ParamDescriptor; 1] = [ParamDescriptor::enumeration(
+    "strictness",
+    &["strict", "balanced", "permissive"],
+    "JPEG bitstream strictness",
+)
+.with_default_str("balanced")];
+
+static JPEG_FORMATS: [ImageFormat; 1] = [ImageFormat::Jpeg];
+
+#[derive(Clone, Debug)]
+struct MockJpegDecoderConfig {
+    prefer_streaming: Option<bool>,
+    strictness: String,
+}
+
+impl Default for MockJpegDecoderConfig {
+    fn default() -> Self {
+        Self {
+            prefer_streaming: None,
+            strictness: String::from("strict"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct MockJpegDecJobState {
+    prefer_streaming: Option<bool>,
+    strictness: String,
+    orientation: Option<OrientationHint>,
+}
+
+struct MockJpegDecJob(MockJpegDecJobState);
+struct MockJpegDec;
+
+impl Decode for MockJpegDec {
+    type Error = UnsupportedOperation;
+    fn decode(self) -> Result<DecodeOutput, Self::Error> {
+        Err(UnsupportedOperation::DecodePolicy)
+    }
+}
+
+impl<'a> DecodeJob<'a> for MockJpegDecJob {
+    type Error = UnsupportedOperation;
+    type Dec = MockJpegDec;
+    type StreamDec = Unsupported<UnsupportedOperation>;
+    type AnimationFrameDec = Unsupported<UnsupportedOperation>;
+
+    fn with_pulse(self, _: SharedPulse) -> Self {
+        self
+    }
+    fn with_limits(self, _: ResourceLimits) -> Self {
+        self
+    }
+    fn with_orientation(mut self, hint: OrientationHint) -> Self {
+        self.0.orientation = Some(hint);
+        self
+    }
+    fn extensions(&self) -> Option<&dyn Any> {
+        Some(&self.0)
+    }
+    fn probe(&self, _: &[u8]) -> Result<zencodec::ImageInfo, Self::Error> {
+        Err(UnsupportedOperation::DecodePolicy)
+    }
+    fn output_info(&self, _: &[u8]) -> Result<zencodec::decode::OutputInfo, Self::Error> {
+        Err(UnsupportedOperation::DecodePolicy)
+    }
+    fn decoder(self, _: Cow<'a, [u8]>, _: &[PixelFormat]) -> Result<Self::Dec, Self::Error> {
+        Ok(MockJpegDec)
+    }
+    fn wrap_sink_error(_: zencodec::decode::SinkError) -> Self::Error {
+        UnsupportedOperation::DecodePolicy
+    }
+    fn streaming_decoder(
+        self,
+        _: Cow<'a, [u8]>,
+        _: &[PixelFormat],
+    ) -> Result<Self::StreamDec, Self::Error> {
+        Err(UnsupportedOperation::RowLevelDecode)
+    }
+    fn animation_frame_decoder(
+        self,
+        _: Cow<'a, [u8]>,
+        _: &[PixelFormat],
+    ) -> Result<Self::AnimationFrameDec, Self::Error> {
+        Err(UnsupportedOperation::AnimationDecode)
+    }
+}
+
+impl DecoderConfig for MockJpegDecoderConfig {
+    type Error = UnsupportedOperation;
+    type Job<'a> = MockJpegDecJob;
+
+    fn formats() -> &'static [ImageFormat] {
+        &JPEG_FORMATS
+    }
+
+    fn supported_pixel_formats() -> &'static [PixelFormat] {
+        &RGB8_FORMATS
+    }
+
+    fn capabilities() -> &'static DecodeCapabilities {
+        &DecodeCapabilities::EMPTY
+    }
+
+    fn with_prefer_streaming(mut self, prefer: bool) -> Self {
+        self.prefer_streaming = Some(prefer);
+        self
+    }
+
+    fn prefers_streaming(&self) -> Option<bool> {
+        self.prefer_streaming
+    }
+
+    fn custom_param_schema(&self) -> &'static [ParamDescriptor] {
+        &JPEG_DEC_SCHEMA
+    }
+
+    fn try_apply_custom_params(mut self, map: &ParamMap) -> Result<Self, ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        if let Some(s) = map.get_str("strictness") {
+            self.strictness = String::from(s);
+        }
+        Ok(self)
+    }
+
+    fn job<'a>(self) -> Self::Job<'a> {
+        MockJpegDecJob(MockJpegDecJobState {
+            prefer_streaming: self.prefer_streaming,
+            strictness: self.strictness,
+            orientation: None,
+        })
+    }
+}
+
+// ===========================================================================
+// Tests: Canonical schema-aware splitting, NamespacePolicy, decode symmetry
+// ===========================================================================
+
+#[test]
+fn format_scoped_standard_overrides_and_lossless_bool() {
+    // webp.lossless=true
+    let webp = MockWebpEncoderConfig::default()
+        .try_with_str_params_policy([("webp.lossless", "true")], NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    assert_eq!(webp.fidelity, Fidelity::Lossless);
+
+    // {"quality": 85.0, "webp.lossless": true} -> Lossless on WebP, q85 on JPEG
+    let pairs = [("quality", "85"), ("webp.lossless", "true")];
+    let webp = MockWebpEncoderConfig::default()
+        .try_with_str_params_policy(pairs, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    assert_eq!(webp.fidelity, Fidelity::Lossless);
+    let jpeg = MockJpegEncoderConfig::default()
+        .try_with_str_params_policy(pairs, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    assert_eq!(jpeg.fidelity, Fidelity::codec_quality(85.0));
+
+    // {"quality": 85.0, "webp.quality": 78.0} -> format-scoped quality overrides global without ConflictingKeys
+    let webp = MockWebpEncoderConfig::default()
+        .try_with_str_params_policy(
+            [("quality", "85"), ("webp.quality", "78")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap();
+    assert_eq!(webp.fidelity, Fidelity::codec_quality(78.0));
+
+    // {"lossless": true, "webp.lossless": false} -> clears inherited global lossless, keeps WebP lossy default
+    let webp_default = MockWebpEncoderConfig::default();
+    let webp = webp_default
+        .clone()
+        .try_with_str_params_policy(
+            [("lossless", "true"), ("webp.lossless", "false")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap();
+    assert_eq!(webp.fidelity, webp_default.fidelity);
+
+    // {"quality": 85.0, "webp.lossless": false} -> preserves global lossy target
+    let webp = MockWebpEncoderConfig::default()
+        .try_with_str_params_policy(
+            [("quality", "85"), ("webp.lossless", "false")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap();
+    assert_eq!(webp.fidelity, Fidelity::codec_quality(85.0));
+
+    // {"webp.lossless": false, "webp.quality": 80.0} -> coexists cleanly
+    let webp = MockWebpEncoderConfig::default()
+        .try_with_str_params_policy(
+            [("webp.lossless", "false"), ("webp.quality", "80")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap();
+    assert_eq!(webp.fidelity, Fidelity::codec_quality(80.0));
+
+    // Same-scope conflict: webp.lossless=true + webp.quality=78 -> ConflictingKeys
+    let err = MockWebpEncoderConfig::default()
+        .try_with_str_params_policy(
+            [("webp.lossless", "true"), ("webp.quality", "78")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        EncodeParamsError::ParamMap(ParamParseError::ConflictingKeys {
+            first: "lossless",
+            second: "quality",
+        })
+    ));
+
+    // Non-bool value on lossless is rejected with WrongType (no magic strings in zencodec)
+    assert_eq!(
+        EncodeParams::split_param_map(&ParamMap::new().with("lossless", "keep"), None),
+        Err(ParamParseError::WrongType {
+            key: "lossless".into(),
+            expected: "bool",
+            actual: "str",
+        })
+    );
+
+    // Canonical effort separation: `<fmt>.effort` is strictly Effort::Fixed(f32),
+    // `<fmt>.generic_effort` is strictly i32, and format-scoped effort overrides global effort
+    // without triggering Strict dual-effort conflict.
+    let split_ge = EncodeParams::split_param_map_for_schema(
+        &ParamMap::new()
+            .with("effort", 0.5)
+            .with("webp.generic_effort", 6),
+        Some(ImageFormat::WebP),
+        &WEBP_SCHEMA,
+        NamespacePolicy::RejectForeign,
+    )
+    .unwrap();
+    assert_eq!(split_ge.standard().generic_effort(), Some(6));
+    assert_eq!(split_ge.standard().effort(), None);
+
+    let split_eff = EncodeParams::split_param_map_for_schema(
+        &ParamMap::new()
+            .with("generic_effort", 4)
+            .with("webp.effort", 0.75),
+        Some(ImageFormat::WebP),
+        &WEBP_SCHEMA,
+        NamespacePolicy::RejectForeign,
+    )
+    .unwrap();
+    assert_eq!(split_eff.standard().effort(), Some(Effort::Fixed(0.75)));
+    assert_eq!(split_eff.standard().generic_effort(), None);
+
+    // Format-scoped `<fmt>.effort` with Int widens to Effort::Fixed(f32), NOT generic_effort!
+    let split_int_eff = EncodeParams::split_param_map_for_schema(
+        &ParamMap::new().with("webp.effort", 1),
+        Some(ImageFormat::WebP),
+        &WEBP_SCHEMA,
+        NamespacePolicy::RejectForeign,
+    )
+    .unwrap();
+    assert_eq!(split_int_eff.standard().effort(), Some(Effort::Fixed(1.0)));
+    assert_eq!(split_int_eff.standard().generic_effort(), None);
+}
+
+#[test]
+fn namespace_policy_orthogonal_to_conflict_policy() {
+    let map = ParamMap::new().with("jpeg.quality", 50);
+
+    // RejectForeign rejects jpeg.* when encoding PNG
+    let err = MockPngEncoderConfig::default()
+        .try_with_param_map_policy(&map, NamespacePolicy::RejectForeign)
+        .unwrap_err();
+    match err {
+        EncodeParamsError::ParamMap(e) => assert_eq!(
+            e,
+            ParamParseError::ForeignNamespace {
+                prefix: "jpeg".into(),
+                target_format: ImageFormat::Png,
+            }
+        ),
+        other => panic!("expected ParamMap(ForeignNamespace), got {other:?}"),
+    }
+
+    // IgnoreForeign skips jpeg.* cleanly and records it in ignored_foreign_namespaces
+    let split = EncodeParams::split_param_map_for_schema(
+        &map,
+        Some(ImageFormat::Png),
+        &PNG_SCHEMA,
+        NamespacePolicy::IgnoreForeign,
+    )
+    .unwrap();
+    assert_eq!(
+        split.ignored_foreign_namespaces(),
+        &[Box::<str>::from("jpeg.quality")]
+    );
+    assert_eq!(split.standard().conflict_policy(), ConflictPolicy::Strict);
+    let _png = MockPngEncoderConfig::default()
+        .try_with_param_map_policy(&map, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+
+    // png.bogus=1 STILL catches UnknownKey("bogus") under IgnoreForeign (Strict preserved!)
+    let bogus_err = MockPngEncoderConfig::default()
+        .try_with_str_params_policy(
+            [("jpeg.quality", "50"), ("png.bogus", "1")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap_err();
+    match bogus_err {
+        EncodeParamsError::ParamMap(e) => assert_eq!(
+            e,
+            ParamParseError::UnknownKey {
+                key: "bogus".into(),
+                known_keys: vec!["quality", "min_quality"],
+            }
+        ),
+        other => panic!("expected ParamMap(UnknownKey), got {other:?}"),
+    }
+
+    // DynEncoderConfig::dyn_with_param_map_policy forwards IgnoreForeign cleanly
+    let png = MockPngEncoderConfig::default();
+    let dyn_png: &dyn DynEncoderConfig = &png;
+    assert!(dyn_png.dyn_with_param_map(&map).is_err());
+    let dyn_ok = dyn_png
+        .dyn_with_param_map_policy(&map, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    assert_eq!(dyn_ok.format(), ImageFormat::Png);
+}
+
+#[test]
+fn custom_schema_priority_over_format_scoped_standard() {
+    // When PNG declares "quality" in custom_param_schema(), `png.quality` routes to custom!
+    let png = MockPngEncoderConfig::default()
+        .try_with_str_params_policy(
+            [("png.quality", "80"), ("png.min_quality", "50")],
+            NamespacePolicy::RejectForeign,
+        )
+        .unwrap();
+    assert_eq!(png.fidelity, None);
+    assert_eq!(
+        png.custom,
+        Some(PngCustomParams {
+            quality: Some(80),
+            min_quality: Some(50),
+        })
+    );
+
+    let map = ParamMap::from_str_pairs_for_encode(
+        [("png.quality", "80")],
+        Some(ImageFormat::Png),
+        &PNG_SCHEMA,
+        NamespacePolicy::RejectForeign,
+    )
+    .unwrap();
+    assert_eq!(map.get("png.quality"), Some(&ParamValue::Int(80)));
+    let split = EncodeParams::split_param_map_for_schema(
+        &map,
+        Some(ImageFormat::Png),
+        &PNG_SCHEMA,
+        NamespacePolicy::RejectForeign,
+    )
+    .unwrap();
+    assert_eq!(split.standard().fidelity(), None);
+    assert_eq!(split.custom().get_i64("quality"), Some(80));
+}
+
+#[test]
+fn decode_schema_param_map_and_codec_set_symmetry() {
+    // Concrete DecoderConfig::try_with_str_params_policy
+    let (dec, dp) = MockJpegDecoderConfig::default()
+        .try_with_str_params_policy(
+            [
+                ("orientation", "preserve"),
+                ("jpeg.orientation", "correct"),
+                ("jpeg.strictness", "balanced"),
+                ("jpeg.prefer_streaming", "true"),
+                ("webp.foo", "ignored"),
+            ],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap();
+    assert_eq!(dec.strictness, "balanced");
+    assert_eq!(dec.prefers_streaming(), Some(true));
+    assert_eq!(dp.orientation(), Some(OrientationHint::Correct));
+    assert_eq!(dp.prefer_streaming(), Some(true));
+
+    // RejectForeign rejects foreign webp.*
+    let err_foreign = MockJpegDecoderConfig::default()
+        .try_with_str_params([("webp.something", "1")])
+        .unwrap_err();
+    assert_eq!(
+        err_foreign,
+        ParamParseError::ForeignNamespace {
+            prefix: "webp".into(),
+            target_format: ImageFormat::Jpeg,
+        }
+    );
+
+    // Unknown JPEG key still fails closed under IgnoreForeign
+    let err_unknown = MockJpegDecoderConfig::default()
+        .try_with_str_params_policy(
+            [("webp.foo", "1"), ("jpeg.bogus", "2")],
+            NamespacePolicy::IgnoreForeign,
+        )
+        .unwrap_err();
+    assert_eq!(
+        err_unknown,
+        ParamParseError::UnknownKey {
+            key: "bogus".into(),
+            known_keys: vec!["strictness"],
+        }
+    );
+
+    // SplitDecodeMap accessors & into_parts
+    let map = ParamMap::new()
+        .with("prefer_streaming", false)
+        .with("jpeg.prefer_streaming", true)
+        .with("jpeg.orientation", "correct")
+        .with("jpeg.strictness", "permissive")
+        .with("png.ignore_me", 42);
+    let split: SplitDecodeMap = DecodeParams::split_param_map_for_schema(
+        &map,
+        Some(ImageFormat::Jpeg),
+        &JPEG_DEC_SCHEMA,
+        NamespacePolicy::IgnoreForeign,
+    )
+    .unwrap();
+    assert_eq!(split.standard().prefer_streaming(), Some(true));
+    assert_eq!(
+        split.standard().orientation(),
+        Some(OrientationHint::Correct)
+    );
+    assert_eq!(split.custom().get_str("strictness"), Some("permissive"));
+    assert_eq!(
+        split.ignored_foreign_namespaces(),
+        &[Box::<str>::from("png.ignore_me")]
+    );
+    let (std_d, cust_d, ign_d) = split.into_parts();
+    assert_eq!(std_d.prefer_streaming(), Some(true));
+    assert_eq!(cust_d.get_str("strictness"), Some("permissive"));
+    assert_eq!(ign_d, vec![Box::<str>::from("png.ignore_me")]);
+
+    // DynDecoderConfig::{dyn_custom_param_schema, dyn_job_with_param_map_policy}
+    let dec_cfg = MockJpegDecoderConfig::default();
+    let dyn_dec: &dyn DynDecoderConfig = &dec_cfg;
+    assert_eq!(dyn_dec.dyn_custom_param_schema().len(), 1);
+    assert_eq!(dyn_dec.dyn_custom_param_schema()[0].key(), "strictness");
+    assert!(dyn_dec.dyn_job_with_param_map(&map).is_err());
+    let job = dyn_dec
+        .dyn_job_with_param_map_policy(&map, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let state = job
+        .extensions()
+        .unwrap()
+        .downcast_ref::<MockJpegDecJobState>()
+        .unwrap();
+    assert_eq!(
+        state,
+        &MockJpegDecJobState {
+            prefer_streaming: Some(true),
+            strictness: String::from("permissive"),
+            orientation: Some(OrientationHint::Correct),
+        }
+    );
+
+    // CodecSet::decoder_param_schema mirrors encoder_param_schema
+    let set = CodecSet::new().with_decoder(MockJpegDecoderConfig::default());
+    let dec_schema = set.decoder_param_schema(ImageFormat::Jpeg).unwrap();
+    assert_eq!(dec_schema.len(), 1);
+    assert_eq!(dec_schema[0].key(), "strictness");
+    assert!(set.decoder_param_schema(ImageFormat::Png).is_none());
+}
+
+#[test]
+fn canonical_str_parsing_rejects_slang_and_preserves_case() {
+    // Strictly canonical "true" / "false" only (no boolean slang in zencodec)
+    assert_eq!(
+        ParamKind::Bool.parse_str("true"),
+        Ok(ParamValue::Bool(true))
+    );
+    assert_eq!(
+        ParamKind::Bool.parse_str(" false "),
+        Ok(ParamValue::Bool(false))
+    );
+    for rejected in ["TRUE", "False", "1", "0", "yes", "no", "on", "off", "keep"] {
+        assert!(
+            ParamKind::Bool.parse_str(rejected).is_err(),
+            "expected `{rejected}` to be rejected as non-canonical bool"
+        );
+    }
+
+    // No implicit case-folding magic on keys (uppercase key stays unknown)
+    let err = MockJpegEncoderConfig::default()
+        .try_with_str_params([("JPEG.PROGRESSIVE", "true")])
+        .unwrap_err();
+    match err {
+        EncodeParamsError::ParamMap(ParamParseError::UnknownKey { key, .. }) => {
+            assert_eq!(key.as_ref(), "JPEG.PROGRESSIVE");
+        }
+        other => panic!("expected UnknownKey for non-canonical uppercase key, got {other:?}"),
+    }
+
+    // Int descriptor parse_str: valid, invalid syntax, out-of-range
+    let d_int = ParamDescriptor::int("epf", 0, 3, "epf");
+    assert_eq!(d_int.parse_str(" 2 "), Ok(ParamValue::Int(2)));
+    assert!(matches!(
+        d_int.parse_str("abc"),
+        Err(ParamParseError::InvalidValue { ref key, .. }) if key.as_ref() == "epf"
+    ));
+    assert!(matches!(
+        d_int.parse_str("9"),
+        Err(ParamParseError::OutOfRange { ref key, .. }) if key.as_ref() == "epf"
+    ));
+
+    // Float descriptor parse_str: valid, NaN/Inf, out-of-range
+    let d_float = ParamDescriptor::float("dist", 0.0, 15.0, "dist");
+    assert_eq!(d_float.parse_str("1.25"), Ok(ParamValue::Float(1.25)));
+    assert!(matches!(
+        d_float.parse_str("NaN"),
+        Err(ParamParseError::InvalidValue { ref key, .. }) if key.as_ref() == "dist"
+    ));
+    assert!(matches!(
+        d_float.parse_str("inf"),
+        Err(ParamParseError::InvalidValue { ref key, .. }) if key.as_ref() == "dist"
+    ));
+    assert!(matches!(
+        d_float.parse_str("20.0"),
+        Err(ParamParseError::OutOfRange { ref key, .. }) if key.as_ref() == "dist"
+    ));
+
+    // Enum & Str descriptors parse_str
+    let d_enum = ParamDescriptor::enumeration("mode", &["fast", "best"], "mode");
+    assert_eq!(d_enum.parse_str("fast"), Ok(ParamValue::from("fast")));
+    assert_eq!(
+        d_enum.parse_str("turbo"),
+        Err(ParamParseError::InvalidEnumVariant {
+            key: "mode".into(),
+            value: "turbo".into(),
+            allowed: &["fast", "best"],
+        })
+    );
+    let d_str = ParamDescriptor::str("note", "note");
+    assert_eq!(d_str.parse_str("hello"), Ok(ParamValue::from("hello")));
+}
+
+// ===========================================================================
+// Proof test: External RIAPI -> zencodec translation is 100% deterministically
+// computable from zencodec's canonical public schemas & capabilities alone.
+// ===========================================================================
+
+/// External RIAPI boolean parser (lives outside zencodec, e.g. zencodecs).
+fn parse_riapi_bool(raw: &str) -> Result<bool, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        other => Err(format!("invalid RIAPI bool `{other}`")),
+    }
+}
+
+fn format_prefix(fmt: ImageFormat) -> &'static str {
+    match fmt {
+        ImageFormat::Jpeg => "jpeg",
+        ImageFormat::Png => "png",
+        ImageFormat::WebP => "webp",
+        ImageFormat::Jxl => "jxl",
+        _ => "unknown",
+    }
+}
+
+/// Simulates an external `zencodecs` RIAPI -> `ParamMap` translator that relies
+/// ONLY on `DynEncoderConfig::{format, capabilities, dyn_custom_param_schema}`,
+/// `EncodeParams::standard_param_schema()`, and `ParamDescriptor::parse_str`.
+fn translate_riapi_to_encode_param_map<'a>(
+    pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
+    config: &dyn DynEncoderConfig,
+    is_lossless_source: bool,
+) -> Result<ParamMap, String> {
+    let target_prefix = format_prefix(config.format());
+    let custom_schema = config.dyn_custom_param_schema();
+    let std_schema = EncodeParams::standard_param_schema();
+    let mut map = ParamMap::new();
+
+    for (raw_k, raw_v) in pairs {
+        let key = raw_k.to_ascii_lowercase();
+        if key == "format" {
+            continue;
+        }
+
+        // Format-scoped keys `<fmt>.<subkey>`
+        if let Some((prefix, subkey)) = key.split_once('.') {
+            if prefix == "a" && subkey == "quality" {
+                let desc = std_schema
+                    .iter()
+                    .find(|d| d.key() == "alpha_quality")
+                    .unwrap();
+                let val = desc.parse_str(raw_v).map_err(|e| format!("{e}"))?;
+                map.insert("alpha_quality", val);
+                continue;
+            }
+
+            let is_target = prefix == target_prefix || (target_prefix == "jpeg" && prefix == "jpg");
+            if !is_target {
+                // Keep foreign format keys intact; NamespacePolicy::IgnoreForeign skips them!
+                map.insert(key, ParamValue::from(String::from(raw_v)));
+                continue;
+            }
+
+            // Priority 1: codec custom schema (e.g. png.quality, jpeg.progressive)
+            if let Some(desc) = custom_schema.iter().find(|d| d.key() == subkey) {
+                let val = if desc.kind() == ParamKind::Bool {
+                    ParamValue::Bool(parse_riapi_bool(raw_v)?)
+                } else {
+                    desc.parse_str(raw_v).map_err(|e| format!("{e}"))?
+                };
+                map.insert(format!("{target_prefix}.{subkey}"), val);
+                continue;
+            }
+
+            // Priority 2: RIAPI format-scoped standard translations
+            match subkey {
+                "lossless" => {
+                    let b = if raw_v.trim().eq_ignore_ascii_case("keep") {
+                        is_lossless_source
+                    } else {
+                        parse_riapi_bool(raw_v)?
+                    };
+                    map.insert(format!("{target_prefix}.lossless"), b);
+                }
+                "effort" | "e" => {
+                    // Integer RIAPI effort maps to `<fmt>.generic_effort` checked against capabilities!
+                    let eff: i32 = raw_v
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("invalid integer effort `{raw_v}`"))?;
+                    if let Some([min, max]) = config.capabilities().effort_range()
+                        && (eff < min || eff > max)
+                    {
+                        return Err(format!(
+                            "{target_prefix}.effort={eff} outside capabilities range [{min}, {max}]"
+                        ));
+                    }
+                    map.insert(format!("{target_prefix}.generic_effort"), eff);
+                }
+                "d" | "distance" => {
+                    let desc = std_schema
+                        .iter()
+                        .find(|d| d.key() == "approx_butteraugli")
+                        .unwrap();
+                    let val = desc.parse_str(raw_v).map_err(|e| format!("{e}"))?;
+                    map.insert(format!("{target_prefix}.approx_butteraugli"), val);
+                }
+                "q" | "quality" => {
+                    let desc = std_schema.iter().find(|d| d.key() == "quality").unwrap();
+                    let val = desc.parse_str(raw_v).map_err(|e| format!("{e}"))?;
+                    map.insert(format!("{target_prefix}.quality"), val);
+                }
+                other => {
+                    // Pass unknown `<fmt>.<other>` through so zencodec rejects it with UnknownKey.
+                    map.insert(
+                        format!("{target_prefix}.{other}"),
+                        ParamValue::from(String::from(raw_v)),
+                    );
+                }
+            }
+            continue;
+        }
+
+        // Global RIAPI translations
+        match key.as_str() {
+            "qp" => {
+                // Perceptual quality calibration -> canonical `approx_zensim_a`
+                let desc = std_schema
+                    .iter()
+                    .find(|d| d.key() == "approx_zensim_a")
+                    .unwrap();
+                let val = desc.parse_str(raw_v).map_err(|e| format!("{e}"))?;
+                map.insert("approx_zensim_a", val);
+            }
+            "q" | "quality" => {
+                let desc = std_schema.iter().find(|d| d.key() == "quality").unwrap();
+                let val = desc.parse_str(raw_v).map_err(|e| format!("{e}"))?;
+                map.insert("quality", val);
+            }
+            "lossless" => {
+                let b = if raw_v.trim().eq_ignore_ascii_case("keep") {
+                    is_lossless_source
+                } else {
+                    parse_riapi_bool(raw_v)?
+                };
+                map.insert("lossless", b);
+            }
+            other => {
+                map.insert(other, ParamValue::from(String::from(raw_v)));
+            }
+        }
+    }
+
+    Ok(map)
+}
+
+/// Simulates an external `zencodecs` RIAPI -> decode `ParamMap` translator using
+/// ONLY `DynDecoderConfig::{formats, dyn_custom_param_schema}`,
+/// `DecodeParams::standard_param_schema()`, and `ParamDescriptor::parse_str`.
+fn translate_riapi_to_decode_param_map<'a>(
+    pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
+    config: &dyn DynDecoderConfig,
+) -> Result<ParamMap, String> {
+    let target_prefix = format_prefix(config.formats()[0]);
+    let custom_schema = config.dyn_custom_param_schema();
+    let std_schema = DecodeParams::standard_param_schema();
+    let mut map = ParamMap::new();
+
+    for (raw_k, raw_v) in pairs {
+        let key = raw_k.to_ascii_lowercase();
+        if let Some((prefix, subkey)) = key.split_once('.') {
+            let is_target = prefix == target_prefix || (target_prefix == "jpeg" && prefix == "jpg");
+            if !is_target {
+                map.insert(key, ParamValue::from(String::from(raw_v)));
+                continue;
+            }
+            if let Some(desc) = custom_schema.iter().find(|d| d.key() == subkey) {
+                let val = desc.parse_str(raw_v).map_err(|e| format!("{e}"))?;
+                map.insert(format!("{target_prefix}.{subkey}"), val);
+                continue;
+            }
+            match subkey {
+                "orient" | "auto_orient" | "autorotate" => {
+                    let hint = if parse_riapi_bool(raw_v)? {
+                        "correct"
+                    } else {
+                        "preserve"
+                    };
+                    let desc = std_schema
+                        .iter()
+                        .find(|d| d.key() == "orientation")
+                        .unwrap();
+                    let val = desc.parse_str(hint).map_err(|e| format!("{e}"))?;
+                    map.insert(format!("{target_prefix}.orientation"), val);
+                }
+                other => {
+                    map.insert(
+                        format!("{target_prefix}.{other}"),
+                        ParamValue::from(String::from(raw_v)),
+                    );
+                }
+            }
+        } else if matches!(key.as_str(), "orient" | "auto_orient" | "autorotate") {
+            let hint = if parse_riapi_bool(raw_v)? {
+                "correct"
+            } else {
+                "preserve"
+            };
+            let desc = std_schema
+                .iter()
+                .find(|d| d.key() == "orientation")
+                .unwrap();
+            let val = desc.parse_str(hint).map_err(|e| format!("{e}"))?;
+            map.insert("orientation", val);
+        } else {
+            map.insert(key, ParamValue::from(String::from(raw_v)));
+        }
+    }
+
+    Ok(map)
+}
+
+#[test]
+fn external_riapi_translation_is_deterministically_computable_from_public_schemas() {
+    let webp_cfg = MockWebpEncoderConfig::default();
+    let jxl_cfg = MockJxlEncoderConfig::default();
+    let png_cfg = MockPngEncoderConfig::default();
+    let jpeg_enc_cfg = MockJpegEncoderConfig::default();
+    let jpeg_dec_cfg = MockJpegDecoderConfig::default();
+
+    // 1. WebP: lossless=keep (with lossless source -> true) + webp.effort=6 + a.quality=90
+    let webp_dyn: &dyn DynEncoderConfig = &webp_cfg;
+    let map = translate_riapi_to_encode_param_map(
+        [
+            ("format", "webp"),
+            ("lossless", "keep"),
+            ("webp.effort", "6"),
+            ("a.quality", "90"),
+            ("JPEG.PROGRESSIVE", "1"),
+        ],
+        webp_dyn,
+        true,
+    )
+    .unwrap();
+    let applied = webp_dyn
+        .dyn_with_param_map_policy(&map, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let resolved = applied
+        .as_any()
+        .downcast_ref::<MockWebpEncoderConfig>()
+        .unwrap();
+    assert_eq!(resolved.fidelity, Fidelity::Lossless);
+    assert_eq!(resolved.generic_effort, Some(6));
+    assert_eq!(resolved.alpha_quality, Some(90.0));
+
+    // Capabilities check catches out-of-range webp.effort=9 deterministically
+    assert!(translate_riapi_to_encode_param_map([("webp.effort", "9")], webp_dyn, false).is_err());
+
+    // 2. WebP with lossless=keep on lossy source + qp=85 -> lossy Zensim-A 85.0
+    let map_lossy =
+        translate_riapi_to_encode_param_map([("qp", "85"), ("lossless", "keep")], webp_dyn, false)
+            .unwrap();
+    let applied_lossy = webp_dyn
+        .dyn_with_param_map_policy(&map_lossy, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let resolved_lossy = applied_lossy
+        .as_any()
+        .downcast_ref::<MockWebpEncoderConfig>()
+        .unwrap();
+    assert_eq!(resolved_lossy.fidelity, Fidelity::zensim_a(85.0));
+
+    // 3. JXL: jxl.d=1.0 -> approx_butteraugli(1.0)
+    let jxl_dyn: &dyn DynEncoderConfig = &jxl_cfg;
+    let map_jxl = translate_riapi_to_encode_param_map([("jxl.d", "1.0")], jxl_dyn, false).unwrap();
+    let applied_jxl = jxl_dyn
+        .dyn_with_param_map_policy(&map_jxl, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let resolved_jxl = applied_jxl
+        .as_any()
+        .downcast_ref::<MockJxlEncoderConfig>()
+        .unwrap();
+    assert_eq!(resolved_jxl.fidelity, Fidelity::butteraugli(1.0));
+
+    // 4. PNG: format=png&jpeg.quality=50&png.quality=80 -> jpeg ignored, png.quality -> custom PNG quality!
+    let png_dyn: &dyn DynEncoderConfig = &png_cfg;
+    let map_png = translate_riapi_to_encode_param_map(
+        [
+            ("format", "png"),
+            ("jpeg.quality", "50"),
+            ("png.quality", "80"),
+        ],
+        png_dyn,
+        false,
+    )
+    .unwrap();
+    let applied_png = png_dyn
+        .dyn_with_param_map_policy(&map_png, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let resolved_png = applied_png
+        .as_any()
+        .downcast_ref::<MockPngEncoderConfig>()
+        .unwrap();
+    assert_eq!(resolved_png.fidelity, None);
+    assert_eq!(
+        resolved_png.custom,
+        Some(PngCustomParams {
+            quality: Some(80),
+            min_quality: None,
+        })
+    );
+
+    // Unknown png.bogus=1 still rejected by zencodec under IgnoreForeign
+    let map_png_bogus = translate_riapi_to_encode_param_map(
+        [
+            ("format", "png"),
+            ("jpeg.quality", "50"),
+            ("png.bogus", "1"),
+        ],
+        png_dyn,
+        false,
+    )
+    .unwrap();
+    let err_bogus = png_dyn
+        .dyn_with_param_map_policy(&map_png_bogus, NamespacePolicy::IgnoreForeign)
+        .err()
+        .expect("expected UnknownKey error");
+    match err_bogus {
+        EncodeParamsError::ParamMap(e) => assert_eq!(
+            e,
+            ParamParseError::UnknownKey {
+                key: "bogus".into(),
+                known_keys: vec!["quality", "min_quality"],
+            }
+        ),
+        other => panic!("expected UnknownKey, got {other:?}"),
+    }
+
+    // 5. JPEG encode: JPEG.PROGRESSIVE=1 + q=82
+    let jpeg_dyn: &dyn DynEncoderConfig = &jpeg_enc_cfg;
+    let map_jpeg = translate_riapi_to_encode_param_map(
+        [("JPEG.PROGRESSIVE", "1"), ("q", "82")],
+        jpeg_dyn,
+        false,
+    )
+    .unwrap();
+    let applied_jpeg = jpeg_dyn
+        .dyn_with_param_map_policy(&map_jpeg, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let resolved_jpeg = applied_jpeg
+        .as_any()
+        .downcast_ref::<MockJpegEncoderConfig>()
+        .unwrap();
+    assert!(resolved_jpeg.progressive);
+    assert_eq!(resolved_jpeg.fidelity, Fidelity::codec_quality(82.0));
+
+    // 6. JPEG decode: jpeg.orient=true + jpeg.strictness=balanced + autorotate=0 (overridden by jpeg.orient)
+    let jpeg_dec_dyn: &dyn DynDecoderConfig = &jpeg_dec_cfg;
+    let map_dec = translate_riapi_to_decode_param_map(
+        [
+            ("autorotate", "0"),
+            ("JPEG.ORIENT", "yes"),
+            ("jpeg.strictness", "balanced"),
+            ("webp.lossless", "true"),
+        ],
+        jpeg_dec_dyn,
+    )
+    .unwrap();
+    let job = jpeg_dec_dyn
+        .dyn_job_with_param_map_policy(&map_dec, NamespacePolicy::IgnoreForeign)
+        .unwrap();
+    let dec_state = job
+        .extensions()
+        .unwrap()
+        .downcast_ref::<MockJpegDecJobState>()
+        .unwrap();
+    assert_eq!(dec_state.orientation, Some(OrientationHint::Correct));
+    assert_eq!(dec_state.strictness, "balanced");
 }

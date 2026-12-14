@@ -627,6 +627,50 @@ pub trait DynDecoderConfig: Send + Sync {
         params.apply_dyn_job(&mut *job);
         job
     }
+
+    /// Static schema describing codec-specific custom decode parameters.
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Create a dyn-dispatched decode job configured from a dynamic
+    /// [`ParamMap`](crate::params::ParamMap) under
+    /// [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign).
+    fn dyn_job_with_param_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Box<dyn DynDecodeJob<'_> + '_>, crate::params::ParamParseError> {
+        self.dyn_job_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Create a dyn-dispatched decode job configured from a dynamic
+    /// [`ParamMap`](crate::params::ParamMap) under an explicit
+    /// [`NamespacePolicy`](crate::params::NamespacePolicy).
+    ///
+    /// Blanket implementations over [`DecoderConfig`] apply both config-level
+    /// custom parameters + `prefer_streaming` and job-level
+    /// [`DecodeParams`](crate::decode::DecodeParams).
+    /// Manual implementations validate custom keys against
+    /// [`dyn_custom_param_schema`](Self::dyn_custom_param_schema) and forward
+    /// standard hints to [`dyn_job_with`](Self::dyn_job_with).
+    fn dyn_job_with_param_map_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<Box<dyn DynDecodeJob<'_> + '_>, crate::params::ParamParseError> {
+        let split = crate::params::split_decode_param_map_for_formats(
+            map,
+            self.formats(),
+            self.dyn_custom_param_schema(),
+            policy,
+        )?;
+        if !split.custom().is_empty() {
+            split
+                .custom()
+                .validate_against_schema(self.dyn_custom_param_schema())?;
+        }
+        Ok(self.dyn_job_with(split.standard()))
+    }
 }
 
 impl<C> DynDecoderConfig for C
@@ -665,5 +709,26 @@ where
         let config = params.apply_config(self.clone());
         let job = params.apply_job(config.job());
         Box::new(DecodeJobShim(Some(job)))
+    }
+
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        DecoderConfig::custom_param_schema(self)
+    }
+
+    fn dyn_job_with_param_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Box<dyn DynDecodeJob<'_> + '_>, crate::params::ParamParseError> {
+        self.dyn_job_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    fn dyn_job_with_param_map_policy(
+        &self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<Box<dyn DynDecodeJob<'_> + '_>, crate::params::ParamParseError> {
+        let (config, params) = self.clone().try_with_param_map_policy(map, policy)?;
+        let job = params.apply_job(config.job());
+        Ok(Box::new(DecodeJobShim(Some(job))))
     }
 }

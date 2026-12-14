@@ -253,6 +253,102 @@ pub trait DecoderConfig: Clone + Send + Sync {
         None
     }
 
+    /// Static schema describing codec-specific custom decode parameters
+    /// accepted by [`try_apply_custom_params`](Self::try_apply_custom_params).
+    ///
+    /// Returns `&[]` by default (decoder accepts no dynamic custom parameters).
+    fn custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Validate and apply codec-specific custom decode parameters from `map`
+    /// to this decoder configuration.
+    ///
+    /// The default validates `map` strictly against
+    /// [`custom_param_schema`](Self::custom_param_schema) (failing closed on
+    /// unknown keys or invalid values) and returns `Ok(self)`.
+    fn try_apply_custom_params(
+        self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Self, crate::params::ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        Ok(self)
+    }
+
+    /// Split `map` into standard [`DecodeParams`] and validated custom decode
+    /// parameters under
+    /// [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign),
+    /// apply config-level overrides (`prefer_streaming` + custom params) to
+    /// `self`, and return `(configured_config, decode_params)`.
+    ///
+    /// Pass the returned [`DecodeParams`] to [`DecodeParams::apply_job`] when
+    /// constructing the decode job so job-level hints (`orientation`,
+    /// `start_frame_index`, `gain_map_render`) take effect.
+    fn try_with_param_map(
+        self,
+        map: &crate::params::ParamMap,
+    ) -> Result<(Self, DecodeParams), crate::params::ParamParseError> {
+        self.try_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Like [`try_with_param_map`](Self::try_with_param_map), with an explicit
+    /// [`NamespacePolicy`](crate::params::NamespacePolicy) controlling foreign
+    /// `<other_fmt>.*` keys.
+    fn try_with_param_map_policy(
+        self,
+        map: &crate::params::ParamMap,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<(Self, DecodeParams), crate::params::ParamParseError> {
+        let split = crate::params::split_decode_param_map_for_formats(
+            map,
+            Self::formats(),
+            self.custom_param_schema(),
+            policy,
+        )?;
+        let configured = split.standard().apply_config(self);
+        let configured = if split.custom().is_empty() {
+            configured
+        } else {
+            configured.try_apply_custom_params(split.custom())?
+        };
+        Ok((configured, split.into_parts().0))
+    }
+
+    /// Parse canonical string `(key, value)` pairs using this decoder's schema
+    /// under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign)
+    /// and apply them via
+    /// [`try_with_param_map_policy`](Self::try_with_param_map_policy).
+    fn try_with_str_params<'a, I>(
+        self,
+        pairs: I,
+    ) -> Result<(Self, DecodeParams), crate::params::ParamParseError>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        self.try_with_str_params_policy(pairs, crate::params::NamespacePolicy::RejectForeign)
+    }
+
+    /// Parse canonical string `(key, value)` pairs using this decoder's schema
+    /// under an explicit [`NamespacePolicy`](crate::params::NamespacePolicy)
+    /// and apply them via
+    /// [`try_with_param_map_policy`](Self::try_with_param_map_policy).
+    fn try_with_str_params_policy<'a, I>(
+        self,
+        pairs: I,
+        policy: crate::params::NamespacePolicy,
+    ) -> Result<(Self, DecodeParams), crate::params::ParamParseError>
+    where
+        I: IntoIterator<Item = (&'a str, &'a str)>,
+    {
+        let map = crate::params::from_str_pairs_for_decode_formats(
+            pairs,
+            Self::formats(),
+            self.custom_param_schema(),
+            policy,
+        )?;
+        self.try_with_param_map_policy(&map, policy)
+    }
+
     /// Predict peak memory, wall time, and CPU-core scaling for decoding an
     /// image with the given [`ImageCharacteristics`] on the `compute`
     /// environment.

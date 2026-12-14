@@ -253,8 +253,8 @@ pub mod encode {
     pub use crate::output::{AnimationOutputTiming, EncodeOutput, OutputTiming};
     pub use crate::output_buffer::OutputBuffer;
     pub use crate::params::{
-        ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar, ParamValue,
-        SplitEncodeMap,
+        NamespacePolicy, ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar,
+        ParamValue, SplitEncodeMap,
     };
     pub use crate::policy::{EncodeOrientation, EncodePolicy};
     pub use crate::traits::Unsupported;
@@ -328,7 +328,8 @@ pub mod decode {
 
     // Dynamic parameter maps & schema introspection
     pub use crate::params::{
-        ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar, ParamValue,
+        NamespacePolicy, ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar,
+        ParamValue, SplitDecodeMap,
     };
 }
 
