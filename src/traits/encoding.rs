@@ -229,6 +229,73 @@ impl EncodeParams {
             && self.custom.is_none()
     }
 
+    /// Merge `overrides` on top of `self` in place.
+    ///
+    /// - Every `Some` scalar field in `overrides` replaces the corresponding
+    ///   field in `self` (`fidelity`, `decode_complexity`, `alpha_quality`,
+    ///   `prefer_streaming`).
+    /// - Effort mutual exclusion: setting only `overrides.effort()` clears
+    ///   `self.generic_effort()`; setting only `overrides.generic_effort()`
+    ///   clears `self.effort()`; if `overrides` sets both, both are copied so
+    ///   downstream conflict checking still sees the conflict.
+    /// - Custom params: if both layers have a custom payload, calls
+    ///   [`CustomCodecParams::merge_override`] and falls back to replacing
+    ///   with `overrides.custom` if it returns `None`.
+    /// - `conflict_policy`: if `overrides.conflict_policy()` is not
+    ///   [`ConflictPolicy::Strict`], replaces `self.conflict_policy`.
+    pub fn merge(&mut self, overrides: &EncodeParams) {
+        if overrides.fidelity.is_some() {
+            self.fidelity = overrides.fidelity;
+        }
+        match (overrides.effort_request, overrides.effort) {
+            (Some(eff), None) => {
+                self.effort_request = Some(eff);
+                self.effort = None;
+            }
+            (None, Some(ge)) => {
+                self.effort = Some(ge);
+                self.effort_request = None;
+            }
+            (Some(eff), Some(ge)) => {
+                self.effort_request = Some(eff);
+                self.effort = Some(ge);
+            }
+            (None, None) => {}
+        }
+        if overrides.decode_complexity.is_some() {
+            self.decode_complexity = overrides.decode_complexity;
+        }
+        if overrides.alpha_quality.is_some() {
+            self.alpha_quality = overrides.alpha_quality;
+        }
+        if overrides.prefer_streaming.is_some() {
+            self.prefer_streaming = overrides.prefer_streaming;
+        }
+        match (&self.custom, &overrides.custom) {
+            (Some(base), Some(over)) => {
+                self.custom = Some(
+                    base.merge_override(over.as_ref())
+                        .unwrap_or_else(|| Arc::clone(over)),
+                );
+            }
+            (None, Some(over)) => {
+                self.custom = Some(Arc::clone(over));
+            }
+            (_, None) => {}
+        }
+        if overrides.conflict_policy != ConflictPolicy::Strict {
+            self.conflict_policy = overrides.conflict_policy;
+        }
+    }
+
+    /// Return a copy of `self` with `overrides` merged on top (see [`merge`](Self::merge)).
+    #[must_use]
+    pub fn merged_with(&self, overrides: &EncodeParams) -> Self {
+        let mut merged = self.clone();
+        merged.merge(overrides);
+        merged
+    }
+
     /// Atomically apply every configured override (standard superset,
     /// optional [`CustomCodecParams`], and [`ConflictPolicy`]) to `config`
     /// via [`EncoderConfig::try_with_params`].
@@ -654,31 +721,16 @@ pub trait EncoderConfig: Clone + Send + Sync {
 
     /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) (standard keys,
     /// `<fmt>.<subkey>` format-namespaced keys, and codec-specific custom keys)
-    /// into a validated [`EncodeParams`] for this encoder under
-    /// [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign).
+    /// into a validated [`EncodeParams`] for this encoder, honoring
+    /// `map.namespace_policy()`.
     fn encode_params_from_map(
         &self,
         map: &crate::params::ParamMap,
-    ) -> Result<EncodeParams, EncodeParamsError> {
-        self.encode_params_from_map_with_policy(map, crate::params::NamespacePolicy::RejectForeign)
-    }
-
-    /// Like [`encode_params_from_map`](Self::encode_params_from_map), with an
-    /// explicit [`NamespacePolicy`](crate::params::NamespacePolicy) controlling
-    /// foreign `<other_fmt>.*` keys (e.g.
-    /// [`NamespacePolicy::IgnoreForeign`](crate::params::NamespacePolicy::IgnoreForeign)
-    /// for shared multi-codec parameter maps while keeping
-    /// [`ConflictPolicy::Strict`] on this codec).
-    fn encode_params_from_map_with_policy(
-        &self,
-        map: &crate::params::ParamMap,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<EncodeParams, EncodeParamsError> {
+    ) -> Result<EncodeParams, crate::params::ParamParseError> {
         let split = EncodeParams::split_param_map_for_schema(
             map,
             Some(Self::format()),
             self.custom_param_schema(),
-            policy,
         )?;
         let mut params = split.standard().clone();
         if !split.custom().is_empty()
@@ -687,57 +739,6 @@ pub trait EncoderConfig: Clone + Send + Sync {
             params = params.with_custom_arc(custom);
         }
         Ok(params)
-    }
-
-    /// Parse `map` via [`encode_params_from_map`](Self::encode_params_from_map)
-    /// (under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign))
-    /// and atomically apply the resulting [`EncodeParams`] to `self` via
-    /// [`try_with_params`](Self::try_with_params).
-    fn try_with_param_map(self, map: &crate::params::ParamMap) -> Result<Self, EncodeParamsError> {
-        self.try_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
-    }
-
-    /// Parse `map` via
-    /// [`encode_params_from_map_with_policy`](Self::encode_params_from_map_with_policy)
-    /// and atomically apply the resulting [`EncodeParams`] to `self` via
-    /// [`try_with_params`](Self::try_with_params).
-    fn try_with_param_map_policy(
-        self,
-        map: &crate::params::ParamMap,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<Self, EncodeParamsError> {
-        let params = self.encode_params_from_map_with_policy(map, policy)?;
-        self.try_with_params(&params)
-    }
-
-    /// Parse canonical string `(key, value)` pairs using this encoder's schema
-    /// under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign)
-    /// and atomically apply them to `self`.
-    fn try_with_str_params<'a, I>(self, pairs: I) -> Result<Self, EncodeParamsError>
-    where
-        I: IntoIterator<Item = (&'a str, &'a str)>,
-    {
-        self.try_with_str_params_policy(pairs, crate::params::NamespacePolicy::RejectForeign)
-    }
-
-    /// Parse canonical string `(key, value)` pairs using this encoder's schema
-    /// under an explicit [`NamespacePolicy`](crate::params::NamespacePolicy)
-    /// and atomically apply them to `self`.
-    fn try_with_str_params_policy<'a, I>(
-        self,
-        pairs: I,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<Self, EncodeParamsError>
-    where
-        I: IntoIterator<Item = (&'a str, &'a str)>,
-    {
-        let map = crate::params::ParamMap::from_str_pairs_for_encode(
-            pairs,
-            Some(Self::format()),
-            self.custom_param_schema(),
-            policy,
-        )?;
-        self.try_with_param_map_policy(&map, policy)
     }
 
     /// Atomically apply `params` to a clone of `self` and resolve its effective

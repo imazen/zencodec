@@ -1221,104 +1221,29 @@ pub trait DynEncoderConfig: Send + Sync {
         Ok(self.estimate_encode_resources(image, compute))
     }
 
-    /// Static schema describing codec-specific custom parameters accepted by
-    /// [`dyn_parse_custom_params`](Self::dyn_parse_custom_params).
+    /// Static schema describing codec-specific custom encode parameters.
     fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
         &[]
     }
 
-    /// Validate and parse codec-specific custom keys from `map` into an erased
-    /// [`CustomCodecParams`](crate::encode::CustomCodecParams) payload.
-    fn dyn_parse_custom_params(
-        &self,
-        map: &crate::params::ParamMap,
-    ) -> Result<
-        Option<alloc::sync::Arc<dyn crate::encode::CustomCodecParams>>,
-        crate::params::ParamParseError,
-    > {
-        map.validate_against_schema(self.dyn_custom_param_schema())?;
-        Ok(None)
-    }
-
     /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) into validated
-    /// [`EncodeParams`](crate::encode::EncodeParams) for this encoder's format
-    /// under [`NamespacePolicy::RejectForeign`](crate::params::NamespacePolicy::RejectForeign).
+    /// [`EncodeParams`](crate::encode::EncodeParams) for this encoder's format,
+    /// honoring `map.namespace_policy()`.
     fn dyn_encode_params_from_map(
         &self,
         map: &crate::params::ParamMap,
-    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
-        self.dyn_encode_params_from_map_with_policy(
-            map,
-            crate::params::NamespacePolicy::RejectForeign,
-        )
-    }
-
-    /// Like [`dyn_encode_params_from_map`](Self::dyn_encode_params_from_map),
-    /// with an explicit [`NamespacePolicy`](crate::params::NamespacePolicy).
-    fn dyn_encode_params_from_map_with_policy(
-        &self,
-        map: &crate::params::ParamMap,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
+    ) -> Result<crate::encode::EncodeParams, crate::params::ParamParseError> {
         let split = crate::encode::EncodeParams::split_param_map_for_schema(
             map,
             Some(self.format()),
             self.dyn_custom_param_schema(),
-            policy,
         )?;
-        let mut params = split.standard().clone();
-        if !split.custom().is_empty()
-            && let Some(custom) = self.dyn_parse_custom_params(split.custom())?
-        {
-            params = params.with_custom_arc(custom);
+        if !split.custom().is_empty() {
+            split
+                .custom()
+                .validate_against_schema(self.dyn_custom_param_schema())?;
         }
-        Ok(params)
-    }
-
-    /// Clone this configuration with a dynamic [`ParamMap`](crate::params::ParamMap)
-    /// parsed and atomically applied, returning a new boxed [`DynEncoderConfig`].
-    fn dyn_with_param_map(
-        &self,
-        map: &crate::params::ParamMap,
-    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
-        self.dyn_with_param_map_policy(map, crate::params::NamespacePolicy::RejectForeign)
-    }
-
-    /// Like [`dyn_with_param_map`](Self::dyn_with_param_map), with an explicit
-    /// [`NamespacePolicy`](crate::params::NamespacePolicy).
-    fn dyn_with_param_map_policy(
-        &self,
-        map: &crate::params::ParamMap,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
-        let params = self.dyn_encode_params_from_map_with_policy(map, policy)?;
-        self.dyn_with_params(&params)
-    }
-
-    /// Parse `map` and resolve the effective
-    /// [`OperatingPoint`](crate::encode::OperatingPoint) for `image` in one
-    /// transaction.
-    fn resolve_operating_point_from_map(
-        &self,
-        map: &crate::params::ParamMap,
-        image: &ImageCharacteristics,
-    ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
-        let params = self.dyn_encode_params_from_map(map)?;
-        let mut point = self.resolve_operating_point_with(&params, image)?;
-        if let Ok(split) = crate::encode::EncodeParams::split_param_map_for_schema(
-            map,
-            Some(self.format()),
-            self.dyn_custom_param_schema(),
-            crate::params::NamespacePolicy::RejectForeign,
-        ) && !split.ignored_foreign_namespaces().is_empty()
-        {
-            point =
-                point.with_adjustment(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
-                    axis: crate::encode::ResolutionAxis::Custom,
-                    detail: "ignored foreign format-namespaced parameter(s)",
-                });
-        }
-        Ok(point)
+        Ok(split.into_parts().0)
     }
 }
 
@@ -1440,69 +1365,11 @@ where
         EncoderConfig::custom_param_schema(self)
     }
 
-    fn dyn_parse_custom_params(
-        &self,
-        map: &crate::params::ParamMap,
-    ) -> Result<
-        Option<alloc::sync::Arc<dyn crate::encode::CustomCodecParams>>,
-        crate::params::ParamParseError,
-    > {
-        EncoderConfig::parse_custom_params(self, map)
-    }
-
     fn dyn_encode_params_from_map(
         &self,
         map: &crate::params::ParamMap,
-    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
+    ) -> Result<crate::encode::EncodeParams, crate::params::ParamParseError> {
         EncoderConfig::encode_params_from_map(self, map)
-    }
-
-    fn dyn_encode_params_from_map_with_policy(
-        &self,
-        map: &crate::params::ParamMap,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
-        EncoderConfig::encode_params_from_map_with_policy(self, map, policy)
-    }
-
-    fn dyn_with_param_map(
-        &self,
-        map: &crate::params::ParamMap,
-    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
-        Ok(Box::new(self.clone().try_with_param_map(map)?))
-    }
-
-    fn dyn_with_param_map_policy(
-        &self,
-        map: &crate::params::ParamMap,
-        policy: crate::params::NamespacePolicy,
-    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
-        Ok(Box::new(
-            self.clone().try_with_param_map_policy(map, policy)?,
-        ))
-    }
-
-    fn resolve_operating_point_from_map(
-        &self,
-        map: &crate::params::ParamMap,
-        image: &ImageCharacteristics,
-    ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
-        let params = EncoderConfig::encode_params_from_map(self, map)?;
-        let mut point = EncoderConfig::try_resolve_operating_point_with(self, &params, image)?;
-        if let Ok(split) = crate::encode::EncodeParams::split_param_map_for_schema(
-            map,
-            Some(C::format()),
-            EncoderConfig::custom_param_schema(self),
-            crate::params::NamespacePolicy::RejectForeign,
-        ) && !split.ignored_foreign_namespaces().is_empty()
-        {
-            point =
-                point.with_adjustment(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
-                    axis: crate::encode::ResolutionAxis::Custom,
-                    detail: "ignored foreign format-namespaced parameter(s)",
-                });
-        }
-        Ok(point)
     }
 }
 

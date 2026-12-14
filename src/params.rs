@@ -5,28 +5,48 @@
 //! static parameter schemas ([`ParamDescriptor`] / [`ParamKind`] / [`ParamScalar`]),
 //! and structured validation errors ([`ParamParseError`]).
 //!
-//! # Two-layer parsing
+//! # Three-stage validation lifecycle
 //!
-//! 1. **Standard & format-namespaced split**
-//!    ([`EncodeParams::split_param_map_for_schema`],
-//!    [`EncodeParams::split_param_map`],
-//!    [`DecodeParams::split_param_map_for_schema`],
-//!    [`DecodeParams::from_param_map`]): extracts canonical codec-agnostic
-//!    standard keys (`quality`, `lossless`, `approx_zensim_a`, `effort`,
-//!    `generic_effort`, `alpha_quality`, `decode_complexity`,
-//!    `conflict_policy`, decode `orientation`, `prefer_streaming`, etc.),
-//!    resolves `<fmt>.<subkey>` format-scoped overrides with codec custom
-//!    schema priority, and enforces [`NamespacePolicy`] (and [`ConflictPolicy`])
-//!    on foreign format namespaces.
-//! 2. **Codec-specific custom schema validation**
-//!    ([`EncoderConfig::custom_param_schema`](crate::encode::EncoderConfig::custom_param_schema),
-//!    [`EncoderConfig::parse_custom_params`](crate::encode::EncoderConfig::parse_custom_params),
-//!    [`DecoderConfig::custom_param_schema`](crate::decode::DecoderConfig::custom_param_schema),
-//!    [`DecoderConfig::try_apply_custom_params`](crate::decode::DecoderConfig::try_apply_custom_params)):
-//!    validates every remaining custom key strictly against the codec's static
-//!    `&'static [ParamDescriptor]` schema, rejecting typos, wrong types,
-//!    out-of-range values, and unknown enum variants before any codec is
-//!    constructed.
+//! 1. **Resolution**
+//!    ([`EncoderConfig::encode_params_from_map`](crate::encode::EncoderConfig::encode_params_from_map),
+//!    [`DynEncoderConfig::dyn_encode_params_from_map`](crate::encode::DynEncoderConfig::dyn_encode_params_from_map),
+//!    [`DecoderConfig::decode_params_from_map`](crate::decode::DecoderConfig::decode_params_from_map),
+//!    [`DynDecoderConfig::dyn_decode_params_from_map`](crate::decode::DynDecoderConfig::dyn_decode_params_from_map)
+//!    → [`ParamParseError`]): splits canonical standard keys, resolves
+//!    `<fmt>.<subkey>` format-scoped overrides with codec custom schema priority,
+//!    enforces [`ParamMap::namespace_policy`] (and [`ConflictPolicy`]) on foreign
+//!    namespaces, validates remaining custom keys strictly against the codec's
+//!    static `&'static [ParamDescriptor]` schema, and produces typed
+//!    [`EncodeParams`] / [`DecodeParams`] before touching any codec config.
+//! 2. **Application**
+//!    ([`EncoderConfig::try_with_params`](crate::encode::EncoderConfig::try_with_params),
+//!    [`DynEncoderConfig::dyn_job_with`](crate::encode::DynEncoderConfig::dyn_job_with),
+//!    [`DecoderConfig::try_with_params`](crate::decode::DecoderConfig::try_with_params),
+//!    [`DynDecoderConfig::dyn_job_with`](crate::decode::DynDecoderConfig::dyn_job_with)
+//!    → [`EncodeParamsError`](crate::encode::EncodeParamsError) /
+//!    [`DecodeParamsError`](crate::decode::DecodeParamsError)): atomically applies
+//!    resolved parameters to a concrete codec config, honoring [`ConflictPolicy`].
+//!    When [`CodecSet::decode_job_with`](crate::CodecSet::decode_job_with)
+//!    dispatches to an auto-detected format whose decoder rejects foreign
+//!    [`CustomCodecParams`](crate::encode::CustomCodecParams) under
+//!    `Strict` / `PreferCustom`, `dyn_job_with` returns a deferred-failure
+//!    [`DynDecodeJob`](crate::decode::DynDecodeJob) whose execution methods
+//!    deterministically surface that [`DecodeParamsError`](crate::decode::DecodeParamsError).
+//! 3. **Execution**
+//!    (`into_encoder` / `encode(pixels)` / `into_decoder(bytes, preferred)` →
+//!    codec error): enforces late input-dependent constraints that cannot be known
+//!    until pixels or bitstream bytes arrive (such as pixel-format incompatibility
+//!    for chroma subsampling or bitstream dimensions exceeding resource limits).
+//!
+//! # Multi-layer merging
+//!
+//! Callers with stacked presets (server defaults → profile → per-request overrides)
+//! can merge either before resolution via [`ParamMap::merge`] /
+//! [`ParamMap::merged_with`] (respecting canonical format aliases like `jpg.` /
+//! `jpeg.`, mutually-exclusive standard parameter groups, and [`ParamValue::None`]
+//! unsets) or after resolution via [`EncodeParams::merge`] /
+//! [`DecodeParams::merge`] (with optional field-level
+//! [`CustomCodecParams::merge_override`](crate::encode::CustomCodecParams::merge_override)).
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
@@ -54,6 +74,10 @@ use crate::traits::{DecodeParams, EncodeParams};
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ParamValue {
+    /// Explicitly absent — unsets an inherited parameter during
+    /// [`ParamMap::merge`] and is treated as unset (no-op) for known keys
+    /// during validation and splitting.
+    None,
     /// Boolean flag.
     Bool(bool),
     /// Signed 64-bit integer.
@@ -65,11 +89,26 @@ pub enum ParamValue {
 }
 
 impl ParamValue {
-    /// Short lowercase type name (`"bool"`, `"int"`, `"float"`, or `"str"`).
+    /// Returns `true` if this value is [`ParamValue::None`].
+    #[inline]
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// Returns `true` if this value is not [`ParamValue::None`].
+    #[inline]
+    #[must_use]
+    pub const fn is_some(&self) -> bool {
+        !self.is_none()
+    }
+
+    /// Short lowercase type name (`"none"`, `"bool"`, `"int"`, `"float"`, or `"str"`).
     #[inline]
     #[must_use]
     pub const fn type_name(&self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Bool(_) => "bool",
             Self::Int(_) => "int",
             Self::Float(_) => "float",
@@ -120,11 +159,82 @@ impl ParamValue {
             _ => None,
         }
     }
+
+    /// Convert a `zennode` 0.1 [`zennode_01::ParamValue`] into a [`ParamValue`].
+    ///
+    /// Rejects non-finite `F32` values and non-scalar `zennode` variants
+    /// (`F32Array`, `Color`, `Json`) with a descriptive error message.
+    #[cfg(feature = "zennode-01")]
+    pub fn try_from_zennode(value: &zennode_01::ParamValue) -> Result<Self, Cow<'static, str>> {
+        match value {
+            zennode_01::ParamValue::None => Ok(Self::None),
+            zennode_01::ParamValue::Bool(b) => Ok(Self::Bool(*b)),
+            zennode_01::ParamValue::I32(v) => Ok(Self::Int(i64::from(*v))),
+            zennode_01::ParamValue::U32(v) => Ok(Self::Int(i64::from(*v))),
+            zennode_01::ParamValue::F32(v) => {
+                if !v.is_finite() {
+                    Err(Cow::Borrowed("zennode F32 value must be finite"))
+                } else {
+                    Ok(Self::Float(f64::from(*v)))
+                }
+            }
+            zennode_01::ParamValue::Str(s) | zennode_01::ParamValue::Enum(s) => {
+                Ok(Self::Str(Cow::Owned(s.clone())))
+            }
+            zennode_01::ParamValue::F32Array(_) => Err(Cow::Borrowed(
+                "zennode ParamValue::F32Array is not supported in zencodec::params::ParamValue",
+            )),
+            zennode_01::ParamValue::Color(_) => Err(Cow::Borrowed(
+                "zennode ParamValue::Color is not supported in zencodec::params::ParamValue",
+            )),
+            zennode_01::ParamValue::Json(_) => Err(Cow::Borrowed(
+                "zennode ParamValue::Json is not supported in zencodec::params::ParamValue",
+            )),
+            other => Err(Cow::Owned(format!(
+                "unsupported zennode ParamValue variant: {other:?}"
+            ))),
+        }
+    }
+
+    /// Convert this [`ParamValue`] into a `zennode` 0.1 [`zennode_01::ParamValue`].
+    ///
+    /// Checks integer (`i32` / `u32`) and finite `f32` bounds instead of
+    /// silently truncating or clamping.
+    #[cfg(feature = "zennode-01")]
+    pub fn try_to_zennode(&self) -> Result<zennode_01::ParamValue, Cow<'static, str>> {
+        match self {
+            Self::None => Ok(zennode_01::ParamValue::None),
+            Self::Bool(b) => Ok(zennode_01::ParamValue::Bool(*b)),
+            Self::Int(v) => {
+                if let Ok(i) = i32::try_from(*v) {
+                    Ok(zennode_01::ParamValue::I32(i))
+                } else if let Ok(u) = u32::try_from(*v) {
+                    Ok(zennode_01::ParamValue::U32(u))
+                } else {
+                    Err(Cow::Owned(format!(
+                        "integer {v} is outside zennode i32/u32 range"
+                    )))
+                }
+            }
+            Self::Float(v) => {
+                if !v.is_finite() {
+                    return Err(Cow::Borrowed("floating-point value must be finite"));
+                }
+                let narrowed = *v as f32;
+                if !narrowed.is_finite() {
+                    return Err(Cow::Owned(format!("float {v} overflows finite f32 range")));
+                }
+                Ok(zennode_01::ParamValue::F32(narrowed))
+            }
+            Self::Str(s) => Ok(zennode_01::ParamValue::Str(String::from(s.as_ref()))),
+        }
+    }
 }
 
 impl fmt::Display for ParamValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::None => f.write_str("none"),
             Self::Bool(v) => write!(f, "{v}"),
             Self::Int(v) => write!(f, "{v}"),
             Self::Float(v) => write!(f, "{v}"),
@@ -337,14 +447,19 @@ impl ParamKind {
 /// Static schema metadata for a single codec or standard parameter.
 ///
 /// Construct in `static` slices using the `const` constructors and builder
-/// helpers (`with_default*`), and expose via
-/// [`EncoderConfig::custom_param_schema`](crate::encode::EncoderConfig::custom_param_schema).
+/// helpers (`with_default*`, `with_unit`, `with_section`, `with_step`), and
+/// expose via
+/// [`EncoderConfig::custom_param_schema`](crate::encode::EncoderConfig::custom_param_schema)
+/// or [`DecoderConfig::custom_param_schema`](crate::decode::DecoderConfig::custom_param_schema).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParamDescriptor {
     key: &'static str,
     kind: ParamKind,
     default_value: Option<ParamScalar>,
     description: &'static str,
+    unit: &'static str,
+    section: &'static str,
+    step: Option<f64>,
 }
 
 impl ParamDescriptor {
@@ -356,6 +471,9 @@ impl ParamDescriptor {
             kind: ParamKind::Bool,
             default_value: None,
             description,
+            unit: "",
+            section: "",
+            step: None,
         }
     }
 
@@ -367,6 +485,9 @@ impl ParamDescriptor {
             kind: ParamKind::Int { min, max },
             default_value: None,
             description,
+            unit: "",
+            section: "",
+            step: None,
         }
     }
 
@@ -378,6 +499,9 @@ impl ParamDescriptor {
             kind: ParamKind::Float { min, max },
             default_value: None,
             description,
+            unit: "",
+            section: "",
+            step: None,
         }
     }
 
@@ -393,6 +517,9 @@ impl ParamDescriptor {
             kind: ParamKind::Enum(variants),
             default_value: None,
             description,
+            unit: "",
+            section: "",
+            step: None,
         }
     }
 
@@ -404,6 +531,9 @@ impl ParamDescriptor {
             kind: ParamKind::Str,
             default_value: None,
             description,
+            unit: "",
+            section: "",
+            step: None,
         }
     }
 
@@ -438,6 +568,27 @@ impl ParamDescriptor {
         self.with_default(ParamScalar::Str(default))
     }
 
+    /// Attach a display unit string (e.g. `"%"`, `"px"`, `"MP"`, or `""`).
+    #[must_use]
+    pub const fn with_unit(mut self, unit: &'static str) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Attach a UI / documentation section name (e.g. `"Main"`, `"Advanced"`).
+    #[must_use]
+    pub const fn with_section(mut self, section: &'static str) -> Self {
+        self.section = section;
+        self
+    }
+
+    /// Attach a suggested numeric UI step increment.
+    #[must_use]
+    pub const fn with_step(mut self, step: f64) -> Self {
+        self.step = Some(step);
+        self
+    }
+
     /// Canonical parameter key name.
     #[inline]
     #[must_use]
@@ -466,6 +617,27 @@ impl ParamDescriptor {
         self.description
     }
 
+    /// Display unit string (`""` if unset).
+    #[inline]
+    #[must_use]
+    pub const fn unit(&self) -> &'static str {
+        self.unit
+    }
+
+    /// UI / documentation section name (`""` if unset).
+    #[inline]
+    #[must_use]
+    pub const fn section(&self) -> &'static str {
+        self.section
+    }
+
+    /// Suggested numeric UI step increment, if any.
+    #[inline]
+    #[must_use]
+    pub const fn step(&self) -> Option<f64> {
+        self.step
+    }
+
     /// Parse a raw string value using this descriptor's [`ParamKind`] and
     /// validate bounds / enum variants via [`validate`](Self::validate).
     pub fn parse_str(&self, raw: &str) -> Result<ParamValue, ParamParseError> {
@@ -482,10 +654,14 @@ impl ParamDescriptor {
 
     /// Validate `value` against this descriptor's [`ParamKind`].
     ///
+    /// [`ParamValue::None`] is accepted as explicitly unset (inherit default).
     /// Enforces exact type matching (with `Int -> Float` widening for
     /// [`ParamKind::Float`]), rejects `NaN` and infinity, checks `[min, max]`
     /// bounds, and checks [`ParamKind::Enum`] membership.
     pub fn validate(&self, value: &ParamValue) -> Result<(), ParamParseError> {
+        if value.is_none() {
+            return Ok(());
+        }
         match self.kind {
             ParamKind::Bool => match value {
                 ParamValue::Bool(_) => Ok(()),
@@ -583,16 +759,41 @@ impl ParamDescriptor {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ParamMap {
     entries: BTreeMap<Box<str>, ParamValue>,
+    namespace_policy: NamespacePolicy,
 }
 
 impl ParamMap {
-    /// Construct an empty parameter map.
+    /// Construct an empty parameter map with
+    /// [`NamespacePolicy::RejectForeign`].
     #[inline]
     #[must_use]
     pub const fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
+            namespace_policy: NamespacePolicy::RejectForeign,
         }
+    }
+
+    /// Builder-style setter for the [`NamespacePolicy`] governing foreign
+    /// `<other_fmt>.*` keys when splitting this map.
+    #[inline]
+    #[must_use]
+    pub const fn with_namespace_policy(mut self, policy: NamespacePolicy) -> Self {
+        self.namespace_policy = policy;
+        self
+    }
+
+    /// Update the [`NamespacePolicy`] governing foreign `<other_fmt>.*` keys.
+    #[inline]
+    pub fn set_namespace_policy(&mut self, policy: NamespacePolicy) {
+        self.namespace_policy = policy;
+    }
+
+    /// Active [`NamespacePolicy`] (default: [`NamespacePolicy::RejectForeign`]).
+    #[inline]
+    #[must_use]
+    pub const fn namespace_policy(&self) -> NamespacePolicy {
+        self.namespace_policy
     }
 
     /// Number of entries in this map.
@@ -677,8 +878,128 @@ impl ParamMap {
         self
     }
 
+    /// Merge `overrides` on top of `self` in place.
+    ///
+    /// - **Canonical format-prefix deduplication:** keys referencing the same
+    ///   canonical format + subkey (e.g. `"jpg.subsampling"` and
+    ///   `"jpeg.subsampling"`) replace the earlier alias.
+    /// - **[`ParamValue::None`] unset:** removes the key from `self`; if the
+    ///   key belongs to a mutually-exclusive standard parameter group at scope
+    ///   `S` (global or canonical `<fmt>.`), clears peer keys in that group at
+    ///   scope `S`.
+    /// - **Mutually-exclusive standard groups at scope `S`:**
+    ///   - Encode fidelity (`lossless`, `fidelity`, `quality`, `codec_quality`,
+    ///     `approx_zensim_a`, `approx_zensim_b`, `approx_ssim2`,
+    ///     `approx_butteraugli`): setting a new target clears earlier
+    ///     conflicting fidelity keys in `self` at scope `S`. Setting
+    ///     `lossless = false` clears only earlier `lossless` / `fidelity`
+    ///     entries while preserving lossy targets.
+    ///   - Encode effort (`effort`, `generic_effort`): setting either clears
+    ///     the other in `self` at scope `S`.
+    ///   - Decode gain map (`gain_map_render`, `gain_map_target_headroom`):
+    ///     setting `gain_map_render` to `"base_only"` or `"components"` clears
+    ///     earlier `gain_map_target_headroom` at scope `S`, and setting
+    ///     `gain_map_target_headroom` clears earlier `"base_only"` or
+    ///     `"components"` `gain_map_render` at scope `S`.
+    /// - **`namespace_policy` merge rule:** monotone join — if either `self` or
+    ///   `overrides` has [`NamespacePolicy::IgnoreForeign`], the merged map
+    ///   uses [`NamespacePolicy::IgnoreForeign`]; otherwise it remains
+    ///   [`NamespacePolicy::RejectForeign`].
+    pub fn merge(&mut self, overrides: &ParamMap) {
+        let mut to_remove: Vec<Box<str>> = Vec::new();
+
+        for (ok, ov) in overrides.iter() {
+            let (o_scope, o_subkey) = parse_key_scope(ok);
+            for (ek, ev) in &self.entries {
+                let (e_scope, e_subkey) = parse_key_scope(ek.as_ref());
+                if e_scope != o_scope {
+                    continue;
+                }
+                let should_remove = e_subkey == o_subkey
+                    || (matches!(o_scope, KeyScope::Global | KeyScope::Format(_))
+                        && if ov.is_none() {
+                            (is_fidelity_group_key(o_subkey) && is_fidelity_group_key(e_subkey))
+                                || (is_effort_group_key(o_subkey) && is_effort_group_key(e_subkey))
+                                || (o_subkey == "gain_map_render"
+                                    && e_subkey == "gain_map_target_headroom")
+                        } else if o_subkey == "lossless" {
+                            if ov.as_bool() == Some(false) {
+                                e_subkey == "fidelity"
+                                    || (e_subkey == "lossless" && ev.as_bool() == Some(true))
+                            } else {
+                                is_fidelity_group_key(e_subkey)
+                            }
+                        } else {
+                            (is_fidelity_group_key(o_subkey) && is_fidelity_group_key(e_subkey))
+                                || (is_effort_group_key(o_subkey) && is_effort_group_key(e_subkey))
+                                || (o_subkey == "gain_map_render"
+                                    && matches!(ov.as_str(), Some("base_only" | "components"))
+                                    && e_subkey == "gain_map_target_headroom")
+                                || (o_subkey == "gain_map_target_headroom"
+                                    && e_subkey == "gain_map_render"
+                                    && matches!(ev.as_str(), Some("base_only" | "components")))
+                        });
+
+                if should_remove {
+                    to_remove.push(ek.clone());
+                }
+            }
+        }
+
+        for k in to_remove {
+            self.entries.remove(k.as_ref());
+        }
+
+        for (ok, ov) in overrides.iter() {
+            if ov.is_some() {
+                self.entries.insert(ok.into(), ov.clone());
+            }
+        }
+
+        if overrides.namespace_policy == NamespacePolicy::IgnoreForeign {
+            self.namespace_policy = NamespacePolicy::IgnoreForeign;
+        }
+    }
+
+    /// Return a copy of `self` with `overrides` merged on top (see [`merge`](Self::merge)).
+    #[must_use]
+    pub fn merged_with(&self, overrides: &ParamMap) -> ParamMap {
+        let mut merged = self.clone();
+        merged.merge(overrides);
+        merged
+    }
+
+    /// Convert a `zennode` 0.1 [`zennode_01::ParamMap`] into a [`ParamMap`].
+    #[cfg(feature = "zennode-01")]
+    pub fn try_from_zennode(map: &zennode_01::ParamMap) -> Result<Self, ParamParseError> {
+        let mut out = Self::new();
+        for (key, value) in map {
+            let converted = ParamValue::try_from_zennode(value).map_err(|detail| {
+                ParamParseError::InvalidValue {
+                    key: key.as_str().into(),
+                    detail,
+                }
+            })?;
+            out.insert(key.as_str(), converted);
+        }
+        Ok(out)
+    }
+
+    /// Extract all parameters from a `zennode` 0.1 [`zennode_01::NodeInstance`]
+    /// into a [`ParamMap`].
+    #[cfg(feature = "zennode-01")]
+    pub fn from_zennode_instance(
+        node: &dyn zennode_01::NodeInstance,
+    ) -> Result<Self, ParamParseError> {
+        let map = node.to_params();
+        Self::try_from_zennode(&map)
+    }
+
     /// Parse canonical `(key, value)` string pairs into a typed [`ParamMap`]
     /// guided by `custom_schema` and [`EncodeParams::standard_param_schema`].
+    ///
+    /// Sets the returned map's [`namespace_policy`](Self::namespace_policy) to
+    /// `namespace_policy`.
     ///
     /// - Keys are preserved verbatim (canonical `snake_case`, with optional
     ///   `<fmt>.` prefix).
@@ -699,7 +1020,7 @@ impl ParamMap {
     where
         I: IntoIterator<Item = (&'a str, &'a str)>,
     {
-        let mut map = Self::new();
+        let mut map = Self::new().with_namespace_policy(namespace_policy);
         for (key, raw_val) in pairs {
             let Some(val) = coerce_encode_str_pair(
                 key,
@@ -1117,7 +1438,7 @@ static STANDARD_ENCODE_PARAM_SCHEMA: [ParamDescriptor; 14] = [
     .with_default_str("strict"),
 ];
 
-static STANDARD_DECODE_PARAM_SCHEMA: [ParamDescriptor; 5] = [
+static STANDARD_DECODE_PARAM_SCHEMA: [ParamDescriptor; 6] = [
     ParamDescriptor::bool(
         "prefer_streaming",
         "Prefer quality-preserving streaming decode when supported",
@@ -1146,7 +1467,50 @@ static STANDARD_DECODE_PARAM_SCHEMA: [ParamDescriptor; 5] = [
         f64::INFINITY,
         "Target HDR display headroom (linear multiple of SDR white) for `reconstruct_hdr`",
     ),
+    ParamDescriptor::enumeration(
+        "conflict_policy",
+        CONFLICT_POLICY_VARIANTS,
+        "Policy for resolving foreign custom params and foreign namespaces",
+    )
+    .with_default_str("strict"),
 ];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyScope<'a> {
+    Global,
+    Format(ImageFormat),
+    OtherPrefix(&'a str),
+}
+
+fn parse_key_scope(key: &str) -> (KeyScope<'_>, &str) {
+    if let Some((prefix, subkey)) = key.split_once('.') {
+        if let Some(fmt) = known_format_from_prefix(prefix) {
+            (KeyScope::Format(fmt), subkey)
+        } else {
+            (KeyScope::OtherPrefix(prefix), subkey)
+        }
+    } else {
+        (KeyScope::Global, key)
+    }
+}
+
+const fn is_fidelity_group_key(subkey: &str) -> bool {
+    matches!(
+        subkey.as_bytes(),
+        b"lossless"
+            | b"fidelity"
+            | b"quality"
+            | b"codec_quality"
+            | b"approx_zensim_a"
+            | b"approx_zensim_b"
+            | b"approx_ssim2"
+            | b"approx_butteraugli"
+    )
+}
+
+const fn is_effort_group_key(subkey: &str) -> bool {
+    matches!(subkey.as_bytes(), b"effort" | b"generic_effort")
+}
 
 /// Map a canonical lowercase format namespace prefix to its built-in [`ImageFormat`].
 fn known_format_from_prefix(prefix: &str) -> Option<ImageFormat> {
@@ -1281,8 +1645,10 @@ fn coerce_decode_str_pair(
             if let Some(desc) = find_descriptor(custom_schema, subkey) {
                 return parse_kind_for_key(key, desc.kind(), raw).map(Some);
             }
-            // Priority 2: canonical format-scoped standard decode keys.
-            if let Some(desc) = find_descriptor(&STANDARD_DECODE_PARAM_SCHEMA, subkey) {
+            // Priority 2: canonical format-scoped standard decode keys (excluding global `conflict_policy`).
+            if subkey != "conflict_policy"
+                && let Some(desc) = find_descriptor(&STANDARD_DECODE_PARAM_SCHEMA, subkey)
+            {
                 return parse_kind_for_key(key, desc.kind(), raw).map(Some);
             }
             // Priority 3: unknown custom subkey.
@@ -1318,7 +1684,7 @@ pub(crate) fn from_str_pairs_for_decode_formats<'a, I>(
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
 {
-    let mut map = ParamMap::new();
+    let mut map = ParamMap::new().with_namespace_policy(namespace_policy);
     for (key, raw_val) in pairs {
         let Some(val) = coerce_decode_str_pair(
             key,
@@ -1596,19 +1962,25 @@ impl EncodeParams {
     /// namespaced keys.
     ///
     /// Delegates to [`split_param_map_for_schema`](Self::split_param_map_for_schema)
-    /// with an empty custom schema (`&[]`) and [`NamespacePolicy::RejectForeign`]
-    /// (still honoring [`ConflictPolicy::PreferStandard`] /
-    /// [`ConflictPolicy::SnapToSupported`] to ignore foreign namespaces).
+    /// with an empty custom schema (`&[]`), honoring `map.namespace_policy()`
+    /// (and [`ConflictPolicy::PreferStandard`] / [`ConflictPolicy::SnapToSupported`]
+    /// to ignore foreign namespaces).
     pub fn split_param_map(
         map: &ParamMap,
         target_format: Option<ImageFormat>,
     ) -> Result<SplitEncodeMap, ParamParseError> {
-        Self::split_param_map_for_schema(map, target_format, &[], NamespacePolicy::RejectForeign)
+        Self::split_param_map_for_schema(map, target_format, &[])
     }
 
     /// Schema-aware split of a dynamic [`ParamMap`] into standard [`EncodeParams`],
     /// remaining target-codec custom parameters, and any ignored foreign-format
     /// namespaced keys.
+    ///
+    /// Honors [`ParamMap::namespace_policy`]. Any known key whose value is
+    /// [`ParamValue::None`] is treated as unset (no-op / inherit template
+    /// default); unknown keys with [`ParamValue::None`] are passed through to
+    /// `custom` so schema validation rejects them with
+    /// [`ParamParseError::UnknownKey`].
     ///
     /// # Standard keys
     ///
@@ -1657,15 +2029,14 @@ impl EncodeParams {
         map: &ParamMap,
         target_format: Option<ImageFormat>,
         custom_schema: &[ParamDescriptor],
-        namespace_policy: NamespacePolicy,
     ) -> Result<SplitEncodeMap, ParamParseError> {
         // Pass 1: parse `conflict_policy` first so foreign-namespace handling
         // is independent of alphabetical key order.
         let policy = match map.get("conflict_policy") {
-            Some(val) => parse_conflict_policy(val)?,
-            None => ConflictPolicy::Strict,
+            Some(val) if val.is_some() => parse_conflict_policy(val)?,
+            _ => ConflictPolicy::Strict,
         };
-        let ignore_foreign = namespace_policy == NamespacePolicy::IgnoreForeign
+        let ignore_foreign = map.namespace_policy() == NamespacePolicy::IgnoreForeign
             || matches!(
                 policy,
                 ConflictPolicy::PreferStandard | ConflictPolicy::SnapToSupported
@@ -1699,70 +2070,111 @@ impl EncodeParams {
             match key {
                 "conflict_policy" => {}
                 "lossless" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     if parse_bool_param("lossless", value)? {
                         global_fidelity.set_target("lossless", Fidelity::Lossless)?;
                     } else {
                         global_fidelity.set_explicit_lossy("lossless")?;
                     }
                 }
-                "fidelity" => match value {
-                    ParamValue::Str(s) if s.as_ref() == "lossless" => {
-                        global_fidelity.set_target("fidelity", Fidelity::Lossless)?;
+                "fidelity" => {
+                    if value.is_none() {
+                        continue;
                     }
-                    ParamValue::Str(s) => {
-                        return Err(ParamParseError::InvalidEnumVariant {
-                            key: "fidelity".into(),
-                            value: s.as_ref().into(),
-                            allowed: FIDELITY_VARIANTS,
-                        });
+                    match value {
+                        ParamValue::Str(s) if s.as_ref() == "lossless" => {
+                            global_fidelity.set_target("fidelity", Fidelity::Lossless)?;
+                        }
+                        ParamValue::Str(s) => {
+                            return Err(ParamParseError::InvalidEnumVariant {
+                                key: "fidelity".into(),
+                                value: s.as_ref().into(),
+                                allowed: FIDELITY_VARIANTS,
+                            });
+                        }
+                        _ => {
+                            return Err(ParamParseError::WrongType {
+                                key: "fidelity".into(),
+                                expected: "str",
+                                actual: value.type_name(),
+                            });
+                        }
                     }
-                    _ => {
-                        return Err(ParamParseError::WrongType {
-                            key: "fidelity".into(),
-                            expected: "str",
-                            actual: value.type_name(),
-                        });
-                    }
-                },
+                }
                 "quality" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     let q = parse_finite_f32("quality", value)?;
                     global_fidelity.set_target("quality", Fidelity::codec_quality(q))?;
                 }
                 "codec_quality" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     let q = parse_finite_f32("codec_quality", value)?;
                     global_fidelity.set_target("codec_quality", Fidelity::codec_quality(q))?;
                 }
                 "approx_zensim_a" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     let s = parse_finite_f32("approx_zensim_a", value)?;
                     global_fidelity.set_target("approx_zensim_a", Fidelity::zensim_a(s))?;
                 }
                 "approx_zensim_b" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     let s = parse_finite_f32("approx_zensim_b", value)?;
                     global_fidelity.set_target("approx_zensim_b", Fidelity::zensim_b(s))?;
                 }
                 "approx_ssim2" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     let s = parse_finite_f32("approx_ssim2", value)?;
                     global_fidelity.set_target("approx_ssim2", Fidelity::ssim2(s))?;
                 }
                 "approx_butteraugli" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     let d = parse_finite_f32("approx_butteraugli", value)?;
                     global_fidelity.set_target("approx_butteraugli", Fidelity::butteraugli(d))?;
                 }
                 "effort" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     global_effort = Some(parse_fixed_effort("effort", value)?);
                 }
                 "generic_effort" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     global_generic_effort =
                         Some(parse_generic_effort_i32("generic_effort", value)?);
                 }
                 "decode_complexity" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     global_decode_complexity =
                         Some(parse_decode_complexity("decode_complexity", value)?);
                 }
                 "alpha_quality" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     global_alpha_quality = Some(parse_alpha_quality("alpha_quality", value)?);
                 }
                 "prefer_streaming" => {
+                    if value.is_none() {
+                        continue;
+                    }
                     global_prefer_streaming = Some(parse_bool_param("prefer_streaming", value)?);
                 }
                 _ => {
@@ -1780,6 +2192,9 @@ impl EncodeParams {
                             }
                             // Priority 1: codec custom schema wins over format-scoped standard keys.
                             if find_descriptor(custom_schema, subkey).is_some() {
+                                if value.is_none() {
+                                    continue;
+                                }
                                 if custom.contains_key(subkey) {
                                     return Err(ParamParseError::InvalidValue {
                                         key: key.into(),
@@ -1794,6 +2209,9 @@ impl EncodeParams {
                             // Priority 2: canonical format-scoped standard encode keys.
                             match subkey {
                                 "lossless" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     if parse_bool_param(key, value)? {
                                         fmt_fidelity.set_target("lossless", Fidelity::Lossless)?;
                                     } else {
@@ -1802,6 +2220,9 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "fidelity" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     match value {
                                         ParamValue::Str(s) if s.as_ref() == "lossless" => {
                                             fmt_fidelity
@@ -1825,18 +2246,27 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "quality" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     let q = parse_finite_f32(key, value)?;
                                     fmt_fidelity
                                         .set_target("quality", Fidelity::codec_quality(q))?;
                                     continue;
                                 }
                                 "codec_quality" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     let q = parse_finite_f32(key, value)?;
                                     fmt_fidelity
                                         .set_target("codec_quality", Fidelity::codec_quality(q))?;
                                     continue;
                                 }
                                 "approx_butteraugli" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     let d = parse_finite_f32(key, value)?;
                                     fmt_fidelity.set_target(
                                         "approx_butteraugli",
@@ -1845,23 +2275,35 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "approx_ssim2" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     let s = parse_finite_f32(key, value)?;
                                     fmt_fidelity.set_target("approx_ssim2", Fidelity::ssim2(s))?;
                                     continue;
                                 }
                                 "approx_zensim_a" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     let s = parse_finite_f32(key, value)?;
                                     fmt_fidelity
                                         .set_target("approx_zensim_a", Fidelity::zensim_a(s))?;
                                     continue;
                                 }
                                 "approx_zensim_b" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     let s = parse_finite_f32(key, value)?;
                                     fmt_fidelity
                                         .set_target("approx_zensim_b", Fidelity::zensim_b(s))?;
                                     continue;
                                 }
                                 "effort" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     if let Some(first) = fmt_effort_key {
                                         return Err(ParamParseError::ConflictingKeys {
                                             first,
@@ -1873,6 +2315,9 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "generic_effort" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     if let Some(first) = fmt_effort_key {
                                         return Err(ParamParseError::ConflictingKeys {
                                             first,
@@ -1885,6 +2330,9 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "alpha_quality" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     if let Some(first) = fmt_alpha_key {
                                         return Err(ParamParseError::ConflictingKeys {
                                             first,
@@ -1896,6 +2344,9 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "decode_complexity" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     if let Some(first) = fmt_dcx_key {
                                         return Err(ParamParseError::ConflictingKeys {
                                             first,
@@ -1908,6 +2359,9 @@ impl EncodeParams {
                                     continue;
                                 }
                                 "prefer_streaming" => {
+                                    if value.is_none() {
+                                        continue;
+                                    }
                                     if let Some(first) = fmt_streaming_key {
                                         return Err(ParamParseError::ConflictingKeys {
                                             first,
@@ -1942,6 +2396,9 @@ impl EncodeParams {
                                 target_format: target_fmt,
                             });
                         }
+                    }
+                    if find_descriptor(custom_schema, key).is_some() && value.is_none() {
+                        continue;
                     }
                     if custom.contains_key(key) {
                         return Err(ParamParseError::InvalidValue {
@@ -2007,9 +2464,18 @@ pub(crate) fn split_decode_param_map_for_formats(
     map: &ParamMap,
     target_formats: &[ImageFormat],
     custom_schema: &[ParamDescriptor],
-    namespace_policy: NamespacePolicy,
 ) -> Result<SplitDecodeMap, ParamParseError> {
-    let mut params = DecodeParams::new();
+    let policy = match map.get("conflict_policy") {
+        Some(val) if val.is_some() => parse_conflict_policy(val)?,
+        _ => ConflictPolicy::Strict,
+    };
+    let ignore_foreign = map.namespace_policy() == NamespacePolicy::IgnoreForeign
+        || matches!(
+            policy,
+            ConflictPolicy::PreferStandard | ConflictPolicy::SnapToSupported
+        );
+
+    let mut params = DecodeParams::new().with_conflict_policy(policy);
     let mut custom = ParamMap::new();
     let mut ignored_foreign_namespaces: Vec<Box<str>> = Vec::new();
 
@@ -2034,19 +2500,35 @@ pub(crate) fn split_decode_param_map_for_formats(
 
     for (key, value) in map.iter() {
         match key {
+            "conflict_policy" => {}
             "prefer_streaming" => {
+                if value.is_none() {
+                    continue;
+                }
                 global_prefer_streaming = Some(parse_bool_param("prefer_streaming", value)?);
             }
             "orientation" => {
+                if value.is_none() {
+                    continue;
+                }
                 global_orientation = Some(parse_orientation_enum("orientation", value)?);
             }
             "start_frame_index" => {
+                if value.is_none() {
+                    continue;
+                }
                 global_start_frame = Some(parse_start_frame_index("start_frame_index", value)?);
             }
             "gain_map_render" => {
+                if value.is_none() {
+                    continue;
+                }
                 global_gain_map_render = Some(parse_gain_map_render("gain_map_render", value)?);
             }
             "gain_map_target_headroom" => {
+                if value.is_none() {
+                    continue;
+                }
                 global_target_headroom =
                     Some(parse_gain_map_headroom("gain_map_target_headroom", value)?);
             }
@@ -2068,6 +2550,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                         }
                         // Priority 1: codec custom schema wins.
                         if find_descriptor(custom_schema, subkey).is_some() {
+                            if value.is_none() {
+                                continue;
+                            }
                             if custom.contains_key(subkey) {
                                 return Err(ParamParseError::InvalidValue {
                                     key: key.into(),
@@ -2082,6 +2567,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                         // Priority 2: canonical format-scoped standard decode keys.
                         match subkey {
                             "prefer_streaming" => {
+                                if value.is_none() {
+                                    continue;
+                                }
                                 if let Some(first) = fmt_streaming_key {
                                     return Err(ParamParseError::ConflictingKeys {
                                         first,
@@ -2093,6 +2581,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                                 continue;
                             }
                             "orientation" => {
+                                if value.is_none() {
+                                    continue;
+                                }
                                 if let Some(first) = fmt_orient_key {
                                     return Err(ParamParseError::ConflictingKeys {
                                         first,
@@ -2104,6 +2595,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                                 continue;
                             }
                             "start_frame_index" => {
+                                if value.is_none() {
+                                    continue;
+                                }
                                 if let Some(first) = fmt_start_frame_key {
                                     return Err(ParamParseError::ConflictingKeys {
                                         first,
@@ -2115,6 +2609,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                                 continue;
                             }
                             "gain_map_render" => {
+                                if value.is_none() {
+                                    continue;
+                                }
                                 if let Some(first) = fmt_gm_render_key {
                                     return Err(ParamParseError::ConflictingKeys {
                                         first,
@@ -2126,6 +2623,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                                 continue;
                             }
                             "gain_map_target_headroom" => {
+                                if value.is_none() {
+                                    continue;
+                                }
                                 if let Some(first) = fmt_gm_headroom_key {
                                     return Err(ParamParseError::ConflictingKeys {
                                         first,
@@ -2151,7 +2651,7 @@ pub(crate) fn split_decode_param_map_for_formats(
                         continue;
                     }
                     if known_format_from_prefix(prefix).is_some() {
-                        if namespace_policy == NamespacePolicy::IgnoreForeign {
+                        if ignore_foreign {
                             ignored_foreign_namespaces.push(key.into());
                             continue;
                         }
@@ -2160,6 +2660,9 @@ pub(crate) fn split_decode_param_map_for_formats(
                             target_format: target_formats[0],
                         });
                     }
+                }
+                if find_descriptor(custom_schema, key).is_some() && value.is_none() {
+                    continue;
                 }
                 if custom.contains_key(key) {
                     return Err(ParamParseError::InvalidValue {
@@ -2210,23 +2713,17 @@ impl DecodeParams {
     /// remaining target-codec custom parameters, and any ignored foreign-format
     /// namespaced keys.
     ///
-    /// Supports canonical format-scoped standard decode overrides
-    /// (`<fmt>.prefer_streaming`, `<fmt>.orientation`,
-    /// `<fmt>.start_frame_index`, `<fmt>.gain_map_render`,
-    /// `<fmt>.gain_map_target_headroom`). Codec `custom_schema` keys take
-    /// priority over format-scoped standard keys.
+    /// Honors [`ParamMap::namespace_policy`]. Supports canonical format-scoped
+    /// standard decode overrides (`<fmt>.prefer_streaming`,
+    /// `<fmt>.orientation`, `<fmt>.start_frame_index`,
+    /// `<fmt>.gain_map_render`, `<fmt>.gain_map_target_headroom`). Codec
+    /// `custom_schema` keys take priority over format-scoped standard keys.
     pub fn split_param_map_for_schema(
         map: &ParamMap,
         target_format: Option<ImageFormat>,
         custom_schema: &[ParamDescriptor],
-        namespace_policy: NamespacePolicy,
     ) -> Result<SplitDecodeMap, ParamParseError> {
-        split_decode_param_map_for_formats(
-            map,
-            target_format.as_slice(),
-            custom_schema,
-            namespace_policy,
-        )
+        split_decode_param_map_for_formats(map, target_format.as_slice(), custom_schema)
     }
 
     /// Parse standard decode hints from `map`, returning `(DecodeParams, remaining_custom_map)`.
@@ -2246,13 +2743,294 @@ impl DecodeParams {
     /// - `"gain_map_target_headroom"`: optional positive finite number attached
     ///   as `target_headroom` for [`GainMapRender::ReconstructHdr`] (conflicts
     ///   with `"base_only"` or `"components"`).
+    /// - `"conflict_policy"`: `"strict" | "prefer_standard" | "prefer_custom" | "snap_to_supported"`.
     ///
     /// Any unrecognized key is preserved in the returned [`ParamMap`].
     pub fn from_param_map(map: &ParamMap) -> Result<(DecodeParams, ParamMap), ParamParseError> {
-        let split =
-            Self::split_param_map_for_schema(map, None, &[], NamespacePolicy::RejectForeign)?;
+        let split = Self::split_param_map_for_schema(map, None, &[])?;
         Ok((split.standard, split.custom))
     }
+}
+
+// ===========================================================================
+// Optional zennode 0.1 schema synchronization (`feature = "zennode-01"`)
+// ===========================================================================
+
+/// Error returned by [`verify_zennode_schema_sync`] when a
+/// [`zennode_01::NodeSchema`] drifts from a codec's [`ParamDescriptor`] custom
+/// and standard schemas.
+#[cfg(feature = "zennode-01")]
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum SchemaSyncError {
+    /// A parameter declared in `node_schema` is missing from both
+    /// `codec_custom_schema` and `standard_schema`.
+    MissingInCodecSchema {
+        /// Node schema identifier (`node_schema.id`).
+        node_id: &'static str,
+        /// Parameter name from `node_schema.params`.
+        param: &'static str,
+    },
+    /// The parameter's kind in `node_schema` is incompatible with the matching
+    /// [`ParamDescriptor`] (or uses a non-scalar `zennode` kind).
+    KindMismatch {
+        /// Node schema identifier (`node_schema.id`).
+        node_id: &'static str,
+        /// Parameter name.
+        param: &'static str,
+        /// Expected kind in the `zencodec` schema.
+        codec_kind: &'static str,
+        /// Actual kind in the `zennode` schema.
+        node_kind: &'static str,
+    },
+    /// Numeric `[min, max]` bounds in `node_schema` mismatch or exceed the
+    /// matching [`ParamDescriptor`] bounds.
+    BoundsMismatch {
+        /// Node schema identifier (`node_schema.id`).
+        node_id: &'static str,
+        /// Parameter name.
+        param: &'static str,
+        /// Human-readable bounds comparison detail.
+        detail: Cow<'static, str>,
+    },
+    /// Enum variants in `node_schema` do not match the matching
+    /// [`ParamKind::Enum`] variants.
+    EnumVariantsMismatch {
+        /// Node schema identifier (`node_schema.id`).
+        node_id: &'static str,
+        /// Parameter name.
+        param: &'static str,
+        /// Allowed variants in the `zencodec` schema.
+        codec_variants: &'static [&'static str],
+        /// Variant names declared in the `zennode` schema.
+        node_variants: Vec<&'static str>,
+    },
+}
+
+#[cfg(feature = "zennode-01")]
+impl fmt::Display for SchemaSyncError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingInCodecSchema { node_id, param } => write!(
+                f,
+                "zennode `{node_id}` parameter `{param}` is not declared in codec custom or standard schema"
+            ),
+            Self::KindMismatch {
+                node_id,
+                param,
+                codec_kind,
+                node_kind,
+            } => write!(
+                f,
+                "zennode `{node_id}` parameter `{param}` has kind `{node_kind}`, expected `{codec_kind}`"
+            ),
+            Self::BoundsMismatch {
+                node_id,
+                param,
+                detail,
+            } => write!(
+                f,
+                "zennode `{node_id}` parameter `{param}` bounds mismatch: {detail}"
+            ),
+            Self::EnumVariantsMismatch {
+                node_id,
+                param,
+                codec_variants,
+                node_variants,
+            } => write!(
+                f,
+                "zennode `{node_id}` parameter `{param}` enum variants {node_variants:?} do not match codec variants {codec_variants:?}"
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "zennode-01")]
+impl core::error::Error for SchemaSyncError {}
+
+#[cfg(feature = "zennode-01")]
+fn zennode_kind_name(kind: &zennode_01::ParamKind) -> &'static str {
+    match kind {
+        zennode_01::ParamKind::Float { .. } => "float",
+        zennode_01::ParamKind::Int { .. } => "int",
+        zennode_01::ParamKind::U32 { .. } => "u32",
+        zennode_01::ParamKind::Bool { .. } => "bool",
+        zennode_01::ParamKind::Str { .. } => "str",
+        zennode_01::ParamKind::Enum { .. } => "enum",
+        zennode_01::ParamKind::FloatArray { .. } => "f32_array",
+        zennode_01::ParamKind::Color { .. } => "color",
+        zennode_01::ParamKind::Json { .. } => "json",
+        zennode_01::ParamKind::Object { .. } => "object",
+        zennode_01::ParamKind::TaggedUnion { .. } => "tagged_union",
+        _ => "unknown",
+    }
+}
+
+#[cfg(feature = "zennode-01")]
+const fn codec_kind_name(kind: ParamKind) -> &'static str {
+    match kind {
+        ParamKind::Bool => "bool",
+        ParamKind::Int { .. } => "int",
+        ParamKind::Float { .. } => "float",
+        ParamKind::Enum(_) => "enum",
+        ParamKind::Str => "str",
+    }
+}
+
+/// Verify that every parameter in `node_schema.params` stays synchronized with
+/// `codec_custom_schema` or `standard_schema` (zero-drift check).
+///
+/// Lookup follows custom-wins-over-standard priority:
+/// - **Matched in `codec_custom_schema`:** requires matching key name,
+///   compatible scalar/enum kind, exact numeric bounds (with infinite codec
+///   bounds checked as containment), and exact enum variant set equality.
+/// - **Matched in `standard_schema`:** requires matching key name, compatible
+///   scalar/enum kind, valid node numeric bounds contained within the standard
+///   schema bounds (allowing e.g. `quality: 0.0..=100.0` within standard
+///   `[-inf, +inf]`), and every node enum variant present in the standard enum.
+#[cfg(feature = "zennode-01")]
+pub fn verify_zennode_schema_sync(
+    codec_custom_schema: &[ParamDescriptor],
+    standard_schema: &[ParamDescriptor],
+    node_schema: &zennode_01::NodeSchema,
+) -> Result<(), SchemaSyncError> {
+    let node_id = node_schema.id;
+    for np in node_schema.params {
+        let (desc, is_custom) = if let Some(d) = find_descriptor(codec_custom_schema, np.name) {
+            (d, true)
+        } else if let Some(d) = find_descriptor(standard_schema, np.name) {
+            (d, false)
+        } else {
+            return Err(SchemaSyncError::MissingInCodecSchema {
+                node_id,
+                param: np.name,
+            });
+        };
+
+        match (desc.kind(), &np.kind) {
+            (ParamKind::Bool, zennode_01::ParamKind::Bool { .. })
+            | (ParamKind::Str, zennode_01::ParamKind::Str { .. }) => {}
+            (
+                ParamKind::Int {
+                    min: c_min,
+                    max: c_max,
+                },
+                zennode_01::ParamKind::Int {
+                    min: n_min,
+                    max: n_max,
+                    ..
+                },
+            ) => {
+                let n_min = i64::from(*n_min);
+                let n_max = i64::from(*n_max);
+                let ok = if is_custom {
+                    n_min == c_min && n_max == c_max
+                } else {
+                    n_min <= n_max && n_min >= c_min && n_max <= c_max
+                };
+                if !ok {
+                    return Err(SchemaSyncError::BoundsMismatch {
+                        node_id,
+                        param: np.name,
+                        detail: Cow::Owned(format!(
+                            "node [{n_min}, {n_max}] vs codec [{c_min}, {c_max}]"
+                        )),
+                    });
+                }
+            }
+            (
+                ParamKind::Int {
+                    min: c_min,
+                    max: c_max,
+                },
+                zennode_01::ParamKind::U32 {
+                    min: n_min,
+                    max: n_max,
+                    ..
+                },
+            ) => {
+                let n_min = i64::from(*n_min);
+                let n_max = i64::from(*n_max);
+                let ok = if is_custom {
+                    n_min == c_min && n_max == c_max
+                } else {
+                    n_min <= n_max && n_min >= c_min && n_max <= c_max
+                };
+                if !ok {
+                    return Err(SchemaSyncError::BoundsMismatch {
+                        node_id,
+                        param: np.name,
+                        detail: Cow::Owned(format!(
+                            "node [{n_min}, {n_max}] vs codec [{c_min}, {c_max}]"
+                        )),
+                    });
+                }
+            }
+            (
+                ParamKind::Float {
+                    min: c_min,
+                    max: c_max,
+                },
+                zennode_01::ParamKind::Float {
+                    min: n_min,
+                    max: n_max,
+                    ..
+                },
+            ) => {
+                let n_min_f64 = f64::from(*n_min);
+                let n_max_f64 = f64::from(*n_max);
+                let ok = if !n_min.is_finite() || !n_max.is_finite() || n_min > n_max {
+                    false
+                } else if is_custom {
+                    let min_ok = if c_min.is_finite() {
+                        (c_min as f32) == *n_min
+                    } else {
+                        n_min_f64 >= c_min
+                    };
+                    let max_ok = if c_max.is_finite() {
+                        (c_max as f32) == *n_max
+                    } else {
+                        n_max_f64 <= c_max
+                    };
+                    min_ok && max_ok
+                } else {
+                    n_min_f64 >= c_min && n_max_f64 <= c_max
+                };
+                if !ok {
+                    return Err(SchemaSyncError::BoundsMismatch {
+                        node_id,
+                        param: np.name,
+                        detail: Cow::Owned(format!(
+                            "node [{n_min}, {n_max}] vs codec [{c_min}, {c_max}]"
+                        )),
+                    });
+                }
+            }
+            (ParamKind::Enum(codec_variants), zennode_01::ParamKind::Enum { variants, .. }) => {
+                let node_variants: Vec<&'static str> = variants.iter().map(|v| v.name).collect();
+                let all_node_in_codec = node_variants.iter().all(|v| codec_variants.contains(v));
+                let all_codec_in_node =
+                    !is_custom || codec_variants.iter().all(|v| node_variants.contains(v));
+                if !all_node_in_codec || !all_codec_in_node {
+                    return Err(SchemaSyncError::EnumVariantsMismatch {
+                        node_id,
+                        param: np.name,
+                        codec_variants,
+                        node_variants,
+                    });
+                }
+            }
+            (codec_kind, node_kind) => {
+                return Err(SchemaSyncError::KindMismatch {
+                    node_id,
+                    param: np.name,
+                    codec_kind: codec_kind_name(codec_kind),
+                    node_kind: zennode_kind_name(node_kind),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2272,7 +3050,7 @@ mod tests {
         }
 
         let dec_schema = DecodeParams::standard_param_schema();
-        assert_eq!(dec_schema.len(), 5);
+        assert_eq!(dec_schema.len(), 6);
         let mut dkeys = Vec::new();
         for desc in dec_schema {
             assert!(!dkeys.contains(&desc.key()), "duplicate key {}", desc.key());

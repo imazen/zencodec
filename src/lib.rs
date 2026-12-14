@@ -140,6 +140,7 @@ pub mod errors {
     pub use crate::limits::{LimitExceeded, LimitKind};
     pub use crate::params::ParamParseError;
     pub use crate::resolution::ResolutionError;
+    pub use crate::traits::DecodeParamsError;
 }
 
 // =========================================================================
@@ -252,10 +253,6 @@ pub mod encode {
     };
     pub use crate::output::{AnimationOutputTiming, EncodeOutput, OutputTiming};
     pub use crate::output_buffer::OutputBuffer;
-    pub use crate::params::{
-        NamespacePolicy, ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar,
-        ParamValue, SplitEncodeMap,
-    };
     pub use crate::policy::{EncodeOrientation, EncodePolicy};
     pub use crate::traits::Unsupported;
 }
@@ -287,9 +284,10 @@ pub mod decode {
     };
     // Traits — config, job, execution
     pub use crate::traits::{
-        AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecoderConfig,
-        DecoderStrips, ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input,
-        InputRequest, MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
+        AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecodeParamsError,
+        DecoderConfig, DecoderStrips, ErasedError, Event, FusedIncrementalDecoder,
+        IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress, StepError,
+        StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch
@@ -325,12 +323,6 @@ pub mod decode {
 
     // Gain-map decode intent + decoded payloads (the math stays in `ultrahdr-core`).
     pub use crate::gainmap::{DecodedGainMap, GainMapRender};
-
-    // Dynamic parameter maps & schema introspection
-    pub use crate::params::{
-        NamespacePolicy, ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar,
-        ParamValue, SplitDecodeMap,
-    };
 }
 
 /// One-import trait bundle: `use zencodec::prelude::*;`.

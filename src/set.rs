@@ -628,42 +628,6 @@ impl CodecSet {
         self.encoder_entry(format).map(|e| e.config())
     }
 
-    /// Static custom-parameter schema declared by the registered decoder for
-    /// `format`, or `None` if no decoder is registered for `format`.
-    pub fn decoder_param_schema(
-        &self,
-        format: ImageFormat,
-    ) -> Option<&'static [crate::params::ParamDescriptor]> {
-        self.decoder_for(format)
-            .map(DynDecoderConfig::dyn_custom_param_schema)
-    }
-
-    /// Static custom-parameter schema declared by the registered encoder for
-    /// `format`, or `None` if no encoder is registered for `format`.
-    pub fn encoder_param_schema(
-        &self,
-        format: ImageFormat,
-    ) -> Option<&'static [crate::params::ParamDescriptor]> {
-        self.encoder_for(format)
-            .map(DynEncoderConfig::dyn_custom_param_schema)
-    }
-
-    /// Parse `map` and resolve the effective
-    /// [`OperatingPoint`](crate::encode::OperatingPoint) for `format` and `image`.
-    pub fn resolve_operating_point_with_map(
-        &self,
-        format: ImageFormat,
-        map: &crate::params::ParamMap,
-        image: &ImageCharacteristics,
-    ) -> Result<crate::encode::OperatingPoint, BoxedError> {
-        let config = self
-            .encoder_for(format)
-            .ok_or_else(|| Box::new(CodecSetError::NoEncoder(format)) as BoxedError)?;
-        config
-            .resolve_operating_point_from_map(map, image)
-            .map_err(|e| Box::new(e) as BoxedError)
-    }
-
     /// Formats with a registered decoder, in registration order.
     ///
     /// May repeat a format if several decoders claim it.
@@ -1091,24 +1055,6 @@ impl CodecSet {
         Ok(self
             .encode_job_with_params(format, params)?
             .encode(pixels)?)
-    }
-
-    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) for `format` and
-    /// encode `pixels` using the registered encoder template.
-    pub fn encode_with_map(
-        &self,
-        format: ImageFormat,
-        pixels: PixelView<'_>,
-        map: &crate::params::ParamMap,
-    ) -> Result<EncodeOutput, BoxedError> {
-        let config = self
-            .encoder_for(format)
-            .ok_or_else(|| Box::new(CodecSetError::NoEncoder(format)) as BoxedError)?;
-        let params = config
-            .dyn_encode_params_from_map(map)
-            .map_err(|e| Box::new(e) as BoxedError)?;
-        self.encode_with_params(format, &params, pixels)
-            .map_err(|e| Box::new(e) as BoxedError)
     }
 
     /// An encode job for `format` with this set's defaults stamped on and
