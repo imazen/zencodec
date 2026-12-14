@@ -85,6 +85,7 @@ mod output_buffer;
 mod output_info;
 /// Shared sans-I/O finish patches for image and container output.
 pub mod output_patch;
+pub mod params;
 pub mod plane;
 mod policy;
 pub mod resources;
@@ -137,6 +138,7 @@ pub mod errors {
         UnsupportedImageKind, find_cause,
     };
     pub use crate::limits::{LimitExceeded, LimitKind};
+    pub use crate::params::ParamParseError;
     pub use crate::resolution::ResolutionError;
 }
 
@@ -250,6 +252,10 @@ pub mod encode {
     };
     pub use crate::output::{AnimationOutputTiming, EncodeOutput, OutputTiming};
     pub use crate::output_buffer::OutputBuffer;
+    pub use crate::params::{
+        ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar, ParamValue,
+        SplitEncodeMap,
+    };
     pub use crate::policy::{EncodeOrientation, EncodePolicy};
     pub use crate::traits::Unsupported;
 }
@@ -319,6 +325,11 @@ pub mod decode {
 
     // Gain-map decode intent + decoded payloads (the math stays in `ultrahdr-core`).
     pub use crate::gainmap::{DecodedGainMap, GainMapRender};
+
+    // Dynamic parameter maps & schema introspection
+    pub use crate::params::{
+        ParamDescriptor, ParamKind, ParamMap, ParamParseError, ParamScalar, ParamValue,
+    };
 }
 
 /// One-import trait bundle: `use zencodec::prelude::*;`.

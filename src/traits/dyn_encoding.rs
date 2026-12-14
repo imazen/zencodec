@@ -1220,6 +1220,73 @@ pub trait DynEncoderConfig: Send + Sync {
         let _ = self.resolve_operating_point_with(params, image)?;
         Ok(self.estimate_encode_resources(image, compute))
     }
+
+    /// Static schema describing codec-specific custom parameters accepted by
+    /// [`dyn_parse_custom_params`](Self::dyn_parse_custom_params).
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Validate and parse codec-specific custom keys from `map` into an erased
+    /// [`CustomCodecParams`](crate::encode::CustomCodecParams) payload.
+    fn dyn_parse_custom_params(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<
+        Option<alloc::sync::Arc<dyn crate::encode::CustomCodecParams>>,
+        crate::params::ParamParseError,
+    > {
+        map.validate_against_schema(self.dyn_custom_param_schema())?;
+        Ok(None)
+    }
+
+    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) into validated
+    /// [`EncodeParams`](crate::encode::EncodeParams) for this encoder's format.
+    fn dyn_encode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
+        let split = crate::encode::EncodeParams::split_param_map(map, Some(self.format()))?;
+        let mut params = split.standard().clone();
+        if !split.custom().is_empty()
+            && let Some(custom) = self.dyn_parse_custom_params(split.custom())?
+        {
+            params = params.with_custom_arc(custom);
+        }
+        Ok(params)
+    }
+
+    /// Clone this configuration with a dynamic [`ParamMap`](crate::params::ParamMap)
+    /// parsed and atomically applied, returning a new boxed [`DynEncoderConfig`].
+    fn dyn_with_param_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
+        let params = self.dyn_encode_params_from_map(map)?;
+        self.dyn_with_params(&params)
+    }
+
+    /// Parse `map` and resolve the effective
+    /// [`OperatingPoint`](crate::encode::OperatingPoint) for `image` in one
+    /// transaction.
+    fn resolve_operating_point_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+        image: &ImageCharacteristics,
+    ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
+        let params = self.dyn_encode_params_from_map(map)?;
+        let mut point = self.resolve_operating_point_with(&params, image)?;
+        if let Ok(split) = crate::encode::EncodeParams::split_param_map(map, Some(self.format()))
+            && !split.ignored_foreign_namespaces().is_empty()
+        {
+            point =
+                point.with_adjustment(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
+                    axis: crate::encode::ResolutionAxis::Custom,
+                    detail: "ignored foreign format-namespaced parameter(s)",
+                });
+        }
+        Ok(point)
+    }
 }
 
 impl<C> DynEncoderConfig for C
@@ -1334,6 +1401,53 @@ where
         Ok(EncoderConfig::estimate_encode_resources(
             &config, image, compute,
         ))
+    }
+
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        EncoderConfig::custom_param_schema(self)
+    }
+
+    fn dyn_parse_custom_params(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<
+        Option<alloc::sync::Arc<dyn crate::encode::CustomCodecParams>>,
+        crate::params::ParamParseError,
+    > {
+        EncoderConfig::parse_custom_params(self, map)
+    }
+
+    fn dyn_encode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<crate::encode::EncodeParams, crate::encode::EncodeParamsError> {
+        EncoderConfig::encode_params_from_map(self, map)
+    }
+
+    fn dyn_with_param_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Box<dyn DynEncoderConfig>, crate::encode::EncodeParamsError> {
+        Ok(Box::new(self.clone().try_with_param_map(map)?))
+    }
+
+    fn resolve_operating_point_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+        image: &ImageCharacteristics,
+    ) -> Result<crate::encode::OperatingPoint, crate::encode::EncodeParamsError> {
+        let params = EncoderConfig::encode_params_from_map(self, map)?;
+        let mut point = EncoderConfig::try_resolve_operating_point_with(self, &params, image)?;
+        if let Ok(split) = crate::encode::EncodeParams::split_param_map(map, Some(C::format()))
+            && !split.ignored_foreign_namespaces().is_empty()
+        {
+            point =
+                point.with_adjustment(crate::encode::ResolutionAdjustment::IgnoredUnsupported {
+                    axis: crate::encode::ResolutionAxis::Custom,
+                    detail: "ignored foreign format-namespaced parameter(s)",
+                });
+        }
+        Ok(point)
     }
 }
 

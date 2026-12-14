@@ -384,6 +384,8 @@ pub enum EncodeParamsError {
         /// Short static explanation.
         detail: &'static str,
     },
+    /// Dynamic [`ParamMap`](crate::params::ParamMap) failed parsing or schema validation.
+    ParamMap(crate::params::ParamParseError),
     /// Codec-specific failure during parameter application or operating-point resolution.
     Codec(BoxedError),
 }
@@ -401,6 +403,7 @@ impl fmt::Display for EncodeParamsError {
             Self::InvalidValue { axis, detail } => {
                 write!(f, "invalid encode parameter on {axis:?}: {detail}")
             }
+            Self::ParamMap(e) => write!(f, "{e}"),
             Self::Codec(e) => write!(f, "{e}"),
         }
     }
@@ -414,6 +417,7 @@ impl core::error::Error for EncodeParamsError {
             Self::DecodeComplexity(e) => Some(e),
             Self::Custom(e) => Some(e),
             Self::UnsupportedKnob { .. } | Self::InvalidValue { .. } => None,
+            Self::ParamMap(e) => Some(e),
             Self::Codec(e) => Some(e.as_ref()),
         }
     }
@@ -438,6 +442,7 @@ impl CategorizedError for EncodeParamsError {
             Self::Effort(e) => e.category(),
             Self::DecodeComplexity(e) => e.category(),
             Self::Custom(e) => e.category(),
+            Self::ParamMap(e) => e.category(),
             Self::Codec(e) => {
                 if let Some(&op) = e.downcast_ref::<UnsupportedOperation>() {
                     ErrorCategory::Request(RequestError::Unsupported(op))
@@ -470,6 +475,12 @@ impl From<DecodeComplexityError> for EncodeParamsError {
 impl From<CustomParamsError> for EncodeParamsError {
     fn from(err: CustomParamsError) -> Self {
         Self::Custom(err)
+    }
+}
+
+impl From<crate::params::ParamParseError> for EncodeParamsError {
+    fn from(err: crate::params::ParamParseError) -> Self {
+        Self::ParamMap(err)
     }
 }
 

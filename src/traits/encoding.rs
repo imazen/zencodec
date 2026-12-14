@@ -631,6 +631,52 @@ pub trait EncoderConfig: Clone + Send + Sync {
         self.clone().try_with_params(params).map(|_| ())
     }
 
+    /// Static schema describing codec-specific custom parameters accepted by
+    /// [`parse_custom_params`](Self::parse_custom_params).
+    ///
+    /// Returns `&[]` by default (codec accepts no dynamic custom parameters).
+    fn custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Validate and parse codec-specific custom keys from `map` into an erased
+    /// [`CustomCodecParams`] payload.
+    ///
+    /// The default validates `map` strictly against [`custom_param_schema`](Self::custom_param_schema)
+    /// (failing closed on unknown keys or invalid values) and returns `Ok(None)`.
+    fn parse_custom_params(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Option<Arc<dyn CustomCodecParams>>, crate::params::ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        Ok(None)
+    }
+
+    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) (standard keys,
+    /// `<fmt>.<subkey>` format-namespaced keys, and codec-specific custom keys)
+    /// into a validated [`EncodeParams`] for this encoder.
+    fn encode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<EncodeParams, EncodeParamsError> {
+        let split = EncodeParams::split_param_map(map, Some(Self::format()))?;
+        let mut params = split.standard().clone();
+        if !split.custom().is_empty()
+            && let Some(custom) = self.parse_custom_params(split.custom())?
+        {
+            params = params.with_custom_arc(custom);
+        }
+        Ok(params)
+    }
+
+    /// Parse `map` via [`encode_params_from_map`](Self::encode_params_from_map)
+    /// and atomically apply the resulting [`EncodeParams`] to `self` via
+    /// [`try_with_params`](Self::try_with_params).
+    fn try_with_param_map(self, map: &crate::params::ParamMap) -> Result<Self, EncodeParamsError> {
+        let params = self.encode_params_from_map(map)?;
+        self.try_with_params(&params)
+    }
+
     /// Atomically apply `params` to a clone of `self` and resolve its effective
     /// [`OperatingPoint`] for `image` in one transaction — concrete counterpart
     /// of [`DynEncoderConfig::resolve_operating_point_with`](crate::encode::DynEncoderConfig::resolve_operating_point_with).
