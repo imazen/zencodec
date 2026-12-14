@@ -1,5 +1,5 @@
 # zencodec public API — additions from non-default features
-# features: std,zennode-01
+# features: std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,53 +9,19 @@
 
 ## summary
 #
-#   pub types (struct/enum/trait/alias)         1
 #   pub consts/statics                          1
-#   free functions                              1
-#   inherent methods                            5
-#   struct fields                              13
-#   enum variants                               4
-#   trait roster entries (type × trait)         7
-#   auto-trait-complete types                   1
+#   inherent methods                            1
+#   trait roster entries (type × trait)         2
 #
 # per-module pub lines:
 #   (root)                            1
 #   estimate                          1
-#   params                           23
 
-## items (25 lines)
+## items (2 lines)
 
 pub const fn errors::CodecIoKind::kind(&self) -> core::option::Option<core::io::error::ErrorKind>
 pub fn estimate::ComputeEnvironment::host() -> Self
-pub fn params::ParamValue::try_from_zennode(&zennode::param::ParamValue) -> core::result::Result<Self, alloc::borrow::Cow<'static, str>>
-pub fn params::ParamValue::try_to_zennode(&self) -> core::result::Result<zennode::param::ParamValue, alloc::borrow::Cow<'static, str>>
-#[non_exhaustive] pub enum params::SchemaSyncError
-pub params::SchemaSyncError::BoundsMismatch
-pub params::SchemaSyncError::BoundsMismatch::detail: alloc::borrow::Cow<'static, str>
-pub params::SchemaSyncError::BoundsMismatch::node_id: &'static str
-pub params::SchemaSyncError::BoundsMismatch::param: &'static str
-pub params::SchemaSyncError::EnumVariantsMismatch
-pub params::SchemaSyncError::EnumVariantsMismatch::codec_variants: &'static [&'static str]
-pub params::SchemaSyncError::EnumVariantsMismatch::node_id: &'static str
-pub params::SchemaSyncError::EnumVariantsMismatch::node_variants: alloc::vec::Vec<&'static str>
-pub params::SchemaSyncError::EnumVariantsMismatch::param: &'static str
-pub params::SchemaSyncError::KindMismatch
-pub params::SchemaSyncError::KindMismatch::codec_kind: &'static str
-pub params::SchemaSyncError::KindMismatch::node_id: &'static str
-pub params::SchemaSyncError::KindMismatch::node_kind: &'static str
-pub params::SchemaSyncError::KindMismatch::param: &'static str
-pub params::SchemaSyncError::MissingInCodecSchema
-pub params::SchemaSyncError::MissingInCodecSchema::node_id: &'static str
-pub params::SchemaSyncError::MissingInCodecSchema::param: &'static str
-pub fn params::ParamMap::from_zennode_instance(&dyn zennode::traits::NodeInstance) -> core::result::Result<Self, params::ParamParseError>
-pub fn params::ParamMap::try_from_zennode(&zennode::param::ParamMap) -> core::result::Result<Self, params::ParamParseError>
-pub fn params::verify_zennode_schema_sync(&[params::ParamDescriptor], &[params::ParamDescriptor], &zennode::schema::NodeSchema) -> core::result::Result<(), params::SchemaSyncError>
 
-## trait impls (2 types)
+## trait impls (1 types)
 
 errors::CodecIoKind: From<&core::io::error::Error>, From<core::io::error::ErrorKind>
-params::SchemaSyncError: Clone, Debug, Display, Error, PartialEq
-
-## auto traits
-
-1 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe

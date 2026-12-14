@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4321 lines (supported surface) | zencodec.features.txt 28 added (features: std,zennode-01) | zencodec.internal.txt 263 lines (263 hidden + 0 excluded-feature)
+# files: zencodec.txt 4321 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 263 lines (263 hidden + 0 excluded-feature)
 
 ## summary
 #

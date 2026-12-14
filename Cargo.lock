@@ -1421,7 +1421,6 @@ dependencies = [
  "whereat",
  "zenbench",
  "zenmeta",
- "zennode",
  "zenpixels",
  "zenpixels-convert",
 ]
@@ -1522,12 +1521,6 @@ dependencies = [
  "zencodec",
  "zenpixels",
 ]
-
-[[package]]
-name = "zennode"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dcc424bffae73ddd8028e6814b460dd0093237612ef4f5600cf361102d894e1"
 
 [[package]]
 name = "zenpixels"
