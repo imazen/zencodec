@@ -37,7 +37,7 @@ pub use control::{
     InterpretationUnavailable, erase_controlled,
 };
 pub use decoder::{AnimationFrameDecoder, Decode, DecoderStrips, StreamingDecode};
-pub use decoding::{DecodeJob, DecodeParams, DecoderConfig};
+pub use decoding::{DecodeJob, DecodeParams, DecodeParamsError, DecoderConfig};
 pub use dyn_decoding::{
     DynAnimationFrameDecoder, DynDecodeJob, DynDecoder, DynDecoderConfig, DynStreamingDecoder,
 };

@@ -557,6 +557,129 @@ where
     }
 }
 
+/// Deferred-failure [`DynDecodeJob`] shim returned by
+/// [`DynDecoderConfig::dyn_job_with`] when [`DecoderConfig::try_with_params`]
+/// fails (for example, when [`CodecSet::decode_job_with`](crate::CodecSet::decode_job_with)
+/// detects a format that rejects foreign [`CustomCodecParams`](crate::encode::CustomCodecParams)
+/// under [`ConflictPolicy::Strict`](crate::encode::ConflictPolicy::Strict)).
+///
+/// All setters are no-ops; every fallible execution method deterministically
+/// returns `Err(Box::new(self.err.clone()))`.
+struct FailedDecodeJobShim {
+    err: crate::decode::DecodeParamsError,
+}
+
+impl FailedDecodeJobShim {
+    fn new(err: crate::decode::DecodeParamsError) -> Self {
+        Self { err }
+    }
+
+    fn boxed_err(&self) -> BoxedError {
+        Box::new(self.err.clone())
+    }
+}
+
+impl<'a> DynDecodeJob<'a> for FailedDecodeJobShim {
+    fn set_pulse(&mut self, _pulse: how_far::SharedPulse) {}
+
+    fn set_limits(&mut self, _limits: ResourceLimits) {}
+
+    fn try_set_policy(&mut self, _policy: crate::DecodePolicy) -> Result<(), BoxedError> {
+        Ok(())
+    }
+
+    fn probe(&self, _data: &[u8]) -> Result<ImageInfo, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn probe_full(&self, _data: &[u8]) -> Result<ImageInfo, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn inventory(&self, _data: &[u8]) -> Result<crate::inventory::Inventory, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn set_crop_hint(&mut self, _crop: zenpixels::PixelRect) {}
+
+    fn set_orientation(&mut self, _hint: OrientationHint) {}
+
+    fn set_start_frame_index(&mut self, _index: u32) {}
+
+    fn set_extract_gain_map(&mut self, _extract: bool) {}
+
+    fn set_gain_map_render(&mut self, _render: crate::GainMapRender) {}
+
+    fn extensions(&self) -> Option<&dyn Any> {
+        None
+    }
+
+    fn extensions_mut(&mut self) -> Option<&mut dyn Any> {
+        None
+    }
+
+    fn output_info(&self, _data: &[u8]) -> Result<OutputInfo, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn into_decoder(
+        self: Box<Self>,
+        _data: Cow<'a, [u8]>,
+        _preferred: &[PixelFormat],
+    ) -> Result<Box<dyn DynDecoder + 'a>, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn push_decode(
+        self: Box<Self>,
+        _data: Cow<'a, [u8]>,
+        _sink: &mut dyn crate::DecodeRowSink,
+        _preferred: &[PixelFormat],
+    ) -> Result<OutputInfo, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn into_streaming_decoder(
+        self: Box<Self>,
+        _data: Cow<'a, [u8]>,
+        _preferred: &[PixelFormat],
+    ) -> Result<Box<dyn DynStreamingDecoder + 'a>, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn into_animation_frame_decoder(
+        self: Box<Self>,
+        _data: Cow<'a, [u8]>,
+        _preferred: &[PixelFormat],
+    ) -> Result<Box<dyn DynAnimationFrameDecoder>, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn into_incremental_decoder(
+        self: Box<Self>,
+        _preferred: &[PixelFormat],
+    ) -> Result<Box<super::incremental::DynIncrementalDecoder>, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn into_controlled_decoder(
+        self: Box<Self>,
+        _preferred: &[PixelFormat],
+        _storage: crate::storage::StorageBudget,
+    ) -> Result<Box<super::control::DynControlledDecoder>, BoxedError> {
+        Err(self.boxed_err())
+    }
+
+    fn push_decoder_from_source(
+        self: Box<Self>,
+        _source: &mut dyn crate::source::DynReadAt,
+        _sink: &mut dyn crate::DecodeRowSink,
+        _preferred: &[PixelFormat],
+    ) -> Result<OutputInfo, BoxedError> {
+        Err(self.boxed_err())
+    }
+}
+
 // ===========================================================================
 // DynDecoderConfig
 // ===========================================================================
@@ -617,15 +740,58 @@ pub trait DynDecoderConfig: Send + Sync {
     /// [`DecodeParams`](crate::decode::DecodeParams) applied.
     ///
     /// Blanket implementations over [`DecoderConfig`] apply config-level
-    /// overrides (such as [`DecodeParams::prefer_streaming`](crate::decode::DecodeParams::prefer_streaming))
-    /// on a cloned config before creating the job, then stamp job-level hints
-    /// (`orientation`, `crop_hint`, `gain_map_render`, `start_frame_index`).
-    /// Manual implementations default to [`dyn_job`](Self::dyn_job) plus
-    /// job-level hints.
+    /// overrides (`prefer_streaming` and optional
+    /// [`CustomCodecParams`](crate::encode::CustomCodecParams)) via
+    /// [`DecoderConfig::try_with_params`] on a cloned config before creating
+    /// the job, then stamp job-level hints (`orientation`, `crop_hint`,
+    /// `gain_map_render`, `start_frame_index`). If `try_with_params` returns
+    /// an error (e.g. foreign custom params under
+    /// [`ConflictPolicy::Strict`](crate::encode::ConflictPolicy::Strict)),
+    /// returns a deferred-failure job whose execution methods deterministically
+    /// return that [`DecodeParamsError`](crate::decode::DecodeParamsError).
     fn dyn_job_with(&self, params: &crate::decode::DecodeParams) -> Box<dyn DynDecodeJob<'_> + '_> {
+        if let Some(custom) = params.custom()
+            && matches!(
+                params.conflict_policy(),
+                crate::encode::ConflictPolicy::Strict | crate::encode::ConflictPolicy::PreferCustom
+            )
+        {
+            return Box::new(FailedDecodeJobShim::new(
+                crate::decode::DecodeParamsError::Custom(
+                    crate::encode::CustomParamsError::ForeignType {
+                        actual_type: custom.type_name(),
+                    },
+                ),
+            ));
+        }
         let mut job = self.dyn_job();
         params.apply_dyn_job(&mut *job);
         job
+    }
+
+    /// Static schema describing codec-specific custom decode parameters.
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) into validated
+    /// [`DecodeParams`](crate::decode::DecodeParams) for this decoder's formats,
+    /// honoring `map.namespace_policy()`.
+    fn dyn_decode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<crate::decode::DecodeParams, crate::params::ParamParseError> {
+        let split = crate::params::split_decode_param_map_for_formats(
+            map,
+            self.formats(),
+            self.dyn_custom_param_schema(),
+        )?;
+        if !split.custom().is_empty() {
+            split
+                .custom()
+                .validate_against_schema(self.dyn_custom_param_schema())?;
+        }
+        Ok(split.into_parts().0)
     }
 }
 
@@ -662,8 +828,23 @@ where
     }
 
     fn dyn_job_with(&self, params: &crate::decode::DecodeParams) -> Box<dyn DynDecodeJob<'_> + '_> {
-        let config = params.apply_config(self.clone());
-        let job = params.apply_job(config.job());
-        Box::new(DecodeJobShim(Some(job)))
+        match self.clone().try_with_params(params) {
+            Ok(config) => {
+                let job = params.apply_job(config.job());
+                Box::new(DecodeJobShim(Some(job)))
+            }
+            Err(err) => Box::new(FailedDecodeJobShim::new(err)),
+        }
+    }
+
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        DecoderConfig::custom_param_schema(self)
+    }
+
+    fn dyn_decode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<crate::decode::DecodeParams, crate::params::ParamParseError> {
+        DecoderConfig::decode_params_from_map(self, map)
     }
 }

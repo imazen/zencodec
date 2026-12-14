@@ -1220,6 +1220,31 @@ pub trait DynEncoderConfig: Send + Sync {
         let _ = self.resolve_operating_point_with(params, image)?;
         Ok(self.estimate_encode_resources(image, compute))
     }
+
+    /// Static schema describing codec-specific custom encode parameters.
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) into validated
+    /// [`EncodeParams`](crate::encode::EncodeParams) for this encoder's format,
+    /// honoring `map.namespace_policy()`.
+    fn dyn_encode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<crate::encode::EncodeParams, crate::params::ParamParseError> {
+        let split = crate::encode::EncodeParams::split_param_map_for_schema(
+            map,
+            Some(self.format()),
+            self.dyn_custom_param_schema(),
+        )?;
+        if !split.custom().is_empty() {
+            split
+                .custom()
+                .validate_against_schema(self.dyn_custom_param_schema())?;
+        }
+        Ok(split.into_parts().0)
+    }
 }
 
 impl<C> DynEncoderConfig for C
@@ -1334,6 +1359,17 @@ where
         Ok(EncoderConfig::estimate_encode_resources(
             &config, image, compute,
         ))
+    }
+
+    fn dyn_custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        EncoderConfig::custom_param_schema(self)
+    }
+
+    fn dyn_encode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<crate::encode::EncodeParams, crate::params::ParamParseError> {
+        EncoderConfig::encode_params_from_map(self, map)
     }
 }
 

@@ -78,6 +78,22 @@ pub trait CustomCodecParams: Any + Send + Sync + RefUnwindSafe + fmt::Debug {
     /// One-line implementation via [`custom_params_eq`]:
     /// `zencodec::encode::custom_params_eq(self, other)`
     fn dyn_eq(&self, other: &dyn CustomCodecParams) -> bool;
+
+    /// Optionally merge field-level overrides from `overrides` onto `self`.
+    ///
+    /// Called by [`EncodeParams::merge`] and [`DecodeParams::merge`](crate::decode::DecodeParams::merge)
+    /// when both layers carry a [`CustomCodecParams`] payload. Codecs that want
+    /// partial field-level merging downcast `overrides` to `Self` and return
+    /// `Some(Arc::new(merged))`.
+    ///
+    /// Returning `None` (the default) tells the caller to replace `self` with
+    /// `overrides` wholesale.
+    fn merge_override(
+        &self,
+        _overrides: &dyn CustomCodecParams,
+    ) -> Option<Arc<dyn CustomCodecParams>> {
+        None
+    }
 }
 
 /// One-line helper for implementing [`CustomCodecParams::dyn_eq`] on any

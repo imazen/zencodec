@@ -229,6 +229,73 @@ impl EncodeParams {
             && self.custom.is_none()
     }
 
+    /// Merge `overrides` on top of `self` in place.
+    ///
+    /// - Every `Some` scalar field in `overrides` replaces the corresponding
+    ///   field in `self` (`fidelity`, `decode_complexity`, `alpha_quality`,
+    ///   `prefer_streaming`).
+    /// - Effort mutual exclusion: setting only `overrides.effort()` clears
+    ///   `self.generic_effort()`; setting only `overrides.generic_effort()`
+    ///   clears `self.effort()`; if `overrides` sets both, both are copied so
+    ///   downstream conflict checking still sees the conflict.
+    /// - Custom params: if both layers have a custom payload, calls
+    ///   [`CustomCodecParams::merge_override`] and falls back to replacing
+    ///   with `overrides.custom` if it returns `None`.
+    /// - `conflict_policy`: if `overrides.conflict_policy()` is not
+    ///   [`ConflictPolicy::Strict`], replaces `self.conflict_policy`.
+    pub fn merge(&mut self, overrides: &EncodeParams) {
+        if overrides.fidelity.is_some() {
+            self.fidelity = overrides.fidelity;
+        }
+        match (overrides.effort_request, overrides.effort) {
+            (Some(eff), None) => {
+                self.effort_request = Some(eff);
+                self.effort = None;
+            }
+            (None, Some(ge)) => {
+                self.effort = Some(ge);
+                self.effort_request = None;
+            }
+            (Some(eff), Some(ge)) => {
+                self.effort_request = Some(eff);
+                self.effort = Some(ge);
+            }
+            (None, None) => {}
+        }
+        if overrides.decode_complexity.is_some() {
+            self.decode_complexity = overrides.decode_complexity;
+        }
+        if overrides.alpha_quality.is_some() {
+            self.alpha_quality = overrides.alpha_quality;
+        }
+        if overrides.prefer_streaming.is_some() {
+            self.prefer_streaming = overrides.prefer_streaming;
+        }
+        match (&self.custom, &overrides.custom) {
+            (Some(base), Some(over)) => {
+                self.custom = Some(
+                    base.merge_override(over.as_ref())
+                        .unwrap_or_else(|| Arc::clone(over)),
+                );
+            }
+            (None, Some(over)) => {
+                self.custom = Some(Arc::clone(over));
+            }
+            (_, None) => {}
+        }
+        if overrides.conflict_policy != ConflictPolicy::Strict {
+            self.conflict_policy = overrides.conflict_policy;
+        }
+    }
+
+    /// Return a copy of `self` with `overrides` merged on top (see [`merge`](Self::merge)).
+    #[must_use]
+    pub fn merged_with(&self, overrides: &EncodeParams) -> Self {
+        let mut merged = self.clone();
+        merged.merge(overrides);
+        merged
+    }
+
     /// Atomically apply every configured override (standard superset,
     /// optional [`CustomCodecParams`], and [`ConflictPolicy`]) to `config`
     /// via [`EncoderConfig::try_with_params`].
@@ -629,6 +696,49 @@ pub trait EncoderConfig: Clone + Send + Sync {
     /// Probe whether `params` is accepted without consuming `self`.
     fn check_params(&self, params: &EncodeParams) -> Result<(), EncodeParamsError> {
         self.clone().try_with_params(params).map(|_| ())
+    }
+
+    /// Static schema describing codec-specific custom parameters accepted by
+    /// [`parse_custom_params`](Self::parse_custom_params).
+    ///
+    /// Returns `&[]` by default (codec accepts no dynamic custom parameters).
+    fn custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Validate and parse codec-specific custom keys from `map` into an erased
+    /// [`CustomCodecParams`] payload.
+    ///
+    /// The default validates `map` strictly against [`custom_param_schema`](Self::custom_param_schema)
+    /// (failing closed on unknown keys or invalid values) and returns `Ok(None)`.
+    fn parse_custom_params(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Option<Arc<dyn CustomCodecParams>>, crate::params::ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        Ok(None)
+    }
+
+    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) (standard keys,
+    /// `<fmt>.<subkey>` format-namespaced keys, and codec-specific custom keys)
+    /// into a validated [`EncodeParams`] for this encoder, honoring
+    /// `map.namespace_policy()`.
+    fn encode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<EncodeParams, crate::params::ParamParseError> {
+        let split = EncodeParams::split_param_map_for_schema(
+            map,
+            Some(Self::format()),
+            self.custom_param_schema(),
+        )?;
+        let mut params = split.standard().clone();
+        if !split.custom().is_empty()
+            && let Some(custom) = self.parse_custom_params(split.custom())?
+        {
+            params = params.with_custom_arc(custom);
+        }
+        Ok(params)
     }
 
     /// Atomically apply `params` to a clone of `self` and resolve its effective

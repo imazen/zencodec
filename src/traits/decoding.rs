@@ -2,11 +2,17 @@
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::sync::Arc;
+use core::fmt;
 
+use crate::error::{CategorizedError, ErrorCategory, InvalidKind, RequestError};
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
 use crate::format::ImageFormat;
+use crate::operating_point::{ConflictPolicy, CustomCodecParams, CustomParamsError};
 use crate::orientation::OrientationHint;
-use crate::{DecodeCapabilities, DecodeOutput, ImageInfo, OutputInfo, ResourceLimits};
+use crate::{
+    DecodeCapabilities, DecodeOutput, ImageInfo, OutputInfo, ResourceLimits, UnsupportedOperation,
+};
 use zenpixels::PixelFormat;
 
 use super::BoxedError;
@@ -25,12 +31,13 @@ use super::dyn_decoding::{
 /// Lets type-erased callers ([`DynDecoderConfig::dyn_job_with`](crate::decode::DynDecoderConfig::dyn_job_with),
 /// [`CodecSet::decode_job_with`](crate::CodecSet::decode_job_with),
 /// [`CodecSet::incremental_decoder_with`](crate::CodecSet::incremental_decoder_with))
-/// supply quality-preserving streaming preferences and decode hints (`crop_hint`,
-/// `orientation`, `gain_map_render`, `start_frame_index`) without losing format
-/// auto-detection or `Send + 'static` erasure.
+/// supply quality-preserving streaming preferences, decode hints (`crop_hint`,
+/// `orientation`, `gain_map_render`, `start_frame_index`), an optional erased
+/// codec-specific [`CustomCodecParams`] patch, and an explicit [`ConflictPolicy`]
+/// without losing format auto-detection or `Send + 'static` erasure.
 ///
 /// Any field left `None` leaves the registered template / job default intact.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct DecodeParams {
     prefer_streaming: Option<bool>,
@@ -38,10 +45,30 @@ pub struct DecodeParams {
     crop_hint: Option<zenpixels::PixelRect>,
     gain_map_render: Option<crate::GainMapRender>,
     start_frame_index: Option<u32>,
+    custom: Option<Arc<dyn CustomCodecParams>>,
+    conflict_policy: ConflictPolicy,
+}
+
+impl PartialEq for DecodeParams {
+    fn eq(&self, other: &Self) -> bool {
+        let custom_eq = match (&self.custom, &other.custom) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.dyn_eq(b.as_ref()),
+            _ => false,
+        };
+        self.prefer_streaming == other.prefer_streaming
+            && self.orientation == other.orientation
+            && self.crop_hint == other.crop_hint
+            && self.gain_map_render == other.gain_map_render
+            && self.start_frame_index == other.start_frame_index
+            && self.conflict_policy == other.conflict_policy
+            && custom_eq
+    }
 }
 
 impl DecodeParams {
-    /// Empty parameter overrides (inherits every setting from the template).
+    /// Empty parameter overrides (inherits every setting from the template,
+    /// with [`ConflictPolicy::Strict`]).
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -50,6 +77,8 @@ impl DecodeParams {
             crop_hint: None,
             gain_map_render: None,
             start_frame_index: None,
+            custom: None,
+            conflict_policy: ConflictPolicy::Strict,
         }
     }
 
@@ -89,6 +118,28 @@ impl DecodeParams {
         self
     }
 
+    /// Attach a codec-specific [`CustomCodecParams`] patch to this request.
+    #[inline]
+    pub fn with_custom<P: CustomCodecParams + 'static>(mut self, custom: P) -> Self {
+        self.custom = Some(Arc::new(custom));
+        self
+    }
+
+    /// Attach an already-shared [`CustomCodecParams`] patch to this request.
+    #[inline]
+    pub fn with_custom_arc(mut self, custom: Arc<dyn CustomCodecParams>) -> Self {
+        self.custom = Some(custom);
+        self
+    }
+
+    /// Set how foreign [`CustomCodecParams`] and conflicts should be resolved
+    /// (default: [`ConflictPolicy::Strict`]).
+    #[inline]
+    pub const fn with_conflict_policy(mut self, policy: ConflictPolicy) -> Self {
+        self.conflict_policy = policy;
+        self
+    }
+
     /// Configured streaming preference override, if any.
     #[inline]
     pub const fn prefer_streaming(&self) -> Option<bool> {
@@ -119,7 +170,33 @@ impl DecodeParams {
         self.start_frame_index
     }
 
-    /// Whether no overrides or hints are set.
+    /// Attached codec-specific [`CustomCodecParams`] patch, if any.
+    #[inline]
+    pub fn custom(&self) -> Option<&dyn CustomCodecParams> {
+        self.custom.as_deref()
+    }
+
+    /// Attached [`Arc<dyn CustomCodecParams>`], if any.
+    #[inline]
+    pub fn custom_arc(&self) -> Option<&Arc<dyn CustomCodecParams>> {
+        self.custom.as_ref()
+    }
+
+    /// Downcast the attached [`CustomCodecParams`] patch to a concrete codec type `P`.
+    #[inline]
+    pub fn custom_as<P: CustomCodecParams + 'static>(&self) -> Option<&P> {
+        self.custom
+            .as_deref()
+            .and_then(|c| (c as &dyn core::any::Any).downcast_ref::<P>())
+    }
+
+    /// Configured [`ConflictPolicy`] (default: [`ConflictPolicy::Strict`]).
+    #[inline]
+    pub const fn conflict_policy(&self) -> ConflictPolicy {
+        self.conflict_policy
+    }
+
+    /// Whether no overrides, hints, or custom params are set.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.prefer_streaming.is_none()
@@ -127,6 +204,58 @@ impl DecodeParams {
             && self.crop_hint.is_none()
             && self.gain_map_render.is_none()
             && self.start_frame_index.is_none()
+            && self.custom.is_none()
+    }
+
+    /// Merge `overrides` on top of `self` in place.
+    ///
+    /// - Every `Some` field in `overrides` replaces the corresponding field in
+    ///   `self` (`prefer_streaming`, `orientation`, `crop_hint`,
+    ///   `gain_map_render`, `start_frame_index`).
+    /// - Custom params: if both layers have a custom payload, calls
+    ///   [`CustomCodecParams::merge_override`] and falls back to replacing
+    ///   with `overrides.custom` if it returns `None`.
+    /// - `conflict_policy`: if `overrides.conflict_policy()` is not
+    ///   [`ConflictPolicy::Strict`], replaces `self.conflict_policy`.
+    pub fn merge(&mut self, overrides: &DecodeParams) {
+        if overrides.prefer_streaming.is_some() {
+            self.prefer_streaming = overrides.prefer_streaming;
+        }
+        if overrides.orientation.is_some() {
+            self.orientation = overrides.orientation;
+        }
+        if overrides.crop_hint.is_some() {
+            self.crop_hint = overrides.crop_hint;
+        }
+        if overrides.gain_map_render.is_some() {
+            self.gain_map_render = overrides.gain_map_render;
+        }
+        if overrides.start_frame_index.is_some() {
+            self.start_frame_index = overrides.start_frame_index;
+        }
+        match (&self.custom, &overrides.custom) {
+            (Some(base), Some(over)) => {
+                self.custom = Some(
+                    base.merge_override(over.as_ref())
+                        .unwrap_or_else(|| Arc::clone(over)),
+                );
+            }
+            (None, Some(over)) => {
+                self.custom = Some(Arc::clone(over));
+            }
+            (_, None) => {}
+        }
+        if overrides.conflict_policy != ConflictPolicy::Strict {
+            self.conflict_policy = overrides.conflict_policy;
+        }
+    }
+
+    /// Return a copy of `self` with `overrides` merged on top (see [`merge`](Self::merge)).
+    #[must_use]
+    pub fn merged_with(&self, overrides: &DecodeParams) -> Self {
+        let mut merged = self.clone();
+        merged.merge(overrides);
+        merged
     }
 
     /// Apply config-level overrides (currently `prefer_streaming`) to `config`.
@@ -168,6 +297,77 @@ impl DecodeParams {
         }
         if let Some(index) = self.start_frame_index {
             job.set_start_frame_index(index);
+        }
+    }
+}
+
+/// Structured error returned when applying [`DecodeParams`] to a
+/// [`DecoderConfig`] or executing a deferred-error
+/// [`DynDecodeJob`](crate::decode::DynDecodeJob).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum DecodeParamsError {
+    /// [`CustomCodecParams`] or [`ConflictPolicy`] conflict / foreign type.
+    Custom(CustomParamsError),
+    /// A decode parameter knob is not supported by this decoder.
+    UnsupportedKnob {
+        /// Name of the unsupported knob.
+        knob: &'static str,
+    },
+    /// A decode parameter knob value was invalid.
+    InvalidValue {
+        /// Name of the knob with an invalid value.
+        knob: &'static str,
+        /// Explanation of why the value was rejected.
+        detail: Cow<'static, str>,
+    },
+}
+
+impl fmt::Display for DecodeParamsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Custom(e) => write!(f, "{e}"),
+            Self::UnsupportedKnob { knob } => {
+                write!(f, "unsupported decode parameter `{knob}`")
+            }
+            Self::InvalidValue { knob, detail } => {
+                write!(f, "invalid decode parameter `{knob}`: {detail}")
+            }
+        }
+    }
+}
+
+impl core::error::Error for DecodeParamsError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Custom(e) => Some(e),
+            Self::UnsupportedKnob { .. } | Self::InvalidValue { .. } => None,
+        }
+    }
+}
+
+impl From<CustomParamsError> for DecodeParamsError {
+    fn from(err: CustomParamsError) -> Self {
+        Self::Custom(err)
+    }
+}
+
+impl CategorizedError for DecodeParamsError {
+    fn codec_name(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn category(&self) -> ErrorCategory {
+        match self {
+            Self::Custom(CustomParamsError::ForeignType { .. }) | Self::UnsupportedKnob { .. } => {
+                ErrorCategory::Request(RequestError::Unsupported(
+                    UnsupportedOperation::DecodePolicy,
+                ))
+            }
+            Self::Custom(e) => e.category(),
+            Self::InvalidValue { .. } => {
+                ErrorCategory::Request(RequestError::Invalid(InvalidKind::Parameters))
+            }
         }
     }
 }
@@ -251,6 +451,93 @@ pub trait DecoderConfig: Clone + Send + Sync {
     /// `None` if the codec has no such choice.
     fn prefers_streaming(&self) -> Option<bool> {
         None
+    }
+
+    /// Static schema describing codec-specific custom decode parameters
+    /// accepted by [`parse_custom_params`](Self::parse_custom_params).
+    ///
+    /// Returns `&[]` by default (decoder accepts no dynamic custom parameters).
+    fn custom_param_schema(&self) -> &'static [crate::params::ParamDescriptor] {
+        &[]
+    }
+
+    /// Validate and parse codec-specific custom decode keys from `map` into an
+    /// erased [`CustomCodecParams`] payload.
+    ///
+    /// The default validates `map` strictly against
+    /// [`custom_param_schema`](Self::custom_param_schema) (failing closed on
+    /// unknown keys or invalid values) and returns `Ok(None)`.
+    fn parse_custom_params(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<Option<Arc<dyn CustomCodecParams>>, crate::params::ParamParseError> {
+        map.validate_against_schema(self.custom_param_schema())?;
+        Ok(None)
+    }
+
+    /// Apply a codec-specific [`CustomCodecParams`] payload to this decoder
+    /// configuration.
+    ///
+    /// Codecs with custom decode parameters downcast `custom` to their own
+    /// params type; the default rejects every payload with
+    /// [`CustomParamsError::ForeignType`].
+    fn try_with_custom_params(
+        self,
+        custom: &dyn CustomCodecParams,
+    ) -> Result<Self, CustomParamsError> {
+        Err(CustomParamsError::ForeignType {
+            actual_type: custom.type_name(),
+        })
+    }
+
+    /// Atomically apply config-level [`DecodeParams`] (`prefer_streaming` and
+    /// optional [`CustomCodecParams`]) to this decoder configuration, honoring
+    /// [`DecodeParams::conflict_policy`].
+    ///
+    /// - Under [`ConflictPolicy::Strict`] / [`ConflictPolicy::PreferCustom`],
+    ///   propagates [`CustomParamsError`] (including `ForeignType`).
+    /// - Under [`ConflictPolicy::PreferStandard`] /
+    ///   [`ConflictPolicy::SnapToSupported`], ignores
+    ///   [`CustomParamsError::ForeignType`] and falls back to standard decode
+    ///   settings.
+    fn try_with_params(mut self, params: &DecodeParams) -> Result<Self, DecodeParamsError> {
+        if let Some(prefer) = params.prefer_streaming() {
+            self = self.with_prefer_streaming(prefer);
+        }
+        if let Some(custom) = params.custom() {
+            match self.clone().try_with_custom_params(custom) {
+                Ok(configured) => self = configured,
+                Err(CustomParamsError::ForeignType { .. })
+                    if matches!(
+                        params.conflict_policy(),
+                        ConflictPolicy::PreferStandard | ConflictPolicy::SnapToSupported
+                    ) => {}
+                Err(err) => return Err(DecodeParamsError::Custom(err)),
+            }
+        }
+        Ok(self)
+    }
+
+    /// Parse a dynamic [`ParamMap`](crate::params::ParamMap) (standard keys,
+    /// `<fmt>.<subkey>` format-namespaced keys, and codec-specific custom keys)
+    /// into a validated [`DecodeParams`] for this decoder, honoring
+    /// `map.namespace_policy()`.
+    fn decode_params_from_map(
+        &self,
+        map: &crate::params::ParamMap,
+    ) -> Result<DecodeParams, crate::params::ParamParseError> {
+        let split = crate::params::split_decode_param_map_for_formats(
+            map,
+            Self::formats(),
+            self.custom_param_schema(),
+        )?;
+        let mut params = split.standard().clone();
+        if !split.custom().is_empty()
+            && let Some(custom) = self.parse_custom_params(split.custom())?
+        {
+            params = params.with_custom_arc(custom);
+        }
+        Ok(params)
     }
 
     /// Predict peak memory, wall time, and CPU-core scaling for decoding an

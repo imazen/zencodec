@@ -85,6 +85,7 @@ mod output_buffer;
 mod output_info;
 /// Shared sans-I/O finish patches for image and container output.
 pub mod output_patch;
+pub mod params;
 pub mod plane;
 mod policy;
 pub mod resources;
@@ -137,7 +138,9 @@ pub mod errors {
         UnsupportedImageKind, find_cause,
     };
     pub use crate::limits::{LimitExceeded, LimitKind};
+    pub use crate::params::ParamParseError;
     pub use crate::resolution::ResolutionError;
+    pub use crate::traits::DecodeParamsError;
 }
 
 // =========================================================================
@@ -281,9 +284,10 @@ pub mod decode {
     };
     // Traits — config, job, execution
     pub use crate::traits::{
-        AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecoderConfig,
-        DecoderStrips, ErasedError, Event, FusedIncrementalDecoder, IncrementalDecode, Input,
-        InputRequest, MetadataUpdate, Progress, StepError, StreamingDecode, erase_incremental,
+        AnimationFrameDecoder, BatchMeta, Decode, DecodeJob, DecodeParams, DecodeParamsError,
+        DecoderConfig, DecoderStrips, ErasedError, Event, FusedIncrementalDecoder,
+        IncrementalDecode, Input, InputRequest, MetadataUpdate, Progress, StepError,
+        StreamingDecode, erase_incremental,
     };
 
     // Object-safe dyn dispatch
