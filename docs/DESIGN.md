@@ -240,6 +240,19 @@ named constants cover common cases: `Cicp::SRGB`, `Cicp::BT2100_PQ`,
 `Cicp::BT2100_HLG`. CICP and ICC coexist: CICP for machine-readable color
 space identification, ICC for full profile precision.
 
+## Dependency-injected perceptual loops (`zenpsy-api`) vs. core `zencodec` targets
+
+`zencodec` owns open-loop calibrated fidelity intent (`Fidelity::Lossy(Approx*)`),
+effort and decode-complexity tiers, transparent adjustment reporting
+(`OperatingPoint`), and resource accounting (`ResourceEstimate` /
+`ResourceLimits`), while deliberately avoiding a dependency on `zenpsy-api`.
+Closed-loop spatial-map steering and incremental `PatchSession` search attach to
+concrete codec configs (or `CustomCodecParams`) via dependency injection so
+codec traits and IQA metrics evolve independently without lockstep releases.
+See [`perceptual-maps-and-codec-roles.md`](perceptual-maps-and-codec-roles.md)
+for the full two-sided ownership boundary, six-role mathematical contract, and
+JPEG XL VarDCT case study.
+
 ## Metadata flows through Metadata
 
 `ImageInfo::metadata()` returns a `Metadata`. Pass it to

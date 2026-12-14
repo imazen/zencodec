@@ -28,6 +28,14 @@
 //! [`ThreadingInformation`] (scaling model + the thread count beyond
 //! which there is no further speedup), and [`ResourceEstimate::at_cores`] folds
 //! it in.
+//!
+//! Encoders that run closed-loop perceptual refinement or visual-cue analysis
+//! (for example via an injected `zenpsy-api` metric or `zenpsy_api::cues`
+//! model) should fold the metric's `ResourcePlan` (`plan_prepare` /
+//! `plan_score` / `ResourcePlan::combine_warm` / `plan_cues`, or
+//! `ReferenceMemory`) persistent cache and per-lane scratch bytes into
+//! [`ResourceEstimate`] peak memory and enforce [`crate::ResourceLimits`]
+//! before warming the reference; see `docs/perceptual-maps-and-codec-roles.md`.
 
 use alloc::sync::Arc;
 use core::any::Any;

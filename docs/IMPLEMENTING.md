@@ -137,6 +137,22 @@ Whatever you report as `Lossless` must decode exactly. A lossless-only codec
 asked for a `Lossy` target. A butteraugli *distance* has no honest codec-agnostic
 0–100 mapping — if you cannot honour it, report the target you actually used.
 
+#### Perceptual Quality Targets, Spatial Maps, and Iterative RDO Roles
+
+Calibrate one-shot `Fidelity::Lossy(Approx*)` tables for `Zensim-A` and
+`Zensim-B`, plus `SSIMULACRA2` and `Butteraugli` where applicable. When your
+codec also supports closed-loop perceptual steering, visual-cue DI, or regional
+RDO via an injected `zenpsy-api` metric or `zenpsy_api::cues::CueModel`, keep
+the metric dependency on your concrete codec config (never inside `zencodec`),
+honor `MapNormalization` (`Density` vs `AdditiveShare`), `SpatialPooling`
+(`Mean` / `Lp` / `Max`), and `ScoreScale::LinearEnergy`, fold the metric's
+`zenpsy_api::resource::ResourcePlan` (or `ReferenceMemory`) into
+`ResourceEstimate` and check `ResourceLimits` before warming the reference, and
+forward `how_far::Pulse` for `<= 20 ms` cancellation. See
+[`perceptual-maps-and-codec-roles.md`](perceptual-maps-and-codec-roles.md) for
+the six canonical encoder roles, mathematical adaptation rules, and the JPEG XL
+VarDCT case study.
+
 ### Step 2: EncodeJob
 
 ```rust
