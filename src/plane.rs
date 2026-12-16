@@ -155,31 +155,14 @@ fn layout_color_bits_min(layout: &PlanarLayout) -> u8 {
         .unwrap_or(0)
 }
 
-fn layout_alpha_bits(layout: &PlanarLayout) -> u8 {
-    layout
-        .planes()
-        .iter()
-        .find(|p| p.role() == PlaneRole::Alpha)
-        .map(|&p| plane_effective_bits(p))
-        .unwrap_or(0)
-}
-
-fn layout_has_float(layout: &PlanarLayout) -> bool {
-    layout.planes().iter().any(|p| p.sample().is_float())
-}
-
-fn layout_all_float(layout: &PlanarLayout) -> bool {
-    layout.planes().iter().all(|p| p.sample().is_float())
-}
-
-fn component_divisors(layout: &PlanarLayout, role: PlaneRole) -> Option<(u8, u8)> {
+fn component_format(layout: &PlanarLayout, role: PlaneRole) -> Option<PlaneFormat> {
     for pf in layout.planes() {
         let r = pf.role();
         if r == role
             || (matches!(role, PlaneRole::Cb | PlaneRole::Cr)
                 && matches!(r, PlaneRole::CbCr | PlaneRole::CrCb))
         {
-            return Some(pf.subsampling_divisors());
+            return Some(*pf);
         }
     }
     None
@@ -206,47 +189,42 @@ fn same_generic_roles(a: &PlanarLayout, b: &PlanarLayout) -> bool {
         .all(|pa| b.planes().iter().any(|pb| pb.role() == pa.role()))
 }
 
-fn compare_per_plane_subsampling(
+#[derive(Default)]
+struct ComponentChanges {
+    depth_narrows: bool,
+    depth_widens: bool,
+    subsampling_narrows: bool,
+    subsampling_widens: bool,
+}
+
+fn compare_components(
     native: &PlanarLayout,
     cand: &PlanarLayout,
-    src_fam: PlanarFamily,
-    dst_fam: PlanarFamily,
-) -> (bool, bool) {
-    let mut narrows = false;
-    let mut widens = false;
-    let mut check_pair = |(shx, svy): (u8, u8), (dhx, dvy): (u8, u8)| {
-        if dhx > shx || dvy > svy {
-            narrows = true;
-        }
-        if dhx < shx || dvy < svy {
-            widens = true;
-        }
-    };
-
-    for pf in native.planes() {
-        let role = pf.role();
-        let src_divs = pf.subsampling_divisors();
-        if matches!(role, PlaneRole::CbCr | PlaneRole::CrCb) {
-            for comp in [PlaneRole::Cb, PlaneRole::Cr] {
-                if let Some(dst_divs) = component_divisors(cand, comp) {
-                    check_pair(src_divs, dst_divs);
-                }
-            }
-        } else if src_fam == PlanarFamily::Mono
-            && dst_fam == PlanarFamily::Rgb
-            && role == PlaneRole::Y
-        {
-            for comp in [PlaneRole::R, PlaneRole::G, PlaneRole::B] {
-                if let Some(dst_divs) = component_divisors(cand, comp) {
-                    check_pair(src_divs, dst_divs);
-                }
-            }
-        } else if let Some(dst_divs) = component_divisors(cand, role) {
-            check_pair(src_divs, dst_divs);
+    mono_to_rgb: bool,
+) -> Option<ComponentChanges> {
+    let mut changes = ComponentChanges::default();
+    for &src in native.planes() {
+        let role = src.role();
+        let components: &[PlaneRole] = match role {
+            PlaneRole::CbCr | PlaneRole::CrCb => &[PlaneRole::Cb, PlaneRole::Cr],
+            PlaneRole::Y if mono_to_rgb => &[PlaneRole::R, PlaneRole::G, PlaneRole::B],
+            _ => core::slice::from_ref(&role),
+        };
+        // A layout-wide minimum hides precision loss on every other channel.
+        for &component in components {
+            let dst = component_format(cand, component)?;
+            let (sh, sv) = src.subsampling_divisors();
+            let (dh, dv) = dst.subsampling_divisors();
+            changes.subsampling_narrows |= dh > sh || dv > sv;
+            changes.subsampling_widens |= dh < sh || dv < sv;
+            let (from, to) = (plane_effective_bits(src), plane_effective_bits(dst));
+            changes.depth_narrows |=
+                to < from || (src.sample().is_float() && !dst.sample().is_float());
+            changes.depth_widens |=
+                to > from || (!src.sample().is_float() && dst.sample().is_float());
         }
     }
-
-    (narrows, widens)
+    Some(changes)
 }
 
 fn score_planar_candidate(
@@ -277,29 +255,29 @@ fn score_planar_candidate(
         return None;
     }
 
-    let src_bits = layout_color_bits_min(native);
-    let dst_bits = layout_color_bits_min(cand);
-    let alpha_narrows = src_alpha && layout_alpha_bits(cand) < layout_alpha_bits(native);
-    let float_narrows = layout_has_float(native) && !layout_all_float(cand);
-    let depth_narrows = dst_bits < src_bits || alpha_narrows || float_narrows;
-
-    let (subsampling_narrows, subsampling_widens) =
-        compare_per_plane_subsampling(native, cand, src_fam, dst_fam);
+    let ComponentChanges {
+        depth_narrows,
+        depth_widens,
+        subsampling_narrows,
+        subsampling_widens,
+    } = compare_components(
+        native,
+        cand,
+        src_fam == PlanarFamily::Mono && dst_fam == PlanarFamily::Rgb,
+    )?;
     let siting_changes = native.has_subsampled_planes()
         && cand.has_subsampled_planes()
         && cand.siting() != native.siting();
     let adds_alpha = !src_alpha && dst_alpha;
     let family_widens = src_fam != dst_fam;
-    let depth_widens =
-        dst_bits > src_bits || (src_alpha && layout_alpha_bits(cand) > layout_alpha_bits(native));
-
     let cost_bytes = layout_storage_bytes_per_luma_px(cand);
 
     if !depth_narrows && !subsampling_narrows && !siting_changes {
         if !subsampling_widens && !adds_alpha && !family_widens && !depth_widens {
             return Some((PlanarMatchKind::LosslessRepack, 0, cost_bytes, index));
         }
-        let bit_overhead = dst_bits.saturating_sub(src_bits);
+        let bit_overhead =
+            layout_color_bits_min(cand).saturating_sub(layout_color_bits_min(native));
         return Some((
             PlanarMatchKind::LosslessWiden,
             bit_overhead,
@@ -603,5 +581,54 @@ mod tests {
         )
         .unwrap();
         assert_eq!(narrowed.kind, PlanarMatchKind::LossyAdapt);
+    }
+
+    fn mixed_420(y: SampleType, cb: SampleType, cr: SampleType) -> PlanarLayout {
+        PlanarLayout::from_planes(
+            &[
+                PlaneFormat::new(PlaneRole::Y, y),
+                PlaneFormat::new(PlaneRole::Cb, cb).with_subsampling_420(),
+                PlaneFormat::new(PlaneRole::Cr, cr).with_subsampling_420(),
+            ],
+            ChromaSiting::Left,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn check_each_component_before_claiming_lossless_repack() {
+        use SampleType::{U8, U16};
+        for src in [
+            mixed_420(U16, U8, U8),
+            mixed_420(U8, U16, U8),
+            mixed_420(U8, U8, U16),
+        ] {
+            for dst in [i420_u8(), nv12_u8()] {
+                let accepted = core::slice::from_ref(&dst);
+                assert!(negotiate_planar_layout(&src, accepted).is_none());
+                let reduced = negotiate_planar_layout_with_policy(
+                    &src,
+                    accepted,
+                    PlanarNegotiationPolicy::AllowRequestedReduction,
+                )
+                .unwrap();
+                assert_eq!(reduced.kind, PlanarMatchKind::LossyAdapt);
+                let wider = negotiate_planar_layout(&dst, core::slice::from_ref(&src)).unwrap();
+                assert_eq!(wider.kind, PlanarMatchKind::LosslessWiden);
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_precision_tracks_roles_across_reordering() {
+        use SampleType::{F32, U8, U16};
+        let native = mixed_420(F32, U8, U16);
+        let p = native.planes();
+        let reordered = PlanarLayout::from_planes(&[p[2], p[0], p[1]], native.siting()).unwrap();
+        let layouts = [mixed_420(F32, U16, U8), reordered];
+        let selected = negotiate_planar_layout(&native, &layouts).unwrap();
+        assert_eq!(selected.index, 1);
+        assert_eq!(selected.kind, PlanarMatchKind::LosslessRepack);
+        assert!(negotiate_planar_layout(&native, &layouts[..1]).is_none());
     }
 }
