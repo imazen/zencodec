@@ -286,6 +286,31 @@ fn is_hdr_source(format: &PixelFormat) -> bool {
     format.transfer().is_some_and(Transfer::is_hdr)
 }
 
+// A single depth is sufficient only for uniform channels. Compare packed
+// components in logical order, regardless of storage order or bit shifts.
+fn color_bits(format: &PixelFormat, channel: usize) -> u8 {
+    let layout = format.layout();
+    let BitPacking::Bitfields { bits, .. } = layout.packing() else {
+        return effective_channel_bits(format);
+    };
+    let order = layout.order();
+    let index = if order.is_gray_family() {
+        0
+    } else if order.is_bgr() {
+        2 - channel
+    } else {
+        channel
+    };
+    bits[index]
+}
+
+fn alpha_bits(format: &PixelFormat) -> u8 {
+    match format.layout().packing() {
+        BitPacking::Bitfields { bits, .. } => bits[format.layout().channels() - 1],
+        _ => effective_channel_bits(format),
+    }
+}
+
 fn layout_preserving_lossless(
     source: &PixelFormat,
     candidate: &PixelFormat,
@@ -295,9 +320,6 @@ fn layout_preserving_lossless(
     let src_sample = source.layout().sample();
     let dst_sample = candidate.layout().sample();
 
-    if effective_channel_bits(candidate) < effective_channel_bits(source) {
-        return false;
-    }
     if src_sample.is_float() && !dst_sample.is_float() {
         return false;
     }
@@ -317,8 +339,22 @@ fn layout_preserving_lossless(
         return false;
     }
 
+    if source.layout().packing().is_packed_word() || candidate.layout().packing().is_packed_word() {
+        let src = src_order.color_channels();
+        let dst = dst_order.color_channels();
+        if src != dst && !src_order.is_gray_family() && !dst_order.is_gray_family() {
+            return false;
+        }
+        if (0..usize::from(src.max(dst))).any(|i| color_bits(candidate, i) < color_bits(source, i))
+        {
+            return false;
+        }
+    } else if effective_channel_bits(candidate) < effective_channel_bits(source) {
+        return false;
+    }
+
     if has_live_alpha(source) && !claims.all_opaque {
-        if !has_live_alpha(candidate) {
+        if !has_live_alpha(candidate) || alpha_bits(candidate) < alpha_bits(source) {
             return false;
         }
         if check_color_transfer
@@ -962,5 +998,80 @@ mod source_depth_tests {
             .kind,
             EncodeMatchKind::LosslessSwizzleOrPad
         );
+    }
+
+    #[test]
+    fn lossless_negotiation_checks_green_and_live_alpha_widths() {
+        use zenpixels::ColorSpace;
+        let rgb565 = PixelFormat::new(SampleLayout::RGB565, ColorSpace::SRGB).unwrap();
+        let rgb555 = PixelFormat::new(
+            SampleLayout::RGB16
+                .try_with_packing(BitPacking::lsb(5).unwrap())
+                .unwrap(),
+            ColorSpace::SRGB,
+        )
+        .unwrap();
+        let rgba10 = PixelFormat::new(SampleLayout::RGB10A2, ColorSpace::SRGB_ALPHA).unwrap();
+        for (src, dst) in [(&rgb565, &rgb555), (&PixelFormat::RGBA8_SRGB, &rgba10)] {
+            let only = core::slice::from_ref(dst);
+            assert!(!can_represent_losslessly(src, dst, SampleClaims::NONE));
+            assert!(negotiate_encode_format_lossless(src, only, SampleClaims::NONE).is_none());
+            assert!(
+                negotiate_pixel_format_from_source_with(
+                    src,
+                    only,
+                    only,
+                    SampleClaims::NONE,
+                    DecodeNegotiationPolicy::LosslessOnly
+                )
+                .is_none()
+            );
+            assert!(
+                !negotiate_pixel_format_from_source(src, only, only)
+                    .unwrap()
+                    .lossless
+            );
+            assert!(can_represent_losslessly(src, src, SampleClaims::NONE));
+            assert!(can_represent_losslessly(
+                src,
+                &PixelFormat::RGBA16_SRGB,
+                SampleClaims::NONE
+            ));
+        }
+        let mut opaque = SampleClaims::NONE;
+        opaque.all_opaque = true;
+        assert!(can_represent_losslessly(
+            &PixelFormat::RGBA8_SRGB,
+            &rgba10,
+            opaque
+        ));
+        assert!(can_represent_losslessly(
+            &rgb555,
+            &rgb565,
+            SampleClaims::NONE
+        ));
+    }
+
+    #[test]
+    fn bitfield_swizzles_compare_widths_by_color() {
+        use zenpixels::{ChannelOrder, ColorSpace};
+        let packed = |order, bits, shifts| {
+            PixelFormat::new(
+                SampleLayout::new(SampleType::U16, order)
+                    .try_with_packing(BitPacking::Bitfields { bits, shifts })
+                    .unwrap(),
+                ColorSpace::SRGB,
+            )
+            .unwrap()
+        };
+        let src = packed(ChannelOrder::Rgb, [6, 5, 5, 0], [0, 6, 11, 0]);
+        let dst = packed(ChannelOrder::Bgr, [5, 5, 6, 0], [0, 5, 10, 0]);
+        let narrow_red = packed(ChannelOrder::Bgr, [6, 5, 5, 0], [0, 6, 11, 0]);
+        assert!(can_represent_losslessly(&src, &dst, SampleClaims::NONE));
+        assert!(!can_represent_losslessly(
+            &src,
+            &narrow_red,
+            SampleClaims::NONE
+        ));
     }
 }
