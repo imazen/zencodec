@@ -6,15 +6,15 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4117 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
+# files: zencodec.txt 4120 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
 #   pub types (struct/enum/trait/alias)       497
 #   pub consts/statics                        517
-#   free functions                            128
-#   inherent methods                         1342
+#   free functions                            129
+#   inherent methods                         1344
 #   struct fields                             610
 #   enum variants                             709
 #   re-exports                                 61
@@ -30,17 +30,17 @@
 #   collection                       96
 #   color                            30
 #   decode                          358
-#   encode                          518
+#   encode                          519
 #   errors                          122
 #   estimate                         61
 #   exif                             43
 #   frame                            76
 #   gainmap                          58
 #   helpers                          15
-#   image                           117
+#   image                           118
 #   inventory                       121
 #   metadata_rewrite                 58
-#   operation                       316
+#   operation                       317
 #   output_patch                     16
 #   plane                            27
 #   prelude                         288
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3703 lines)
+## items (3706 lines)
 
 pub mod zencodec
 pub use At
@@ -1717,6 +1717,7 @@ pub fn encode::enumerate_operating_points<C: encode::EncoderConfig>(&C, &estimat
 pub fn encode::enumerate_operating_points_with<C: encode::EncoderConfig>(&C, &encode::EncodeParams, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<alloc::vec::Vec<encode::OperatingPointCandidate>, encode::EncodeParamsError>
 pub fn encode::negotiate_encode_format<'a>(&zenpixels::color::PixelFormat, &'a [zenpixels::color::PixelFormat], zenpixels::claims::SampleClaims) -> core::option::Option<encode::EncodeSelection<'a>>
 pub fn encode::negotiate_encode_format_lossless<'a>(&zenpixels::color::PixelFormat, &'a [zenpixels::color::PixelFormat], zenpixels::claims::SampleClaims) -> core::option::Option<encode::EncodeSelection<'a>>
+pub fn encode::negotiate_encode_layout_lossless(&zenpixels::color::PixelFormat, &[zenpixels::layout::SampleLayout], zenpixels::claims::SampleClaims) -> core::option::Option<zenpixels::color::PixelFormat>
 pub fn encode::select_dyn_encode_params(&dyn encode::DynEncoderConfig, &[encode::EncodeParams], &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<encode::ParamsSelection<core::option::Option<alloc::boxed::Box<dyn encode::DynEncoderConfig>>>, encode::ParamsSelectionError>
 pub fn encode::select_encode_params<C: encode::EncoderConfig>(&C, &[encode::EncodeParams], &estimate::ImageCharacteristics, &estimate::ComputeEnvironment, core::option::Option<&ResourceLimits>, core::option::Option<&advanced::EncodeDeclaration>) -> core::result::Result<encode::ParamsSelection<C>, encode::ParamsSelectionError>
 pub mod errors
@@ -2220,6 +2221,7 @@ pub fn image::ImageOutput::interpretation(&self) -> &image::ImageInterpretation
 pub fn image::ImageOutput::map(&self) -> core::result::Result<alloc::boxed::Box<(dyn image::MappedImage + '_)>, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::packed(zenpixels::pixel::buf::PixelBuf, alloc::vec::Vec<(image::Auxiliary, image::Values)>, image::ImageInterpretation) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::with_pixels<T>(&self, impl core::ops::function::FnOnce(zenpixels::pixel::view::PixelView<'_>) -> T) -> core::result::Result<T, whereat::at::At<image::OutputError>>
+pub fn image::ImageOutput::with_primary_pixels<T>(&self, impl core::ops::function::FnOnce(zenpixels::pixel::view::PixelView<'_>) -> T) -> core::result::Result<T, whereat::at::At<image::OutputError>>
 pub fn image::ImageOutput::replace_packed_color<P: image::PackedImageOwner + 'static>(self, P) -> core::result::Result<Self, whereat::at::At<image::OutputError>>
 pub struct image::Placement
 pub image::Placement::canvas: (u32, u32)
@@ -2622,6 +2624,7 @@ pub operation::DecisionRecord::used_preset: bool
 pub struct operation::DecodeOptions
 pub fn operation::DecodeOptions::decode(&self, &CodecSet, &[u8]) -> core::result::Result<decode::DecodeOutput, whereat::at::At<operation::OperationError>>
 pub const fn operation::DecodeOptions::new() -> Self
+pub fn operation::DecodeOptions::prefer_layouts(self, impl core::convert::Into<alloc::vec::Vec<zenpixels::layout::SampleLayout>>) -> Self
 pub fn operation::DecodeOptions::prefer_pixel_formats(self, impl core::convert::Into<alloc::vec::Vec<zenpixels::color::PixelFormat>>) -> Self
 pub fn operation::DecodeOptions::require_pixel_format(self, zenpixels::color::PixelFormat) -> Self
 pub const fn operation::DecodeOptions::require_policy(self, decode::DecodePolicy) -> Self

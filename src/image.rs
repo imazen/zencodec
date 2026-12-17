@@ -506,9 +506,17 @@ impl ImageOutput {
     pub fn map(&self) -> Result<Box<dyn MappedImage + '_>, At<OutputError>> {
         self.storage.map()
     }
-    /// Packed-color convenience. Component codes require explicit conversion
-    /// and refuse this path. The borrowed pixels cannot outlive their mapping.
+    /// Alias for [`Self::with_primary_pixels`]. Omits all auxiliary planes.
     pub fn with_pixels<T>(
+        &self,
+        consume: impl FnOnce(PixelView<'_>) -> T,
+    ) -> Result<T, At<OutputError>> {
+        self.with_primary_pixels(consume)
+    }
+
+    /// Borrow packed primary color while retaining its mapping. Component
+    /// codes refuse this path. Use [`Self::map`] to access auxiliary planes.
+    pub fn with_primary_pixels<T>(
         &self,
         consume: impl FnOnce(PixelView<'_>) -> T,
     ) -> Result<T, At<OutputError>> {

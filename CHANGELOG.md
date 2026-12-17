@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Pixel negotiation
+
+- Use `DecodeOptions::prefer_layouts` for lossless storage hints. Existing format requests can still opt into reduced precision.
+- Strict selectors reject incompatible color, sample domains and live alpha even on matching layouts. Same-layout color changes now rank as lossy. A concrete decode table with no compatible fallback can now return `None`. Encoders that retain source color can use `negotiate_encode_layout_lossless`.
+- `ImageOutput::with_primary_pixels` makes the packed primary projection explicit. Use `map()` for auxiliary planes.
+
 ### Testkit
 
 - Add packet-paced HTTP/1.1, HTTP/2, and HTTP/3 response-body schedules for
