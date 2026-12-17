@@ -13,7 +13,7 @@ use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
-use zenpixels::{PixelFormat, PixelView};
+use zenpixels::{PixelFormat, PixelView, SampleLayout};
 
 mod binding;
 mod collection;
@@ -197,6 +197,7 @@ enum Output {
     #[default]
     Native,
     Prefer(Vec<PixelFormat>),
+    Layouts(Vec<SampleLayout>),
     Require(PixelFormat),
 }
 
@@ -249,8 +250,30 @@ impl DecodeOptions {
         self
     }
 
-    /// Prefer these pixel formats in order, permitting the decoder's native
-    /// fallback. Inspect the returned pixels for the selected format.
+    /// Prefer storage layouts in order while preserving native color and precision.
+    ///
+    /// One-shot decode probes the configured job for its native format. Only
+    /// lossless layout changes are offered, without assuming opaque or gray
+    /// pixels. Added alpha must be filled opaque. The result must match an
+    /// offered layout or the native format. A probe
+    /// error propagates. No conversion buffer or second decode is required.
+    ///
+    /// Unresolved source color and controlled streams use native output.
+    /// The decoder may discover additional color metadata during native decode.
+    /// Use [`Self::require_pixel_format`] to disallow a native fallback.
+    pub fn prefer_layouts(mut self, layouts: impl Into<Vec<SampleLayout>>) -> Self {
+        let layouts = layouts.into();
+        self.output = if layouts.is_empty() {
+            Output::Native
+        } else {
+            Output::Layouts(layouts)
+        };
+        self
+    }
+
+    /// Pass ranked format requests directly to the decoder. Some codecs allow
+    /// precision reduction for a requested format. Inspect the returned pixels.
+    /// For lossless storage preferences use [`Self::prefer_layouts`].
     pub fn prefer_pixel_formats(mut self, formats: impl Into<Vec<PixelFormat>>) -> Self {
         self.output = Output::Prefer(formats.into());
         self
@@ -296,14 +319,29 @@ impl DecodeOptions {
                 .format
                 .or_else(|| codecs.detect(input))
                 .ok_or(OperationError::Codec(CodecSetError::UnrecognizedFormat))?;
+            let job = codecs
+                .checked_decode_job(format, self.policy)
+                .map_err(OperationError::Codec)?;
+            let mut offers = Vec::new();
+            let mut native = None;
             let preferred = match &self.output {
                 Output::Native => &[][..],
                 Output::Prefer(list) => list,
                 Output::Require(format) => core::slice::from_ref(format),
+                Output::Layouts(layouts) => {
+                    let source = job
+                        .output_info(input)
+                        .map_err(|e| OperationError::Codec(e.into()))?
+                        .native_format;
+                    codecs
+                        .operation_pulse()
+                        .check()
+                        .map_err(OperationError::Stopped)?;
+                    offers.extend(decoding::layout_offers(&source, layouts));
+                    native = Some(source);
+                    &offers
+                }
             };
-            let job = codecs
-                .checked_decode_job(format, self.policy)
-                .map_err(OperationError::Codec)?;
             let decoder = job
                 .into_decoder(Cow::Borrowed(input), preferred)
                 .map_err(|e| OperationError::Codec(e.into()))?;
@@ -311,7 +349,28 @@ impl DecodeOptions {
                 Output::Require(format) => Some(format.clone()),
                 _ => None,
             };
-            decoding::decode_owned(decoder, required, codecs.operation_pulse())
+            let output = decoding::decode_owned(decoder, required, codecs.operation_pulse())?;
+            if let Some(source) = native {
+                let pixels = output.pixels();
+                let actual = pixels.format();
+                let native_layout = actual == &source
+                    || (decoding::pending_color(&source)
+                        && actual.layout() == source.layout()
+                        && actual.color().alpha() == source.color().alpha());
+                let offered = offers.iter().any(|f| f.layout() == actual.layout())
+                    && crate::decode::can_represent_losslessly(
+                        &source,
+                        actual,
+                        zenpixels::SampleClaims::NONE,
+                    );
+                if !native_layout && !offered {
+                    return Err(OperationError::OutputPixelFormat {
+                        requested: Box::new(source),
+                        actual: Box::new(actual.clone()),
+                    });
+                }
+            }
+            Ok(output)
         };
         run().map_err(|e| At::wrap(e).at_named("checked image decode"))
     }

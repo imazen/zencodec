@@ -6,7 +6,27 @@ use crate::{
 };
 use alloc::boxed::Box;
 
-use zenpixels::PixelFormat;
+use zenpixels::{AlphaMode, ColorSpace, PixelFormat, SampleClaims, SampleLayout, Transfer};
+
+pub(super) fn pending_color(source: &PixelFormat) -> bool {
+    source.transfer() == Some(Transfer::Unknown)
+        || source.primaries() == Some(zenpixels::Primaries::Unknown)
+        || matches!(source.color(), ColorSpace::Untagged { .. })
+}
+
+pub(super) fn layout_offers<'a>(
+    source: &'a PixelFormat,
+    layouts: &'a [SampleLayout],
+) -> impl Iterator<Item = PixelFormat> + 'a {
+    // Late color metadata cannot safely be bound to a concrete hint.
+    let pending_color = pending_color(source);
+    // Once native wins, later entries must not displace it.
+    layouts
+        .iter()
+        .take_while(move |&&layout| !pending_color && layout != source.layout())
+        .filter_map(move |&layout| retarget_format_layout(source, layout, AlphaMode::Opaque))
+        .filter(move |candidate| can_represent_losslessly(source, candidate, SampleClaims::NONE))
+}
 
 pub(super) struct CheckedDecoder {
     request: DecodeOptions,
@@ -41,7 +61,7 @@ impl CheckedDecoder {
     }
     fn prepare(&mut self, format: ImageFormat) -> Result<(), OperationError> {
         let preferred = match &self.request.output {
-            Output::Native => &[][..],
+            Output::Native | Output::Layouts(_) => &[][..],
             Output::Prefer(list) => list,
             Output::Require(descriptor) => core::slice::from_ref(descriptor),
         };
@@ -227,6 +247,22 @@ mod admission_tests {
             ))
         }
     }
+    #[test]
+    fn layout_hints_do_not_grant_narrowing_or_color_changes() {
+        let deep = PixelFormat::RGBA16_SRGB;
+        assert_eq!(
+            layout_offers(&deep, &[SampleLayout::RGBA8, SampleLayout::RGB16]).count(),
+            0
+        );
+        let p3 = PixelFormat::RGB8_DISPLAY_P3;
+        let hints = [SampleLayout::BGR8, SampleLayout::RGB8, SampleLayout::RGBA8];
+        let mut offers = layout_offers(&p3, &hints);
+        let offered = offers.next().unwrap();
+        assert_eq!(offered.layout(), SampleLayout::BGR8);
+        assert_eq!(offered.color(), p3.color());
+        assert!(offers.next().is_none());
+    }
+
     #[test]
     fn preparation_is_optional_but_actual_output_is_always_checked() {
         let rgb = PixelFormat::RGB8_SRGB;
