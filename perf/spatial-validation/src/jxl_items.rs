@@ -79,7 +79,9 @@ fn options() -> JxlDecoderOptions {
 
 pub(super) fn controlled_options(control: &Control, limits: Limits) -> JxlDecoderOptions {
     let mut options = options();
-    options.limits.max_frame_headers = limits.frame_headers;
+    options
+        .limits_mut()
+        .set_max_frame_headers(limits.frame_headers);
     match control.token() {
         Some(stop) => options.with_stop(std::sync::Arc::new(stop.clone())),
         None => options,
@@ -334,7 +336,7 @@ impl<'a> JxlItems<'a> {
         })?;
         let (mut decoder, _) = pixel_decoder(self.data, native_options)?;
         self.control.check()?;
-        decoder.try_start_new_frame(target)?;
+        decoder.start_new_frame(target)?;
         let start = usize::try_from(target.decode_start_file_offset)?;
         let input = self
             .data

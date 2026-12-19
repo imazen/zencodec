@@ -19,8 +19,8 @@ zencodec-io = { path = "../../zencodec-io", features = ["std"] }
 zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta", features = ["inventory"], optional = true }
 tiff = { version = "0.11.3", git = "https://github.com/lilith/image-tiff", rev = "10a3b6b2fa88eb5943525066a989ea9e64e644d5", default-features = false, features = ["lzw", "deflate"] }
-zenjxl-decoder = { version = "0.4.0", git = "https://github.com/imazen/zenjxl-decoder", rev = "e2700cdecf47cf1b98259f99c7303ca429dc8d59", default-features = false }
-zenjxl = { git = "https://github.com/imazen/zenjxl", rev = "1e9618ec87ac134edea2c8eea681e8dcc968300d", default-features = false, features = ["collections"] }
+zenjxl-decoder = { version = "0.4.0", git = "https://github.com/imazen/zenjxl-decoder", rev = "ad1fe063e3c393a27b121d89d97cdbf7f64411d4", default-features = false }
+zenjxl = { git = "https://github.com/imazen/zenjxl", rev = "87d0a4e80c8ad3cf657d045f76a154f7a08bb649", default-features = false, features = ["collections"] }
 jxl-encoder = { version = "0.5.0", git = "https://github.com/imazen/jxl-encoder", rev = "21b586c18b8d1a63ef7e3d72a222c533862ba7a6", default-features = false, features = ["std"] }
 codec-corpus = "1.1.0"
 bytemuck = "1.25.2"
@@ -36,8 +36,8 @@ zencodec = { path = "../.." }
 zencodec-io = { path = "../../zencodec-io" }
 zencodec-media = { path = "../../zencodec-media" }
 zenmeta = { path = "../../zenmeta" }
-zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "e2700cdecf47cf1b98259f99c7303ca429dc8d59" }
-jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "21b586c18b8d1a63ef7e3d72a222c533862ba7a6" }
+zenjxl-decoder = { git = "https://github.com/imazen/zenjxl-decoder", rev = "ad1fe063e3c393a27b121d89d97cdbf7f64411d4" }
+jxl-encoder = { git = "https://github.com/imazen/jxl-encoder", rev = "e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2" }
 zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138" }
 zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138" }
 
