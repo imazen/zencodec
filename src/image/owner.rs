@@ -197,18 +197,7 @@ impl<P: PackedImageOwner> ImageStorage for Held<P> {
             applied_spot_colors: self
                 .extras
                 .iter()
-                .filter(|(meaning, _)| {
-                    matches!(
-                        meaning,
-                        Meaning::Auxiliary(Auxiliary {
-                            kind: AuxiliaryKind::SpotColor {
-                                contribution: ColorContribution::Applied,
-                                ..
-                            },
-                            ..
-                        })
-                    )
-                })
+                .filter(|(meaning, _)| meaning.is_applied_spot())
                 .count(),
         }
     }
@@ -265,18 +254,7 @@ impl ImageStorage for AuxiliaryOnly {
             applied_spot_colors: self
                 .extras
                 .iter()
-                .filter(|(meaning, _)| {
-                    matches!(
-                        meaning,
-                        Meaning::Auxiliary(Auxiliary {
-                            kind: AuxiliaryKind::SpotColor {
-                                contribution: ColorContribution::Applied,
-                                ..
-                            },
-                            ..
-                        })
-                    )
-                })
+                .filter(|(meaning, _)| meaning.is_applied_spot())
                 .count(),
         }
     }

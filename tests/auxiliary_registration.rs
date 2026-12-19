@@ -276,3 +276,66 @@ fn checked_gain_map_ingestion_uses_native_shape_depth_and_shared_orientation() {
         Err(GainMapIngestError::BitDepth)
     ));
 }
+
+#[test]
+fn spot_coverage_and_render_state_agree_across_storage_owners() {
+    use zencodec::{
+        image::{
+            ColorContribution::{Applied, Separate},
+            Meaning, SpotColor,
+        },
+        operation::ImageSummary,
+    };
+    use zenpixels::{ColorSample, SpotInterpretation};
+    let lab = Arc::new(ColorSample::lab_d50([60., -15., 70.]).unwrap());
+    for contribution in [Applied, Separate] {
+        let ink = SpotColor::plate(true, Some(lab.clone()), contribution);
+        let aux = Auxiliary {
+            kind: AuxiliaryKind::SpotColor(ink),
+            name: "Ink".into(),
+            ..role()
+        };
+        let pixels = PixelBuf::from_bytes(vec![3; 12], 2, 2, PixelFormat::RGB8_SRGB).unwrap();
+        let samples = Values::new(vec![17, 18, 99, 19, 20, 98], 2, 2, 3, SampleType::U8).unwrap();
+        let (owned, _) = owner(2, false, false);
+        let (split, _) = owner(2, false, true);
+        let (new_color, _) = owner(2, false, false);
+        let replaced = ImageOutput::from_packed_owner(split, vec![aux.clone()], interpretation())
+            .unwrap()
+            .replace_packed_color(new_color)
+            .unwrap();
+        for image in [
+            replaced,
+            ImageOutput::packed(pixels, vec![(aux.clone(), samples)], interpretation()).unwrap(),
+            ImageOutput::from_packed_owner(owned, vec![aux.clone()], interpretation()).unwrap(),
+        ] {
+            let summary = ImageSummary::new(&image);
+            assert_eq!(
+                summary.applied_spot_colors,
+                usize::from(contribution == Applied)
+            );
+            assert_eq!(summary.auxiliaries, 1);
+            let map = image.map().unwrap();
+            let plane = map.plane(1).unwrap().unwrap();
+            let Meaning::Auxiliary(role) = plane.meaning else {
+                panic!()
+            };
+            assert_eq!(role, &aux);
+            let AuxiliaryKind::SpotColor(spot) = &role.kind else {
+                panic!()
+            };
+            let SpotInterpretation::Plate {
+                alternate: Some(color),
+                ..
+            } = spot.interpretation()
+            else {
+                panic!()
+            };
+            assert!(Arc::ptr_eq(color, &lab));
+            let Samples::Values(v) = plane.samples else {
+                panic!()
+            };
+            assert_eq!(v.as_strided_bytes()[..5], [17, 18, 99, 19, 20]);
+        }
+    }
+}
