@@ -70,14 +70,9 @@ fn fail(error: OutputError) -> Failure {
     At::wrap(error).at()
 }
 
-/// Whether a retained auxiliary plane has already contributed to returned color.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ColorContribution {
-    /// The retained auxiliary samples have not been composited into color.
-    Separate,
-    /// The retained auxiliary samples already contributed to output color.
-    Applied,
-}
+pub use zenpixels::{
+    ColorContribution, ColorCoordinates, ColorSample, SpotColor, SpotInterpretation,
+};
 
 /// Declared auxiliary role and the interpretation needed for its samples.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,13 +82,9 @@ pub enum AuxiliaryKind {
     Alpha(AlphaMode),
     /// Depth values; source-specific units remain in source details.
     Depth,
-    /// Source linear RGBA parameters; not transformed to the output profile.
-    SpotColor {
-        /// Original linear red, green, blue and solidity parameters.
-        linear_rgba: [f32; 4],
-        /// Whether this plane has already affected returned color samples.
-        contribution: ColorContribution,
-    },
+    /// A scalar ink plate with its source or alternate interpretation and
+    /// explicit composition state. Its sample values do not encode image alpha.
+    SpotColor(SpotColor),
     /// Selection coverage, not display alpha.
     SelectionMask,
     /// Black/key channel; this alone does not establish a CMYK transform.
@@ -152,6 +143,14 @@ pub enum Meaning {
     Color,
     /// Auxiliary values with no implied grayscale color interpretation.
     Auxiliary(Auxiliary),
+}
+
+impl Meaning {
+    fn is_applied_spot(&self) -> bool {
+        matches!(self, Self::Auxiliary(Auxiliary {
+            kind: AuxiliaryKind::SpotColor(ink), ..
+        }) if ink.contribution() == ColorContribution::Applied)
+    }
 }
 
 /// Registration of emitted auxiliary samples with the emitted color samples.
@@ -664,18 +663,7 @@ impl ImageStorage for Packed {
             applied_spot_colors: self
                 .extras
                 .iter()
-                .filter(|(meaning, _)| {
-                    matches!(
-                        meaning,
-                        Meaning::Auxiliary(Auxiliary {
-                            kind: AuxiliaryKind::SpotColor {
-                                contribution: ColorContribution::Applied,
-                                ..
-                            },
-                            ..
-                        })
-                    )
-                })
+                .filter(|(meaning, _)| meaning.is_applied_spot())
                 .count(),
         }
     }

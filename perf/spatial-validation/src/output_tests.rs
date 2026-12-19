@@ -234,13 +234,18 @@ fn output_jxl_color_and_extra_planes_keep_native_bytes_roles_and_geometry() {
                         0
                     }
                     AuxiliaryKind::Depth => 1,
-                    AuxiliaryKind::SpotColor {
-                        linear_rgba,
-                        contribution,
-                    } => {
-                        assert_eq!(contribution, ColorContribution::Applied);
+                    AuxiliaryKind::SpotColor(ref ink) => {
+                        assert_eq!(ink.contribution(), ColorContribution::Applied);
+                        let zenpixels::SpotInterpretation::CodecRgb {
+                            rgb: [r, g, b],
+                            solidity,
+                            ..
+                        } = ink.interpretation()
+                        else {
+                            panic!("lost source coordinates")
+                        };
                         assert_eq!(
-                            linear_rgba.map(f32::to_bits).as_slice(),
+                            [*r, *g, *b, *solidity].map(f32::to_bits).as_slice(),
                             &independent_details[index - 1][5..9]
                         );
                         2

@@ -6,21 +6,21 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4117 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
+# files: zencodec.txt 4116 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 258 lines (258 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       497
+#   pub types (struct/enum/trait/alias)       496
 #   pub consts/statics                        517
 #   free functions                            128
 #   inherent methods                         1342
-#   struct fields                             610
-#   enum variants                             709
-#   re-exports                                 61
-#   trait roster entries (type × trait)      1382
+#   struct fields                             608
+#   enum variants                             707
+#   re-exports                                 66
+#   trait roster entries (type × trait)      1377
 #   conditional trait impls (verbatim)         14
-#   auto-trait-complete types                 234
+#   auto-trait-complete types                 233
 #   auto-trait exceptions                      75
 #
 # per-module pub lines:
@@ -2135,6 +2135,11 @@ pub fn helpers::resolve_color(&SourceColor, core::option::Option<&zenpixels::col
 pub fn helpers::set_exif_color_space(&[u8], bool) -> core::option::Option<alloc::vec::Vec<u8>> [also: advanced::helpers]
 pub fn helpers::set_exif_orientation(&[u8], zenpixels::orientation::Orientation) -> core::option::Option<alloc::vec::Vec<u8>> [also: advanced::helpers]
 pub mod image
+pub use image::ColorContribution
+pub use image::ColorCoordinates
+pub use image::ColorSample
+pub use image::SpotColor
+pub use image::SpotInterpretation
 #[non_exhaustive] pub enum image::AuxiliaryGrid
 pub image::AuxiliaryGrid::ColorSamples
 pub image::AuxiliaryGrid::Unknown
@@ -2146,14 +2151,9 @@ pub image::AuxiliaryKind::Cfa
 pub image::AuxiliaryKind::Cfa::channel: u32
 pub image::AuxiliaryKind::Depth
 pub image::AuxiliaryKind::SelectionMask
-pub image::AuxiliaryKind::SpotColor
-pub image::AuxiliaryKind::SpotColor::contribution: image::ColorContribution
-pub image::AuxiliaryKind::SpotColor::linear_rgba: [f32; 4]
+pub image::AuxiliaryKind::SpotColor(zenpixels::spot::SpotColor)
 pub image::AuxiliaryKind::Thermal
 pub image::AuxiliaryKind::Unknown(u32)
-pub enum image::ColorContribution
-pub image::ColorContribution::Applied
-pub image::ColorContribution::Separate
 pub enum image::Meaning
 pub image::Meaning::Auxiliary(image::Auxiliary)
 pub image::Meaning::Color
@@ -3756,7 +3756,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (324 types)
+## trait impls (323 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3972,7 +3972,6 @@ helpers::CicpDisplay: Display
 image::Auxiliary: Clone, Debug, PartialEq
 image::AuxiliaryGrid: Clone, Copy, Debug, Default, Eq, PartialEq
 image::AuxiliaryKind: Clone, Debug, PartialEq
-image::ColorContribution: Clone, Copy, Debug, Eq, PartialEq
 image::GeometryError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 image::ImageGeometry: Clone, Copy, Debug, Eq, PartialEq
 image::ImageInterpretation: Clone, Debug
@@ -4099,7 +4098,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-234 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+233 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe

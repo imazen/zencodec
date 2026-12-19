@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Image output
+
+- Match `AuxiliaryKind::SpotColor(ink)` and inspect `ink.interpretation()`. Native RGB parameters, solidity and optional print previews stay separate from transparency. Check `ink.contribution()` before rendering a retained plate.
+
 ### Testkit
 
 - Add packet-paced HTTP/1.1, HTTP/2, and HTTP/3 response-body schedules for
