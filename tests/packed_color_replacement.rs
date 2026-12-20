@@ -7,9 +7,9 @@ use zencodec::{
     At, PixelRect as Rect,
     frame::MapError,
     image::{
-        Auxiliary, AuxiliaryImageOwner, AuxiliaryKind, ImageGeometry, ImageInterpretation,
-        ImageOutput, Meaning, OutputError, PackedImageOwner, Samples, SourceSampleFormat,
-        ValueSlice,
+        Auxiliary, AuxiliaryGrid, AuxiliaryImageOwner, AuxiliaryKind, ColorContribution,
+        ImageGeometry, ImageInterpretation, ImageOutput, Meaning, OutputError, PackedImageOwner,
+        Samples, SourceSampleFormat, SpotPlaneError, ValueSlice, Values,
     },
     operation::{Decision, Decline, ImageSummary, PublicationOffer, Question, resolve_image},
     storage::{SharedStorage, StorageBudget},
@@ -480,4 +480,435 @@ fn packed_color_replacement_remains_subject_to_publication_refusal_and_unwind() 
         }
         assert_eq!(charges(&pool), (0, 0));
     }
+}
+
+struct MultiAux {
+    planes: [SharedStorage<u8>; 4],
+}
+impl AuxiliaryImageOwner for MultiAux {
+    fn auxiliary(&self, index: usize) -> Result<Option<ValueSlice<'_>>, At<OutputError>> {
+        let Some(buf) = self.planes.get(index) else {
+            return Ok(None);
+        };
+        let grid = if index == 1 {
+            AuxiliaryGrid::Unknown
+        } else {
+            AuxiliaryGrid::ColorSamples
+        };
+        ValueSlice::new(buf.as_slice(), 2, 2, 3, SampleType::U8).map(|v| Some(v.with_grid(grid)))
+    }
+}
+
+struct MultiSpotOwner {
+    pixels: SharedStorage<u8>,
+    aux: Arc<MultiAux>,
+    separable: bool,
+    retain_calls: Arc<AtomicU8>,
+}
+impl PackedImageOwner for MultiSpotOwner {
+    fn pixels(&self) -> Result<PixelView<'_>, At<OutputError>> {
+        Ok(PixelView::new(self.pixels.as_slice(), 2, 2, 9, PixelFormat::RGB8_SRGB).unwrap())
+    }
+    fn auxiliary(&self, index: usize) -> Result<Option<ValueSlice<'_>>, At<OutputError>> {
+        self.aux.auxiliary(index)
+    }
+    fn retain_auxiliaries(&self) -> Result<Option<Arc<dyn AuxiliaryImageOwner>>, At<OutputError>> {
+        self.retain_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self
+            .separable
+            .then(|| self.aux.clone() as Arc<dyn AuxiliaryImageOwner>))
+    }
+}
+
+fn spot_roles() -> Vec<Auxiliary> {
+    vec![
+        Auxiliary {
+            kind: AuxiliaryKind::SpotColor {
+                linear_rgba: [0.9, 0.1, 0.2, 0.75],
+                contribution: ColorContribution::Separate,
+            },
+            name: "private-spot-1".to_owned(),
+            source_sample_format: SourceSampleFormat::Integer {
+                bits: 8,
+                signed: false,
+            },
+            source_dim_shift: 0,
+        },
+        Auxiliary {
+            kind: AuxiliaryKind::Depth,
+            name: "private-depth".to_owned(),
+            source_sample_format: SourceSampleFormat::Integer {
+                bits: 8,
+                signed: false,
+            },
+            source_dim_shift: 1,
+        },
+        Auxiliary {
+            kind: AuxiliaryKind::SpotColor {
+                linear_rgba: [0.1, 0.8, 0.4, 0.5],
+                contribution: ColorContribution::Separate,
+            },
+            name: "private-spot-2".to_owned(),
+            source_sample_format: SourceSampleFormat::Float {
+                bits: 16,
+                exponent_bits: 5,
+            },
+            source_dim_shift: 0,
+        },
+        Auxiliary {
+            kind: AuxiliaryKind::SpotColor {
+                linear_rgba: [0.0, 0.2, 0.9, 1.0],
+                contribution: ColorContribution::Applied,
+            },
+            name: "private-preapplied".to_owned(),
+            source_sample_format: SourceSampleFormat::Integer {
+                bits: 8,
+                signed: false,
+            },
+            source_dim_shift: 0,
+        },
+    ]
+}
+
+fn multi_interp() -> ImageInterpretation {
+    ImageInterpretation::packed(
+        ImageGeometry {
+            canvas_width: 2,
+            canvas_height: 2,
+            region: Rect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            },
+        },
+        Orientation::Identity,
+    )
+}
+
+fn assert_spot_contributions(
+    image: &ImageOutput,
+    expected_color_fill: u8,
+    expected: [ColorContribution; 3],
+    ptrs: [*const u8; 4],
+    unselected_name_ptrs: (*const u8, *const u8),
+) {
+    let expected_applied = expected
+        .iter()
+        .filter(|&&c| c == ColorContribution::Applied)
+        .count();
+    let summary = ImageSummary::new(image);
+    assert_eq!(
+        (
+            summary.planes,
+            summary.auxiliaries,
+            summary.applied_spot_colors
+        ),
+        (5, 4, expected_applied)
+    );
+    let mapped = image.map().unwrap();
+    assert_eq!(mapped.plane_count(), 5);
+    assert!(mapped.plane(5).unwrap().is_none());
+
+    let p0 = mapped.plane(0).unwrap().unwrap();
+    assert_eq!(*p0.meaning, Meaning::Color);
+    let Samples::Pixels(px) = p0.samples else {
+        panic!()
+    };
+    assert_eq!(px.row(0), &[expected_color_fill; 6]);
+
+    let roles = spot_roles();
+    for (aux_idx, &ptr) in ptrs.iter().enumerate() {
+        let plane = mapped.plane(1 + aux_idx).unwrap().unwrap();
+        let Samples::Values(vals) = plane.samples else {
+            panic!()
+        };
+        assert_eq!(vals.as_strided_bytes().as_ptr(), ptr);
+        assert_eq!(vals.as_strided_bytes(), &[40 + aux_idx as u8; 6]);
+        let mut expected_role = roles[aux_idx].clone();
+        if let (idx, AuxiliaryKind::SpotColor { contribution, .. }) =
+            (aux_idx, &mut expected_role.kind)
+        {
+            *contribution = match idx {
+                0 => expected[0],
+                2 => expected[1],
+                3 => expected[2],
+                _ => unreachable!(),
+            };
+        }
+        assert_eq!(*plane.meaning, Meaning::Auxiliary(expected_role));
+        let Meaning::Auxiliary(actual_aux) = plane.meaning else {
+            panic!()
+        };
+        // Unselected auxiliary names must remain borrowed from the original allocation.
+        if aux_idx == 1 {
+            assert_eq!(actual_aux.name.as_ptr(), unselected_name_ptrs.0);
+        } else if aux_idx == 3 {
+            assert_eq!(actual_aux.name.as_ptr(), unselected_name_ptrs.1);
+        }
+    }
+}
+
+#[test]
+fn spot_applied_replacement_transitions_partial_and_subsequent_replacements_without_copying() {
+    use zenpixels::PixelBuf;
+
+    // Exercise `ImageOutput::packed` plus inseparable and separable `PackedImageOwner`s,
+    // applying plane 3 first and plane 1 second, with and without a retained clone.
+    for kind in 0..3 {
+        for hold_intermediate_clone in [false, true] {
+            let pool = StorageBudget::new(256, 16);
+            let calls = Arc::new(AtomicU8::new(0));
+            let original = if kind == 0 {
+                let pixels =
+                    PixelBuf::from_bytes(vec![11; 12], 2, 2, PixelFormat::RGB8_SRGB).unwrap();
+                let extras = spot_roles()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, r)| {
+                        let grid = if i == 1 {
+                            AuxiliaryGrid::Unknown
+                        } else {
+                            AuxiliaryGrid::ColorSamples
+                        };
+                        let v = Values::new(vec![40 + i as u8; 6], 2, 2, 3, SampleType::U8)
+                            .unwrap()
+                            .with_grid(grid);
+                        (r, v)
+                    })
+                    .collect();
+                ImageOutput::packed(pixels, extras, multi_interp()).unwrap()
+            } else {
+                let separable = kind == 2;
+                let src = MultiSpotOwner {
+                    pixels: pool.filled(18, 11).unwrap().freeze(),
+                    aux: Arc::new(MultiAux {
+                        planes: core::array::from_fn(|i| {
+                            pool.filled(6, 40 + i as u8).unwrap().freeze()
+                        }),
+                    }),
+                    separable,
+                    retain_calls: calls.clone(),
+                };
+                ImageOutput::from_packed_owner(src, spot_roles(), multi_interp()).unwrap()
+            };
+
+            let (ptrs, unselected_names) = {
+                let mapped = original.map().unwrap();
+                let ptrs: [*const u8; 4] = core::array::from_fn(|i| {
+                    let Samples::Values(v) = mapped.plane(1 + i).unwrap().unwrap().samples else {
+                        panic!()
+                    };
+                    v.as_strided_bytes().as_ptr()
+                });
+                let Meaning::Auxiliary(d) = mapped.plane(2).unwrap().unwrap().meaning else {
+                    panic!()
+                };
+                let Meaning::Auxiliary(p) = mapped.plane(4).unwrap().unwrap().meaning else {
+                    panic!()
+                };
+                (ptrs, (d.name.as_ptr(), p.name.as_ptr()))
+            };
+
+            if kind == 0 && !hold_intermediate_clone {
+                let (color, _) = owner(&pool, false, 17);
+                let both = original
+                    .clone()
+                    .replace_packed_color_with_applied_spots(color, &[3, 1])
+                    .unwrap();
+                assert_spot_contributions(
+                    &both,
+                    17,
+                    [ColorContribution::Applied; 3],
+                    ptrs,
+                    unselected_names,
+                );
+            }
+
+            let original_clone = original.clone();
+
+            // 1. Partial spot application: mark mapped plane 3 Applied; leave plane 1 Separate.
+            let (c1, _) = owner(&pool, false, 21);
+            let pass1 = original
+                .replace_packed_color_with_applied_spots(c1, &[3])
+                .unwrap();
+            assert_spot_contributions(
+                &original_clone,
+                11,
+                [
+                    ColorContribution::Separate,
+                    ColorContribution::Separate,
+                    ColorContribution::Applied,
+                ],
+                ptrs,
+                unselected_names,
+            );
+            assert_spot_contributions(
+                &pass1,
+                21,
+                [
+                    ColorContribution::Separate,
+                    ColorContribution::Applied,
+                    ColorContribution::Applied,
+                ],
+                ptrs,
+                unselected_names,
+            );
+            drop(original_clone);
+            if kind == 2 {
+                assert_eq!(charges(&pool), (42, 5));
+            }
+
+            // 2. Ordinary subsequent `replace_packed_color` preserves Applied state and drops c1.
+            let (c2, _) = owner(&pool, false, 31);
+            let converted = pass1.replace_packed_color(c2).unwrap();
+            if kind == 2 {
+                assert_eq!(charges(&pool), (42, 5));
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+            } else if kind == 1 {
+                assert_eq!(charges(&pool), (60, 6));
+            }
+            assert_spot_contributions(
+                &converted,
+                31,
+                [
+                    ColorContribution::Separate,
+                    ColorContribution::Applied,
+                    ColorContribution::Applied,
+                ],
+                ptrs,
+                unselected_names,
+            );
+
+            // A later pass can apply an earlier plane without changing an existing clone.
+            let maybe_clone = hold_intermediate_clone.then(|| converted.clone());
+            let (c3, _) = owner(&pool, false, 41);
+            let pass2 = converted
+                .replace_packed_color_with_applied_spots(c3, &[1])
+                .unwrap();
+            if let Some(ref kept) = maybe_clone {
+                assert_spot_contributions(
+                    kept,
+                    31,
+                    [
+                        ColorContribution::Separate,
+                        ColorContribution::Applied,
+                        ColorContribution::Applied,
+                    ],
+                    ptrs,
+                    unselected_names,
+                );
+            }
+            assert_spot_contributions(
+                &pass2,
+                41,
+                [
+                    ColorContribution::Applied,
+                    ColorContribution::Applied,
+                    ColorContribution::Applied,
+                ],
+                ptrs,
+                unselected_names,
+            );
+            drop(maybe_clone);
+            if kind == 2 {
+                assert_eq!(charges(&pool), (42, 5));
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+            } else if kind == 1 {
+                assert_eq!(charges(&pool), (60, 6));
+            }
+            drop(pass2);
+            assert_eq!(charges(&pool), (0, 0));
+        }
+    }
+}
+
+#[test]
+fn spot_applied_replacement_rejects_invalid_planes_without_leaking_or_exposing_names() {
+    let pool = StorageBudget::new(256, 16);
+    let src = MultiSpotOwner {
+        pixels: pool.filled(18, 11).unwrap().freeze(),
+        aux: Arc::new(MultiAux {
+            planes: core::array::from_fn(|i| pool.filled(6, 40 + i as u8).unwrap().freeze()),
+        }),
+        separable: true,
+        retain_calls: Arc::new(AtomicU8::new(0)),
+    };
+    let base = ImageOutput::from_packed_owner(src, spot_roles(), multi_interp()).unwrap();
+    let baseline_charges = charges(&pool);
+
+    for (request, expected_plane, expected_reason) in [
+        (&[0usize][..], 0, SpotPlaneError::NotSpotColor),
+        (&[2][..], 2, SpotPlaneError::NotSpotColor),
+        (&[1, 1, 1, 1, 1, 1][..], 1, SpotPlaneError::Duplicate),
+        (&[5][..], 5, SpotPlaneError::Absent),
+        (&[usize::MAX][..], usize::MAX, SpotPlaneError::Absent),
+        (&[1, 1][..], 1, SpotPlaneError::Duplicate),
+        (&[3, 1, 3][..], 3, SpotPlaneError::Duplicate),
+        (&[4][..], 4, SpotPlaneError::AlreadyApplied),
+    ] {
+        let (color, _) = owner(&pool, false, 99);
+        let err = base
+            .clone()
+            .replace_packed_color_with_applied_spots(color, request)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err.error(),
+                OutputError::SpotPlane { plane, reason }
+                    if *plane == expected_plane && *reason == expected_reason
+            ),
+            "unexpected {err:?} for {request:?}"
+        );
+        let formatted = format!("{err:?} {err}");
+        assert!(!formatted.contains("private-"));
+        assert_eq!(charges(&pool), baseline_charges);
+    }
+
+    // Re-applying a plane applied in an earlier replacement is also rejected as AlreadyApplied.
+    let (c1, _) = owner(&pool, false, 21);
+    let applied_once = base
+        .replace_packed_color_with_applied_spots(c1, &[1])
+        .unwrap();
+    let survivor = applied_once.clone();
+    let (c2, _) = owner(&pool, false, 31);
+    let err = applied_once
+        .replace_packed_color_with_applied_spots(c2, &[1])
+        .unwrap_err();
+    assert!(matches!(
+        err.error(),
+        OutputError::SpotPlane {
+            plane: 1,
+            reason: SpotPlaneError::AlreadyApplied,
+        }
+    ));
+    assert_eq!(ImageSummary::new(&survivor).applied_spot_colors, 2);
+    drop(survivor);
+    assert_eq!(charges(&pool), (0, 0));
+
+    // Image without any auxiliaries rejects plane 0 as NotSpotColor and >=1 as Absent,
+    // while accepting an empty slice `&[]` identically to `replace_packed_color`.
+    let (no_aux, _) = image(&pool, false);
+    for (req, expected_plane, expected_reason) in [
+        (&[0usize][..], 0, SpotPlaneError::NotSpotColor),
+        (&[1][..], 1, SpotPlaneError::Absent),
+    ] {
+        let (c, _) = owner(&pool, false, 55);
+        let err = no_aux
+            .clone()
+            .replace_packed_color_with_applied_spots(c, req)
+            .unwrap_err();
+        assert!(matches!(
+            err.error(),
+            OutputError::SpotPlane { plane, reason }
+                if *plane == expected_plane && *reason == expected_reason
+        ));
+    }
+    let (c, _) = owner(&pool, false, 55);
+    let empty_ok = no_aux
+        .replace_packed_color_with_applied_spots(c, &[])
+        .unwrap();
+    assert_eq!(empty_ok.map().unwrap().plane_count(), 1);
+    drop(empty_ok);
+    assert_eq!(charges(&pool), (0, 0));
 }

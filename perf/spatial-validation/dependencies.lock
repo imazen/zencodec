@@ -9,18 +9,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "alloc-no-stdlib"
-version = "3.0.0"
+name = "aligned-vec"
+version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
-
-[[package]]
-name = "alloc-stdlib"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
+checksum = "dc890384c8602f339876ded803c97ad529f3842aba97f6392b3dba0dd171769b"
 dependencies = [
- "alloc-no-stdlib",
+ "equator",
 ]
 
 [[package]]
@@ -44,6 +38,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "array-init"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d62b7694a562cdf5a74227903507c56ab2cc8bdd1f781ed5cb4cf9c9f810bfc"
 
 [[package]]
 name = "atomic_refcell"
@@ -91,27 +91,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "brotli"
-version = "9.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
- "brotli-decompressor",
-]
-
-[[package]]
-name = "brotli-decompressor"
-version = "6.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
-]
-
-[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -130,6 +109,12 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "byteorder"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
@@ -233,6 +218,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "877362cb7b70d1c617f0cd3c67708bd58d894a86af5104018e2c10ebaee3c02f"
 
 [[package]]
+name = "equator"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4711b213838dfee0117e3be6ac926007d7f433d7bbe33595975d4190cb07e6fc"
+dependencies = [
+ "equator-macro",
+]
+
+[[package]]
+name = "equator-macro"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44f23cf4b44bfce11a86ace86f8a73ffdec849c9fd00a386a53d278bd9e81fb3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -278,11 +283,13 @@ checksum = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c"
 
 [[package]]
 name = "garb"
-version = "0.3.0"
+version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ce29d5e0ef3d0073d8925ac410f010313e7a402436b0cbbf7e42eec95f751c1"
+checksum = "e0734bf365f566a14a7a4898f9907c3292030fa0c6bbc68ec85c57f9d2eddee5"
 dependencies = [
  "archmage",
+ "magetypes",
+ "pastey",
 ]
 
 [[package]]
@@ -353,29 +360,6 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jxl-encoder"
-version = "0.4.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2#e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2"
-dependencies = [
- "archmage",
- "bytemuck",
- "enough",
- "hashbrown",
- "how-far",
- "imgref",
- "jxl-encoder-macros 0.4.0",
- "jxl-encoder-simd 0.4.0",
- "lcms",
- "once_cell",
- "rgb",
- "thiserror",
- "whereat",
- "zencodec",
- "zenpixels",
- "zenpixels-convert",
-]
-
-[[package]]
-name = "jxl-encoder"
 version = "0.5.0"
 source = "git+https://github.com/imazen/jxl-encoder?rev=21b586c18b8d1a63ef7e3d72a222c533862ba7a6#21b586c18b8d1a63ef7e3d72a222c533862ba7a6"
 dependencies = [
@@ -383,8 +367,8 @@ dependencies = [
  "bytemuck",
  "enough",
  "hashbrown",
- "jxl-encoder-macros 0.5.0",
- "jxl-encoder-simd 0.5.0",
+ "jxl-encoder-macros",
+ "jxl-encoder-simd",
  "moxcms 0.9.0",
  "once_cell",
  "thiserror",
@@ -394,16 +378,6 @@ dependencies = [
 
 [[package]]
 name = "jxl-encoder-macros"
-version = "0.4.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2#e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "jxl-encoder-macros"
 version = "0.5.0"
 source = "git+https://github.com/imazen/jxl-encoder?rev=21b586c18b8d1a63ef7e3d72a222c533862ba7a6#21b586c18b8d1a63ef7e3d72a222c533862ba7a6"
 dependencies = [
@@ -414,36 +388,12 @@ dependencies = [
 
 [[package]]
 name = "jxl-encoder-simd"
-version = "0.4.0"
-source = "git+https://github.com/imazen/jxl-encoder?rev=e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2#e8ea4fc0535fd1cf1a1858d314efa33fc00d30d2"
-dependencies = [
- "archmage",
- "libm",
- "magetypes",
-]
-
-[[package]]
-name = "jxl-encoder-simd"
 version = "0.5.0"
 source = "git+https://github.com/imazen/jxl-encoder?rev=21b586c18b8d1a63ef7e3d72a222c533862ba7a6#21b586c18b8d1a63ef7e3d72a222c533862ba7a6"
 dependencies = [
  "archmage",
  "libm",
  "magetypes",
-]
-
-[[package]]
-name = "lcms"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2252c0bcb7c3cee058bc64a6f795920a5fa922acbb69d15edb309eabe45622d"
-dependencies = [
- "archmage",
- "bytemuck",
- "how-far",
- "libm",
- "magetypes",
- "whereat",
 ]
 
 [[package]]
@@ -480,9 +430,9 @@ dependencies = [
 
 [[package]]
 name = "linear-srgb"
-version = "0.7.1"
+version = "0.6.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f0875925502bc058e2420f09a1bf5ec90f27f73837e8ba8f485c999f3933729"
+checksum = "d4ffe3af448af69d23b698e29a3dbdff509161a13916b6c95a4c1d3cee308a0b"
 dependencies = [
  "archmage",
  "magemath",
@@ -769,7 +719,7 @@ version = "0.0.0"
 dependencies = [
  "bytemuck",
  "codec-corpus",
- "jxl-encoder 0.5.0",
+ "jxl-encoder",
  "rustix",
  "serde_json",
  "tiff",
@@ -1070,23 +1020,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "zenhash"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7bea930ffe448288370027407f7e996a9c478c7101b6b802f7c72bc5761b2902"
-dependencies = [
- "archmage",
- "whereat",
-]
-
-[[package]]
 name = "zenjxl"
 version = "0.3.0"
-source = "git+https://github.com/imazen/zenjxl?rev=87d0a4e80c8ad3cf657d045f76a154f7a08bb649#87d0a4e80c8ad3cf657d045f76a154f7a08bb649"
+source = "git+https://github.com/imazen/zenjxl?rev=1e9618ec87ac134edea2c8eea681e8dcc968300d#1e9618ec87ac134edea2c8eea681e8dcc968300d"
 dependencies = [
  "bytemuck",
  "enough",
- "jxl-encoder 0.4.0",
+ "imgref",
+ "linear-srgb",
  "rgb",
  "thiserror",
  "whereat",
@@ -1100,33 +1041,30 @@ dependencies = [
 [[package]]
 name = "zenjxl-decoder"
 version = "0.4.0"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=ad1fe063e3c393a27b121d89d97cdbf7f64411d4#ad1fe063e3c393a27b121d89d97cdbf7f64411d4"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=e2700cdecf47cf1b98259f99c7303ca429dc8d59#e2700cdecf47cf1b98259f99c7303ca429dc8d59"
 dependencies = [
+ "aligned-vec",
  "archmage",
+ "array-init",
  "atomic_refcell",
- "brotli",
  "bytemuck",
+ "byteorder",
  "enough",
- "how-far",
- "libm",
  "magetypes",
  "num-derive",
  "num-traits",
+ "pastey",
  "smallvec",
  "thiserror",
  "whereat",
- "zencodec",
  "zenjxl-decoder-macros",
  "zenjxl-decoder-simd",
- "zenmeta",
- "zenpixels",
- "zenpixels-convert",
 ]
 
 [[package]]
 name = "zenjxl-decoder-macros"
-version = "0.4.0"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=ad1fe063e3c393a27b121d89d97cdbf7f64411d4#ad1fe063e3c393a27b121d89d97cdbf7f64411d4"
+version = "0.3.9"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=e2700cdecf47cf1b98259f99c7303ca429dc8d59#e2700cdecf47cf1b98259f99c7303ca429dc8d59"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1135,11 +1073,10 @@ dependencies = [
 
 [[package]]
 name = "zenjxl-decoder-simd"
-version = "0.4.0"
-source = "git+https://github.com/imazen/zenjxl-decoder?rev=ad1fe063e3c393a27b121d89d97cdbf7f64411d4#ad1fe063e3c393a27b121d89d97cdbf7f64411d4"
+version = "0.3.9"
+source = "git+https://github.com/imazen/zenjxl-decoder?rev=e2700cdecf47cf1b98259f99c7303ca429dc8d59#e2700cdecf47cf1b98259f99c7303ca429dc8d59"
 dependencies = [
  "archmage",
- "libm",
  "pastey",
 ]
 
@@ -1154,18 +1091,17 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138#b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "bytemuck",
  "rgb",
  "whereat",
- "zenhash",
 ]
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.6.3"
-source = "git+https://github.com/imazen/zenpixels?rev=b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138#b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "archmage",
  "bytemuck",

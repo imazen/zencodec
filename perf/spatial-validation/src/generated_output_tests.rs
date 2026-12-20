@@ -243,14 +243,10 @@ fn output_generated_all_seven_auxiliary_roles_preserve_parameters_and_source_hdr
             match role {
                 0 => AuxiliaryKind::Alpha(AlphaMode::Straight),
                 1 => AuxiliaryKind::Depth,
-                2 => AuxiliaryKind::SpotColor(
-                    zenpixels::SpotColor::source_rgb(
-                        [spot[0], spot[1], spot[2]],
-                        spot[3],
-                        ColorContribution::Applied
-                    )
-                    .unwrap()
-                ),
+                2 => AuxiliaryKind::SpotColor {
+                    linear_rgba: spot,
+                    contribution: ColorContribution::Applied
+                },
                 3 => AuxiliaryKind::SelectionMask,
                 4 => AuxiliaryKind::Black { inverted: true },
                 5 => AuxiliaryKind::Cfa { channel: 2 },
@@ -573,18 +569,14 @@ fn output_generated_spot_contribution_discloses_applied_color_without_losing_aux
         };
         assert_eq!(
             auxiliary.kind,
-            AuxiliaryKind::SpotColor(
-                zenpixels::SpotColor::source_rgb(
-                    [rgba[0], rgba[1], rgba[2]],
-                    rgba[3],
-                    if *render {
-                        ColorContribution::Applied
-                    } else {
-                        ColorContribution::Separate
-                    }
-                )
-                .unwrap()
-            )
+            AuxiliaryKind::SpotColor {
+                linear_rgba: rgba,
+                contribution: if *render {
+                    ColorContribution::Applied
+                } else {
+                    ColorContribution::Separate
+                }
+            }
         );
         let expected = rows(&independent[usize::from(*render)], "pixels ");
         assert_eq!(expected.len(), 2);

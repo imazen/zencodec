@@ -66,9 +66,7 @@ fn native_jxl_admission_pixel_cap_includes_canvas_before_small_layer_selection()
 
     let selected_pixels = u64::from(selected.stored_size.0) * u64::from(selected.stored_size.1);
     let mut limited = options();
-    limited
-        .limits_mut()
-        .set_max_pixels(Some(usize::try_from(selected_pixels).unwrap()));
+    limited.limits.max_pixels = Some(usize::try_from(selected_pixels).unwrap());
     // The same cap is sufficient for the selected local layer but the native
     // option rejects the larger canvas, before a layer can be selected at all.
     let error = pixel_decoder(&bytes, limited)
@@ -86,9 +84,7 @@ fn native_jxl_admission_pixel_cap_includes_canvas_before_small_layer_selection()
     assert_eq!(actual, 512 * 512);
     assert_eq!(limit, selected_pixels);
     let mut admitted = options();
-    admitted
-        .limits_mut()
-        .set_max_pixels(Some(usize::try_from(actual).unwrap()));
+    admitted.limits.max_pixels = Some(usize::try_from(actual).unwrap());
     assert!(pixel_decoder(&bytes, admitted).is_ok());
     evidence(
         "native-pixel-scope.json",
@@ -105,7 +101,7 @@ fn native_jxl_admission_pixel_cap_includes_canvas_before_small_layer_selection()
 
 fn first_cmyk_planes(bytes: &[u8], budget: u64) -> Result<Vec<Plane>, zencodec::collection::Cause> {
     let mut options = options();
-    options.limits_mut().set_max_memory_bytes(Some(budget));
+    options.limits.max_memory_bytes = Some(budget);
     let (mut decoder, mut input) = pixel_decoder(bytes, options)?;
     let mut format = decoder.current_pixel_format().clone();
     format.color_type = JxlColorType::Cmyk;

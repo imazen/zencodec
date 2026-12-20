@@ -547,14 +547,10 @@ fn synthetic_with_grid(
         (SampleType::U8, AuxiliaryKind::SelectionMask),
         (
             SampleType::F32,
-            AuxiliaryKind::SpotColor(
-                zenpixels::SpotColor::source_rgb(
-                    [0.25, 0.5, 0.75],
-                    1.0,
-                    ColorContribution::Applied,
-                )
-                .unwrap(),
-            ),
+            AuxiliaryKind::SpotColor {
+                linear_rgba: [0.25, 0.5, 0.75, 1.0],
+                contribution: ColorContribution::Applied,
+            },
         ),
         (SampleType::F64, AuxiliaryKind::Depth),
     ]

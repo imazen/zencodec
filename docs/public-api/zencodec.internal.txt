@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                           99
-#   trait roster entries (type × trait)       159
+#   trait roster entries (type × trait)       161
 #
 # per-module pub lines:
 #   (root)                            7
@@ -136,7 +136,7 @@ pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (159 types)
+## trait impls (161 types)
 
 ErrorCategory: TrivialClone
 IccRetention: TrivialClone
@@ -243,10 +243,12 @@ frame::Presentation: TrivialClone
 gainmap::GainMapIngestError: TrivialClone
 gainmap::GainMapRender: TrivialClone
 image::AuxiliaryGrid: TrivialClone
+image::ColorContribution: TrivialClone
 image::GeometryError: TrivialClone
 image::ImageGeometry: TrivialClone
 image::Placement: TrivialClone
 image::PlacementOverlap: TrivialClone
+image::SpotPlaneError: TrivialClone
 image::ValueSlice<'a>: TrivialClone
 inventory::Disposition: TrivialClone
 inventory::MetadataKind: TrivialClone

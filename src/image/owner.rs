@@ -187,6 +187,7 @@ impl<P: PackedImageOwner> ImageStorage for Held<P> {
                 color_dimensions: (self.width, self.height),
             }),
             first: 0,
+            applied_spots: None,
         }))
     }
     fn facts(&self) -> SampleFacts {
@@ -197,7 +198,7 @@ impl<P: PackedImageOwner> ImageStorage for Held<P> {
             applied_spot_colors: self
                 .extras
                 .iter()
-                .filter(|(meaning, _)| meaning.is_applied_spot())
+                .filter(|(meaning, _)| is_applied_spot_color(meaning))
                 .count(),
         }
     }
@@ -254,7 +255,7 @@ impl ImageStorage for AuxiliaryOnly {
             applied_spot_colors: self
                 .extras
                 .iter()
-                .filter(|(meaning, _)| meaning.is_applied_spot())
+                .filter(|(meaning, _)| is_applied_spot_color(meaning))
                 .count(),
         }
     }

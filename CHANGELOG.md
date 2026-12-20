@@ -6,7 +6,14 @@
 
 ### Image output
 
-- Match `AuxiliaryKind::SpotColor(ink)` and inspect `ink.interpretation()`. Native RGB parameters, solidity and optional print previews stay separate from transparency. Check `ink.contribution()` before rendering a retained plate.
+- Clarify that `AuxiliaryKind::SpotColor::linear_rgba` retains source codec RGB
+  ink coordinates and spot solidity independently of display alpha and output
+  transfer/profile conversions while preserving the `0.2` enum layout.
+- Add `ImageOutput::replace_packed_color_with_applied_spots` and
+  `OutputError::SpotPlane` / `SpotPlaneError` so an owner whose replacement
+  color already composites selected `Separate` spot planes records their
+  transition to `Applied` without copying auxiliary samples, mutating clones, or
+  chaining replacement storage.
 
 ### Testkit
 

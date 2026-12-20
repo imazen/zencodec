@@ -141,7 +141,8 @@ fn cancellation_native_timeout_preserves_reason() {
             )
             .with_stop(std::sync::Arc::new(Deadline)),
     )
-    .expect_err("native deadline must stop work");
+    .err()
+    .expect("native deadline must stop work");
     assert_eq!(
         error.error().kind(),
         zenjxl_decoder::api::ErrorClass::Cancelled

@@ -78,9 +78,3 @@ moxcms = { version = ">=0.8.1, <0.10", features = ["options"] }
 [[bench]]
 name = "frame_policy"
 harness = false
-
-# Temporary integration pins for the checked spot contract. Downstream
-# workspace roots must use the same revisions until the paired release.
-[patch.crates-io]
-zenpixels = { git = "https://github.com/imazen/zenpixels", rev = "b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138" }
-zenpixels-convert = { git = "https://github.com/imazen/zenpixels", rev = "b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138" }

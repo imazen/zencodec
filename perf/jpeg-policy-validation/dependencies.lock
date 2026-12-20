@@ -280,15 +280,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "garb"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ce29d5e0ef3d0073d8925ac410f010313e7a402436b0cbbf7e42eec95f751c1"
-dependencies = [
- "archmage",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -414,18 +405,6 @@ name = "linear-srgb"
 version = "0.6.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4ffe3af448af69d23b698e29a3dbdff509161a13916b6c95a4c1d3cee308a0b"
-dependencies = [
- "archmage",
- "magemath",
- "magetypes",
- "num-traits",
-]
-
-[[package]]
-name = "linear-srgb"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f0875925502bc058e2420f09a1bf5ec90f27f73837e8ba8f485c999f3933729"
 dependencies = [
  "archmage",
  "magemath",
@@ -1248,7 +1227,7 @@ dependencies = [
  "bytemuck",
  "enough",
  "imgref",
- "linear-srgb 0.6.14",
+ "linear-srgb",
  "moxcms",
  "rgb",
  "thiserror 2.0.21",
@@ -1274,16 +1253,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "zenhash"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7bea930ffe448288370027407f7e996a9c478c7101b6b802f7c72bc5761b2902"
-dependencies = [
- "archmage",
- "whereat",
-]
-
-[[package]]
 name = "zenjpeg"
 version = "0.9.0"
 source = "git+https://github.com/imazen/zenjpeg?rev=9cba8e86279b7dd4dfb9396aca22230720296b4d#9cba8e86279b7dd4dfb9396aca22230720296b4d"
@@ -1292,10 +1261,10 @@ dependencies = [
  "archmage",
  "bytemuck",
  "enough",
- "garb 0.2.9",
+ "garb",
  "how-far",
  "imgref",
- "linear-srgb 0.6.14",
+ "linear-srgb",
  "magetypes",
  "memchr",
  "rgb",
@@ -1323,27 +1292,26 @@ dependencies = [
 [[package]]
 name = "zenpixels"
 version = "0.6.0"
-source = "git+https://github.com/imazen/zenpixels?rev=b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138#b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "bytemuck",
  "imgref",
  "rgb",
  "whereat",
- "zenhash",
 ]
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.6.3"
-source = "git+https://github.com/imazen/zenpixels?rev=b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138#b2506fad24969c44d4bf2ddeafa0ddcf3c0a4138"
+version = "0.6.0"
+source = "git+https://github.com/imazen/zenpixels?rev=e7de5fd72f3e7c71799a92b413422f8f6e5eeb76#e7de5fd72f3e7c71799a92b413422f8f6e5eeb76"
 dependencies = [
  "archmage",
  "bytemuck",
  "enough",
- "garb 0.3.0",
+ "garb",
  "how-far",
  "libm",
- "linear-srgb 0.7.1",
+ "linear-srgb",
  "lz4_flex",
  "magemath",
  "magetypes",
@@ -1362,9 +1330,9 @@ dependencies = [
  "archmage",
  "bytemuck",
  "enough",
- "garb 0.2.9",
+ "garb",
  "imgref",
- "linear-srgb 0.6.14",
+ "linear-srgb",
  "magetypes",
  "memchr",
  "rgb",
@@ -1389,7 +1357,7 @@ checksum = "440257260e03abacc233712332cd164f59afb98e8385e49ca5a0581ef0c7269d"
 dependencies = [
  "archmage",
  "imgref",
- "linear-srgb 0.6.14",
+ "linear-srgb",
  "magetypes",
  "num-traits",
  "rgb",
