@@ -344,9 +344,10 @@ Native terminal errors remain the adapter's duty. `CollectionOperationError`
 identifies the failure stage and retains the original cause through `Error::source`.
 Its `stop_reason()` accessor reports the first stop observed by the operation's
 shared token across opening, native and policy failures, and subsequent finished
-calls. Coincident cancellation does not replace the original failure. `None`
-means no stop was observed through that token, rather than classifying all native
-or application errors as non-cancellation.
+calls. It preserves `Cancelled` and `TimedOut` and treats any unrecognized future
+reason as `Cancelled`. Coincident cancellation leaves the original failure intact.
+`None` means the token reported no stop. Native and application errors retain
+their own classifications.
 
 `CheckedCollection::decode_with(image, native_request, transform)` adds an
 adapter processing boundary before that single publication decision. It passes

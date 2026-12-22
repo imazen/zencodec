@@ -308,7 +308,8 @@ step. Repeated selections are rechecked; accepted output keeps the same native
 allocation. Corrected region requests can reuse their image identity, while an
 observed stop or caught unwind finishes the opened operation. Native failures
 retain their original cause and their native terminal state. The bounded report
-keeps prior decisions without default logging of callback payloads. The shared wrapper uses alloc and a portable once cell; its native adapters
+keeps prior decisions without default logging of callback payloads. The shared
+wrapper uses `alloc` and an `AtomicU8` for cancellation. Its native adapters
 currently use std. The five shared runtime packages pass the
 [freestanding compile gate](no-std.md). Publication does not
 establish preallocation admission or whole-container privacy. [Execution and failure scope](../perf/spatial-validation/README.md#selected-output-executes-the-configured-policy-automatically).

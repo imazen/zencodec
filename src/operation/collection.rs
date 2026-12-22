@@ -7,6 +7,7 @@ use crate::{
 };
 use alloc::boxed::Box;
 use core::fmt;
+use core::sync::atomic::{AtomicU8, Ordering};
 use enough::{Stop, StopReason};
 
 #[derive(Debug)]
@@ -52,6 +53,7 @@ pub struct CollectionOperationError {
 }
 impl CollectionOperationError {
     /// First pulse reason observed through this operation's shared token.
+    /// An unrecognized future stop reason is reported as cancellation.
     ///
     /// The original native, source or application failure remains the cause,
     /// even when it coincides with a pulse. `None` means the token has not
@@ -98,26 +100,52 @@ fn failure(
 
 /// The first native or wrapper observation stops this opened operation, even
 /// when a custom pulse callback would subsequently return Ok. Policy failure and
-/// request refusal do not change this token. No application callback runs while
-/// the first reason is being stored.
+/// request refusal do not change this token.
 struct LatchedStop {
     source: SharedPulse,
-    reason: spin::Once<StopReason>,
+    reason: AtomicU8,
+}
+impl LatchedStop {
+    const RUNNING: u8 = 0;
+    const CANCELLED: u8 = 1;
+    const TIMED_OUT: u8 = 2;
+
+    fn new(source: SharedPulse) -> Self {
+        Self {
+            source,
+            reason: AtomicU8::new(Self::RUNNING),
+        }
+    }
+
+    fn recorded(&self) -> Result<(), StopReason> {
+        match self.reason.load(Ordering::Acquire) {
+            Self::RUNNING => Ok(()),
+            Self::TIMED_OUT => Err(StopReason::TimedOut),
+            _ => Err(StopReason::Cancelled),
+        }
+    }
 }
 impl Stop for LatchedStop {
     fn may_stop(&self) -> bool {
         self.source.may_stop()
     }
     fn check(&self) -> Result<(), StopReason> {
-        if let Some(reason) = self.reason.get() {
-            return Err(*reason);
-        }
+        self.recorded()?;
         if let Err(reason) = self.source.check() {
-            // Preserve the first recorded reason, including future variants.
-            return Err(*self.reason.call_once(|| reason));
+            // StopReason is extensible. Treat unknown reasons as cancellation.
+            let state = match reason {
+                StopReason::TimedOut => Self::TIMED_OUT,
+                _ => Self::CANCELLED,
+            };
+            let _ = self.reason.compare_exchange(
+                Self::RUNNING,
+                state,
+                Ordering::Release,
+                Ordering::Relaxed,
+            );
         }
-        // Another caller may have stopped while this callback returned Ok.
-        self.reason.get().map_or(Ok(()), |reason| Err(*reason))
+        // Return the winner even if our callback succeeded or lost the race.
+        self.recorded()
     }
 }
 
@@ -146,10 +174,7 @@ impl<C: Collection, R: OperationPolicy> CheckedCollection<C, R> {
         open: impl FnOnce(SharedPulse) -> Result<C, Cause>,
     ) -> Result<Self, At<CollectionOperationError>> {
         use crate::Pulse as _;
-        let latch = LatchedStop {
-            source: pulse.clone(),
-            reason: spin::Once::new(),
-        };
+        let latch = LatchedStop::new(pulse.clone());
         let pulse = how_far::WithStop::replacing(&pulse, latch)
             .share()
             .expect("owned SharedPulse and owned latch are shareable");
@@ -394,7 +419,7 @@ mod view_tests;
 mod tests {
     extern crate std;
     use super::*;
-    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::sync::atomic::AtomicUsize;
     use std::sync::{Arc, Barrier};
 
     #[test]
@@ -415,13 +440,13 @@ mod tests {
             }
         }
         let calls = Arc::new(AtomicUsize::new(0));
-        let pulse = Arc::new(LatchedStop {
-            source: SharedPulse::new(how_far::StopOnly::new(Race {
-                calls: calls.clone(),
-                entered: Barrier::new(2),
-            })),
-            reason: spin::Once::new(),
-        });
+        let source = Race {
+            calls: calls.clone(),
+            entered: Barrier::new(2),
+        };
+        let pulse = Arc::new(LatchedStop::new(SharedPulse::new(how_far::StopOnly::new(
+            source,
+        ))));
         let a = pulse.clone();
         let b = pulse.clone();
         let a = std::thread::spawn(move || a.check());
@@ -432,5 +457,44 @@ mod tests {
             assert_eq!(pulse.check(), Err(reason));
         }
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn collection_stop_wins_over_an_in_flight_successful_check() {
+        struct PausedCheck {
+            calls: AtomicUsize,
+            gate: Arc<Barrier>,
+            reason: StopReason,
+        }
+        impl Stop for PausedCheck {
+            fn check(&self) -> Result<(), StopReason> {
+                if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                    self.gate.wait();
+                    self.gate.wait();
+                    Ok(())
+                } else {
+                    Err(self.reason)
+                }
+            }
+        }
+
+        for reason in [StopReason::Cancelled, StopReason::TimedOut] {
+            let gate = Arc::new(Barrier::new(2));
+            let source = PausedCheck {
+                calls: AtomicUsize::new(0),
+                gate: gate.clone(),
+                reason,
+            };
+            let pulse = LatchedStop::new(SharedPulse::new(how_far::StopOnly::new(source)));
+            std::thread::scope(|scope| {
+                let pending = scope.spawn(|| pulse.check());
+                gate.wait();
+                let stopped = pulse.check();
+                gate.wait();
+                assert_eq!(stopped, Err(reason));
+                assert_eq!(pending.join().unwrap(), Err(reason));
+            });
+            assert_eq!(pulse.check(), Err(reason));
+        }
     }
 }

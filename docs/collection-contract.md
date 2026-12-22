@@ -283,9 +283,10 @@ without qualified evidence still refuses through policy.
 `CollectionOperationError` records the stage and bounded prior decisions.
 Default formatting excludes arbitrary backend/callback payloads. Explicit
 `Error::source` or `zencodec::find_cause` inspection retrieves them, including
-an existing `whereat` trace. The portable latch stores `StopReason` intact;
-it does not encode today's variants into a closed integer table. No application
-callback executes while the once cell is being initialized.
+an existing `whereat` trace. A single `AtomicU8` records the first cancellation
+or timeout. Concurrent checks return the winning reason even if their own
+callback returned success while another check recorded the stop. The latch
+treats any unrecognized future `StopReason` as `Cancelled`.
 
 Use `error.error().stop_reason()` to inspect the first reason observed by the
 operation's shared token. This works across native, policy and wrapper failures,

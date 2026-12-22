@@ -1089,7 +1089,6 @@ dependencies = [
  "bytemuck",
  "enough",
  "how-far",
- "spin",
  "whereat",
  "zenpixels",
 ]
