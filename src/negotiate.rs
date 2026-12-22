@@ -412,7 +412,15 @@ fn sane_requested_reduction(
         return false;
     }
     if is_hdr_source(source) {
-        if effective_channel_bits(source) > 8 && effective_channel_bits(candidate) <= 8 {
+        // An existing 8-bit lane must not hide a reduction on a deeper lane.
+        // Match logical colors even when the requested storage swaps R and B.
+        let colors = source
+            .order()
+            .color_channels()
+            .max(candidate.order().color_channels());
+        if (0..usize::from(colors))
+            .any(|i| color_bits(source, i) > 8 && color_bits(candidate, i) <= 8)
+        {
             return false;
         }
         if !candidate.layout().sample().is_float()

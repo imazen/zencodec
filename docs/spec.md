@@ -1331,6 +1331,53 @@ decode offers only compatible layouts and verifies the result. Unresolved
 source color and controlled streams use native output. Use
 `require_pixel_format` when only an exact match is acceptable.
 
+#### Choosing a decode request
+
+| Caller intent | Request | If the codec cannot deliver it |
+|---|---|---|
+| Keep native output | `&[]` or default options | Propagate decode errors |
+| Prefer a lossless storage change | `prefer_layouts` | Keep native output |
+| Allow a codec to reduce precision | `prefer_pixel_formats` or a raw list | Inspect the actual format |
+| Require an exact interpretation | `require_pixel_format` | Return an error on mismatch |
+
+An RGBA8 layout can hold an RGB8 image with alpha 255. Both `Opaque` and
+`Straight` with all alpha bytes 255 satisfy this layout preference. Only
+`Straight` matches an exact request for `PixelFormat::RGBA8_SRGB`.
+
+#### Lossless negotiation
+
+Check each logical component before ranking candidates. Use concrete formats
+when the destination has fixed color. Use layout templates only when the codec
+can carry the source interpretation through conversion and output.
+
+| Change | Condition for lossless admission |
+|---|---|
+| RGB to BGR or RGBA to BGRA | Preserve each color code and any live alpha |
+| Add an alpha channel | Fill it to full opacity, including for premultiplied output |
+| Remove alpha or change its association | Alpha is known opaque or the slot is unused padding |
+| RGB to gray | Compatible interpretation and image-wide grayscale evidence |
+| Gray to RGB | Replicate neutral samples with compatible color signaling |
+| U8 to full-range U16 | Preserve every code, e.g. multiply by 257 |
+| RGB565 to RGB555 | Refuse because green loses one bit |
+| RGBA8 to RGB10A2 | Require opacity evidence because alpha shrinks |
+| Change integer signedness, primaries or transfer | Requires a separate mapping or transform |
+
+For requested reductions, the HDR guard applies to each color independently.
+For example, PQ 10/10/8 to 8/8/8 would narrow red and green to eight bits.
+An explicit RGB8 preference cannot authorize that conversion.
+
+| Planar change | Lossless decision |
+|---|---|
+| I420 to NV12 | Allow identical precision, sampling and siting for each role |
+| 4:2:0 to 4:4:4 | Allow widening when the implementation preserves source samples |
+| 4:4:4 to 4:2:0 or changed subsampled siting | Requires explicit reduction policy |
+| Y16/Cb8/Cr8 to Y8/Cb8/Cr8 | Refuse because luma narrows |
+| Drop an alpha plane or change integer signedness | Neither planar policy authorizes this |
+
+Negotiation establishes representability. The codec must implement the route
+and produce the promised samples. Use the testkit's
+`check_lossless_rgb_samples` to compare native and negotiated packed RGB rows.
+
 ### `Decode` (single-image decode, returns owned pixels)
 
 ```rust

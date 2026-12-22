@@ -6,14 +6,14 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 181 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 182 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 4
 #   pub types (struct/enum/trait/alias)        34
 #   pub consts/statics                          8
-#   free functions                             45
+#   free functions                             46
 #   inherent methods                           13
 #   struct fields                              15
 #   enum variants                              27
@@ -22,12 +22,12 @@
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                           94
+#   (root)                           95
 #   http                             22
 #   pulse                             9
 #   reference                        21
 
-## items (141 lines)
+## items (142 lines)
 
 pub mod zencodec_testkit
 pub mod http
@@ -155,6 +155,7 @@ pub fn check_incremental_decoder<F, O>(F, O, &[u8]) -> Conformance where F: core
 pub fn check_inventory<D>(D, &[u8]) -> Conformance where D: zencodec::traits::decoding::DecoderConfig
 pub fn check_inventory_dispatch<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8]) -> Conformance
 pub fn check_inventory_input_limit<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8]) -> Conformance
+pub fn check_lossless_rgb_samples(zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>) -> Conformance
 pub fn check_metadata_inspector<E: core::fmt::Display>(&[u8], &zencodec::metadata::Metadata, impl core::ops::function::FnOnce(&[u8]) -> core::result::Result<zencodec::metadata::Metadata, E>) -> Conformance
 pub fn check_metadata_no_leak<E, D>(E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
 pub fn check_metadata_retained(&zencodec::metadata::Metadata, &zencodec::metadata::Metadata) -> Conformance

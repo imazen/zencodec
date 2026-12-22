@@ -183,3 +183,45 @@ fn layout_only_reduction_reports_loss_and_gray_expansion_uses_real_color() {
         Some(PixelFormat::RGB8_SRGB)
     );
 }
+
+#[test]
+fn requested_hdr_reduction_checks_each_logical_color_channel() {
+    use zencodec::decode::{negotiate_decode_target, negotiate_pixel_format_from_source};
+    use zenpixels::BitPacking;
+    let pq = PixelFormat::RGB16_BT2100_PQ.color().clone();
+    let rgb8 = PixelFormat::new(SampleLayout::RGB8, pq.clone()).unwrap();
+    let packed = |order, bits| {
+        let layout = SampleLayout::new(SampleType::U32, order)
+            .try_with_packing(BitPacking::Bitfields {
+                bits,
+                shifts: [0, 10, 20, 0],
+            })
+            .unwrap();
+        PixelFormat::new(layout, pq.clone()).unwrap()
+    };
+    for bits in [[10, 10, 8, 0], [8, 10, 10, 0], [10, 8, 10, 0]] {
+        let src = packed(ChannelOrder::Rgb, bits);
+        let preferred = core::slice::from_ref(&rgb8);
+        let available = [rgb8.clone(), src.clone()];
+        let selected = negotiate_pixel_format_from_source(&src, preferred, &available).unwrap();
+        assert_eq!(selected.spec, &src);
+        assert!(!selected.matched_preference);
+        assert!(selected.lossless);
+        assert!(
+            negotiate_decode_target(
+                &src,
+                preferred,
+                &available,
+                SampleClaims::NONE,
+                DecodeNegotiationPolicy::PreferLosslessThenRequested,
+            )
+            .is_none()
+        );
+    }
+    // The eight-bit channel is already eight bits. Only green narrows, to nine.
+    let src = packed(ChannelOrder::Rgb, [10, 10, 8, 0]);
+    let bgr = [packed(ChannelOrder::Bgr, [8, 9, 10, 0])];
+    let selected = negotiate_pixel_format_from_source(&src, &bgr, &bgr).unwrap();
+    assert!(selected.matched_preference);
+    assert!(!selected.lossless);
+}
