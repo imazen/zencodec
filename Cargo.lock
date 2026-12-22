@@ -1414,7 +1414,6 @@ dependencies = [
  "how-far",
  "moxcms",
  "rayon",
- "spin",
  "thiserror 2.0.21",
  "tokio",
  "walkdir",
