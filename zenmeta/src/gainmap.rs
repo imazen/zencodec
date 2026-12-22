@@ -417,6 +417,67 @@ impl IsoGainMapRecord {
         Ok(metadata)
     }
 
+    /// Validate and project to [`zenpixels::GainMapMetadata`], requiring exact
+    /// numerical equality with every input field and consistent direction flags.
+    ///
+    /// Like [`to_metadata`](Self::to_metadata), checks for finite values,
+    /// positive gamma, `min <= max`, non-negative distinct headrooms, and ISO
+    /// 21496-1 wire representability. Unlike `to_metadata`, this method also
+    /// rejects:
+    ///
+    /// - Any field whose projected ISO 21496-1 rational fraction does not
+    ///   round-trip back to the exact input `f64` value (`input != projected.to_f64()`).
+    /// - Any contradiction between [`backward_direction`](Self::backward_direction)
+    ///   and the headroom ordering in either direction (`backward_direction == true`
+    ///   requires `base_hdr_headroom > alternate_hdr_headroom`, and
+    ///   `backward_direction == false` requires `base_hdr_headroom < alternate_hdr_headroom`).
+    pub fn to_valid_metadata(&self) -> Result<GainMapMetadata, GainMapParseError> {
+        let metadata = self.to_metadata()?;
+        if self.base_hdr_headroom != metadata.base_hdr_headroom().to_f64() {
+            return Err(GainMapParseError::UnrepresentableValue {
+                field: "base_hdr_headroom",
+            });
+        }
+        if self.alternate_hdr_headroom != metadata.alternate_hdr_headroom().to_f64() {
+            return Err(GainMapParseError::UnrepresentableValue {
+                field: "alternate_hdr_headroom",
+            });
+        }
+        for (c, ch) in self.channels.iter().enumerate() {
+            let projected = metadata.channel(c);
+            for (field, input, decoded) in [
+                ("gain_map_min", ch.min, projected.min_gain_stops().to_f64()),
+                ("gain_map_max", ch.max, projected.max_gain_stops().to_f64()),
+                ("gamma", ch.gamma, projected.gamma().to_f64()),
+                (
+                    "base_offset",
+                    ch.base_offset,
+                    projected.base_offset().to_f64(),
+                ),
+                (
+                    "alternate_offset",
+                    ch.alternate_offset,
+                    projected.alternate_offset().to_f64(),
+                ),
+            ] {
+                if input != decoded {
+                    return Err(GainMapParseError::UnrepresentableValue { field });
+                }
+            }
+        }
+        let expected_direction = if self.backward_direction {
+            GainMapDirection::Reverse
+        } else {
+            GainMapDirection::Forward
+        };
+        if metadata.direction() != Some(expected_direction) {
+            return Err(GainMapParseError::UnrepresentableValue {
+                field: "backward_direction",
+            });
+        }
+        Ok(metadata)
+    }
+
     /// Derive direction from headroom comparison.
     pub fn direction(&self) -> GainMapDirection {
         if self.base_hdr_headroom > self.alternate_hdr_headroom {
@@ -2546,5 +2607,182 @@ mod tests {
         assert_eq!(Iso21496Format::AvifTmap as u8, 1);
         assert_eq!(Iso21496Format::JxlJhgm as u8, 2);
         assert_eq!(Iso21496Format::JpegApp2BodyWithUrn as u8, 3);
+    }
+
+    // --- IsoGainMapRecord::to_valid_metadata ---
+
+    #[test]
+    fn to_valid_metadata_accepts_valid_forward_reverse_and_multichannel() {
+        // Forward single-channel (SDR base -> HDR alternate).
+        let forward = IsoGainMapRecord {
+            base_hdr_headroom: 0.0,
+            alternate_hdr_headroom: 2.0,
+            channels: [IsoGainMapChannel {
+                min: -0.5,
+                max: 2.0,
+                gamma: 1.0,
+                base_offset: 1.0 / 64.0,
+                alternate_offset: 1.0 / 64.0,
+            }; 3],
+            ..Default::default()
+        };
+        let meta = forward.to_valid_metadata().expect("valid forward record");
+        assert_eq!(meta.direction(), Some(GainMapDirection::Forward));
+        assert_eq!(meta.base_hdr_headroom().to_f64(), 0.0);
+        assert_eq!(meta.alternate_hdr_headroom().to_f64(), 2.0);
+        assert_eq!(meta.channel(0).min_gain_stops().to_f64(), -0.5);
+        assert_eq!(meta.channel(0).max_gain_stops().to_f64(), 2.0);
+
+        // Reverse single-channel (HDR base -> SDR alternate).
+        let mut reverse = forward.clone();
+        reverse.base_hdr_headroom = 2.5;
+        reverse.alternate_hdr_headroom = 0.0;
+        reverse.backward_direction = true;
+        let meta_rev = reverse.to_valid_metadata().expect("valid reverse record");
+        assert_eq!(meta_rev.direction(), Some(GainMapDirection::Reverse));
+        assert_eq!(meta_rev.backward_direction(), Some(true));
+
+        // Multichannel forward record.
+        let mut multi = forward;
+        multi.channels[1].max = 1.5;
+        multi.channels[2].gamma = 1.25;
+        let meta_multi = multi
+            .to_valid_metadata()
+            .expect("valid multichannel record");
+        assert!(meta_multi.channels().is_multichannel());
+        assert_eq!(meta_multi.channel(1).max_gain_stops().to_f64(), 1.5);
+        assert_eq!(meta_multi.channel(2).gamma().to_f64(), 1.25);
+    }
+
+    #[test]
+    fn to_valid_metadata_rejects_nan_inf_gamma_inverted_bounds_and_headrooms() {
+        let valid = || IsoGainMapRecord {
+            alternate_hdr_headroom: 2.0,
+            channels: [IsoGainMapChannel {
+                min: 0.0,
+                max: 2.0,
+                gamma: 1.0,
+                base_offset: 1.0 / 64.0,
+                alternate_offset: 1.0 / 64.0,
+            }; 3],
+            ..Default::default()
+        };
+
+        let mut r = valid();
+        r.base_hdr_headroom = f64::NAN;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::NonFiniteValue {
+                field: "base_hdr_headroom"
+            })
+        ));
+
+        let mut r = valid();
+        r.alternate_hdr_headroom = f64::INFINITY;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::NonFiniteValue {
+                field: "alternate_hdr_headroom"
+            })
+        ));
+
+        let mut r = valid();
+        r.base_hdr_headroom = -1.0;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::UnrepresentableValue {
+                field: "base_hdr_headroom"
+            })
+        ));
+
+        let mut r = valid();
+        r.base_hdr_headroom = 1.0;
+        r.alternate_hdr_headroom = 1.0;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::UnrepresentableValue { .. })
+        ));
+
+        for bad_gamma in [0.0, -1.0, f64::NAN, f64::NEG_INFINITY] {
+            let mut r = valid();
+            r.channels[1].gamma = bad_gamma;
+            assert!(matches!(
+                r.to_valid_metadata(),
+                Err(GainMapParseError::InvalidGamma { channel: 1, .. })
+            ));
+        }
+
+        let mut r = valid();
+        r.channels[2].min = 3.0;
+        r.channels[2].max = 1.0;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::MinExceedsMax { channel: 2, .. })
+        ));
+
+        let mut r = valid();
+        r.channels[0].base_offset = f64::NAN;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::NonFiniteValue {
+                field: "base_offset"
+            })
+        ));
+        let mut r = valid();
+        r.channels[0].alternate_offset = f64::INFINITY;
+        assert!(matches!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::NonFiniteValue {
+                field: "alternate_offset"
+            })
+        ));
+    }
+
+    #[test]
+    fn to_valid_metadata_rejects_inexact_projection_and_direction_conflict() {
+        let r = IsoGainMapRecord {
+            alternate_hdr_headroom: 2.0,
+            channels: [IsoGainMapChannel {
+                min: 0.0,
+                max: 1.0 + f64::EPSILON,
+                gamma: 1.0,
+                base_offset: 1.0 / 64.0,
+                alternate_offset: 1.0 / 64.0,
+            }; 3],
+            ..Default::default()
+        };
+        assert!(r.to_metadata().is_ok());
+        assert_eq!(
+            r.to_valid_metadata(),
+            Err(GainMapParseError::UnrepresentableValue {
+                field: "gain_map_max"
+            })
+        );
+
+        let conflict_false = IsoGainMapRecord {
+            base_hdr_headroom: 2.0,
+            alternate_hdr_headroom: 0.0,
+            backward_direction: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            conflict_false.to_valid_metadata(),
+            Err(GainMapParseError::UnrepresentableValue {
+                field: "backward_direction"
+            })
+        );
+
+        let conflict_true = IsoGainMapRecord {
+            base_hdr_headroom: 0.0,
+            alternate_hdr_headroom: 2.0,
+            backward_direction: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            conflict_true.to_valid_metadata(),
+            Err(GainMapParseError::UnrepresentableValue {
+                field: "backward_direction"
+            })
+        );
     }
 }

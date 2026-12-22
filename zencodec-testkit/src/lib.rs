@@ -68,6 +68,15 @@
 //!   does (the allowed/denied category policy is documented on
 //!   [`check_decode_truncation_series`]).
 //!
+//! - [`check_row_encoder_contract`] — verifies [`RowEncoder`] startup admission,
+//!   strided & uneven-strip invariance, `push_rows_in_place`, geometry/format/overflow/under-push
+//!   refusal (fail-closed), orientation display preservation, and typed/erased parity.
+//! - [`check_animation_encoder_contract`] — verifies [`AnimationFrameEncoder`]
+//!   `begin` lifecycle (for both `AT_FINISH` and streaming encoders), empty-finish and
+//!   frame-count refusal, canvas geometry/format consistency with and without `begin`,
+//!   strided-frame parity, cancellation & `max_frames` limits, orientation display
+//!   preservation, and typed/erased parity.
+//!
 //! [`check_all`] runs the default subset. Fixture-driven and opt-in checks
 //! require separate calls; passing the subset is not complete certification.
 //!
@@ -118,6 +127,7 @@ use zenpixels::{
 
 mod adversarial;
 mod contracts;
+mod encode_contracts;
 mod metadata_retention;
 pub use adversarial::{
     DisplayFrameCase, ExpectedError, PrefixCase, PrefixOutcome, TimingCase,
@@ -138,6 +148,7 @@ pub use contracts::{
     check_inventory_input_limit, check_metadata_rewrite, check_read_at_contract,
     check_seekable_capability_honesty,
 };
+pub use encode_contracts::{check_animation_encoder_contract, check_row_encoder_contract};
 
 #[cfg(test)]
 pub(crate) use minimal::{MinimalDecoderConfig, MinimalEncoderConfig};
@@ -1367,46 +1378,44 @@ where
         else {
             continue;
         };
-        let Some(lag) = drained.timing.lag_frames() else {
-            if drained.points.iter().any(|&(_, n)| n > 0) {
-                return Err(fail(
-                    CHECK,
-                    format!("{label}: pending_output returned bytes but begin reported AT_FINISH"),
-                ));
-            }
-            continue;
-        };
-        if declare.is_some() && lag >= count {
-            return Err(fail(
-                CHECK,
-                format!(
-                    "{label}: begin reported a lag of {lag} frames for {count} frames: \
-                     an encoder that holds every frame reports AT_FINISH"
-                ),
-            ));
-        }
-        if count <= lag + 1 {
-            return Err(fail(
-                CHECK,
-                format!(
-                    "{count} frames cannot verify a lag of {lag} frames: supply more than {}",
-                    lag + 1
-                ),
-            ));
-        }
-        let points = &drained.points[..drained.points.len() - 1];
-        for (i, &(n, bytes)) in points.iter().enumerate() {
-            if let Some(&(later, more)) = points[i + 1..].iter().find(|&&(m, _)| m > n + lag)
-                && more <= bytes
-            {
+        if let Some(lag) = drained.timing.lag_frames() {
+            if declare.is_some() && lag >= count {
                 return Err(fail(
                     CHECK,
                     format!(
-                        "{label}: begin reported a lag of {lag} frames, but from {n} to \
-                         {later} frames pushed no bytes became pending"
+                        "{label}: begin reported a lag of {lag} frames for {count} frames: \
+                         an encoder that holds every frame reports AT_FINISH"
                     ),
                 ));
             }
+            if count <= lag + 1 {
+                return Err(fail(
+                    CHECK,
+                    format!(
+                        "{count} frames cannot verify a lag of {lag} frames: supply more than {}",
+                        lag + 1
+                    ),
+                ));
+            }
+            let points = &drained.points[..drained.points.len() - 1];
+            for (i, &(n, bytes)) in points.iter().enumerate() {
+                if let Some(&(later, more)) = points[i + 1..].iter().find(|&&(m, _)| m > n + lag)
+                    && more <= bytes
+                {
+                    return Err(fail(
+                        CHECK,
+                        format!(
+                            "{label}: begin reported a lag of {lag} frames, but from {n} to \
+                             {later} frames pushed no bytes became pending"
+                        ),
+                    ));
+                }
+            }
+        } else if drained.points.iter().any(|&(_, n)| n > 0) {
+            return Err(fail(
+                CHECK,
+                format!("{label}: pending_output returned bytes but begin reported AT_FINISH"),
+            ));
         }
         for (name, drain) in [("undrained", Drain::Never), ("take_output", Drain::Take)] {
             let other = run(declare, drain)
@@ -4206,6 +4215,7 @@ where
     check_metadata_no_leak(enc.clone(), dec.clone(), &img)?;
     check_capability_honesty(enc.clone(), dec.clone(), &img)?;
     check_streaming_output_honesty(enc.clone(), dec.clone(), &streaming_check_image(&enc))?;
+    encode_contracts::check_row_encoder_typed(&enc, &dec, &img)?;
     check_fidelity_honesty(enc.clone(), dec.clone(), &img)?;
     check_color_context_consistency(enc.clone(), dec.clone(), &img)?;
     check_color_authority_spec(enc.clone(), dec.clone(), &img)?;
@@ -4224,6 +4234,7 @@ where
         TestImage::rgba8_gradient_seeded(24, 16, 120),
     ];
     check_animation_cross_path_equivalence(enc.clone(), dec.clone(), &frames)?;
+    encode_contracts::check_animation_encoder_typed(&enc, &dec, &frames)?;
     check_animation_streaming_output_honesty(enc.clone(), dec, &animation_streaming_frames(&enc))?;
     Ok(())
 }
