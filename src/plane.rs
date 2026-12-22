@@ -42,7 +42,7 @@ pub enum PlanarNegotiationPolicy {
     LosslessOnly,
     /// Prefer lossless matches first; if none matches, allow requested bit-depth or chroma
     /// subsampling reductions within the same color family while still refusing silent
-    /// alpha-plane removal.
+    /// alpha-plane removal. Neither policy remaps signed and unsigned integers.
     AllowRequestedReduction,
 }
 
@@ -213,6 +213,9 @@ fn compare_components(
         // A layout-wide minimum hides precision loss on every other channel.
         for &component in components {
             let dst = component_format(cand, component)?;
+            if crate::sample::changes_integer_signedness(src.sample(), dst.sample()) {
+                return None;
+            }
             let (sh, sv) = src.subsampling_divisors();
             let (dh, dv) = dst.subsampling_divisors();
             changes.subsampling_narrows |= dh > sh || dv > sv;
@@ -615,6 +618,31 @@ mod tests {
                 assert_eq!(reduced.kind, PlanarMatchKind::LossyAdapt);
                 let wider = negotiate_planar_layout(&dst, core::slice::from_ref(&src)).unwrap();
                 assert_eq!(wider.kind, PlanarMatchKind::LosslessWiden);
+            }
+        }
+    }
+
+    #[test]
+    fn integer_signedness_changes_require_an_explicit_mapping() {
+        use SampleType::{F32, I16, U8, U16};
+        for (from, to) in [(I16, U16), (U16, I16), (U8, I16)] {
+            for y in [U8, F32] {
+                let native = mixed_420(y, from, U8);
+                let changed = mixed_420(y, to, U8);
+                for policy in [
+                    PlanarNegotiationPolicy::LosslessOnly,
+                    PlanarNegotiationPolicy::AllowRequestedReduction,
+                ] {
+                    assert!(
+                        negotiate_planar_layout_with_policy(
+                            &native,
+                            core::slice::from_ref(&changed),
+                            policy,
+                        )
+                        .is_none(),
+                        "{from:?} to {to:?} with {y:?} luma under {policy:?}"
+                    );
+                }
             }
         }
     }
