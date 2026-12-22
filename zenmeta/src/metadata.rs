@@ -12,13 +12,17 @@ use zencodec::{Metadata, MetadataPolicy, Orientation};
 use crate::exif::Exif;
 
 /// Apply a retention [`MetadataPolicy`] to an extracted [`Metadata`] record and
-/// reconcile its embedded EXIF orientation tag to match `out.orientation`.
+/// reconcile its embedded EXIF and XMP orientation tags to match
+/// `out.orientation`.
 ///
 /// - **ICC** is three-way ([`IccRetention`]): keep as-is, keep only when not a
 ///   redundant sRGB profile, or drop.
 /// - **EXIF** is pruned by category via `ExifPolicy` and reconciled to
 ///   `out.orientation` in a single parse (zero-copy `Arc` clone when nothing is
 ///   dropped and orientation already matches).
+/// - **XMP** rewrites any non-identity `tiff:Orientation` (`2`–`8`) to `1`
+///   without changing packet length when `out.orientation == Orientation::Identity`
+///   (zero-copy `Arc` clone otherwise or when already identity/absent).
 /// - **Gain-map callers** should use [`crate::display::filter_for_gain_map`] to
 ///   validate rendering dependencies as well.
 #[must_use]
@@ -54,7 +58,15 @@ pub fn filter(metadata: &Metadata, policy: &MetadataPolicy) -> Metadata {
         out.diffuse_white = metadata.diffuse_white;
     }
     if f.xmp.keeps() {
-        out.xmp = metadata.xmp.clone();
+        out.xmp = metadata.xmp.as_ref().map(|src| {
+            if out.orientation == Orientation::Identity
+                && let Some(rewritten) = reset_xmp_orientation_to_identity(src)
+            {
+                Arc::from(rewritten)
+            } else {
+                src.clone()
+            }
+        });
     }
 
     out.exif = metadata.exif.as_ref().and_then(|src| {
@@ -63,6 +75,93 @@ pub fn filter(metadata: &Metadata, policy: &MetadataPolicy) -> Metadata {
             Cow::Owned(v) => Some(Arc::from(v)),
         }
     });
+    out
+}
+
+/// Rewrite every single-digit `tiff:Orientation` value (`2`–`8`) in an XMP
+/// packet to `1`, handling both XML attribute (`tiff:Orientation="6"`,
+/// `tiff:Orientation='3'`) and element (`<tiff:Orientation>6</tiff:Orientation>`)
+/// forms while preserving exact packet length and every other byte verbatim.
+///
+/// Returns `None` without allocating when there is nothing to rewrite.
+fn reset_xmp_orientation_to_identity(xmp: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+    const NAME: &[u8] = b"tiff:Orientation";
+    let mut out: Option<alloc::vec::Vec<u8>> = None;
+    let mut i = 0;
+
+    let skip_ws = |j: &mut usize, b: &[u8]| {
+        while *j < b.len() && b[*j].is_ascii_whitespace() {
+            *j += 1;
+        }
+    };
+
+    while let Some(at) = xmp[i..].windows(NAME.len()).position(|w| w == NAME) {
+        let start = i + at;
+        let mut j = start + NAME.len();
+        i = j;
+
+        let prev = start.checked_sub(1).and_then(|p| xmp.get(p).copied());
+        skip_ws(&mut j, xmp);
+
+        let digit = match xmp.get(j) {
+            // Attribute form: `<... tiff:Orientation="6" ...>` or `'6'`.
+            Some(b'=') => {
+                if !matches!(prev, None | Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                    continue;
+                }
+                j += 1;
+                skip_ws(&mut j, xmp);
+                let Some(&quote @ (b'"' | b'\'')) = xmp.get(j) else {
+                    continue;
+                };
+                j += 1;
+                skip_ws(&mut j, xmp);
+                let d = j;
+                if d >= xmp.len() {
+                    continue;
+                }
+                j += 1;
+                skip_ws(&mut j, xmp);
+                if xmp.get(j) != Some(&quote) {
+                    continue;
+                }
+                d
+            }
+            // Element form: `<tiff:Orientation>6</tiff:Orientation>`.
+            Some(b'>') => {
+                if prev != Some(b'<') {
+                    continue;
+                }
+                j += 1;
+                skip_ws(&mut j, xmp);
+                let d = j;
+                if d >= xmp.len() {
+                    continue;
+                }
+                j += 1;
+                skip_ws(&mut j, xmp);
+                if !xmp[j..].starts_with(b"</") {
+                    continue;
+                }
+                j += 2;
+                if !xmp[j..].starts_with(NAME) {
+                    continue;
+                }
+                j += NAME.len();
+                skip_ws(&mut j, xmp);
+                if xmp.get(j) != Some(&b'>') {
+                    continue;
+                }
+                d
+            }
+            _ => continue,
+        };
+
+        if matches!(xmp.get(digit), Some(b'2'..=b'8')) {
+            out.get_or_insert_with(|| xmp.to_vec())[digit] = b'1';
+        }
+    }
+
     out
 }
 
@@ -331,6 +430,83 @@ mod tests {
             MetadataPolicy::ColorAndRotation,
         ] {
             assert!(filter(&Metadata::none(), &p).is_empty());
+        }
+    }
+
+    #[test]
+    fn filter_reconciles_xmp_orientation_when_identity_and_preserves_when_kept() {
+        let attr = br#"<rdf:Description tiff:Orientation="6" tiff:Make="Acme"/>"#;
+        let single = b"<x tiff:Orientation = '3'/>";
+        let elem = b"<rdf:Description><tiff:Orientation> 8 </tiff:Orientation></rdf:Description>";
+
+        // When metadata.orientation == Identity (e.g. after pixel baking),
+        // retaining XMP reconciles stale `tiff:Orientation` to `1`.
+        let baked_meta = Metadata::none().with_xmp(attr.as_slice());
+        let out = filter(&baked_meta, &MetadataPolicy::Preserve);
+        assert_eq!(out.orientation, Orientation::Identity);
+        assert_eq!(
+            out.xmp.as_deref(),
+            Some(&br#"<rdf:Description tiff:Orientation="1" tiff:Make="Acme"/>"#[..])
+        );
+
+        let baked_single = Metadata::none().with_xmp(single.as_slice());
+        assert_eq!(
+            filter(&baked_single, &MetadataPolicy::Preserve)
+                .xmp
+                .as_deref(),
+            Some(&b"<x tiff:Orientation = '1'/>"[..])
+        );
+
+        let baked_elem = Metadata::none().with_xmp(elem.as_slice());
+        assert_eq!(
+            filter(&baked_elem, &MetadataPolicy::Preserve)
+                .xmp
+                .as_deref(),
+            Some(
+                &b"<rdf:Description><tiff:Orientation> 1 </tiff:Orientation></rdf:Description>"[..]
+            )
+        );
+
+        // When orientation is discarded by policy while XMP is kept, XMP is
+        // reconciled to `1`.
+        let drop_ori = MetadataFields::KEEP_ALL
+            .with_exif(ExifPolicy::KEEP_ALL.with_orientation(Retention::Discard));
+        let rot_meta = Metadata::none()
+            .with_orientation(Orientation::Rotate90)
+            .with_xmp(attr.as_slice());
+        let dropped = filter(&rot_meta, &MetadataPolicy::Custom(drop_ori));
+        assert_eq!(dropped.orientation, Orientation::Identity);
+        assert_eq!(
+            dropped.xmp.as_deref(),
+            Some(&br#"<rdf:Description tiff:Orientation="1" tiff:Make="Acme"/>"#[..])
+        );
+
+        // When non-identity orientation IS retained, XMP is kept verbatim (zero-copy).
+        let kept = filter(&rot_meta, &MetadataPolicy::Preserve);
+        assert_eq!(kept.orientation, Orientation::Rotate90);
+        assert!(Arc::ptr_eq(
+            rot_meta.xmp.as_ref().unwrap(),
+            kept.xmp.as_ref().unwrap()
+        ));
+
+        // Unchanged / non-matching XMP stays zero-copy.
+        for noop in [
+            &b""[..],
+            br#"<x tiff:Orientation="1"/>"#,
+            b"<tiff:Orientation>1</tiff:Orientation>",
+            br#"<x exif:PixelXDimension="6"/>"#,
+            b"tiff:Orientation",
+            br#"<x tiff:Orientation="16"/>"#,
+            br#"<x tiff:Orientation="9"/>"#,
+            br#"<x mytiff:Orientation="6"/>"#,
+            b"<tiff:Orientation>6</other:Orientation>",
+        ] {
+            let m = Metadata::none().with_xmp(noop);
+            let f = filter(&m, &MetadataPolicy::Preserve);
+            assert!(Arc::ptr_eq(
+                m.xmp.as_ref().unwrap(),
+                f.xmp.as_ref().unwrap()
+            ));
         }
     }
 }

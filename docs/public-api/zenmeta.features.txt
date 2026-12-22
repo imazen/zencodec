@@ -13,7 +13,7 @@
 #   pub types (struct/enum/trait/alias)        50
 #   pub consts/statics                         34
 #   free functions                             55
-#   inherent methods                          119
+#   inherent methods                          120
 #   struct fields                             128
 #   enum variants                              66
 #   re-exports                                  7
@@ -26,12 +26,12 @@
 #   apple                            40
 #   audit                            24
 #   bplist                           11
-#   gainmap                         119
+#   gainmap                         120
 #   ifd                             185
 #   rewrite                          21
 #   xmp                              67
 
-## items (444 lines)
+## items (445 lines)
 
 pub mod apple
 pub mod apple::compatibility
@@ -201,6 +201,7 @@ pub fn gainmap::IsoGainMapRecord::from_metadata(&zenpixels::color::GainMapMetada
 pub fn gainmap::IsoGainMapRecord::is_single_channel(&self) -> bool
 pub fn gainmap::IsoGainMapRecord::iso_channel_count(&self) -> core::option::Option<u8>
 pub fn gainmap::IsoGainMapRecord::to_metadata(&self) -> core::result::Result<zenpixels::color::GainMapMetadata, gainmap::GainMapParseError>
+pub fn gainmap::IsoGainMapRecord::to_valid_metadata(&self) -> core::result::Result<zenpixels::color::GainMapMetadata, gainmap::GainMapParseError>
 pub fn gainmap::IsoGainMapRecord::validate(&self) -> core::result::Result<(), gainmap::GainMapParseError>
 pub struct gainmap::UFraction
 pub gainmap::UFraction::denominator: u32

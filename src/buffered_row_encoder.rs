@@ -136,6 +136,7 @@ pub struct BufferedRowEncoder<E> {
     plan: EncodePlan,
     buf: PixelBuf,
     rows_pushed: u32,
+    failed: bool,
 }
 
 impl<E: fmt::Debug> fmt::Debug for BufferedRowEncoder<E> {
@@ -200,6 +201,7 @@ impl<E: Encoder> BufferedRowEncoder<E> {
                 .with_retention(InputRetention::FullFrame),
             buf,
             rows_pushed: 0,
+            failed: false,
         })
     }
 
@@ -221,62 +223,74 @@ impl<E: Encoder> RowEncoder for BufferedRowEncoder<E> {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
-        if rows.width() != self.declaration.width {
-            return Err(BufferedRowError::WidthMismatch {
-                expected: self.declaration.width,
-                actual: rows.width(),
-            });
-        }
-        if rows.format() != &self.declaration.pixel_format {
-            return Err(BufferedRowError::FormatMismatch {
-                expected: self.declaration.pixel_format.clone(),
-                actual: rows.format().clone(),
-            });
-        }
-        let h = rows.height();
-        let next = self
-            .rows_pushed
-            .checked_add(h)
-            .ok_or(BufferedRowError::RowCountMismatch {
-                expected: self.declaration.height,
-                actual: u32::MAX,
-            })?;
-        if next > self.declaration.height {
+        if self.failed {
             return Err(BufferedRowError::RowCountMismatch {
                 expected: self.declaration.height,
-                actual: next,
+                actual: self.rows_pushed,
             });
         }
-        if let Some(exact) = self.declaration.exact_depth {
-            for y in 0..h {
-                let row_view =
-                    rows.sub_rows(y, 1)
-                        .map_err(|_| BufferedRowError::RowCountMismatch {
-                            expected: self.declaration.height,
-                            actual: self.rows_pushed.saturating_add(y),
-                        })?;
-                if !exact
-                    .holds_for(&row_view)
-                    .map_err(BufferedRowError::ExactDepth)?
-                {
-                    return Err(BufferedRowError::ExactDepthContradiction {
-                        first_row: self.rows_pushed + y,
-                        claim: exact,
-                    });
+        let result = (|| {
+            if rows.width() != self.declaration.width {
+                return Err(BufferedRowError::WidthMismatch {
+                    expected: self.declaration.width,
+                    actual: rows.width(),
+                });
+            }
+            if rows.format() != &self.declaration.pixel_format {
+                return Err(BufferedRowError::FormatMismatch {
+                    expected: self.declaration.pixel_format.clone(),
+                    actual: rows.format().clone(),
+                });
+            }
+            let h = rows.height();
+            let next =
+                self.rows_pushed
+                    .checked_add(h)
+                    .ok_or(BufferedRowError::RowCountMismatch {
+                        expected: self.declaration.height,
+                        actual: u32::MAX,
+                    })?;
+            if next > self.declaration.height {
+                return Err(BufferedRowError::RowCountMismatch {
+                    expected: self.declaration.height,
+                    actual: next,
+                });
+            }
+            if let Some(exact) = self.declaration.exact_depth {
+                for y in 0..h {
+                    let row_view =
+                        rows.sub_rows(y, 1)
+                            .map_err(|_| BufferedRowError::RowCountMismatch {
+                                expected: self.declaration.height,
+                                actual: self.rows_pushed.saturating_add(y),
+                            })?;
+                    if !exact
+                        .holds_for(&row_view)
+                        .map_err(BufferedRowError::ExactDepth)?
+                    {
+                        return Err(BufferedRowError::ExactDepthContradiction {
+                            first_row: self.rows_pushed + y,
+                            claim: exact,
+                        });
+                    }
                 }
             }
+            let mut dst = self.buf.as_view_mut();
+            for y in 0..h {
+                dst.row_mut(self.rows_pushed + y)
+                    .copy_from_slice(rows.row(y));
+            }
+            self.rows_pushed = next;
+            Ok(())
+        })();
+        if result.is_err() {
+            self.failed = true;
         }
-        let mut dst = self.buf.as_view_mut();
-        for y in 0..h {
-            dst.row_mut(self.rows_pushed + y)
-                .copy_from_slice(rows.row(y));
-        }
-        self.rows_pushed = next;
-        Ok(())
+        result
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, Self::Error> {
-        if self.rows_pushed != self.declaration.height {
+        if self.failed || self.rows_pushed != self.declaration.height {
             return Err(BufferedRowError::RowCountMismatch {
                 expected: self.declaration.height,
                 actual: self.rows_pushed,
@@ -461,6 +475,15 @@ mod tests {
         assert!(matches!(
             err,
             BufferedRowError::ExactDepthContradiction { first_row: 1, .. }
+        ));
+        // Fail-closed: after an error, subsequent pushes and finish must refuse.
+        assert!(matches!(
+            enc2.push_rows(row.as_view()),
+            Err(BufferedRowError::RowCountMismatch { .. })
+        ));
+        assert!(matches!(
+            enc2.finish(),
+            Err(BufferedRowError::RowCountMismatch { .. })
         ));
     }
 

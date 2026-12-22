@@ -41,7 +41,7 @@
 
 use std::borrow::Cow;
 
-use enough::StopReason;
+use enough::{Stop as _, StopReason};
 use whereat::At;
 use zencodec::advanced::ImageFormatDefinition;
 use zencodec::animation::AnimationFrame;
@@ -903,6 +903,7 @@ impl EncoderConfig for ReferenceEncoderConfig {
             metadata: Metadata::none(),
             policy: EncodePolicy::none(),
             limits: ResourceLimits::none(),
+            pulse: None,
             loop_count: None,
             gain_map: None,
         }
@@ -914,6 +915,7 @@ pub struct RefEncodeJob {
     metadata: Metadata,
     policy: EncodePolicy,
     limits: ResourceLimits,
+    pulse: Option<SharedPulse>,
     loop_count: Option<u32>,
     gain_map: Option<GainMapWire>,
 }
@@ -928,7 +930,8 @@ impl EncodeJob for RefEncodeJob {
     type RowEnc = RefRowEnc;
     type AnimationFrameEnc = RefAnimEnc;
 
-    fn with_pulse(self, _stop: SharedPulse) -> Self {
+    fn with_pulse(mut self, stop: SharedPulse) -> Self {
+        self.pulse = Some(stop);
         self
     }
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
@@ -1013,13 +1016,29 @@ impl EncodeJob for RefEncodeJob {
         Ok(RefEnc {
             metadata,
             gain_map: self.gain_map,
+            limits: self.limits,
+            pulse: self.pulse,
         })
     }
 
     fn row_encoder(self, declaration: &EncodeDeclaration) -> Result<RefRowEnc, RefError> {
+        if let Some(p) = &self.pulse {
+            p.check()?;
+        }
         if declaration.width == 0 || declaration.height == 0 {
             return Err(RefError::Invalid("zero size".into()));
         }
+        declaration
+            .validate_format()
+            .map_err(|e| RefError::Invalid(e.to_string()))?;
+        declaration
+            .validate_exact_depth()
+            .map_err(|e| RefError::Invalid(e.to_string()))?;
+        if !DESCRIPTORS.contains(&declaration.pixel_format) {
+            return Err(RefError::Unsupported(UnsupportedOperation::PixelFormat));
+        }
+        self.limits
+            .check_dimensions(declaration.width, declaration.height)?;
         let metadata = apply_embed_policy(self.metadata, self.policy);
         let mut out = OutputBuffer::new();
         let file = out.vec_mut();
@@ -1033,6 +1052,7 @@ impl EncodeJob for RefEncodeJob {
             self.gain_map.as_ref(),
         )?;
         push_u32(file, 0); // duration
+        self.limits.check_output_size(out.pending().len() as u64)?;
         Ok(RefRowEnc {
             plan: EncodePlan::rows(OutputTiming::streaming(0)),
             out,
@@ -1040,6 +1060,10 @@ impl EncodeJob for RefEncodeJob {
             declared_height: declaration.height,
             rows: 0,
             desc: declaration.pixel_format.clone(),
+            limits: self.limits,
+            pulse: self.pulse,
+            sent: 0,
+            failed: false,
         })
     }
 
@@ -1048,9 +1072,13 @@ impl EncodeJob for RefEncodeJob {
         Ok(RefAnimEnc {
             metadata,
             gain_map: self.gain_map,
+            limits: self.limits,
+            job_pulse: self.pulse,
+            declared: None,
             frames: Vec::new(),
             timing: zencodec::animation::TimingQuantizer::new(1000, u32::MAX.into()).unwrap(),
             streaming: None,
+            sent: 0,
         })
     }
 }
@@ -1059,6 +1087,8 @@ impl EncodeJob for RefEncodeJob {
 pub struct RefEnc {
     metadata: Metadata,
     gain_map: Option<GainMapWire>,
+    limits: ResourceLimits,
+    pulse: Option<SharedPulse>,
 }
 
 impl Encoder for RefEnc {
@@ -1069,10 +1099,14 @@ impl Encoder for RefEnc {
     }
 
     fn encode(self, pixels: PixelView<'_>) -> Result<EncodeOutput, RefError> {
-        Ok(EncodeOutput::new(
-            encode_single(pixels, &self.metadata, self.gain_map.as_ref())?,
-            ImageFormat::Pnm,
-        ))
+        if let Some(p) = &self.pulse {
+            p.check()?;
+        }
+        self.limits
+            .check_dimensions(pixels.width(), pixels.height())?;
+        let data = encode_single(pixels, &self.metadata, self.gain_map.as_ref())?;
+        self.limits.check_output_size(data.len() as u64)?;
+        Ok(EncodeOutput::new(data, ImageFormat::Pnm))
     }
 }
 
@@ -1087,6 +1121,10 @@ pub struct RefRowEnc {
     declared_height: u32,
     rows: u32,
     desc: PixelFormat,
+    limits: ResourceLimits,
+    pulse: Option<SharedPulse>,
+    sent: u64,
+    failed: bool,
 }
 
 impl RowEncoder for RefRowEnc {
@@ -1105,44 +1143,78 @@ impl RowEncoder for RefRowEnc {
     }
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), RefError> {
-        if rows.width() != self.width || rows.format() != &self.desc {
+        if self.failed {
             return Err(RefError::Invalid(
-                "push_rows: width or format changed".into(),
+                "push_rows: encoder failed earlier".into(),
             ));
         }
-        if self.rows.saturating_add(rows.height()) > self.declared_height {
-            return Err(RefError::Invalid(format!(
-                "push_rows: more than the {} rows declared at row_encoder",
-                self.declared_height
-            )));
+        let res = (|| {
+            if let Some(p) = &self.pulse {
+                p.check()?;
+            }
+            if rows.width() != self.width || rows.format() != &self.desc {
+                return Err(RefError::Invalid(
+                    "push_rows: width or format changed".into(),
+                ));
+            }
+            let next = self
+                .rows
+                .checked_add(rows.height())
+                .ok_or_else(|| RefError::Invalid("push_rows: row count overflow".into()))?;
+            if next > self.declared_height {
+                return Err(RefError::Invalid(format!(
+                    "push_rows: more than the {} rows declared at row_encoder",
+                    self.declared_height
+                )));
+            }
+            let active = self.width as usize * self.desc.layout().bytes_per_pixel();
+            let dest = self.out.vec_mut();
+            for y in 0..rows.height() {
+                dest.extend_from_slice(&rows.row(y)[..active]);
+                self.rows += 1;
+            }
+            let total = self.sent.saturating_add(self.out.pending().len() as u64);
+            self.limits.check_output_size(total)?;
+            Ok(())
+        })();
+        if res.is_err() {
+            self.failed = true;
         }
-        let dest = self.out.vec_mut();
-        for y in 0..rows.height() {
-            dest.extend_from_slice(rows.row(y));
-            self.rows += 1;
-        }
-        Ok(())
+        res
     }
 
     fn pending_output(&self) -> &[u8] {
-        self.out.pending()
+        if self.failed { &[] } else { self.out.pending() }
     }
 
     fn consume_output(&mut self, n: usize) {
-        self.out.consume(n);
+        let take = n.min(self.out.pending().len());
+        self.sent = self.sent.saturating_add(take as u64);
+        self.out.consume(take);
     }
 
     fn take_output(&mut self, into: &mut Vec<u8>) {
+        self.sent = self.sent.saturating_add(self.out.pending().len() as u64);
         self.out.take_into(into);
     }
 
     fn finish_output(self) -> Result<OutputFinish<EncodeOutput>, RefError> {
+        if self.failed {
+            return Err(RefError::Invalid(
+                "finish_output: encoder failed earlier".into(),
+            ));
+        }
+        if let Some(p) = &self.pulse {
+            p.check()?;
+        }
         if self.rows != self.declared_height {
             return Err(RefError::Invalid(format!(
                 "finish_output: {} rows pushed, {} declared at row_encoder",
                 self.rows, self.declared_height
             )));
         }
+        let total = self.sent.saturating_add(self.out.pending().len() as u64);
+        self.limits.check_output_size(total)?;
         Ok(OutputFinish::forward(EncodeOutput::new(
             self.out.into_remaining(),
             ImageFormat::Pnm,
@@ -1160,53 +1232,97 @@ pub struct RefAnimEnc {
     timing: zencodec::animation::TimingQuantizer,
     metadata: Metadata,
     gain_map: Option<GainMapWire>,
+    limits: ResourceLimits,
+    job_pulse: Option<SharedPulse>,
+    declared: Option<(u32, u32, PixelFormat, Option<u32>)>,
     frames: Vec<(Vec<u8>, u32, u32, u32, PixelFormat)>, // bytes, w, h, dur, desc
     streaming: Option<RefAnimStream>,
+    sent: u64,
 }
 
-/// A streaming animation: what `begin` declared, and the file so far.
+/// A streaming animation: frame count and output buffer.
 struct RefAnimStream {
-    width: u32,
-    height: u32,
-    desc: PixelFormat,
     frame_count: u32,
     pushed: u32,
     out: OutputBuffer,
 }
 
 impl RefAnimEnc {
+    fn check_pulse(&self, stop: Option<&dyn zencodec::Pulse>) -> Result<(), RefError> {
+        if let Some(s) = stop {
+            s.check()?;
+        }
+        if let Some(p) = &self.job_pulse {
+            p.check()?;
+        }
+        Ok(())
+    }
+
     fn push_frame_ms(
         &mut self,
         pixels: PixelView<'_>,
         duration_ms: u32,
         stop: Option<&dyn zencodec::Pulse>,
     ) -> Result<(), RefError> {
-        if let Some(s) = stop {
-            s.check()?;
-        }
+        self.check_pulse(stop)?;
         let (w, h, desc) = (pixels.width(), pixels.height(), pixels.format().clone());
-        if let Some(st) = &mut self.streaming {
-            if (w, h, desc) != (st.width, st.height, st.desc.clone()) {
+        if w == 0 || h == 0 {
+            return Err(RefError::Invalid("zero size".into()));
+        }
+        if !DESCRIPTORS.contains(&desc) {
+            return Err(RefError::Unsupported(UnsupportedOperation::PixelFormat));
+        }
+        self.limits.check_dimensions(w, h)?;
+        let next_count = if let Some(st) = &self.streaming {
+            st.pushed.saturating_add(1)
+        } else {
+            (self.frames.len() as u32).saturating_add(1)
+        };
+        self.limits.check_frames(next_count)?;
+        if let Some((cw, ch, cdesc, ccount)) = &self.declared {
+            if &desc != cdesc {
                 return Err(RefError::Unsupported(UnsupportedOperation::PixelFormat));
             }
-            if st.pushed == st.frame_count {
+            if (w, h) != (*cw, *ch) {
+                return Err(RefError::Invalid(
+                    "push_frame: frame dimensions disagree with begin".into(),
+                ));
+            }
+            if let Some(fc) = ccount
+                && next_count > *fc
+            {
                 return Err(RefError::Invalid(format!(
-                    "push_frame: more than the {} frames declared at begin",
-                    st.frame_count
+                    "push_frame: more than the {fc} frames declared at begin"
                 )));
             }
+        } else if let Some((_, fw, fh, _, fdesc)) = self.frames.first() {
+            if &desc != fdesc {
+                return Err(RefError::Unsupported(UnsupportedOperation::PixelFormat));
+            }
+            if (w, h) != (*fw, *fh) {
+                return Err(RefError::Invalid(
+                    "push_frame: frame dimensions disagree with frame 0".into(),
+                ));
+            }
+        }
+        let active = w as usize * desc.layout().bytes_per_pixel();
+        if let Some(st) = &mut self.streaming {
+            let new_total = self
+                .sent
+                .saturating_add(st.out.pending().len() as u64)
+                .saturating_add(4 + (h as u64).saturating_mul(active as u64));
+            self.limits.check_output_size(new_total)?;
             let file = st.out.vec_mut();
             push_u32(file, duration_ms);
             for y in 0..h {
-                file.extend_from_slice(pixels.row(y));
+                file.extend_from_slice(&pixels.row(y)[..active]);
             }
             st.pushed += 1;
             return Ok(());
         }
-        let mut bytes =
-            Vec::with_capacity(w as usize * h as usize * desc.layout().bytes_per_pixel());
+        let mut bytes = Vec::with_capacity(h as usize * active);
         for y in 0..h {
-            bytes.extend_from_slice(pixels.row(y));
+            bytes.extend_from_slice(&pixels.row(y)[..active]);
         }
         self.frames.push((bytes, w, h, duration_ms, desc));
         Ok(())
@@ -1245,39 +1361,44 @@ impl AnimationFrameEncoder for RefAnimEnc {
         if !DESCRIPTORS.contains(&desc) {
             return Err(RefError::Unsupported(UnsupportedOperation::PixelFormat));
         }
-        if self.streaming.is_some() {
+        if self.declared.is_some() || self.streaming.is_some() {
             return Err(RefError::Invalid("begin called twice".into()));
         }
         if !self.frames.is_empty() {
             return Err(RefError::Invalid("begin after push_frame".into()));
         }
-        // The header carries the frame count: without one, nothing can be
-        // written before `finish`.
-        let Some(frame_count) = frame_count else {
-            return Ok(AnimationOutputTiming::AT_FINISH);
-        };
-        if frame_count == 0 {
-            return Err(RefError::Invalid("no frames".into()));
+        if width == 0 || height == 0 {
+            return Err(RefError::Invalid("zero size".into()));
         }
-        let mut out = OutputBuffer::new();
-        write_header(
-            out.vec_mut(),
-            width,
-            height,
-            frame_count,
-            desc.layout().bytes_per_pixel() as u8,
-            &self.metadata,
-            self.gain_map.as_ref(),
-        )?;
-        self.streaming = Some(RefAnimStream {
-            width,
-            height,
-            desc,
-            frame_count,
-            pushed: 0,
-            out,
-        });
-        Ok(AnimationOutputTiming::streaming(0))
+        self.limits.check_dimensions(width, height)?;
+        if let Some(fc) = frame_count {
+            if fc == 0 {
+                return Err(RefError::Invalid("no frames".into()));
+            }
+            self.limits.check_frames(fc)?;
+            let mut out = OutputBuffer::new();
+            write_header(
+                out.vec_mut(),
+                width,
+                height,
+                fc,
+                desc.layout().bytes_per_pixel() as u8,
+                &self.metadata,
+                self.gain_map.as_ref(),
+            )?;
+            self.limits.check_output_size(out.pending().len() as u64)?;
+            self.declared = Some((width, height, desc, Some(fc)));
+            self.streaming = Some(RefAnimStream {
+                frame_count: fc,
+                pushed: 0,
+                out,
+            });
+            return Ok(AnimationOutputTiming::streaming(0));
+        }
+        // The header carries the frame count: without one, nothing can be
+        // written before `finish`, but the declared canvas is still locked in.
+        self.declared = Some((width, height, desc, None));
+        Ok(AnimationOutputTiming::AT_FINISH)
     }
 
     fn pending_output(&self) -> &[u8] {
@@ -1286,12 +1407,15 @@ impl AnimationFrameEncoder for RefAnimEnc {
 
     fn consume_output(&mut self, n: usize) {
         if let Some(st) = &mut self.streaming {
-            st.out.consume(n);
+            let take = n.min(st.out.pending().len());
+            self.sent = self.sent.saturating_add(take as u64);
+            st.out.consume(take);
         }
     }
 
     fn take_output(&mut self, into: &mut Vec<u8>) {
         if let Some(st) = &mut self.streaming {
+            self.sent = self.sent.saturating_add(st.out.pending().len() as u64);
             st.out.take_into(into);
         }
     }
@@ -1311,9 +1435,7 @@ impl AnimationFrameEncoder for RefAnimEnc {
     }
 
     fn finish(self, stop: Option<&dyn zencodec::Pulse>) -> Result<EncodeOutput, RefError> {
-        if let Some(s) = stop {
-            s.check()?;
-        }
+        self.check_pulse(stop)?;
         if let Some(st) = self.streaming {
             if st.pushed != st.frame_count {
                 return Err(RefError::Invalid(format!(
@@ -1321,12 +1443,23 @@ impl AnimationFrameEncoder for RefAnimEnc {
                     st.pushed, st.frame_count
                 )));
             }
+            let total = self.sent.saturating_add(st.out.pending().len() as u64);
+            self.limits.check_output_size(total)?;
             return Ok(EncodeOutput::new(st.out.into_remaining(), ImageFormat::Pnm));
         }
         let (first_bytes, w, h, _, desc) = self
             .frames
             .first()
             .ok_or_else(|| RefError::Invalid("no frames".into()))?;
+        if let Some((_, _, _, Some(fc))) = self.declared
+            && self.frames.len() as u32 != fc
+        {
+            return Err(RefError::Invalid(format!(
+                "finish: {} frames pushed, {} declared at begin",
+                self.frames.len(),
+                fc
+            )));
+        }
         let bpp = desc.layout().bytes_per_pixel() as u8;
         let mut out = Vec::new();
         write_header(
@@ -1344,6 +1477,7 @@ impl AnimationFrameEncoder for RefAnimEnc {
             push_u32(&mut out, *dur);
             out.extend_from_slice(bytes);
         }
+        self.limits.check_output_size(out.len() as u64)?;
         Ok(EncodeOutput::new(out, ImageFormat::Pnm))
     }
 }

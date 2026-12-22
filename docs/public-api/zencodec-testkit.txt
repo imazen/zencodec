@@ -6,28 +6,28 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 175 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 181 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 4
 #   pub types (struct/enum/trait/alias)        34
 #   pub consts/statics                          8
-#   free functions                             43
+#   free functions                             45
 #   inherent methods                           13
 #   struct fields                              15
 #   enum variants                              27
 #   trait roster entries (type × trait)        78
-#   auto-trait-complete types                  20
-#   auto-trait exceptions                       9
+#   auto-trait-complete types                  16
+#   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                           92
+#   (root)                           94
 #   http                             22
 #   pulse                             9
 #   reference                        21
 
-## items (139 lines)
+## items (141 lines)
 
 pub mod zencodec_testkit
 pub mod http
@@ -132,6 +132,7 @@ pub fn check_animation_cases<E, D>(E, D, bool, &[TimingCase<'_>]) -> Conformance
 pub fn check_animation_cross_path_equivalence<E, D>(E, D, &[TestImage]) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
 pub fn check_animation_delivery<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8], &[zenpixels::color::PixelFormat], zencodec::orientation::OrientationHint, core::option::Option<u32>, &[DisplayFrameCase<'_>]) -> Conformance
 pub fn check_animation_durations<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8], &[zencodec::animation::FrameDuration]) -> Conformance
+pub fn check_animation_encoder_contract<E, D>(E, D, &[TestImage]) -> Conformance where E: zencodec::traits::encoding::EncoderConfig + 'static, D: zencodec::traits::decoding::DecoderConfig + 'static, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error> + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error> + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
 pub fn check_animation_streaming_output_honesty<E, D>(E, D, &[TestImage]) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
 pub fn check_animation_timing<E, D>(E, D, zenpixels::pixel::view::PixelView<'_>, bool, &[(zencodec::animation::FrameDuration, core::option::Option<zencodec::animation::FrameDuration>)]) -> Conformance where E: zencodec::traits::encoding::EncoderConfig + 'static, D: zencodec::traits::decoding::DecoderConfig + 'static, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
 pub fn check_animation_timing_unsupported<E, D>(E, D, zenpixels::pixel::view::PixelView<'_>) -> Conformance where E: zencodec::traits::encoding::EncoderConfig + 'static, D: zencodec::traits::decoding::DecoderConfig + 'static, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
@@ -162,6 +163,7 @@ pub fn check_native_hdr_roundtrip<E, D>(E, D) -> Conformance where E: zencodec::
 pub fn check_orientation_roundtrip<E, D>(E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
 pub fn check_pixel_roundtrip<E, D>(E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
 pub fn check_read_at_contract(&mut dyn zencodec::source::DynReadAt, &[u8]) -> Conformance
+pub fn check_row_encoder_contract<E, D>(E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig + 'static, D: zencodec::traits::decoding::DecoderConfig + 'static, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error> + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error> + core::marker::Send, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
 pub fn check_seekable_capability_honesty<D: zencodec::traits::decoding::DecoderConfig>(D, &[u8]) -> Conformance
 pub fn check_source_color_authority(zencodec::format::ImageFormat, &zencodec::info::SourceColor) -> Conformance
 pub fn check_source_color_fixture(&zencodec::info::SourceColor, core::option::Option<zenpixels::cicp::Cicp>, core::option::Option<&[u8]>, zencodec::info::ColorAuthority) -> Conformance
@@ -200,13 +202,17 @@ whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits
 
-20 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+16 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 DisplayFrameCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixOutcome<'a>: !RefUnwindSafe !UnwindSafe
 TestImage: !RefUnwindSafe !UnwindSafe
 TimingCase<'a>: !RefUnwindSafe !UnwindSafe
 reference::RefAnimDec: !RefUnwindSafe !UnwindSafe
+reference::RefAnimEnc: !RefUnwindSafe !UnwindSafe
+reference::RefEnc: !RefUnwindSafe !UnwindSafe
+reference::RefEncodeJob: !RefUnwindSafe !UnwindSafe
 reference::RefError: !RefUnwindSafe !UnwindSafe
 reference::RefIncDec: !RefUnwindSafe !UnwindSafe
+reference::RefRowEnc: !RefUnwindSafe !UnwindSafe
 reference::RefStreamDec<'a>: !RefUnwindSafe !UnwindSafe
