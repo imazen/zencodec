@@ -87,9 +87,12 @@ pub enum AuxiliaryKind {
     Alpha(AlphaMode),
     /// Depth values; source-specific units remain in source details.
     Depth,
-    /// Source linear RGBA parameters; not transformed to the output profile.
+    /// Source codec RGB ink coordinates and solidity. Converting the primary
+    /// to a different output profile leaves these source parameters unchanged.
     SpotColor {
-        /// Original linear red, green, blue and solidity parameters.
+        /// Original codec-space `[r, g, b, solidity]`. The legacy field name
+        /// does not imply linear sRGB. The fourth value controls the ink
+        /// contribution independently of display alpha.
         linear_rgba: [f32; 4],
         /// Whether this plane has already affected returned color samples.
         contribution: ColorContribution,
@@ -385,12 +388,28 @@ trait ImageStorage: Send + Sync {
         Ok(None)
     }
 }
+fn is_applied_spot_color(meaning: &Meaning) -> bool {
+    matches!(
+        meaning,
+        Meaning::Auxiliary(Auxiliary {
+            kind: AuxiliaryKind::SpotColor {
+                contribution: ColorContribution::Applied,
+                ..
+            },
+            ..
+        })
+    )
+}
+
 #[derive(Clone)]
 struct AuxiliarySource {
     storage: Arc<dyn ImageStorage>,
     // An inseparable source still maps its old color at zero. A separately
     // retained auxiliary owner starts directly at its first auxiliary plane.
     first: usize,
+    // Sparse `(aux_index, Meaning)` overrides sorted by `aux_index`, present
+    // only after explicit spot-application replacements.
+    applied_spots: Option<Arc<Vec<(usize, Meaning)>>>,
 }
 
 /// Frozen together with the storage. Callers can inspect or clone these facts,
@@ -523,6 +542,30 @@ impl ImageOutput {
     }
 }
 
+/// Reason a mapped plane cannot be marked newly applied to replacement color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SpotPlaneError {
+    /// No mapped plane exists at this index.
+    Absent,
+    /// The mapped plane is packed color or a non-spot auxiliary role.
+    NotSpotColor,
+    /// The spot plane already has [`ColorContribution::Applied`].
+    AlreadyApplied,
+    /// The same mapped plane index appeared more than once in the request.
+    Duplicate,
+}
+impl fmt::Display for SpotPlaneError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Absent => "plane does not exist",
+            Self::NotSpotColor => "plane is not a spot-color auxiliary",
+            Self::AlreadyApplied => "spot-color plane is already applied",
+            Self::Duplicate => "duplicate spot-color plane index",
+        })
+    }
+}
+
 /// Output storage and declared interpretation cannot satisfy the operation.
 /// Backend mapping causes remain available through `Error::source`.
 /// Default formatting does not print arbitrary backend payloads.
@@ -562,6 +605,13 @@ pub enum OutputError {
         /// Emitted auxiliary dimensions.
         auxiliary_dimensions: (u32, u32),
     },
+    /// Spot-color application request named an invalid mapped plane.
+    SpotPlane {
+        /// Mapped plane index (`0` is packed color; auxiliaries start at `1`).
+        plane: usize,
+        /// Why the plane cannot be marked newly applied.
+        reason: SpotPlaneError,
+    },
 }
 impl fmt::Debug for OutputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -595,6 +645,11 @@ impl fmt::Debug for OutputError {
                 .field("color_dimensions", color_dimensions)
                 .field("auxiliary_dimensions", auxiliary_dimensions)
                 .finish(),
+            Self::SpotPlane { plane, reason } => f
+                .debug_struct("SpotPlane")
+                .field("plane", plane)
+                .field("reason", reason)
+                .finish(),
         }
     }
 }
@@ -622,6 +677,12 @@ impl fmt::Display for OutputError {
                     "collection requires {expected:?}, adapter reported {actual:?}"
                 );
             }
+            Self::SpotPlane { plane, reason } => {
+                return write!(
+                    f,
+                    "cannot mark mapped plane {plane} as applied spot color: {reason}"
+                );
+            }
             _ => {}
         }
         f.write_str(match self {
@@ -629,7 +690,8 @@ impl fmt::Display for OutputError {
             | Self::Mapping(_)
             | Self::Placement(_)
             | Self::Composition { .. }
-            | Self::AuxiliaryGrid { .. } => {
+            | Self::AuxiliaryGrid { .. }
+            | Self::SpotPlane { .. } => {
                 unreachable!()
             }
             Self::Geometry => "invalid sample plane geometry",
@@ -664,18 +726,7 @@ impl ImageStorage for Packed {
             applied_spot_colors: self
                 .extras
                 .iter()
-                .filter(|(meaning, _)| {
-                    matches!(
-                        meaning,
-                        Meaning::Auxiliary(Auxiliary {
-                            kind: AuxiliaryKind::SpotColor {
-                                contribution: ColorContribution::Applied,
-                                ..
-                            },
-                            ..
-                        })
-                    )
-                })
+                .filter(|(meaning, _)| is_applied_spot_color(meaning))
                 .count(),
         }
     }

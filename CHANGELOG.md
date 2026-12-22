@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Image output
+
+- Clarify that `AuxiliaryKind::SpotColor::linear_rgba` retains source codec RGB
+  ink coordinates and spot solidity independently of display alpha and output
+  transfer/profile conversions while preserving the `0.2` enum layout.
+- Add `ImageOutput::replace_packed_color_with_applied_spots` and
+  `OutputError::SpotPlane` / `SpotPlaneError` so an owner whose replacement
+  color already composites selected `Separate` spot planes records their
+  transition to `Applied` without copying auxiliary samples, mutating clones, or
+  chaining replacement storage.
+
 ### Testkit
 
 - Add packet-paced HTTP/1.1, HTTP/2, and HTTP/3 response-body schedules for
