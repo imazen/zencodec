@@ -1323,8 +1323,13 @@ trait DecodeJob<'a>: Sized {
 }
 ```
 
-`preferred` is a ranked list of desired output formats — the decoder picks the
-first it can produce without lossy conversion. Pass `&[]` for native format.
+Pass `&[]` for native output. A nonempty `preferred` list ranks explicit format
+requests. A codec may reduce precision to satisfy one. The same applies to
+`CodecSet::decode_preferring_formats` and `DecodeOptions::prefer_pixel_formats`.
+For lossless layout preferences, use `DecodeOptions::prefer_layouts`. One-shot
+decode offers only compatible layouts and verifies the result. Unresolved
+source color and controlled streams use native output. Use
+`require_pixel_format` when only an exact match is acceptable.
 
 ### `Decode` (single-image decode, returns owned pixels)
 

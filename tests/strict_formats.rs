@@ -29,6 +29,8 @@ fn strict_routes_agree_without_color_or_value_mapping() {
         (PixelFormat::RGB16_BT2100_PQ, PixelFormat::RGB16_SRGB),
         (PixelFormat::RGB8_DISPLAY_P3, PixelFormat::RGB8_SRGB),
         (data(SampleType::U16, 1), data(SampleType::I16, 1)),
+        (data(SampleType::I16, 1), data(SampleType::U16, 1)),
+        (data(SampleType::U8, 1), data(SampleType::I16, 1)),
         (data(SampleType::U8, 4), data(SampleType::U8, 1)),
         (data(SampleType::U8, 3), PixelFormat::RGB8_SRGB),
         (PixelFormat::cmyk8(None).unwrap(), PixelFormat::RGBA8_SRGB),

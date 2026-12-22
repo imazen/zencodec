@@ -548,7 +548,7 @@ no re-encode loop. Read back what the codec resolved to with
 
 **Color management is not the codec's job.** Decoders return native pixels with ICC/CICP metadata. Encoders accept pixels as-is and embed the provided metadata. The caller handles CMS transforms.
 
-**Format negotiation over conversion.** Decoders take a ranked `&[PixelFormat]` preference list and pick the first they can produce without lossy conversion. Pass `&[]` for native format.
+**Choosing decode output.** Pass `&[]` for native output. A ranked `&[PixelFormat]` can request lower precision. Use `DecodeOptions::prefer_layouts` for lossless storage preferences with native fallback, or `require_pixel_format` for an exact result.
 
 **Capabilities over try/catch.** Codecs declare their capabilities as const `EncodeCapabilities` / `DecodeCapabilities` structs. Check before calling instead of catching `UnsupportedOperation` errors.
 

@@ -329,7 +329,7 @@ fn compatible_interpretation(
     }
     let from = source.layout().sample();
     let to = candidate.layout().sample();
-    if !from.is_float() && !to.is_float() && from.is_signed() != to.is_signed() {
+    if crate::sample::changes_integer_signedness(from, to) {
         return false;
     }
     if src == dst
@@ -582,7 +582,7 @@ pub fn negotiate_decode_target(
                 return Some(pref.clone());
             }
             if let Some(target) =
-                retarget_format_layout(source, layout, AlphaMode::Opaque).filter(&admissible)
+                retarget_format_layout(source, layout, AlphaMode::Opaque).filter(admissible)
             {
                 return Some(target);
             }

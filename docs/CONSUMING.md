@@ -73,33 +73,36 @@ The `&[]` passed to `decoder()` is the preferred pixel format list. Empty means 
 
 ## Choosing Output Pixel Formats
 
-Pass a ranked preference list to `decoder()`. The decoder picks the first format it can produce without lossy conversion:
+Pass a ranked list to `decoder()` when the requested formats are acceptable
+even if they reduce precision. For example, requesting 8-bit output can
+discard low bits from a 16-bit image.
 
 ```rust
-use zenpixels::PixelDescriptor;
+use zenpixels::PixelFormat;
 
 // "I'd prefer RGBA8, but RGB8 is fine too"
-let preferred = &[PixelDescriptor::RGBA8_SRGB, PixelDescriptor::RGB8_SRGB];
+let preferred = &[PixelFormat::RGBA8_SRGB, PixelFormat::RGB8_SRGB];
 let decoder = job.decoder(Cow::Borrowed(&data), preferred)?;
 let output = decoder.decode()?;
 
 // Check what you actually got
-let actual_format = output.descriptor();
+let actual_format = output.pixel_format();
 ```
 
-If none of your preferences match, the decoder returns its native format. It will never do lossy conversion to satisfy a preference.
-
-You can also check format support before decoding:
+Use layout preferences to keep the native precision and color. In this example,
+a 16-bit source stays native if neither 8-bit layout can preserve it.
 
 ```rust
-use zencodec::decode::{is_format_available, negotiate_pixel_format};
+use zencodec::operation::DecodeOptions;
+use zenpixels::SampleLayout;
 
-// Does this decoder support RGBA8 output at all?
-let supported = JpegDecoderConfig::supported_descriptors();
-if is_format_available(PixelFormat::Rgba8, supported) {
-    // ...
-}
+let output = DecodeOptions::new()
+    .prefer_layouts([SampleLayout::RGBA8, SampleLayout::RGB8])
+    .decode(&codecs, &data)?;
 ```
+
+Controlled streams and sources with unresolved color use native output.
+Use `require_pixel_format` if a native fallback would be unacceptable.
 
 On the encode side, check whether the encoder accepts your pixel format:
 
