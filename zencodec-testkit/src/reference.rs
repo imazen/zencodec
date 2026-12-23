@@ -1056,10 +1056,8 @@ impl EncodeJob for RefEncodeJob {
         Ok(RefRowEnc {
             plan: EncodePlan::rows(OutputTiming::streaming(0)),
             out,
-            width: declaration.width,
-            declared_height: declaration.height,
+            declaration: declaration.clone(),
             rows: 0,
-            desc: declaration.pixel_format.clone(),
             limits: self.limits,
             pulse: self.pulse,
             sent: 0,
@@ -1117,10 +1115,8 @@ impl Encoder for RefEnc {
 pub struct RefRowEnc {
     plan: EncodePlan,
     out: OutputBuffer,
-    width: u32,
-    declared_height: u32,
+    declaration: EncodeDeclaration,
     rows: u32,
-    desc: PixelFormat,
     limits: ResourceLimits,
     pulse: Option<SharedPulse>,
     sent: u64,
@@ -1152,7 +1148,9 @@ impl RowEncoder for RefRowEnc {
             if let Some(p) = &self.pulse {
                 p.check()?;
             }
-            if rows.width() != self.width || rows.format() != &self.desc {
+            if rows.width() != self.declaration.width
+                || rows.format() != &self.declaration.pixel_format
+            {
                 return Err(RefError::Invalid(
                     "push_rows: width or format changed".into(),
                 ));
@@ -1161,13 +1159,30 @@ impl RowEncoder for RefRowEnc {
                 .rows
                 .checked_add(rows.height())
                 .ok_or_else(|| RefError::Invalid("push_rows: row count overflow".into()))?;
-            if next > self.declared_height {
+            if next > self.declaration.height {
                 return Err(RefError::Invalid(format!(
                     "push_rows: more than the {} rows declared at row_encoder",
-                    self.declared_height
+                    self.declaration.height
                 )));
             }
-            let active = self.width as usize * self.desc.layout().bytes_per_pixel();
+            if rows.height() > 0 && !self.declaration.accepts_provenance(&rows) {
+                return Err(RefError::Invalid("strip provenance or HDR changed".into()));
+            }
+            let declared = self.declaration.exact_depth;
+            let local = rows
+                .attached_claims()
+                .depth
+                .filter(|d| Some(*d) != declared);
+            for depth in declared.into_iter().chain(local) {
+                if !depth
+                    .holds_for(&rows)
+                    .map_err(|e| RefError::Invalid(e.to_string()))?
+                {
+                    return Err(RefError::Invalid("strip contradicts exact depth".into()));
+                }
+            }
+            let active = self.declaration.width as usize
+                * self.declaration.pixel_format.layout().bytes_per_pixel();
             let dest = self.out.vec_mut();
             for y in 0..rows.height() {
                 dest.extend_from_slice(&rows.row(y)[..active]);
@@ -1207,10 +1222,10 @@ impl RowEncoder for RefRowEnc {
         if let Some(p) = &self.pulse {
             p.check()?;
         }
-        if self.rows != self.declared_height {
+        if self.rows != self.declaration.height {
             return Err(RefError::Invalid(format!(
                 "finish_output: {} rows pushed, {} declared at row_encoder",
-                self.rows, self.declared_height
+                self.rows, self.declaration.height
             )));
         }
         let total = self.sent.saturating_add(self.out.pending().len() as u64);

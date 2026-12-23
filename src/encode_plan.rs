@@ -2,7 +2,7 @@
 
 use alloc::sync::Arc;
 use core::fmt;
-use zenpixels::{ColorSpace, PixelFormat};
+use zenpixels::{ColorSpace, PixelFormat, PixelView};
 
 use crate::sample::{ExactDepth, ExactDepthError};
 use crate::{Cicp, encode::OutputTiming, output_patch::OutputAccess};
@@ -12,6 +12,11 @@ use crate::{Cicp, encode::OutputTiming, output_patch::OutputAccess};
 /// The pixel format describes the samples actually supplied. Descriptive job metadata
 /// must not override it. A codec must refuse contradictions it cannot resolve
 /// without changing the requested interpretation or encoding configuration.
+///
+/// Planning and startup use the same full declaration. Before emitting a header
+/// or selecting a lossy mode, apply the same metadata policy as a one-shot
+/// encode of the declared pixels. Reject unsupported assertions before startup.
+/// Verify actual sample grids before accepting each strip.
 #[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct EncodeDeclaration {
@@ -57,6 +62,46 @@ impl EncodeDeclaration {
             exact_depth: None,
             pixel_metadata: None,
         }
+    }
+
+    /// Declare a complete image with its attached sample claims, origin and HDR.
+    /// This snapshots the interpretation without scanning or copying samples.
+    /// Call this on the whole image, not its first strip.
+    pub fn from_view(image: &PixelView<'_>) -> Self {
+        let declaration = Self::new(image.width(), image.height(), image.format().clone());
+        let metadata = crate::decode::RowMetadata::from_view(image);
+        if metadata == crate::decode::RowMetadata::default() {
+            declaration
+        } else {
+            declaration.with_pixel_metadata(metadata)
+        }
+    }
+
+    /// Whether the strip omits or repeats each declared image-wide carrier.
+    /// Assumed origin carries no provenance. A legacy gamma/chromaticity marker
+    /// adds no payload when its values are already in the declared format.
+    /// Verify local sample claims separately.
+    pub fn accepts_provenance(&self, rows: &PixelView<'_>) -> bool {
+        let image = self.pixel_metadata.as_ref();
+        if let Some(hdr) = rows.hdr_ref()
+            && image.is_none_or(|m| &m.hdr != hdr)
+        {
+            return false;
+        }
+        let Some(origin) = rows
+            .origin()
+            .filter(|o| **o != zenpixels::ColorOrigin::assumed())
+        else {
+            return true;
+        };
+        if let Some(declared) = image.and_then(|m| m.origin.as_ref()) {
+            return origin == declared;
+        }
+        *origin == zenpixels::ColorOrigin::gama_chrm()
+            && (matches!(
+                self.pixel_format.transfer(),
+                Some(zenpixels::Transfer::Gamma(_))
+            ) || self.pixel_format.color().custom_primaries().is_some())
     }
 
     /// Bind the current pixel interpretation before any output header is made.
@@ -475,6 +520,23 @@ impl core::error::Error for EncodePlanError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_marker_needs_a_declared_legacy_format_or_origin() {
+        use zenpixels::{ColorOrigin, Gamma, Transfer};
+        let gamma = Gamma::from_encoding_gamma(0.45455).unwrap();
+        let format = PixelFormat::RGB8_SRGB
+            .with_transfer(Transfer::Gamma(gamma))
+            .unwrap();
+        let origin = ColorOrigin::gama_chrm();
+        for (format, expected) in [(format, true), (PixelFormat::RGB8_SRGB, false)] {
+            let plain = PixelView::from_bytes(&[0; 3], 1, 1, &format).unwrap();
+            let tagged = plain.reborrow().with_origin(&origin);
+            let decl = EncodeDeclaration::from_view(&plain);
+            assert_eq!(decl.accepts_provenance(&tagged), expected);
+            assert!(EncodeDeclaration::from_view(&tagged).accepts_provenance(&tagged));
+        }
+    }
 
     #[test]
     fn default_diagnostics_do_not_dump_opaque_profiles() {

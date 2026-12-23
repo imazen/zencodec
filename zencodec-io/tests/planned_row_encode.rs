@@ -794,3 +794,58 @@ fn retained_raster_rows_reach_native_push_without_copying_or_padding_changes() {
         }
     }
 }
+
+#[test]
+fn borrowed_raster_cannot_hide_conflicting_hdr_behind_description() {
+    struct Conflict;
+    impl Source for Conflict {
+        type Error = io::Error;
+        fn description(&self) -> Description {
+            let mut metadata = zencodec::decode::RowMetadata::default();
+            metadata.hdr.content_light_level = Some(zenpixels::ContentLightLevel::new(1000, 250));
+            Description::new(2, 2, PixelFormat::RGB8_DISPLAY_P3).with_pixel_metadata(metadata)
+        }
+        fn borrowed_pixels(&self) -> Option<PixelView<'_>> {
+            Some(
+                PixelView::from_bytes(&[1; 12], 2, 2, PixelFormat::RGB8_DISPLAY_P3)
+                    .unwrap()
+                    .with_hdr(zenpixels::HdrMetadata::new(
+                        Some(zenpixels::ContentLightLevel::new(900, 250)),
+                        None,
+                    )),
+            )
+        }
+        fn read_rows(
+            &mut self,
+            _: u32,
+            _: PixelViewMut<'_>,
+            _: Option<&dyn zencodec::Pulse>,
+        ) -> Result<(), Self::Error> {
+            panic!("conflicting borrowed input must fail before reads")
+        }
+    }
+    let s = Setup::new();
+    let error = row_encode::encode_job(
+        s.job(),
+        Conflict,
+        s.writer(),
+        PolicySet::new(),
+        s.options(),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        zencodec::find_cause::<row_encode::Refusal>(&error),
+        Some(&row_encode::Refusal::SourceChanged)
+    );
+    assert_eq!(
+        *s.events.lock().unwrap_or_else(PoisonError::into_inner),
+        ["plan"]
+    );
+    assert!(
+        s.bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    );
+}

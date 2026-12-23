@@ -1281,6 +1281,8 @@ pub trait EncodeJob: Sized {
     ///
     /// Validates geometry, pixel format, color space, exact-depth claims, and
     /// destination [`OutputAccess`](crate::output_patch::OutputAccess) upfront.
+    /// Resolve the full declaration, including image provenance and HDR, with
+    /// the same policy as one-shot encoding before exposing pending bytes.
     /// The returned [`RowEncoder`] is already started and exposes its committed
     /// [`EncodePlan`](crate::encode::EncodePlan) through [`RowEncoder::plan`].
     ///
