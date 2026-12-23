@@ -22,9 +22,7 @@
 //! assert_eq!(layout.plane_dimensions(1, 15, 9), Some((8, 5)));
 //! ```
 
-#[cfg(test)]
-use zenpixels::BitPacking;
-use zenpixels::SampleType;
+use zenpixels::{BitPacking, SampleType};
 
 pub use zenpixels::{
     AlignedSamples, BufferError, LayoutError, PlanarBuf, PlanarLayout, PlanarView, PlanarViewMut,
@@ -42,7 +40,7 @@ pub enum PlanarNegotiationPolicy {
     LosslessOnly,
     /// Prefer lossless matches first; if none matches, allow requested bit-depth or chroma
     /// subsampling reductions within the same color family while still refusing silent
-    /// alpha-plane removal.
+    /// alpha-plane removal. Neither policy remaps signed and unsigned integers.
     AllowRequestedReduction,
 }
 
@@ -94,7 +92,14 @@ enum PlanarFamily {
     Generic,
 }
 
-fn plane_effective_bits(pf: PlaneFormat) -> u8 {
+fn component_bits(pf: PlaneFormat, component: PlaneRole) -> u8 {
+    if let BitPacking::Bitfields { bits, .. } = pf.packing() {
+        // Fields follow storage order. Shifts locate the fields within the word.
+        return match (pf.role(), component) {
+            (PlaneRole::CbCr, PlaneRole::Cr) | (PlaneRole::CrCb, PlaneRole::Cb) => bits[1],
+            _ => bits[0],
+        };
+    }
     match pf.sample() {
         SampleType::F16 => 11,
         SampleType::F32 => 24,
@@ -145,56 +150,30 @@ fn layout_has_alpha(layout: &PlanarLayout) -> bool {
     layout.planes().iter().any(|p| p.role() == PlaneRole::Alpha)
 }
 
-fn layout_color_bits_min(layout: &PlanarLayout) -> u8 {
-    layout
-        .planes()
-        .iter()
-        .filter(|p| p.role() != PlaneRole::Alpha)
-        .map(|&p| plane_effective_bits(p))
-        .min()
-        .unwrap_or(0)
-}
-
-fn layout_alpha_bits(layout: &PlanarLayout) -> u8 {
-    layout
-        .planes()
-        .iter()
-        .find(|p| p.role() == PlaneRole::Alpha)
-        .map(|&p| plane_effective_bits(p))
-        .unwrap_or(0)
-}
-
-fn layout_has_float(layout: &PlanarLayout) -> bool {
-    layout.planes().iter().any(|p| p.sample().is_float())
-}
-
-fn layout_all_float(layout: &PlanarLayout) -> bool {
-    layout.planes().iter().all(|p| p.sample().is_float())
-}
-
-fn component_divisors(layout: &PlanarLayout, role: PlaneRole) -> Option<(u8, u8)> {
+fn component_format(layout: &PlanarLayout, role: PlaneRole) -> Option<PlaneFormat> {
     for pf in layout.planes() {
         let r = pf.role();
         if r == role
             || (matches!(role, PlaneRole::Cb | PlaneRole::Cr)
                 && matches!(r, PlaneRole::CbCr | PlaneRole::CrCb))
         {
-            return Some(pf.subsampling_divisors());
+            return Some(*pf);
         }
     }
     None
 }
 
-fn layout_storage_bytes_per_luma_px(layout: &PlanarLayout) -> u16 {
-    let mut sum: u16 = 0;
-    for pf in layout.planes() {
-        let (hx, vy) = pf.subsampling_divisors();
-        let elems = pf.role().components() as u16;
-        let bytes = pf.sample().byte_size() as u16;
-        let scaled = (elems * bytes * 4) / (u16::from(hx) * u16::from(vy)).max(1);
-        sum = sum.saturating_add(scaled);
-    }
-    sum
+// Relative payload per luma sample, ignoring edge rounding and row padding.
+// Scale before division so even heavily subsampled planes contribute.
+fn storage_cost(layout: &PlanarLayout) -> u32 {
+    layout
+        .planes()
+        .iter()
+        .map(|pf| {
+            let (hx, vy) = pf.subsampling_divisors();
+            ((pf.bytes_per_element() as u32) << 16) / (u32::from(hx) * u32::from(vy))
+        })
+        .sum()
 }
 
 fn same_generic_roles(a: &PlanarLayout, b: &PlanarLayout) -> bool {
@@ -206,47 +185,50 @@ fn same_generic_roles(a: &PlanarLayout, b: &PlanarLayout) -> bool {
         .all(|pa| b.planes().iter().any(|pb| pb.role() == pa.role()))
 }
 
-fn compare_per_plane_subsampling(
+#[derive(Default)]
+struct ComponentChanges {
+    depth_narrows: bool,
+    depth_widens: bool,
+    added_bits: u16,
+    subsampling_narrows: bool,
+    subsampling_widens: bool,
+}
+
+fn compare_components(
     native: &PlanarLayout,
     cand: &PlanarLayout,
-    src_fam: PlanarFamily,
-    dst_fam: PlanarFamily,
-) -> (bool, bool) {
-    let mut narrows = false;
-    let mut widens = false;
-    let mut check_pair = |(shx, svy): (u8, u8), (dhx, dvy): (u8, u8)| {
-        if dhx > shx || dvy > svy {
-            narrows = true;
-        }
-        if dhx < shx || dvy < svy {
-            widens = true;
-        }
-    };
-
-    for pf in native.planes() {
-        let role = pf.role();
-        let src_divs = pf.subsampling_divisors();
-        if matches!(role, PlaneRole::CbCr | PlaneRole::CrCb) {
-            for comp in [PlaneRole::Cb, PlaneRole::Cr] {
-                if let Some(dst_divs) = component_divisors(cand, comp) {
-                    check_pair(src_divs, dst_divs);
-                }
+    mono_to_rgb: bool,
+) -> Option<ComponentChanges> {
+    let mut changes = ComponentChanges::default();
+    for &src in native.planes() {
+        let role = src.role();
+        let components: &[PlaneRole] = match role {
+            PlaneRole::CbCr | PlaneRole::CrCb => &[PlaneRole::Cb, PlaneRole::Cr],
+            PlaneRole::Y if mono_to_rgb => &[PlaneRole::R, PlaneRole::G, PlaneRole::B],
+            _ => core::slice::from_ref(&role),
+        };
+        // A layout-wide minimum hides precision loss on every other channel.
+        for &component in components {
+            let dst = component_format(cand, component)?;
+            if crate::sample::changes_integer_signedness(src.sample(), dst.sample()) {
+                return None;
             }
-        } else if src_fam == PlanarFamily::Mono
-            && dst_fam == PlanarFamily::Rgb
-            && role == PlaneRole::Y
-        {
-            for comp in [PlaneRole::R, PlaneRole::G, PlaneRole::B] {
-                if let Some(dst_divs) = component_divisors(cand, comp) {
-                    check_pair(src_divs, dst_divs);
-                }
-            }
-        } else if let Some(dst_divs) = component_divisors(cand, role) {
-            check_pair(src_divs, dst_divs);
+            let (sh, sv) = src.subsampling_divisors();
+            let (dh, dv) = dst.subsampling_divisors();
+            changes.subsampling_narrows |= dh > sh || dv > sv;
+            changes.subsampling_widens |= dh < sh || dv < sv;
+            let (from, to) = (
+                component_bits(src, component),
+                component_bits(dst, component),
+            );
+            changes.added_bits += u16::from(to.saturating_sub(from));
+            changes.depth_narrows |=
+                to < from || (src.sample().is_float() && !dst.sample().is_float());
+            changes.depth_widens |=
+                to > from || (!src.sample().is_float() && dst.sample().is_float());
         }
     }
-
-    (narrows, widens)
+    Some(changes)
 }
 
 fn score_planar_candidate(
@@ -254,7 +236,7 @@ fn score_planar_candidate(
     cand: &PlanarLayout,
     policy: PlanarNegotiationPolicy,
     index: usize,
-) -> Option<(PlanarMatchKind, u8, u16, usize)> {
+) -> Option<(PlanarMatchKind, u16, u32, usize)> {
     if cand == native {
         return Some((PlanarMatchKind::Exact, 0, 0, index));
     }
@@ -277,39 +259,33 @@ fn score_planar_candidate(
         return None;
     }
 
-    let src_bits = layout_color_bits_min(native);
-    let dst_bits = layout_color_bits_min(cand);
-    let alpha_narrows = src_alpha && layout_alpha_bits(cand) < layout_alpha_bits(native);
-    let float_narrows = layout_has_float(native) && !layout_all_float(cand);
-    let depth_narrows = dst_bits < src_bits || alpha_narrows || float_narrows;
-
-    let (subsampling_narrows, subsampling_widens) =
-        compare_per_plane_subsampling(native, cand, src_fam, dst_fam);
+    let ComponentChanges {
+        depth_narrows,
+        depth_widens,
+        added_bits,
+        subsampling_narrows,
+        subsampling_widens,
+    } = compare_components(
+        native,
+        cand,
+        src_fam == PlanarFamily::Mono && dst_fam == PlanarFamily::Rgb,
+    )?;
     let siting_changes = native.has_subsampled_planes()
         && cand.has_subsampled_planes()
         && cand.siting() != native.siting();
     let adds_alpha = !src_alpha && dst_alpha;
     let family_widens = src_fam != dst_fam;
-    let depth_widens =
-        dst_bits > src_bits || (src_alpha && layout_alpha_bits(cand) > layout_alpha_bits(native));
-
-    let cost_bytes = layout_storage_bytes_per_luma_px(cand);
+    let cost = storage_cost(cand);
 
     if !depth_narrows && !subsampling_narrows && !siting_changes {
         if !subsampling_widens && !adds_alpha && !family_widens && !depth_widens {
-            return Some((PlanarMatchKind::LosslessRepack, 0, cost_bytes, index));
+            return Some((PlanarMatchKind::LosslessRepack, 0, cost, index));
         }
-        let bit_overhead = dst_bits.saturating_sub(src_bits);
-        return Some((
-            PlanarMatchKind::LosslessWiden,
-            bit_overhead,
-            cost_bytes,
-            index,
-        ));
+        return Some((PlanarMatchKind::LosslessWiden, added_bits, cost, index));
     }
 
     if matches!(policy, PlanarNegotiationPolicy::AllowRequestedReduction) {
-        let mut loss_rank = 0u8;
+        let mut loss_rank = 0u16;
         if depth_narrows {
             loss_rank |= 1 << 0;
         }
@@ -319,7 +295,7 @@ fn score_planar_candidate(
         if siting_changes {
             loss_rank |= 1 << 2;
         }
-        return Some((PlanarMatchKind::LossyAdapt, loss_rank, cost_bytes, index));
+        return Some((PlanarMatchKind::LossyAdapt, loss_rank, cost, index));
     }
 
     None
@@ -332,6 +308,8 @@ fn score_planar_candidate(
 /// 2. [`PlanarMatchKind::LosslessRepack`] (e.g. I420 ↔ NV12, I010 ↔ P010, plane reorder)
 /// 3. [`PlanarMatchKind::LosslessWiden`] (e.g. 10-bit → 16-bit, 4:2:0 → 4:4:4, mono → YUV)
 ///
+/// Among widenings, prefer less total bit growth across source components,
+/// then less storage per luma sample, then the earlier candidate.
 /// Refuses depth narrowing, chroma downsampling, alpha-plane drops, and incompatible color
 /// families. Use [`negotiate_planar_layout_with_policy`] with
 /// [`PlanarNegotiationPolicy::AllowRequestedReduction`] to opt into requested reductions.
@@ -603,5 +581,168 @@ mod tests {
         )
         .unwrap();
         assert_eq!(narrowed.kind, PlanarMatchKind::LossyAdapt);
+    }
+
+    fn mixed_420(y: SampleType, cb: SampleType, cr: SampleType) -> PlanarLayout {
+        PlanarLayout::from_planes(
+            &[
+                PlaneFormat::new(PlaneRole::Y, y),
+                PlaneFormat::new(PlaneRole::Cb, cb).with_subsampling_420(),
+                PlaneFormat::new(PlaneRole::Cr, cr).with_subsampling_420(),
+            ],
+            ChromaSiting::Left,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn packed_chroma_tracks_logical_widths_in_both_orders() {
+        use PlaneRole::{Cb, CbCr, Cr, CrCb, Y};
+        use SampleType::{U8, U16};
+        let y = PlaneFormat::new(Y, U8);
+        let packed = |role, first, second| {
+            let pair = PlaneFormat::new(role, U16)
+                .try_with_packing(BitPacking::Bitfields {
+                    bits: [first, second, 0, 0],
+                    shifts: [0, first, 0, 0],
+                })
+                .unwrap()
+                .with_subsampling_420();
+            PlanarLayout::from_planes(&[y, pair], ChromaSiting::Left).unwrap()
+        };
+        let separate = |role, bits| {
+            PlaneFormat::new(role, U16)
+                .try_with_packing(BitPacking::lsb(bits).unwrap())
+                .unwrap()
+                .with_subsampling_420()
+        };
+        let split =
+            PlanarLayout::from_planes(&[y, separate(Cb, 10), separate(Cr, 6)], ChromaSiting::Left)
+                .unwrap();
+        let uv = packed(CbCr, 10, 6);
+        let vu = packed(CrCb, 6, 10);
+        for layout in [&uv, &vu] {
+            for (src, dst) in [(&i420_u8(), layout), (layout, &packed(CrCb, 10, 6))] {
+                let choices = core::slice::from_ref(dst);
+                assert!(negotiate_planar_layout(src, choices).is_none());
+                assert_eq!(
+                    negotiate_planar_layout_with_policy(
+                        src,
+                        choices,
+                        PlanarNegotiationPolicy::AllowRequestedReduction
+                    )
+                    .unwrap()
+                    .kind,
+                    PlanarMatchKind::LossyAdapt
+                );
+            }
+            for (src, dst) in [(&split, layout), (layout, &split)] {
+                assert_eq!(
+                    negotiate_planar_layout(src, core::slice::from_ref(dst))
+                        .unwrap()
+                        .kind,
+                    PlanarMatchKind::LosslessRepack
+                );
+            }
+        }
+        // One packed word uses less space than two separate U16 samples.
+        let choices = [split, vu];
+        assert_eq!(negotiate_planar_layout(&uv, &choices).unwrap().index, 1);
+    }
+
+    #[test]
+    fn mono_expansion_requires_full_precision_in_each_rgb_plane() {
+        use SampleType::{U8, U16};
+        let mono =
+            PlanarLayout::from_planes(&[PlaneFormat::new(PlaneRole::Y, U16)], ChromaSiting::Left)
+                .unwrap();
+        let rgb = |green| {
+            PlanarLayout::from_planes(
+                &[
+                    PlaneFormat::new(PlaneRole::R, U16),
+                    PlaneFormat::new(PlaneRole::G, green),
+                    PlaneFormat::new(PlaneRole::B, U16),
+                ],
+                ChromaSiting::Left,
+            )
+            .unwrap()
+        };
+        let choices = [rgb(U8), rgb(U16)];
+        assert!(negotiate_planar_layout(&mono, &choices[..1]).is_none());
+        let selected = negotiate_planar_layout(&mono, &choices).unwrap();
+        assert_eq!(selected.kind, PlanarMatchKind::LosslessWiden);
+        assert_eq!(selected.index, 1);
+    }
+
+    #[test]
+    fn widening_counts_growth_on_every_component() {
+        use SampleType::{F64, U8, U16};
+        let source = mixed_420(U16, U8, U8);
+        let choices = [mixed_420(F64, U8, U8), mixed_420(U16, U16, U16)];
+        let selected = negotiate_planar_layout(&source, &choices).unwrap();
+        assert_eq!(selected.kind, PlanarMatchKind::LosslessWiden);
+        assert_eq!(selected.index, 1);
+    }
+
+    #[test]
+    fn check_each_component_before_claiming_lossless_repack() {
+        use SampleType::{U8, U16};
+        for src in [
+            mixed_420(U16, U8, U8),
+            mixed_420(U8, U16, U8),
+            mixed_420(U8, U8, U16),
+        ] {
+            for dst in [i420_u8(), nv12_u8()] {
+                let accepted = core::slice::from_ref(&dst);
+                assert!(negotiate_planar_layout(&src, accepted).is_none());
+                let reduced = negotiate_planar_layout_with_policy(
+                    &src,
+                    accepted,
+                    PlanarNegotiationPolicy::AllowRequestedReduction,
+                )
+                .unwrap();
+                assert_eq!(reduced.kind, PlanarMatchKind::LossyAdapt);
+                let wider = negotiate_planar_layout(&dst, core::slice::from_ref(&src)).unwrap();
+                assert_eq!(wider.kind, PlanarMatchKind::LosslessWiden);
+            }
+        }
+    }
+
+    #[test]
+    fn integer_signedness_changes_require_an_explicit_mapping() {
+        use SampleType::{F32, I16, U8, U16};
+        for (from, to) in [(I16, U16), (U16, I16), (U8, I16)] {
+            for y in [U8, F32] {
+                let native = mixed_420(y, from, U8);
+                let changed = mixed_420(y, to, U8);
+                for policy in [
+                    PlanarNegotiationPolicy::LosslessOnly,
+                    PlanarNegotiationPolicy::AllowRequestedReduction,
+                ] {
+                    assert!(
+                        negotiate_planar_layout_with_policy(
+                            &native,
+                            core::slice::from_ref(&changed),
+                            policy,
+                        )
+                        .is_none(),
+                        "{from:?} to {to:?} with {y:?} luma under {policy:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_precision_tracks_roles_across_reordering() {
+        use SampleType::{F32, U8, U16};
+        let native = mixed_420(F32, U8, U16);
+        let p = native.planes();
+        let reordered = PlanarLayout::from_planes(&[p[2], p[0], p[1]], native.siting()).unwrap();
+        let layouts = [mixed_420(F32, U16, U8), reordered];
+        let selected = negotiate_planar_layout(&native, &layouts).unwrap();
+        assert_eq!(selected.index, 1);
+        assert_eq!(selected.kind, PlanarMatchKind::LosslessRepack);
+        assert!(negotiate_planar_layout(&native, &layouts[..1]).is_none());
     }
 }
