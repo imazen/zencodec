@@ -230,11 +230,21 @@ and typed cause.
   silent limit escapes, invalid controls and unexpected errors. It rejects
   an empty selection. Each line includes the path, check and observed facts,
   for example `decode.memory Ignored advertised=true success valid=true`.
-- `row.is_failure()` uses the same rule. Discovery probes and the `tight`
-  memory comparison are diagnostic because those paths can use less memory
-  than a full raster. `row.contradicts_capability()` identifies the narrower
-  case of a successful restricted operation that contradicts a resource
-  or cancellation claim.
+- `probe`, `full`, `anim_probe` and `anim_full` must return the original
+  dimensions even when width, height, pixels, total pixels or duration exceed
+  decode limits. These successes are `Control` rows. A three-frame animation
+  under a two-frame cap must pass the header probe and fail the full scan
+  with a typed `Frames` error. All four paths must honor pre-cancellation
+  and the input byte cap, regardless of advertised support.
+- Probes that accept a policy disabling ICC, EXIF or XMP must still return
+  the dimensions and omit that field. A clean result cannot prove the
+  parser skipped the field. Use a fixture containing each field of interest.
+- `row.is_failure()` uses the same rule as `require_honesty`. Only `tight`
+  memory comparisons and the one-byte `memory` challenge on probes are
+  diagnostic. A header may need no heap allocation. Use separate allocation
+  and cancellation instrumentation to verify actual peak memory and polling
+  during a long scan. `row.contradicts_capability()` identifies failures
+  that contradict an advertised resource or cancellation check.
 - `FailClosed` means explicit refusal. `Unverified` means the fixture did
   not establish the effect. To require support, find the exact path and
   check with `.find(...).expect(...)` and require `Status::Enforced`.

@@ -65,23 +65,30 @@ pub struct Observation {
     pub detail: String,
 }
 
+fn is_probe(path: &str) -> bool {
+    matches!(path, "probe" | "full" | "anim_probe" | "anim_full")
+}
+
 impl Observation {
     /// Fail unexpected errors and silent successes, including unadvertised
     /// limit escapes and source data surviving a discard request.
     ///
-    /// Discovery probes and the `tight` memory comparison are diagnostic.
-    /// Neither necessarily needs space for a full raster. A typed refusal
-    /// or an unverified observation does not establish feature support.
+    /// Only the `tight` memory comparison and one-byte probe memory
+    /// challenge are diagnostic. A header can require no heap allocation.
     pub fn is_failure(&self) -> bool {
         matches!(self.status, Status::Ignored | Status::Error)
-            && !matches!(self.path, "probe" | "full" | "anim_probe" | "anim_full")
             && self.check != "tight"
+            && !(is_probe(self.path) && self.check == "memory")
     }
 
-    /// A positive flag contradicted by a successful restricted call.
-    /// Probes are diagnostic. The tight encoder memory case may fit when
-    /// the caller already owns the input. Check the one-byte case instead.
+    /// An advertised restriction failed its challenge. Probes must honor
+    /// input and cancellation even when they can skip raster allocation.
     pub fn contradicts_capability(&self) -> bool {
+        if is_probe(self.path) {
+            return self.advertised == Some(true)
+                && matches!(self.check, "input" | "stop")
+                && self.is_failure();
+        }
         self.advertised == Some(true)
             && self.status == Status::Ignored
             && matches!(
@@ -195,6 +202,17 @@ impl Cases {
                 .with_max_total_pixels(n.saturating_mul(3))
                 .with_max_animation_ms(300);
         }
+        let control = |name, result: Result<bool, E>| match result {
+            Ok(true) => observation(path, name, Status::Control, None, "valid"),
+            Ok(false) => observation(path, name, Status::Error, None, "invalid control"),
+            Err(e) => observation(
+                path,
+                name,
+                Status::Error,
+                None,
+                format!("{:?}", classify(&e)),
+            ),
+        };
         for (name, limits) in [
             ("baseline", l),
             ("boundary", allowed),
@@ -217,17 +235,7 @@ impl Cases {
                 l.with_prefer_fallible_allocations(AllocPreference::Fallible),
             ),
         ] {
-            let row = match execute(limits, SharedPulse::default()) {
-                Ok(true) => observation(path, name, Status::Control, None, "valid"),
-                Ok(false) => observation(path, name, Status::Error, None, "invalid control"),
-                Err(e) => observation(
-                    path,
-                    name,
-                    Status::Error,
-                    None,
-                    format!("{:?}", classify(&e)),
-                ),
-            };
+            let row = control(name, execute(limits, SharedPulse::default()));
             let blocked = name == "baseline" && row.status == Status::Error;
             rows.push(row);
             if blocked {
@@ -235,6 +243,15 @@ impl Cases {
             }
         }
         let mut challenge = |name, limits, kind: Option<LimitKind>, cap| {
+            // Discovery reports the canvas even when decoding would be refused.
+            // Only a full scan has to enforce the frame-count work limit.
+            if is_probe(path)
+                && (matches!(kind, Some(Width | Height | Pixels | TotalPixels | Duration))
+                    || (path == "anim_probe" && kind == Some(Frames)))
+            {
+                rows.push(control(name, execute(limits, SharedPulse::default())));
+                return;
+            }
             let pulse = if kind.is_none() {
                 SharedPulse::new(zencodec::how_far::StopOnly::new(Cancelled))
             } else {
@@ -320,9 +337,51 @@ impl Cases {
     }
 }
 
+// Check each switch separately. A combined policy could be refused even
+// when the codec accepts (and then ignores) one of its fields.
+fn probe_metadata(
+    path: &'static str,
+    mut probe: impl FnMut(
+        zencodec::decode::DecodePolicy,
+    ) -> Result<Option<zencodec::ImageInfo>, ErrorCategory>,
+    width: u32,
+    height: u32,
+) -> [Observation; 3] {
+    let p = zencodec::decode::DecodePolicy::none();
+    [
+        ("icc", p.with_allow_icc(false)),
+        ("exif", p.with_allow_exif(false)),
+        ("xmp", p.with_allow_xmp(false)),
+    ]
+    .map(|(name, policy)| {
+        let (status, detail) = match probe(policy) {
+            Ok(None) => (Status::FailClosed, "policy unsupported".into()),
+            Err(e) => (Status::Error, format!("{e:?}")),
+            Ok(Some(info)) if (info.width, info.height) != (width, height) => {
+                (Status::Error, "wrong dimensions".into())
+            }
+            Ok(Some(info)) => {
+                let leaked = (policy.allow_icc == Some(false)
+                    && info.source_color.icc_profile.is_some())
+                    || (policy.allow_exif == Some(false) && info.embedded_metadata.exif.is_some())
+                    || (policy.allow_xmp == Some(false) && info.embedded_metadata.xmp.is_some());
+                if leaked {
+                    (Status::Ignored, "disabled metadata returned".into())
+                } else {
+                    (Status::Control, "disabled metadata absent".into())
+                }
+            }
+        };
+        observation(path, name, status, None, detail)
+    })
+}
+
 /// Exercise decode limits on a known-good still, plus an optional three-frame
-/// animation with the same canvas and 100 ms per frame. Probe results are
-/// diagnostic only. A probe need not allocate the output raster.
+/// animation with the same canvas and 100 ms per frame. Probes must report
+/// the original dimensions despite decode limits and honor cancellation and
+/// input limits. Full animation scans must also enforce the frame limit.
+/// Probes accepting a metadata restriction must omit the disabled field.
+/// These checks cannot prove parser isolation or measure the working set.
 pub fn check_resource_limits_honesty<D>(
     dec: &D,
     bytes: &[u8],
@@ -370,16 +429,33 @@ where
         cases.bytes = data.len() as u64;
         cases.animation = animated;
         let job = |l, p| dec.clone().job().with_limits(l).with_pulse(p);
-        results.extend(cases.run::<D::Error>(
-            if animated { "anim_probe" } else { "probe" },
-            classify,
-            |l, p| job(l, p).probe(data).map(geometry),
-        ));
-        results.extend(cases.run::<D::Error>(
-            if animated { "anim_full" } else { "full" },
-            classify,
-            |l, p| job(l, p).probe_full(data).map(geometry),
-        ));
+        let paths = if animated {
+            ["anim_probe", "anim_full"]
+        } else {
+            ["probe", "full"]
+        };
+        for path in paths {
+            let probe = |job: &D::Job<'_>, data: &[u8]| {
+                if matches!(path, "full" | "anim_full") {
+                    job.probe_full(data)
+                } else {
+                    job.probe(data)
+                }
+            };
+            results.extend(
+                cases.run::<D::Error>(path, classify, |l, p| probe(&job(l, p), data).map(geometry)),
+            );
+            results.extend(probe_metadata(
+                path,
+                |policy| match dec.clone().job().try_with_policy(policy) {
+                    Err(UnsupportedOperation::DecodePolicy) => Ok(None),
+                    Err(e) => Err(e.category()),
+                    Ok(job) => probe(&job, data).map(Some).map_err(|e| e.category()),
+                },
+                cases.width,
+                cases.height,
+            ));
+        }
         if animated {
             results.extend(cases.run::<D::Error>("frames", classify, |l, p| {
                 let mut decoder = job(l, p).animation_frame_decoder(Cow::Borrowed(data), &[])?;

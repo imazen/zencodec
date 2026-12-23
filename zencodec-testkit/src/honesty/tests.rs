@@ -50,16 +50,34 @@ fn reference_distinguishes_rejection_from_ignored_limits() {
     assert_eq!(cell(&rows, "encode", "pixels").advertised, Some(false));
     assert_eq!(cell(&rows, "animate", "frames").status, Status::Enforced);
     let decode = check_resource_limits_honesty(&dec, &bytes, Some(&animation));
-    for path in [
-        "probe",
-        "full",
-        "decode",
-        "stream",
-        "push",
-        "frames",
-        "anim_probe",
-        "anim_full",
-    ] {
+    for path in ["probe", "full", "anim_probe", "anim_full"] {
+        for check in ["baseline", "width", "height", "pixels"] {
+            let row = cell(&decode, path, check);
+            assert_eq!(row.status, Status::Control, "{row}");
+        }
+        for check in ["input", "stop"] {
+            let row = cell(&decode, path, check);
+            assert_eq!(row.status, Status::Enforced, "{row}");
+        }
+        for row in decode.iter().filter(|r| r.path == path) {
+            require_honesty(std::slice::from_ref(row)).unwrap();
+            assert!(!row.contradicts_capability(), "{row}");
+        }
+    }
+    for path in ["anim_probe", "anim_full"] {
+        for check in ["duration", "total"] {
+            assert_eq!(cell(&decode, path, check).status, Status::Control);
+        }
+    }
+    assert_eq!(
+        cell(&decode, "anim_probe", "frames").status,
+        Status::Control
+    );
+    assert_eq!(
+        cell(&decode, "anim_full", "frames").status,
+        Status::Enforced
+    );
+    for path in ["decode", "stream", "push", "frames"] {
         assert_eq!(cell(&decode, path, "baseline").status, Status::Control);
         assert_eq!(cell(&decode, path, "width").status, Status::Ignored);
     }
@@ -183,6 +201,139 @@ fn publication_check_detects_profiles_and_independent_markers() {
 }
 
 #[test]
+fn strict_probes_reject_decode_gates_and_missing_work_limits() {
+    for path in ["probe", "full", "anim_probe", "anim_full"] {
+        let cases = Cases {
+            width: 2,
+            height: 3,
+            bytes: 18,
+            packed: 18,
+            animation: path.starts_with("anim"),
+            pixels_cap: true,
+            memory_cap: true,
+            input_cap: Some(true),
+            stop: true,
+        };
+        // A decoder-style geometry gate returns exactly the right typed
+        // error for decode, but a probe must still report the dimensions.
+        let rows = cases.run(
+            path,
+            |e: &crate::RefError| Some(e.category()),
+            |limits, _| {
+                limits.check_dimensions(cases.width, cases.height)?;
+                if cases.animation {
+                    limits.check_total_pixels(18)?;
+                    limits.check_animation_ms(300)?;
+                    if path == "anim_probe" {
+                        limits.check_frames(3)?;
+                    }
+                }
+                Ok(true)
+            },
+        );
+        for name in [
+            "width", "height", "pixels", "stop", "input", "frames", "duration", "total",
+        ] {
+            if !cases.animation && matches!(name, "frames" | "duration" | "total") {
+                continue;
+            }
+            let row = cell(&rows, path, name);
+            assert!(require_honesty(std::slice::from_ref(row)).is_err(), "{row}");
+            assert_eq!(
+                row.contradicts_capability(),
+                matches!(name, "stop" | "input"),
+                "{row}"
+            );
+        }
+        for name in ["memory", "tight"] {
+            let row = cell(&rows, path, name);
+            assert!(!row.is_failure() && !row.contradicts_capability(), "{row}");
+        }
+        let invalid = cases.run(
+            path,
+            |e: &crate::RefError| Some(e.category()),
+            |limits, _| {
+                if limits.max_input_bytes == Some(17) || limits.max_frames == Some(2) {
+                    return Err(zencodec::LimitExceeded::Height { actual: 3, max: 2 }.into());
+                }
+                Ok(limits.max_width != Some(1))
+            },
+        );
+        assert_eq!(cell(&invalid, path, "width").status, Status::Error);
+        assert!(cell(&invalid, path, "width").is_failure());
+        assert!(cell(&invalid, path, "input").contradicts_capability());
+        if path == "anim_full" {
+            assert!(cell(&invalid, path, "frames").is_failure());
+        }
+    }
+}
+
+#[test]
+fn accepted_probe_policies_require_success_and_omission() {
+    use zencodec::{ImageFormat, ImageInfo};
+    let clean = ImageInfo::new(2, 3, ImageFormat::Pnm);
+    let all = clean
+        .clone()
+        .with_icc_profile(vec![1])
+        .with_exif(vec![2])
+        .with_xmp(vec![3]);
+    let rows = probe_metadata("probe", |_| Ok(Some(clean.clone())), 2, 3);
+    require_honesty(&rows).unwrap();
+    let rows = probe_metadata("full", |_| Ok(Some(all.clone())), 2, 3);
+    for row in rows {
+        assert_eq!(row.status, Status::Ignored, "{row}");
+        assert!(row.is_failure());
+    }
+    let rows = probe_metadata(
+        "full",
+        |_| Err(UnsupportedOperation::DecodePolicy.category()),
+        2,
+        3,
+    );
+    assert!(rows.iter().all(Observation::is_failure));
+}
+
+#[test]
+fn reference_probes_budget_metadata_and_reject_invalid_headers() {
+    let image = TestImage::rgb8_gradient(8, 6);
+    let bytes = ReferenceEncoderConfig::new()
+        .job()
+        .with_unfiltered_metadata(
+            zencodec::Metadata::none()
+                .with_exif(vec![2; 16])
+                .with_xmp(vec![3; 32]),
+        )
+        .encoder()
+        .unwrap()
+        .encode(image.as_slice())
+        .unwrap()
+        .into_vec();
+    let job = ReferenceDecoderConfig
+        .job()
+        .with_limits(Limits::none().with_max_memory(47));
+    for result in [job.probe(&bytes), job.probe_full(&bytes)] {
+        assert_eq!(
+            result.unwrap_err().limit_exceeded().unwrap().kind(),
+            LimitKind::Memory
+        );
+    }
+    let exact = ReferenceDecoderConfig
+        .job()
+        .with_limits(Limits::none().with_max_memory(48));
+    for info in [
+        exact.probe(&bytes).unwrap(),
+        exact.probe_full(&bytes).unwrap(),
+    ] {
+        assert_eq!(info.embedded_metadata.exif.unwrap().len(), 16);
+        assert_eq!(info.embedded_metadata.xmp.unwrap().len(), 32);
+    }
+    for data in [&bytes[..3], b"wrong format header".as_slice()] {
+        assert!(job.probe(data).is_err());
+        assert!(job.probe_full(data).is_err());
+    }
+}
+
+#[test]
 fn wrong_cause_and_claimed_silent_success_are_distinct() {
     let cases = Cases {
         width: 2,
@@ -243,7 +394,8 @@ fn discard_checks_descriptor_even_when_source_info_is_empty() {
 #[test]
 fn strict_report_separates_discovery_from_limit_and_publication_failures() {
     let diagnostics = [
-        observation("probe", "pixels", Status::Ignored, Some(true), "valid"),
+        observation("probe", "pixels", Status::Control, Some(true), "valid"),
+        observation("probe", "memory", Status::Ignored, Some(true), "valid"),
         observation("stream", "tight", Status::Ignored, Some(true), "valid"),
         observation("policy", "exif", Status::Unverified, Some(true), "no EXIF"),
         observation("strip", "icc", Status::FailClosed, None, "admission"),

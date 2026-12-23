@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 213 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 14 lines (14 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 214 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 14 lines (14 hidden + 0 excluded-feature)
 
 ## summary
 #
@@ -18,8 +18,8 @@
 #   struct fields                              20
 #   enum variants                              38
 #   trait roster entries (type × trait)        90
-#   auto-trait-complete types                  19
-#   auto-trait exceptions                      13
+#   auto-trait-complete types                  18
+#   auto-trait exceptions                      14
 #
 # per-module pub lines:
 #   (root)                           96
@@ -235,7 +235,7 @@ whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits
 
-19 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+18 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 DisplayFrameCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixOutcome<'a>: !RefUnwindSafe !UnwindSafe
@@ -243,6 +243,7 @@ TestImage: !RefUnwindSafe !UnwindSafe
 TimingCase<'a>: !RefUnwindSafe !UnwindSafe
 reference::RefAnimDec: !RefUnwindSafe !UnwindSafe
 reference::RefAnimEnc: !RefUnwindSafe !UnwindSafe
+reference::RefDecodeJob: !RefUnwindSafe !UnwindSafe
 reference::RefEnc: !RefUnwindSafe !UnwindSafe
 reference::RefEncodeJob: !RefUnwindSafe !UnwindSafe
 reference::RefError: !RefUnwindSafe !UnwindSafe
