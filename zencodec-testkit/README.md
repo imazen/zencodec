@@ -196,6 +196,41 @@ report-triggered cancellation, or native worker instrumentation. It is separate
 from `check_all`, because repeated native execution needs a caller-chosen fixture
 and explicit bounds.
 
+### Limits, policies and publication
+
+Use the opt-in `honesty` module with small, known-good fixtures. Inspect every
+returned observation. For example, a decoder that advertises pixel limits
+should refuse a cap one pixel below a full decode.
+
+```rust
+use zencodec_testkit::{ReferenceDecoderConfig, ReferenceEncoderConfig, TestImage};
+use zencodec_testkit::honesty::{check_resource_limits_honesty, Status};
+use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
+
+let image = TestImage::rgb8_gradient(8, 6);
+let bytes = ReferenceEncoderConfig::new().job().encoder().unwrap()
+    .encode(image.as_slice()).unwrap().into_vec();
+let rows = check_resource_limits_honesty(&ReferenceDecoderConfig, &bytes, None);
+let pixels = rows.iter().find(|r| r.path == "decode" && r.check == "pixels").unwrap();
+assert_eq!(pixels.advertised, Some(false));
+assert_eq!(pixels.status, Status::Ignored);
+```
+
+- Supply a three-frame, 100 ms per frame animation to check cumulative limits.
+  Use `check_encode_resource_limits` with an error classifier and output reader.
+  A typed limit failure must name the challenged axis and retain its cause.
+- Run `check_decode_policy_honesty` once per witness. A missing channel in the
+  unrestricted control cannot demonstrate suppression. Inspect the descriptor
+  separately from returned metadata.
+- Run `check_encode_policy_and_metadata_leakage` on a matching profile and
+  `check_transcode_metadata_leakage` on the actual decoded pixels. An encoder
+  may emit a profile attached to those pixels after sidecar filtering.
+  Supply distinctive byte markers and inspect compressed carriers independently.
+
+A positive control checks successful execution. A refusal at admission does
+not provide the requested feature. Decide which unverified or ignored cases
+must fail your suite, including unadvertised fields your application requires.
+
 ### Required metadata readback
 
 `check_metadata_retained(&expected, &actual)` compares every requested field
