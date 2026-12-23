@@ -196,6 +196,67 @@ report-triggered cancellation, or native worker instrumentation. It is separate
 from `check_all`, because repeated native execution needs a caller-chosen fixture
 and explicit bounds.
 
+### Limits, policies and publication
+
+The `honesty` module is opt-in. Start with a small, trusted fixture from your
+codec. A test can return the usual `Conformance` result. For example, the
+reference decoder explicitly declines unsupported policies.
+
+```rust
+use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec_testkit::{Conformance, ReferenceDecoderConfig, ReferenceEncoderConfig, TestImage};
+use zencodec_testkit::honesty::{DecodeFixture, check_decode_policy_honesty, require_honesty};
+
+#[test]
+fn still_policy() -> Conformance {
+    let image = TestImage::rgba8_gradient(8, 6);
+    let bytes = ReferenceEncoderConfig::new().job().encoder().unwrap()
+        .encode(image.as_slice()).unwrap().into_vec();
+    let decoder = ReferenceDecoderConfig;
+    let rows = check_decode_policy_honesty(&decoder, &bytes, DecodeFixture::Still);
+    require_honesty(&rows)
+}
+```
+
+For a decoder with a known-good still, use
+`require_honesty(&check_resource_limits_honesty(&decoder, &bytes, None))?`.
+Supply a three-frame animation with the same canvas and 100 ms per frame
+as the third argument to exercise aggregate limits. For an encoder, call
+`check_encode_resource_limits` with a classifier and a reader that verifies
+geometry, frame count and timing. A limit error must preserve its category
+and typed cause.
+
+- `require_honesty` reports every strict failure in the batch, including
+  silent limit escapes, invalid controls and unexpected errors. It rejects
+  an empty selection. Each line includes the path, check and observed facts,
+  for example `decode.memory Ignored advertised=true success valid=true`.
+- `probe`, `full`, `anim_probe` and `anim_full` must return the original
+  dimensions even when width, height, pixels, total pixels or duration exceed
+  decode limits. These successes are `Control` rows. A three-frame animation
+  under a two-frame cap must pass the header probe and fail the full scan
+  with a typed `Frames` error. All four paths must honor pre-cancellation
+  and the input byte cap, regardless of advertised support.
+- Probes that accept a policy disabling ICC, EXIF or XMP must still return
+  the dimensions and omit that field. A clean result cannot prove the
+  parser skipped the field. Use a fixture containing each field of interest.
+- `row.is_failure()` uses the same rule as `require_honesty`. Only `tight`
+  memory comparisons and the one-byte `memory` challenge on probes are
+  diagnostic. A header may need no heap allocation. Use separate allocation
+  and cancellation instrumentation to verify actual peak memory and polling
+  during a long scan. `row.contradicts_capability()` identifies failures
+  that contradict an advertised resource or cancellation check.
+- `FailClosed` means explicit refusal. `Unverified` means the fixture did
+  not establish the effect. To require support, find the exact path and
+  check with `.find(...).expect(...)` and require `Status::Enforced`.
+  Keep known gaps specific to the affected fixture, path and check.
+- Run `check_decode_policy_honesty` separately on each witness. Use
+  `check_encode_policy_and_metadata_leakage` with a matching profile, then
+  `check_transcode_metadata_leakage` on the actual decoded view. Check the
+  single transcode result with `require_honesty(&[row])`. A pixel descriptor
+  can carry a profile after the metadata field was cleared. Seed comments
+  and private chunks with distinct markers and inspect compressed carriers
+  independently.
+
 ### Required metadata readback
 
 `check_metadata_retained(&expected, &actual)` compares every requested field
