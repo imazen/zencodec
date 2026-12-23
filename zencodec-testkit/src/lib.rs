@@ -68,6 +68,10 @@
 //!   does (the allowed/denied category policy is documented on
 //!   [`check_decode_truncation_series`]).
 //!
+//! - [`check_decode_preference_invariants`] — black-box invariants for
+//!   `preferred: &[PixelFormat]` handling: rank precedence under color mismatch,
+//!   color/alpha preservation on layout hints, live-alpha protection,
+//!   precision/linear/HDR guards, and cross-path parity.
 //! - [`check_row_encoder_contract`] — verifies [`RowEncoder`] startup admission,
 //!   strided & uneven-strip invariance, `push_rows_in_place`, geometry/format/overflow/under-push
 //!   refusal (fail-closed), orientation display preservation, and typed/erased parity.
@@ -127,6 +131,7 @@ use zenpixels::{
 
 mod adversarial;
 mod contracts;
+mod decode_preferences;
 mod encode_contracts;
 mod metadata_retention;
 mod rgb_samples;
@@ -135,6 +140,7 @@ pub use adversarial::{
     check_animation_begin_refusal, check_animation_cases, check_animation_delivery,
     check_decode_preferences, check_decode_prefix_cases,
 };
+pub use decode_preferences::{PreferencePolicy, check_decode_preference_invariants};
 pub use metadata_retention::{check_metadata_inspector, check_metadata_retained};
 pub use rgb_samples::check_lossless_rgb_samples;
 pub(crate) mod fixtures;
