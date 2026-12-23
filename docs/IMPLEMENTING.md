@@ -523,26 +523,30 @@ full per-format table is on the field's rustdoc.
 
 ## Format Negotiation (Decode Side)
 
-The `preferred` parameter in `decoder()` is a ranked list of pixel formats the caller wants. Your decoder should pick the first format it can produce without lossy conversion:
+Return native output for an empty `preferred` list. For explicit format
+requests, document whether your codec permits precision reduction. Use
+`LosslessOnly` to restrict concrete destinations to compatible formats.
 
 ```rust
-use zencodec::decode::negotiate_pixel_format;
+use zencodec::decode::{DecodeNegotiationPolicy, negotiate_pixel_format_from_source_with};
+use zenpixels::{PixelFormat, SampleClaims};
 
-fn decoder(self, data: Cow<'a, [u8]>, preferred: &[PixelDescriptor])
-    -> Result<MyDecoder<'a>, MyError>
-{
-    let header = parse_header(data)?;
-    let available = available_formats_for(&header);
-
-    // negotiate_pixel_format picks the best match.
-    // If preferred is empty, returns the first available (native format).
-    let output_format = negotiate_pixel_format(preferred, &available);
-
-    Ok(MyDecoder { data, header, output_format })
+fn choose(native: &PixelFormat, preferred: &[PixelFormat], available: &[PixelFormat]) -> PixelFormat {
+    if preferred.is_empty() {
+        return native.clone();
+    }
+    negotiate_pixel_format_from_source_with(
+        native, preferred, available, SampleClaims::NONE,
+        DecodeNegotiationPolicy::LosslessOnly,
+    )
+    .map_or_else(|| native.clone(), |selection| selection.spec.clone())
 }
 ```
 
-Pass `&[]` for native format (no preference). The decoder must never do lossy conversion to satisfy a preference — if none match, return the native format.
+If a post-decode adapter supports a set of layouts and can retain the source
+color, use `negotiate_decode_target` with those templates. Use the returned
+format for conversion and keep native output on `None`. Verify that the
+conversion is executable before committing to an output layout.
 
 ## Metadata Passthrough
 

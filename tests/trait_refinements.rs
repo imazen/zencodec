@@ -294,6 +294,10 @@ type RecordedDecCall = (bool, OrientationHint, Option<PixelRect>, GainMapRender,
 
 #[derive(Clone, Debug)]
 struct TestDecConfig {
+    honor_bgr: bool,
+    predicted: Option<PixelFormat>,
+    cancel_after_probe: Option<Arc<AtomicBool>>,
+    offers: Arc<std::sync::Mutex<Vec<PixelFormat>>>,
     prefer_streaming: bool,
     recorded: Arc<std::sync::Mutex<Vec<RecordedDecCall>>>,
 }
@@ -301,6 +305,10 @@ struct TestDecConfig {
 impl TestDecConfig {
     fn new() -> Self {
         Self {
+            honor_bgr: false,
+            predicted: Some(FMT_RGB8),
+            cancel_after_probe: None,
+            offers: Default::default(),
             prefer_streaming: false,
             recorded: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
@@ -392,16 +400,31 @@ impl<'a> DecodeJob<'a> for TestDecJob {
     }
 
     fn output_info(&self, _data: &[u8]) -> Result<OutputInfo, Self::Error> {
-        Ok(OutputInfo::full_decode(1, 1, FMT_RGB8))
+        if let Some(flag) = &self.cfg.cancel_after_probe {
+            flag.store(true, Ordering::SeqCst);
+        }
+        let native = self
+            .cfg
+            .predicted
+            .clone()
+            .ok_or(UnsupportedOperation::RowLevelDecode)?;
+        Ok(OutputInfo::full_decode(1, 1, native))
     }
 
     fn decoder(
         self,
         _data: Cow<'a, [u8]>,
-        _preferred: &[PixelFormat],
+        preferred: &[PixelFormat],
     ) -> Result<Self::Dec, Self::Error> {
+        self.cfg
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(preferred);
         self.record();
-        Ok(TestDec)
+        Ok(TestDec {
+            bgr: self.cfg.honor_bgr && preferred.first() == Some(&PixelFormat::BGR8_SRGB),
+        })
     }
 
     fn wrap_sink_error(_err: SinkError) -> Self::Error {
@@ -422,6 +445,19 @@ impl<'a> DecodeJob<'a> for TestDecJob {
         _preferred: &[PixelFormat],
     ) -> Result<Self::AnimationFrameDec, Self::Error> {
         Err(UnsupportedOperation::AnimationDecode)
+    }
+
+    fn dyn_controlled_decoder(
+        self,
+        preferred: &[PixelFormat],
+        _storage: zencodec::storage::StorageBudget,
+    ) -> Result<Box<zencodec::decode::DynControlledDecoder>, zencodec::decode::BoxedError> {
+        self.cfg
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(preferred);
+        Err(Box::new(zencodec::decode::ControlError::NotControlled))
     }
 
     fn dyn_incremental_decoder(
@@ -454,12 +490,19 @@ impl TestDecJob {
     }
 }
 
-struct TestDec;
+struct TestDec {
+    bgr: bool,
+}
 impl Decode for TestDec {
     type Error = UnsupportedOperation;
     fn decode(self) -> Result<DecodeOutput, Self::Error> {
+        let (bytes, format) = if self.bgr {
+            (vec![30, 20, 10], PixelFormat::BGR8_SRGB)
+        } else {
+            (vec![10, 20, 30], FMT_RGB8)
+        };
         Ok(DecodeOutput::new(
-            PixelBuf::from_bytes(vec![10, 20, 30], 1, 1, FMT_RGB8).unwrap(),
+            PixelBuf::from_bytes(bytes, 1, 1, format).unwrap(),
             ImageInfo::new(1, 1, ImageFormat::Pnm),
         ))
     }
@@ -735,4 +778,132 @@ fn decode_params_and_streams_before_eof_flow_through_codec_set_and_wrappers() {
         )
         .unwrap();
     assert_eq!(&tc_out.data()[..4], &[82, 6, 77, 1]);
+}
+
+#[test]
+fn controlled_start_keeps_layout_hints_native_and_forwards_explicit_requests() {
+    use zencodec::{operation::DecodeOptions, storage::StorageBudget};
+    let cfg = TestDecConfig::new();
+    let codecs = CodecSet::new().with_decoder(cfg.clone());
+    let options = DecodeOptions::new().with_format(ImageFormat::Pnm);
+    for request in [
+        options
+            .clone()
+            .prefer_layouts([zenpixels::SampleLayout::RGBA8]),
+        options
+            .clone()
+            .prefer_pixel_formats([PixelFormat::RGBA8_SRGB]),
+        options.require_pixel_format(PixelFormat::BGR8_SRGB),
+    ] {
+        assert!(
+            request
+                .start_controlled(&codecs, StorageBudget::new(4096, 4))
+                .is_err()
+        );
+    }
+    assert_eq!(
+        *cfg.offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [PixelFormat::RGBA8_SRGB, PixelFormat::BGR8_SRGB]
+    );
+}
+
+#[test]
+fn layout_requests_probe_the_job_and_validate_the_real_output() {
+    use zencodec::operation::{DecodeOptions, OperationError};
+    use zenpixels::SampleLayout;
+    let options = DecodeOptions::new()
+        .with_format(ImageFormat::Pnm)
+        .prefer_layouts([SampleLayout::BGR8, SampleLayout::RGB8, SampleLayout::RGBA8]);
+    let run = |cfg: &TestDecConfig| options.decode(&CodecSet::new().with_decoder(cfg.clone()), b"");
+    let cfg = TestDecConfig::new();
+    let out = run(&cfg).unwrap();
+    assert_eq!(out.pixels().row(0), &[10, 20, 30]);
+    assert_eq!(
+        *cfg.offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [PixelFormat::BGR8_SRGB]
+    );
+
+    let mut honoring = TestDecConfig::new();
+    honoring.honor_bgr = true;
+    let bgr = run(&honoring).unwrap();
+    assert_eq!(bgr.pixels().format(), &PixelFormat::BGR8_SRGB);
+    assert_eq!(bgr.pixels().row(0), &[30, 20, 10]);
+    // Empty preferences select native without even requesting a prediction.
+    honoring.predicted = None;
+    let native = options
+        .clone()
+        .prefer_layouts([])
+        .decode(&CodecSet::new().with_decoder(honoring), b"")
+        .unwrap();
+    assert_eq!(native.pixels().row(0), &[10, 20, 30]);
+
+    let mut late = TestDecConfig::new();
+    late.predicted = Some(zencodec::helpers::codec_spec(SampleLayout::RGB8));
+    assert_eq!(run(&late).unwrap().pixels().format(), &FMT_RGB8);
+    assert!(
+        late.offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
+
+    for wrong in [
+        PixelFormat::RGB16_SRGB,
+        PixelFormat::RGB8_DISPLAY_P3,
+        PixelFormat::RGBA8_SRGB,
+    ] {
+        let mut cfg = TestDecConfig::new();
+        cfg.predicted = Some(wrong);
+        assert!(matches!(
+            run(&cfg).unwrap_err().error(),
+            OperationError::OutputPixelFormat { .. }
+        ));
+    }
+    let mut failed = TestDecConfig::new();
+    failed.predicted = None;
+    assert!(matches!(
+        run(&failed).unwrap_err().error(),
+        OperationError::Codec(_)
+    ));
+    assert!(
+        failed
+            .recorded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
+
+    struct Cancel(Arc<AtomicBool>);
+    impl enough::Stop for Cancel {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            if self.0.load(Ordering::SeqCst) {
+                Err(enough::StopReason::Cancelled)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut stopped = TestDecConfig::new();
+    stopped.cancel_after_probe = Some(flag.clone());
+    let set = CodecSet::new()
+        .with_decoder(stopped.clone())
+        .with_pulse(SharedPulse::new(zencodec::how_far::StopOnly::new(Cancel(
+            flag,
+        ))));
+    assert!(matches!(
+        options.decode(&set, b"").unwrap_err().error(),
+        OperationError::Stopped(_)
+    ));
+    assert!(
+        stopped
+            .recorded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    );
 }

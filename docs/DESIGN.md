@@ -64,10 +64,10 @@ Decoders always return type-erased pixels because the output format is discovere
 at runtime from the input file. A PNG might be RGB8, RGBA8, Gray8, RGB16, etc.
 The caller can't know at compile time.
 
-**Format negotiation:** The caller provides a ranked `&[PixelDescriptor]`
-preference list to `decoder()`. The decoder picks the first format it can produce
-without lossy conversion. Pass `&[]` for the decoder's native format. The decoder
-must never do lossy conversion to satisfy a preference.
+Pass `&[]` to `decoder()` for native output. A ranked `&[PixelFormat]` can
+authorize a reduction in precision. `DecodeOptions::prefer_layouts` preserves
+source precision and color with native fallback. `require_pixel_format`
+rejects any result that differs from the requested format.
 
 This replaces the earlier `decode_into_rgb8()` / `decode_into_rgba8()` pattern,
 which required codecs to implement a method per format and forced callers to know

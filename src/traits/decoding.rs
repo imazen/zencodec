@@ -532,9 +532,9 @@ pub trait DecodeJob<'a>: Sized {
     /// `Cow::Owned(vec)` to donate a buffer (avoids a copy in codecs
     /// that need owned data internally).
     ///
-    /// `preferred` is a ranked list of desired output formats. The decoder
-    /// picks the first it can produce without lossy conversion. Pass `&[]`
-    /// for the decoder's native format.
+    /// `preferred` ranks requested formats. Codecs can honor an explicit
+    /// request by reducing precision. Pass `&[]` for native output or use
+    /// [`crate::operation::DecodeOptions::prefer_layouts`] for lossless hints.
     fn decoder(
         self,
         data: Cow<'a, [u8]>,

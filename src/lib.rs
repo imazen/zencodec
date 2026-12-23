@@ -238,7 +238,7 @@ pub mod encode {
     pub use crate::negotiate::{
         EncodeMatchKind, EncodeSelection, best_encode_format, best_encode_layout,
         can_represent_losslessly, effective_channel_bits, negotiate_encode_format,
-        negotiate_encode_format_lossless, retarget_format_layout,
+        negotiate_encode_format_lossless, negotiate_encode_layout_lossless, retarget_format_layout,
     };
     pub use crate::operating_point::{
         ConflictPolicy, ConflictResolution, CustomCodecParams, CustomParamsError,

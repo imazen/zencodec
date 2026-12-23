@@ -7,7 +7,8 @@
 #[cfg(test)]
 use crate::helpers::codec_spec;
 use zenpixels::{
-    AlphaMode, BitPacking, PixelFormat, SampleClaims, SampleLayout, SampleType, Transfer,
+    AlphaMode, BitPacking, ChannelOrder, ColorSpace, PixelFormat, Primaries, SampleClaims,
+    SampleLayout, SampleType, Transfer,
 };
 
 /// Select the best output pixel format from available options.
@@ -195,7 +196,7 @@ pub fn best_encode_layout(source: &PixelFormat, supported: &[PixelFormat]) -> Op
 }
 
 /// Check whether a pixel format can be produced by selecting from available
-/// formats, considering lossless layout-compatible reinterpretation.
+/// formats by storage layout alone. This checks neither color nor live alpha.
 ///
 /// This is a looser check than [`negotiate_pixel_format`] — it returns `true`
 /// if the bytes could be reinterpreted as the target format (same channel type
@@ -275,6 +276,62 @@ pub fn retarget_format_layout(
     source.with_layout_adapting_alpha(target, added_alpha).ok()
 }
 
+// A neutral conversion changes the color model as well as the channel order.
+// Use the same rule for fixed destinations and source-derived templates.
+fn neutral_color(
+    source: &PixelFormat,
+    dst: ChannelOrder,
+    alpha: AlphaMode,
+    claims: SampleClaims,
+) -> Option<ColorSpace> {
+    match *source.color() {
+        ColorSpace::Gray {
+            transfer,
+            range,
+            diffuse_white,
+            ..
+        } if dst.is_rgb_family() => Some(ColorSpace::rgb(
+            Primaries::Bt709,
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+        )),
+        ColorSpace::Rgb {
+            primaries: Primaries::Bt709,
+            transfer,
+            range,
+            diffuse_white,
+            ..
+        } if dst.is_gray_family() && claims.all_grayscale => {
+            Some(ColorSpace::gray(transfer, range, alpha, diffuse_white))
+        }
+        _ => None,
+    }
+}
+
+// The caller still checks the resulting format for precision and live alpha.
+pub(crate) fn layout_target(
+    source: &PixelFormat,
+    layout: SampleLayout,
+    claims: SampleClaims,
+) -> Option<PixelFormat> {
+    let dst = layout.order();
+    if source.order().is_gray_family() == dst.is_gray_family() {
+        return retarget_format_layout(source, layout, AlphaMode::Opaque);
+    }
+    let alpha = if dst.has_padding_slot() {
+        AlphaMode::Undefined
+    } else if !dst.has_alpha_slot() {
+        AlphaMode::None
+    } else if source.order().has_alpha_slot() {
+        source.alpha()
+    } else {
+        AlphaMode::Opaque
+    };
+    PixelFormat::new(layout, neutral_color(source, dst, alpha, claims)?).ok()
+}
+
 fn has_live_alpha(format: &PixelFormat) -> bool {
     matches!(
         format.color().alpha(),
@@ -283,7 +340,14 @@ fn has_live_alpha(format: &PixelFormat) -> bool {
 }
 
 fn is_hdr_source(format: &PixelFormat) -> bool {
-    format.transfer().is_some_and(Transfer::is_hdr)
+    // ICC has no direct transfer. Check the declared coding here because
+    // ordinary linear floats can also hold HDR values.
+    match format.color() {
+        ColorSpace::Icc { profile, .. } => zenpixels::Cicp::from_icc(profile)
+            .and_then(|c| Transfer::from_cicp(c.transfer_characteristics))
+            .is_some_and(Transfer::is_hdr),
+        _ => format.transfer().is_some_and(Transfer::is_hdr),
+    }
 }
 
 // A single depth is sufficient only for uniform channels. Compare packed
@@ -311,34 +375,68 @@ fn alpha_bits(format: &PixelFormat) -> u8 {
     }
 }
 
-fn layout_preserving_lossless(
+// A layout match only describes storage. No color transform, remapping of
+// signed values, or change of live alpha association is implied by a hint.
+fn compatible_interpretation(
     source: &PixelFormat,
     candidate: &PixelFormat,
     claims: SampleClaims,
-    check_color_transfer: bool,
 ) -> bool {
-    let src_sample = source.layout().sample();
-    let dst_sample = candidate.layout().sample();
-
-    if src_sample.is_float() && !dst_sample.is_float() {
+    let src = source.layout().order();
+    let dst = candidate.layout().order();
+    if has_live_alpha(source)
+        && !claims.all_opaque
+        && source.color().alpha() != candidate.color().alpha()
+    {
         return false;
     }
-    if src_sample.is_signed() && !(dst_sample.is_signed() || dst_sample.is_float()) {
+    let from = source.layout().sample();
+    let to = candidate.layout().sample();
+    if crate::sample::changes_integer_signedness(from, to) {
         return false;
     }
+    use ChannelOrder::{Cmyk, CmykInverted, Cmyka, CmykaInverted, Perceptual3, Perceptual4};
+    if src == dst
+        || (src.is_rgb_family() && dst.is_rgb_family())
+        || (src.is_gray_family() && dst.is_gray_family())
+        || (src.is_xyz_family() && dst.is_xyz_family())
+        || (src.is_oklab_family() && dst.is_oklab_family())
+        // ICC can cover either ink polarity, so check the physical order too.
+        || matches!((src, dst),
+            (Cmyk | Cmyka, Cmyk | Cmyka)
+            | (CmykInverted | CmykaInverted, CmykInverted | CmykaInverted)
+            | (Perceptual3 | Perceptual4, Perceptual3 | Perceptual4))
+    {
+        return &source.color().clone().with_alpha(candidate.color().alpha()) == candidate.color();
+    }
 
+    neutral_color(source, dst, candidate.alpha(), claims).as_ref() == Some(candidate.color())
+}
+
+/// Check whether `candidate` can represent `source` without information loss under `claims`.
+///
+/// Widening (`U8 → U16 → F32`, `Gray → RGB → RGBA`, adding opaque alpha, byte-order
+/// swizzles, and dropping `AlphaMode::Undefined`/`Opaque` padding or proven-opaque alpha)
+/// returns `true`. Depth narrowing, float-to-integer quantization, chroma collapse (unless
+/// `claims.all_grayscale`), live-alpha loss (unless `claims.all_opaque`), and HDR-to-SDR
+/// integer flattening return `false`. Color transforms require separate planning.
+/// This checks representability only. A codec must also support the conversion.
+#[must_use]
+pub fn can_represent_losslessly(
+    source: &PixelFormat,
+    candidate: &PixelFormat,
+    claims: SampleClaims,
+) -> bool {
+    if source == candidate {
+        return true;
+    }
+    if !compatible_interpretation(source, candidate, claims)
+        || (source.layout().sample().is_float() && !candidate.layout().sample().is_float())
+    {
+        return false;
+    }
     let src_order = source.layout().order();
     let dst_order = candidate.layout().order();
-    if src_order.is_cmyk_family() && !dst_order.is_cmyk_family() {
-        return false;
-    }
-    if !src_order.is_gray_family() && dst_order.is_gray_family() && !claims.all_grayscale {
-        return false;
-    }
-    if src_order.is_gray_family() && dst_order.is_cmyk_family() {
-        return false;
-    }
-
     if source.layout().packing().is_packed_word() || candidate.layout().packing().is_packed_word() {
         let src = src_order.color_channels();
         let dst = dst_order.color_channels();
@@ -353,47 +451,7 @@ fn layout_preserving_lossless(
         return false;
     }
 
-    if has_live_alpha(source) && !claims.all_opaque {
-        if !has_live_alpha(candidate) || alpha_bits(candidate) < alpha_bits(source) {
-            return false;
-        }
-        if check_color_transfer
-            && source.color().alpha() != candidate.color().alpha()
-            && !dst_sample.is_float()
-        {
-            return false;
-        }
-    }
-
-    if is_hdr_source(source) {
-        if effective_channel_bits(source) > 8 && effective_channel_bits(candidate) <= 8 {
-            return false;
-        }
-        if check_color_transfer
-            && !dst_sample.is_float()
-            && candidate.transfer().is_some_and(|t| !t.is_hdr())
-        {
-            return false;
-        }
-    }
-
-    true
-}
-
-/// Check whether `candidate` can represent `source` without information loss under `claims`.
-///
-/// Widening (`U8 → U16 → F32`, `Gray → RGB → RGBA`, adding opaque alpha, byte-order
-/// swizzles, and dropping `AlphaMode::Undefined`/`Opaque` padding or proven-opaque alpha)
-/// returns `true`. Depth narrowing, float-to-integer quantization, chroma collapse (unless
-/// `claims.all_grayscale`), live-alpha loss (unless `claims.all_opaque`), and HDR-to-SDR
-/// integer flattening return `false`.
-#[must_use]
-pub fn can_represent_losslessly(
-    source: &PixelFormat,
-    candidate: &PixelFormat,
-    claims: SampleClaims,
-) -> bool {
-    layout_preserving_lossless(source, candidate, claims, true)
+    !has_live_alpha(source) || claims.all_opaque || alpha_bits(candidate) >= alpha_bits(source)
 }
 
 fn sane_requested_reduction(
@@ -401,20 +459,19 @@ fn sane_requested_reduction(
     candidate: &PixelFormat,
     claims: SampleClaims,
 ) -> bool {
-    let src_order = source.layout().order();
-    let dst_order = candidate.layout().order();
-
-    if has_live_alpha(source) && !claims.all_opaque && !has_live_alpha(candidate) {
-        return false;
-    }
-    if src_order.is_cmyk_family() && !dst_order.is_cmyk_family() {
-        return false;
-    }
-    if !src_order.is_gray_family() && dst_order.is_gray_family() && !claims.all_grayscale {
+    if !compatible_interpretation(source, candidate, claims) {
         return false;
     }
     if is_hdr_source(source) {
-        if effective_channel_bits(source) > 8 && effective_channel_bits(candidate) <= 8 {
+        // An existing 8-bit lane must not hide a reduction on a deeper lane.
+        // Match logical colors even when the requested storage swaps R and B.
+        let colors = source
+            .order()
+            .color_channels()
+            .max(candidate.order().color_channels());
+        if (0..usize::from(colors))
+            .any(|i| color_bits(source, i) > 8 && color_bits(candidate, i) <= 8)
+        {
             return false;
         }
         if !candidate.layout().sample().is_float()
@@ -451,7 +508,8 @@ pub fn negotiate_pixel_format_from_source<'a>(
 }
 
 /// Source-aware decode pixel-format negotiation with explicit [`SampleClaims`] and
-/// [`DecodeNegotiationPolicy`].
+/// [`DecodeNegotiationPolicy`]. Entries in `available` are concrete deliverable
+/// formats. Post-decode adapters with a layout table use [`negotiate_decode_target`].
 #[must_use]
 pub fn negotiate_pixel_format_from_source_with<'a>(
     source: &PixelFormat,
@@ -477,9 +535,10 @@ pub fn negotiate_pixel_format_from_source_with<'a>(
                 lossless: true,
             });
         }
-        if let Some(spec) = available.iter().find(|a| {
-            a.layout() == pref.layout() && layout_preserving_lossless(source, a, claims, false)
-        }) {
+        if let Some(spec) = available
+            .iter()
+            .find(|a| a.layout() == pref.layout() && can_represent_losslessly(source, a, claims))
+        {
             return Some(DecodeSelection {
                 spec,
                 kind: FormatMatch::Layout,
@@ -510,7 +569,7 @@ pub fn negotiate_pixel_format_from_source_with<'a>(
                     spec,
                     kind: FormatMatch::Layout,
                     matched_preference: true,
-                    lossless: layout_preserving_lossless(source, spec, claims, false),
+                    lossless: can_represent_losslessly(source, spec, claims),
                 });
             }
         }
@@ -526,7 +585,10 @@ pub fn negotiate_pixel_format_from_source_with<'a>(
             lossless: true,
         });
     }
-    if let Some(spec) = available.iter().find(|a| a.layout() == source.layout()) {
+    if let Some(spec) = available
+        .iter()
+        .find(|a| a.layout() == source.layout() && can_represent_losslessly(source, a, claims))
+    {
         return Some(DecodeSelection {
             spec,
             kind: FormatMatch::Default,
@@ -537,7 +599,17 @@ pub fn negotiate_pixel_format_from_source_with<'a>(
     None
 }
 
-/// Convenience helper for post-decode adapters: return `Some(target)` only when a caller
+/// Post-decode adapters may treat advertised formats as layout templates when
+/// they can retain the source color. Use the returned format, including its
+/// color, for conversion. For fixed destinations use
+/// [`negotiate_pixel_format_from_source_with`].
+///
+/// An advertised RGBA mode also applies when retaining other source primaries.
+/// For example, a straight sRGB template can satisfy a straight Display P3
+/// request from Display P3 RGB. A codec that always labels added alpha opaque
+/// should advertise opaque templates. A native layout match keeps its mode.
+///
+/// Return `Some(target)` only when a caller
 /// preference actually matched and requires converting away from `source`'s layout.
 ///
 /// Returns `None` when `preferred` is empty, already satisfied by `source`, or has no
@@ -551,15 +623,39 @@ pub fn negotiate_decode_target(
     claims: SampleClaims,
     policy: DecodeNegotiationPolicy,
 ) -> Option<PixelFormat> {
-    if preferred.is_empty() {
-        return None;
+    for allow_reduction in [false, true] {
+        if allow_reduction && policy == DecodeNegotiationPolicy::LosslessOnly {
+            break;
+        }
+        for pref in preferred {
+            let layout = pref.layout();
+            if layout == source.layout() {
+                return None;
+            }
+            let admissible = |target: &PixelFormat| {
+                if allow_reduction {
+                    sane_requested_reduction(source, target, claims)
+                } else {
+                    can_represent_losslessly(source, target, claims)
+                }
+            };
+            if !is_format_available(layout, available) {
+                continue;
+            }
+            // Color is a template, but an exact alpha request must be supported.
+            if available
+                .iter()
+                .any(|f| f.layout() == layout && f.alpha() == pref.alpha())
+                && admissible(pref)
+            {
+                return Some(pref.clone());
+            }
+            if let Some(target) = layout_target(source, layout, claims).filter(admissible) {
+                return Some(target);
+            }
+        }
     }
-    let selected =
-        negotiate_pixel_format_from_source_with(source, preferred, available, claims, policy)?;
-    if !selected.matched_preference || selected.spec.layout() == source.layout() {
-        return None;
-    }
-    Some(selected.spec.clone())
+    None
 }
 
 /// How an encoder candidate matches a source [`PixelFormat`].
@@ -568,7 +664,7 @@ pub fn negotiate_decode_target(
 pub enum EncodeMatchKind {
     /// Complete [`PixelFormat`] match (zero conversion).
     Exact,
-    /// Identical [`SampleLayout`] (color metadata may differ).
+    /// Identical [`SampleLayout`] and compatible interpretation under the supplied claims.
     SameLayout,
     /// Lossless same-depth swizzle, padding drop/fill, or gray-to-RGB replication.
     LosslessSwizzleOrPad,
@@ -612,10 +708,10 @@ fn encode_candidate_key(
     if cand == source {
         return (EncodeMatchKind::Exact, 0, 0, bpp, index);
     }
-    if cand.layout() == source.layout() {
-        return (EncodeMatchKind::SameLayout, 0, 0, bpp, index);
-    }
     if can_represent_losslessly(source, cand, claims) {
+        if cand.layout() == source.layout() {
+            return (EncodeMatchKind::SameLayout, 0, 0, bpp, index);
+        }
         if dst_bits == src_bits && cand.layout().sample() == source.layout().sample() {
             return (EncodeMatchKind::LosslessSwizzleOrPad, 0, 0, bpp, index);
         }
@@ -669,26 +765,65 @@ pub fn negotiate_encode_format<'a>(
     supported: &'a [PixelFormat],
     claims: SampleClaims,
 ) -> Option<EncodeSelection<'a>> {
+    select_encode(source, supported, claims, false)
+}
+
+fn select_encode<'a>(
+    source: &PixelFormat,
+    supported: &'a [PixelFormat],
+    claims: SampleClaims,
+    strict: bool,
+) -> Option<EncodeSelection<'a>> {
     supported
         .iter()
         .enumerate()
-        .min_by_key(|&(index, cand)| encode_candidate_key(source, cand, claims, index))
-        .map(|(index, spec)| EncodeSelection {
-            spec,
-            index,
-            kind: encode_candidate_key(source, spec, claims, index).0,
+        .filter_map(|(index, spec)| {
+            let key = encode_candidate_key(source, spec, claims, index);
+            (!strict || key.0.is_lossless()).then_some((
+                key,
+                EncodeSelection {
+                    spec,
+                    index,
+                    kind: key.0,
+                },
+            ))
         })
+        .min_by_key(|(key, _)| *key)
+        .map(|(_, selection)| selection)
+}
+
+/// Choose an input layout for an encoder that can preserve and signal the
+/// source color. Rank the resulting formats using the same lossless tiers as
+/// [`negotiate_encode_format_lossless`]. Added alpha must be filled opaque.
+/// A codec with fixed color destinations must use the format selector instead.
+#[must_use]
+pub fn negotiate_encode_layout_lossless(
+    source: &PixelFormat,
+    supported: &[SampleLayout],
+    claims: SampleClaims,
+) -> Option<PixelFormat> {
+    supported
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &layout)| {
+            let target = layout_target(source, layout, claims)?;
+            let key = encode_candidate_key(source, &target, claims, index);
+            key.0.is_lossless().then_some((key, target))
+        })
+        .min_by_key(|(key, _)| *key)
+        .map(|(_, target)| target)
 }
 
 /// Select the best lossless supported encoder format for `source`, or `None` if every
 /// supported format would lose precision, chroma, HDR range, or unproven alpha.
+/// For layout templates with source color signaling, use [`negotiate_encode_layout_lossless`].
 #[must_use]
 pub fn negotiate_encode_format_lossless<'a>(
     source: &PixelFormat,
     supported: &'a [PixelFormat],
     claims: SampleClaims,
 ) -> Option<EncodeSelection<'a>> {
-    negotiate_encode_format(source, supported, claims).filter(|s| s.kind.is_lossless())
+    select_encode(source, supported, claims, true)
 }
 
 #[cfg(test)]

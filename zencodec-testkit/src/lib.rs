@@ -129,12 +129,14 @@ mod adversarial;
 mod contracts;
 mod encode_contracts;
 mod metadata_retention;
+mod rgb_samples;
 pub use adversarial::{
     DisplayFrameCase, ExpectedError, PrefixCase, PrefixOutcome, TimingCase,
     check_animation_begin_refusal, check_animation_cases, check_animation_delivery,
     check_decode_preferences, check_decode_prefix_cases,
 };
 pub use metadata_retention::{check_metadata_inspector, check_metadata_retained};
+pub use rgb_samples::check_lossless_rgb_samples;
 pub(crate) mod fixtures;
 /// The false-direction exemplar codec — consumed only by this crate's own
 /// tests, so it is compiled only with them.

@@ -697,9 +697,10 @@ impl CodecSet {
         self.decode_preferring_formats(data, &[])
     }
 
-    /// Detect the format and decode, requesting output in one of the
-    /// `preferred` pixel formats (ranked; the decoder picks the first it can
-    /// produce without lossy conversion, else its native format).
+    /// Detect the format and pass ranked pixel format requests to the decoder.
+    /// A codec may reduce precision to honor a request. Pass `&[]` for native
+    /// output or use [`crate::operation::DecodeOptions::prefer_layouts`] for
+    /// lossless layout preferences.
     pub fn decode_preferring_formats<'a>(
         &'a self,
         data: &'a [u8],
