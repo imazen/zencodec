@@ -558,6 +558,11 @@ pub(super) fn run<P: RowStartup, S: Source, D: Destination, R: OperationPolicy>(
         // returned view is the actual storage retained and used for all reads.
         let input = if !P::SUPPLIED_ENCODER && source.borrowed_pixels().is_some() {
             let pixels = source.borrowed_pixels().ok_or(Refusal::SourceChanged)?;
+            // Check the retained view before attaching description metadata
+            // can hide a conflicting source carrier.
+            if !declaration.accepts_provenance(&pixels) {
+                return Err(Refusal::SourceChanged.into());
+            }
             Input::Raster {
                 pixels,
                 source: &source,

@@ -135,6 +135,55 @@ where
     Ok(out)
 }
 
+// Run identical probes through typed and erased startup. A codec can decline
+// a declaration; accepting it commits the encoder to checking every strip.
+fn check_declaration<R: RowEncoder>(
+    img: &TestImage,
+    mut start: impl FnMut(&EncodeDeclaration) -> Option<R>,
+) -> Conformance {
+    use zenpixels::{ExactDepth, HdrMetadata, SampleType, SignalRange};
+    const CHECK: &str = "row_encoder_contract";
+    let plain = EncodeDeclaration::from_view(&img.as_slice());
+    let sample = plain.pixel_format.layout().sample();
+    let wrong = if sample == SampleType::U16 {
+        SampleType::U8
+    } else {
+        SampleType::U16
+    };
+    let mismatch = ExactDepth::new(wrong, SignalRange::Full, 1, 1).unwrap();
+    if start(&plain.clone().with_exact_depth(mismatch)).is_some() {
+        return Err(fail(CHECK, "accepted exact depth for different storage"));
+    }
+    if let Ok(depth) = ExactDepth::new(sample, SignalRange::Full, 1, 1)
+        && depth.validate_format(&plain.pixel_format).is_ok()
+        && let Some(mut enc) = start(&plain.clone().with_exact_depth(depth))
+    {
+        let mut bad = dummy_view(img.width, 1, &plain.pixel_format);
+        bad.as_view_mut().row_mut(0).fill(1);
+        if enc.push_rows(bad.as_view()).is_ok() || enc.finish().is_ok() {
+            return Err(fail(CHECK, "accepted a strip off the declared sample grid"));
+        }
+    }
+    let hdr = |n| HdrMetadata::new(Some(ContentLightLevel::new(n, 250)), None);
+    let declared = EncodeDeclaration::from_view(&img.as_slice().with_hdr(hdr(1000)));
+    if let Some(mut enc) = start(&declared) {
+        let changed = img.strip(0, 1).with_hdr(hdr(900));
+        if enc.push_rows(changed).is_ok() || enc.finish().is_ok() {
+            return Err(fail(CHECK, "accepted conflicting HDR on the first strip"));
+        }
+    }
+    if img.height > 1
+        && let Some(mut enc) = start(&plain)
+    {
+        enc.push_rows(img.strip(0, 1))
+            .map_err(|e| fail(CHECK, e.to_string()))?;
+        if enc.push_rows(img.strip(1, 1).with_hdr(hdr(1000))).is_ok() || enc.finish().is_ok() {
+            return Err(fail(CHECK, "accepted HDR added after the first strip"));
+        }
+    }
+    Ok(())
+}
+
 /// Typed `RowEncoder` contract check invoked by both [`check_all`] (without
 /// requiring `'static`/`Send`) and [`check_row_encoder_contract`].
 pub(crate) fn check_row_encoder_typed<E, D>(enc: &E, dec: &D, img: &TestImage) -> Conformance
@@ -197,6 +246,41 @@ where
             .map_err(|e| fail(CHECK, format!("canonical row encode: {e}")))?;
     let (baseline, _) = dec_oneshot(dec, &canonical_bytes)
         .map_err(|e| fail(CHECK, format!("decode canonical row encode: {e}")))?;
+
+    check_declaration(img, |decl| start_row(decl, None, Metadata::none()).ok())?;
+    // A codec may refuse unrepresentable metadata. If both routes accept
+    // the image, compare the actual carriers exposed by its decoder.
+    let origin = zenpixels::ColorOrigin::from_cicp(Cicp::SRGB);
+    let mut tagged = img.as_slice().with_hdr(zenpixels::HdrMetadata::new(
+        Some(ContentLightLevel::new(1000, 250)),
+        None,
+    ));
+    if matches!(tagged.format().transfer(), Some(Transfer::Srgb))
+        && tagged.format().primaries() == Some(zenpixels::Primaries::Bt709)
+    {
+        tagged = tagged.with_origin(&origin);
+    }
+    let declared = EncodeDeclaration::from_view(&tagged);
+    if let Ok(whole) = enc.clone().job().encode(tagged)
+        && let Ok(mut rows) = start_row(&declared, None, Metadata::none())
+    {
+        let (_, expected) = dec_oneshot(dec, whole.data()).map_err(|e| fail(CHECK, e))?;
+        // Deliberately omit all strip metadata. The declaration alone must suffice.
+        for y in 0..img.height {
+            rows.push_rows(img.strip(y, 1))
+                .map_err(|e| fail(CHECK, e.to_string()))?;
+        }
+        let file = finish_row_enc_typed(rows).map_err(|e| fail(CHECK, e.to_string()))?;
+        let (_, actual) = dec_oneshot(dec, &file).map_err(|e| fail(CHECK, e))?;
+        if actual.content_light_level != expected.content_light_level
+            || actual.cicp != expected.cicp
+        {
+            return Err(fail(
+                CHECK,
+                "declared row color or HDR differs from one-shot output",
+            ));
+        }
+    }
 
     // 1. Startup admission: zero dimensions, unsupported format, dimension limits.
     for (w, h) in [(0, img.height), (img.width, 0)] {
@@ -440,6 +524,7 @@ where
 /// - Capability honesty when `push_rows` is false (typed + erased).
 /// - Startup rejection of zero dimensions, unsupported pixel formats, and
 ///   `ResourceLimits` width/height bounds.
+/// - Invalid depth, off-grid samples and conflicting or late HDR on both dispatch paths.
 /// - Strided input (`0xDE` padding canary), 1-row strips, uneven prime-height
 ///   strips, `push_rows_in_place`, full-frame single strip, and dyn-erased parity.
 /// - Fail-closed rejection of width mismatches, format mismatches, row overflows,
@@ -490,6 +575,12 @@ where
         }
         Err(err) => return Err(fail(CHECK, format!("typed row_encoder: {err}"))),
     };
+    check_declaration(img, |decl| {
+        enc.dyn_job()
+            .into_row_encoder(decl)
+            .ok()
+            .map(zencodec::encode::DynRowAdapter::new)
+    })?;
 
     // Erased strided uneven-strip parity against canonical typed decode.
     let mut dyn_enc = enc

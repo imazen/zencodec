@@ -64,6 +64,11 @@ pub enum BufferedRowError<E> {
         /// Strip pixel format supplied to `push_rows`.
         actual: PixelFormat,
     },
+    /// The strip adds or changes image-wide color origin or HDR metadata.
+    ProvenanceMismatch {
+        /// Zero-based first row of the rejected strip.
+        first_row: u32,
+    },
     /// Total pushed rows did not match the declared height.
     RowCountMismatch {
         /// Declared image height.
@@ -98,6 +103,10 @@ impl<E: fmt::Display> fmt::Display for BufferedRowError<E> {
                 actual.layout(),
                 expected.layout()
             ),
+            Self::ProvenanceMismatch { first_row } => write!(
+                f,
+                "strip at row {first_row} changed image provenance or HDR"
+            ),
             Self::RowCountMismatch { expected, actual } => {
                 write!(
                     f,
@@ -117,6 +126,7 @@ impl<E: core::error::Error + 'static> core::error::Error for BufferedRowError<E>
             Self::Color(e) => Some(e),
             Self::ExactDepth(e) => Some(e),
             Self::BufferLimitExceeded { .. }
+            | Self::ProvenanceMismatch { .. }
             | Self::WidthMismatch { .. }
             | Self::FormatMismatch { .. }
             | Self::RowCountMismatch { .. }
@@ -256,7 +266,22 @@ impl<E: Encoder> RowEncoder for BufferedRowEncoder<E> {
                     actual: next,
                 });
             }
-            if let Some(exact) = self.declaration.exact_depth {
+            if !self.declaration.accepts_provenance(&rows) {
+                if self.rows_pushed != 0 || self.declaration.pixel_metadata.is_some() {
+                    return Err(BufferedRowError::ProvenanceMismatch {
+                        first_row: self.rows_pushed,
+                    });
+                }
+                let mut meta = crate::decode::RowMetadata::from_view(&rows);
+                meta.claims = Default::default();
+                self.declaration.pixel_metadata = Some(meta);
+            }
+            let declared = self.declaration.exact_depth;
+            let local = rows
+                .attached_claims()
+                .depth
+                .filter(|d| Some(*d) != declared);
+            for exact in declared.into_iter().chain(local) {
                 for y in 0..h {
                     let row_view =
                         rows.sub_rows(y, 1)
@@ -485,6 +510,102 @@ mod tests {
             enc2.finish(),
             Err(BufferedRowError::RowCountMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn whole_view_and_local_depth_assertions_are_checked_separately() {
+        let depth = ExactDepth::new(SampleType::U8, SignalRange::Full, 1, 8).unwrap();
+        let raw = PixelView::from_bytes(&[1, 0, 0, 255], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
+        let bare = EncodeDeclaration::from_view(&raw);
+        assert!(bare.pixel_metadata.is_none());
+        let tagged = raw
+            .reborrow()
+            .with_assumed_claims(raw.attached_claims().with_depth(depth));
+        let declared = EncodeDeclaration::from_view(&tagged);
+        assert_eq!(declared.exact_depth, Some(depth));
+        assert!(
+            declared
+                .pixel_metadata
+                .as_ref()
+                .unwrap()
+                .claims
+                .depth
+                .is_none()
+        );
+        for (decl, rows) in [(&bare, tagged), (&declared, raw.reborrow())] {
+            let mut enc = BufferedRowEncoder::new(
+                InspectingEncoder {
+                    expected_origin: None,
+                    expected_cll: None,
+                    expected_depth: None,
+                },
+                decl,
+            )
+            .unwrap();
+            let err = enc.push_rows(rows).unwrap_err();
+            assert!(
+                matches!(err,BufferedRowError::ExactDepthContradiction{first_row:0,claim} if claim==depth)
+            );
+            assert_eq!(enc.rows_pushed(), 0);
+        }
+    }
+
+    #[test]
+    fn first_strip_provenance_is_retained_and_later_changes_fail() {
+        let cll = ContentLightLevel::new(1000, 250);
+        let origin = ColorOrigin::from_cicp(Cicp::SRGB);
+        let plain = PixelView::from_bytes(&[255; 4], 1, 1, PixelFormat::RGBA8_SRGB).unwrap();
+        let tagged = plain
+            .reborrow()
+            .with_origin(&origin)
+            .with_hdr(HdrMetadata::new(Some(cll), None));
+        let bare = EncodeDeclaration::new(1, 2, PixelFormat::RGBA8_SRGB);
+        let declared = bare
+            .clone()
+            .with_pixel_metadata(RowMetadata::from_view(&tagged));
+        let start = |decl| {
+            BufferedRowEncoder::new(
+                InspectingEncoder {
+                    expected_origin: Some(origin.clone()),
+                    expected_cll: Some(cll),
+                    expected_depth: None,
+                },
+                decl,
+            )
+            .unwrap()
+        };
+        for decl in [&bare, &declared] {
+            let mut enc = start(decl);
+            let local = ExactDepth::new(SampleType::U8, SignalRange::Full, 1, 8).unwrap();
+            enc.push_rows(
+                tagged
+                    .reborrow()
+                    .with_assumed_claims(tagged.attached_claims().with_depth(local)),
+            )
+            .unwrap();
+            enc.push_rows(plain.reborrow()).unwrap();
+            enc.finish().unwrap();
+            for changed in [
+                plain
+                    .reborrow()
+                    .with_origin(&ColorOrigin::from_cicp(Cicp::new(9, 16, 0, true))),
+                plain.reborrow().with_hdr(HdrMetadata::new(
+                    Some(ContentLightLevel::new(900, 250)),
+                    None,
+                )),
+            ] {
+                let mut enc = start(decl);
+                enc.push_rows(plain.reborrow()).unwrap();
+                let err = enc.push_rows(changed).unwrap_err();
+                assert!(matches!(
+                    err,
+                    BufferedRowError::ProvenanceMismatch { first_row: 1 }
+                ));
+                assert!(alloc::format!("{err}").contains("row 1"));
+                assert_eq!(enc.rows_pushed(), 1);
+                assert!(enc.finish().is_err());
+            }
+        }
     }
 
     #[test]

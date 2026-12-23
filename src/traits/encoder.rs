@@ -117,6 +117,13 @@ pub trait RowEncoder: Sized {
 
     /// Push scanline rows incrementally (when `plan().input` is `InputRequirement::Rows`).
     ///
+    /// Strips inherit the declaration's origin and HDR. Attached values must
+    /// agree with it. See [`EncodeDeclaration::accepts_provenance`](crate::encode::EncodeDeclaration::accepts_provenance).
+    /// A fully buffered encoder may also adopt both from the first nonempty
+    /// strip if pixel metadata was omitted and no header or mode depends on it
+    /// yet. Later additions or changes must fail before accepting any strip
+    /// bytes. Local sample claims never establish facts about the whole image.
+    ///
     /// Default returns [`UnsupportedOperation::RowLevelEncode`](crate::UnsupportedOperation::RowLevelEncode).
     fn push_rows(&mut self, _rows: PixelView<'_>) -> Result<(), Self::Error> {
         Err(Self::reject(crate::UnsupportedOperation::RowLevelEncode))
