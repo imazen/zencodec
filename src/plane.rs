@@ -651,6 +651,30 @@ mod tests {
     }
 
     #[test]
+    fn mono_expansion_requires_full_precision_in_each_rgb_plane() {
+        use SampleType::{U8, U16};
+        let mono =
+            PlanarLayout::from_planes(&[PlaneFormat::new(PlaneRole::Y, U16)], ChromaSiting::Left)
+                .unwrap();
+        let rgb = |green| {
+            PlanarLayout::from_planes(
+                &[
+                    PlaneFormat::new(PlaneRole::R, U16),
+                    PlaneFormat::new(PlaneRole::G, green),
+                    PlaneFormat::new(PlaneRole::B, U16),
+                ],
+                ChromaSiting::Left,
+            )
+            .unwrap()
+        };
+        let choices = [rgb(U8), rgb(U16)];
+        assert!(negotiate_planar_layout(&mono, &choices[..1]).is_none());
+        let selected = negotiate_planar_layout(&mono, &choices).unwrap();
+        assert_eq!(selected.kind, PlanarMatchKind::LosslessWiden);
+        assert_eq!(selected.index, 1);
+    }
+
+    #[test]
     fn widening_counts_growth_on_every_component() {
         use SampleType::{F64, U8, U16};
         let source = mixed_420(U16, U8, U8);
