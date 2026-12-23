@@ -6,7 +6,7 @@ use crate::{
 };
 use alloc::boxed::Box;
 
-use zenpixels::{AlphaMode, ColorSpace, PixelFormat, SampleClaims, SampleLayout, Transfer};
+use zenpixels::{ColorSpace, PixelFormat, SampleClaims, SampleLayout, Transfer};
 
 pub(super) fn pending_color(source: &PixelFormat) -> bool {
     source.transfer() == Some(Transfer::Unknown)
@@ -24,7 +24,9 @@ pub(super) fn layout_offers<'a>(
     layouts
         .iter()
         .take_while(move |&&layout| !pending_color && layout != source.layout())
-        .filter_map(move |&layout| retarget_format_layout(source, layout, AlphaMode::Opaque))
+        .filter_map(move |&layout| {
+            crate::negotiate::layout_target(source, layout, SampleClaims::NONE)
+        })
         .filter(move |candidate| can_represent_losslessly(source, candidate, SampleClaims::NONE))
 }
 
@@ -249,6 +251,18 @@ mod admission_tests {
     }
     #[test]
     fn layout_hints_do_not_grant_narrowing_or_color_changes() {
+        let gray = PixelFormat::GRAY8_SRGB;
+        let hints = [SampleLayout::RGBA8, SampleLayout::RGB8];
+        let mut neutral = layout_offers(&gray, &hints);
+        assert_eq!(
+            neutral.next(),
+            Some(
+                PixelFormat::RGBA8_SRGB
+                    .with_alpha(zenpixels::AlphaMode::Opaque)
+                    .unwrap()
+            )
+        );
+        assert_eq!(neutral.next(), Some(PixelFormat::RGB8_SRGB));
         let deep = PixelFormat::RGBA16_SRGB;
         assert_eq!(
             layout_offers(&deep, &[SampleLayout::RGBA8, SampleLayout::RGB16]).count(),

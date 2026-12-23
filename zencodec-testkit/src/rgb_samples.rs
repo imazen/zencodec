@@ -1,14 +1,15 @@
 //! Compare actual decoded samples independently of the negotiation code.
 
 use super::{Conformance, fail};
-use zenpixels::{AlphaMode, BitPacking, ChannelOrder, PixelView, SampleType};
+use zenpixels::{AlphaMode, BitPacking, ChannelOrder, PixelView, SampleType, SignalRange};
 
 const CHECK: &str = "lossless RGB decode";
 
 /// Compare native and negotiated RGB pixels, including synthesized alpha.
 ///
 /// Accept full-width U8 or native-endian U16 RGB, BGR, RGBA and BGRA.
-/// U8 widens by replication (multiply by 257). Adding alpha requires every
+/// Full-range U8 and alpha widen by replication (multiply by 257). Narrow
+/// color codes shift left by eight bits. Adding alpha requires every
 /// stored value to be maximal, regardless of the reported association. Removing
 /// alpha or changing its association requires full opacity across the image.
 /// Color interpretation must otherwise match. Compare active rows only.
@@ -42,12 +43,13 @@ pub fn check_lossless_rgb_samples(native: PixelView<'_>, actual: PixelView<'_>) 
             "precision reduced or color interpretation changed",
         ));
     }
+    let narrow = src.range() == Some(SignalRange::Narrow);
     for y in 0..native.height() {
         let before = native.row(y).chunks_exact(src.layout().bytes_per_pixel());
         let after = actual.row(y).chunks_exact(dst.layout().bytes_per_pixel());
         for (x, (left, right)) in before.zip(after).enumerate() {
-            let a = rgba16(left, src.order());
-            let b = rgba16(right, dst.order());
+            let a = rgba16(left, src.order(), narrow);
+            let b = rgba16(right, dst.order(), narrow);
             if a != b {
                 return Err(fail(
                     CHECK,
@@ -66,12 +68,12 @@ pub fn check_lossless_rgb_samples(native: PixelView<'_>, actual: PixelView<'_>) 
     Ok(())
 }
 
-fn rgba16(pixel: &[u8], order: ChannelOrder) -> [u16; 4] {
+fn rgba16(pixel: &[u8], order: ChannelOrder, narrow: bool) -> [u16; 4] {
     let mut result = [u16::MAX; 4];
     let width = pixel.len() / order.channels();
-    for (out, bytes) in result.iter_mut().zip(pixel.chunks_exact(width)) {
+    for (i, (out, bytes)) in result.iter_mut().zip(pixel.chunks_exact(width)).enumerate() {
         *out = if width == 1 {
-            u16::from(bytes[0]) * 257
+            u16::from(bytes[0]) * if narrow && i < 3 { 256 } else { 257 }
         } else {
             u16::from_ne_bytes([bytes[0], bytes[1]])
         };

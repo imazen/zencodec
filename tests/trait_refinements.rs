@@ -447,6 +447,19 @@ impl<'a> DecodeJob<'a> for TestDecJob {
         Err(UnsupportedOperation::AnimationDecode)
     }
 
+    fn dyn_controlled_decoder(
+        self,
+        preferred: &[PixelFormat],
+        _storage: zencodec::storage::StorageBudget,
+    ) -> Result<Box<zencodec::decode::DynControlledDecoder>, zencodec::decode::BoxedError> {
+        self.cfg
+            .offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(preferred);
+        Err(Box::new(zencodec::decode::ControlError::NotControlled))
+    }
+
     fn dyn_incremental_decoder(
         self,
         _preferred: &[PixelFormat],
@@ -765,6 +778,35 @@ fn decode_params_and_streams_before_eof_flow_through_codec_set_and_wrappers() {
         )
         .unwrap();
     assert_eq!(&tc_out.data()[..4], &[82, 6, 77, 1]);
+}
+
+#[test]
+fn controlled_start_keeps_layout_hints_native_and_forwards_explicit_requests() {
+    use zencodec::{operation::DecodeOptions, storage::StorageBudget};
+    let cfg = TestDecConfig::new();
+    let codecs = CodecSet::new().with_decoder(cfg.clone());
+    let options = DecodeOptions::new().with_format(ImageFormat::Pnm);
+    for request in [
+        options
+            .clone()
+            .prefer_layouts([zenpixels::SampleLayout::RGBA8]),
+        options
+            .clone()
+            .prefer_pixel_formats([PixelFormat::RGBA8_SRGB]),
+        options.require_pixel_format(PixelFormat::BGR8_SRGB),
+    ] {
+        assert!(
+            request
+                .start_controlled(&codecs, StorageBudget::new(4096, 4))
+                .is_err()
+        );
+    }
+    assert_eq!(
+        *cfg.offers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        [PixelFormat::RGBA8_SRGB, PixelFormat::BGR8_SRGB]
+    );
 }
 
 #[test]

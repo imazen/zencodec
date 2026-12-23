@@ -7,8 +7,8 @@
 #[cfg(test)]
 use crate::helpers::codec_spec;
 use zenpixels::{
-    AlphaMode, BitPacking, ColorSpace, PixelFormat, Primaries, SampleClaims, SampleLayout,
-    SampleType, Transfer,
+    AlphaMode, BitPacking, ChannelOrder, ColorSpace, PixelFormat, Primaries, SampleClaims,
+    SampleLayout, SampleType, Transfer,
 };
 
 /// Select the best output pixel format from available options.
@@ -276,6 +276,62 @@ pub fn retarget_format_layout(
     source.with_layout_adapting_alpha(target, added_alpha).ok()
 }
 
+// A neutral conversion changes the color model as well as the channel order.
+// Use the same rule for fixed destinations and source-derived templates.
+fn neutral_color(
+    source: &PixelFormat,
+    dst: ChannelOrder,
+    alpha: AlphaMode,
+    claims: SampleClaims,
+) -> Option<ColorSpace> {
+    match *source.color() {
+        ColorSpace::Gray {
+            transfer,
+            range,
+            diffuse_white,
+            ..
+        } if dst.is_rgb_family() => Some(ColorSpace::rgb(
+            Primaries::Bt709,
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+        )),
+        ColorSpace::Rgb {
+            primaries: Primaries::Bt709,
+            transfer,
+            range,
+            diffuse_white,
+            ..
+        } if dst.is_gray_family() && claims.all_grayscale => {
+            Some(ColorSpace::gray(transfer, range, alpha, diffuse_white))
+        }
+        _ => None,
+    }
+}
+
+// The caller still checks the resulting format for precision and live alpha.
+pub(crate) fn layout_target(
+    source: &PixelFormat,
+    layout: SampleLayout,
+    claims: SampleClaims,
+) -> Option<PixelFormat> {
+    let dst = layout.order();
+    if source.order().is_gray_family() == dst.is_gray_family() {
+        return retarget_format_layout(source, layout, AlphaMode::Opaque);
+    }
+    let alpha = if dst.has_padding_slot() {
+        AlphaMode::Undefined
+    } else if !dst.has_alpha_slot() {
+        AlphaMode::None
+    } else if source.order().has_alpha_slot() {
+        source.alpha()
+    } else {
+        AlphaMode::Opaque
+    };
+    PixelFormat::new(layout, neutral_color(source, dst, alpha, claims)?).ok()
+}
+
 fn has_live_alpha(format: &PixelFormat) -> bool {
     matches!(
         format.color().alpha(),
@@ -284,7 +340,14 @@ fn has_live_alpha(format: &PixelFormat) -> bool {
 }
 
 fn is_hdr_source(format: &PixelFormat) -> bool {
-    format.transfer().is_some_and(Transfer::is_hdr)
+    // ICC has no direct transfer. Check the declared coding here because
+    // ordinary linear floats can also hold HDR values.
+    match format.color() {
+        ColorSpace::Icc { profile, .. } => zenpixels::Cicp::from_icc(profile)
+            .and_then(|c| Transfer::from_cicp(c.transfer_characteristics))
+            .is_some_and(Transfer::is_hdr),
+        _ => format.transfer().is_some_and(Transfer::is_hdr),
+    }
 }
 
 // A single depth is sufficient only for uniform channels. Compare packed
@@ -332,34 +395,22 @@ fn compatible_interpretation(
     if crate::sample::changes_integer_signedness(from, to) {
         return false;
     }
+    use ChannelOrder::{Cmyk, CmykInverted, Cmyka, CmykaInverted, Perceptual3, Perceptual4};
     if src == dst
         || (src.is_rgb_family() && dst.is_rgb_family())
         || (src.is_gray_family() && dst.is_gray_family())
         || (src.is_xyz_family() && dst.is_xyz_family())
         || (src.is_oklab_family() && dst.is_oklab_family())
+        // ICC can cover either ink polarity, so check the physical order too.
+        || matches!((src, dst),
+            (Cmyk | Cmyka, Cmyk | Cmyka)
+            | (CmykInverted | CmykaInverted, CmykInverted | CmykaInverted)
+            | (Perceptual3 | Perceptual4, Perceptual3 | Perceptual4))
     {
         return &source.color().clone().with_alpha(candidate.color().alpha()) == candidate.color();
     }
 
-    // Replicate neutral codes, or collapse them only with image-wide evidence.
-    let (gray, rgb) = if src.is_gray_family() && dst.is_rgb_family() {
-        (source, candidate)
-    } else if src.is_rgb_family() && dst.is_gray_family() && claims.all_grayscale {
-        (candidate, source)
-    } else {
-        return false;
-    };
-    matches!(gray.color(), ColorSpace::Gray { .. })
-        && matches!(
-            rgb.color(),
-            ColorSpace::Rgb {
-                primaries: Primaries::Bt709,
-                ..
-            }
-        )
-        && gray.range() == rgb.range()
-        && gray.transfer() == rgb.transfer()
-        && gray.diffuse_white() == rgb.diffuse_white()
+    neutral_color(source, dst, candidate.alpha(), claims).as_ref() == Some(candidate.color())
 }
 
 /// Check whether `candidate` can represent `source` without information loss under `claims`.
@@ -553,6 +604,11 @@ pub fn negotiate_pixel_format_from_source_with<'a>(
 /// color, for conversion. For fixed destinations use
 /// [`negotiate_pixel_format_from_source_with`].
 ///
+/// An advertised RGBA mode also applies when retaining other source primaries.
+/// For example, a straight sRGB template can satisfy a straight Display P3
+/// request from Display P3 RGB. A codec that always labels added alpha opaque
+/// should advertise opaque templates. A native layout match keeps its mode.
+///
 /// Return `Some(target)` only when a caller
 /// preference actually matched and requires converting away from `source`'s layout.
 ///
@@ -586,20 +642,16 @@ pub fn negotiate_decode_target(
             if !is_format_available(layout, available) {
                 continue;
             }
-            if available.contains(pref) && admissible(pref) {
+            // Color is a template, but an exact alpha request must be supported.
+            if available
+                .iter()
+                .any(|f| f.layout() == layout && f.alpha() == pref.alpha())
+                && admissible(pref)
+            {
                 return Some(pref.clone());
             }
-            if let Some(target) =
-                retarget_format_layout(source, layout, AlphaMode::Opaque).filter(admissible)
-            {
+            if let Some(target) = layout_target(source, layout, claims).filter(admissible) {
                 return Some(target);
-            }
-            // A model change (for example Gray to RGB) needs a concrete color.
-            if let Some(target) = available
-                .iter()
-                .find(|f| f.layout() == layout && admissible(f))
-            {
-                return Some(target.clone());
             }
         }
     }
@@ -754,7 +806,7 @@ pub fn negotiate_encode_layout_lossless(
         .iter()
         .enumerate()
         .filter_map(|(index, &layout)| {
-            let target = retarget_format_layout(source, layout, AlphaMode::Opaque)?;
+            let target = layout_target(source, layout, claims)?;
             let key = encode_candidate_key(source, &target, claims, index);
             key.0.is_lossless().then_some((key, target))
         })

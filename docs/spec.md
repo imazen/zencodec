@@ -1343,6 +1343,10 @@ source color and controlled streams use native output. Use
 An RGBA8 layout can hold an RGB8 image with alpha 255. Both `Opaque` and
 `Straight` with all alpha bytes 255 satisfy this layout preference. Only
 `Straight` matches an exact request for `PixelFormat::RGBA8_SRGB`.
+For an adapter using `negotiate_decode_target`, a straight RGBA template
+can also carry a straight Display P3 result from Display P3 RGB. An adapter
+that always reports synthesized alpha as opaque should advertise that mode.
+Selecting the native layout keeps its original alpha mode.
 
 #### Lossless negotiation
 
@@ -1356,15 +1360,18 @@ can carry the source interpretation through conversion and output.
 | Add an alpha channel | Fill it to full opacity, including for premultiplied output |
 | Remove alpha or change its association | Alpha is known opaque or the slot is unused padding |
 | RGB to gray | Compatible interpretation and image-wide grayscale evidence |
-| Gray to RGB | Replicate neutral samples with compatible color signaling |
+| Gray to RGB | Replicate neutral samples using BT.709 primaries and preserve transfer, range and diffuse white |
+| CMYK or perceptual data with added alpha | Preserve ink polarity, profile and perceptual space where applicable |
 | U8 to full-range U16 | Preserve every code, e.g. multiply by 257 |
+| Narrow U8 to narrow U16 | Shift color codes left eight bits. Multiply alpha by 257 |
 | RGB565 to RGB555 | Refuse because green loses one bit |
 | RGBA8 to RGB10A2 | Require opacity evidence because alpha shrinks |
 | Change integer signedness, primaries or transfer | Requires a separate mapping or transform |
 
 For requested reductions, the HDR guard applies to each color independently.
 For example, PQ 10/10/8 to 8/8/8 would narrow red and green to eight bits.
-An explicit RGB8 preference cannot authorize that conversion.
+An explicit RGB8 preference cannot authorize that conversion. The same
+guard applies to PQ and HLG signaled by an ICC profile's `cicp` tag.
 
 | Planar change | Lossless decision |
 |---|---|
@@ -1372,6 +1379,7 @@ An explicit RGB8 preference cannot authorize that conversion.
 | 4:2:0 to 4:4:4 | Allow widening when the implementation preserves source samples |
 | 4:4:4 to 4:2:0 or changed subsampled siting | Requires explicit reduction policy |
 | Y16/Cb8/Cr8 to Y8/Cb8/Cr8 | Refuse because luma narrows |
+| CbCr 10/6 to CrCb 10/6 | Refuse because Cb narrows. CrCb 6/10 preserves both widths |
 | Drop an alpha plane or change integer signedness | Neither planar policy authorizes this |
 
 Negotiation establishes representability. The codec must implement the route

@@ -54,3 +54,21 @@ fn equal_bytes_cannot_hide_color_or_geometry_changes() {
     let two = PixelView::from_bytes(&[1, 2, 3, 1, 2, 3], 2, 1, PixelFormat::RGB8_SRGB).unwrap();
     assert!(check(src, two).is_err());
 }
+
+#[test]
+fn narrow_color_shifts_but_alpha_remains_full_range() {
+    use zenpixels::SignalRange::Narrow;
+    let src = view(
+        &[16, 128, 235, 128],
+        PixelFormat::RGBA8_SRGB.with_range(Narrow).unwrap(),
+    );
+    let fmt = PixelFormat::RGBA16_SRGB.with_range(Narrow).unwrap();
+    for (samples, valid) in [
+        ([4096u16, 32768, 60160, 32896], true),
+        ([4112, 32896, 60395, 32896], false),
+        ([4096, 32768, 60160, 32768], false),
+    ] {
+        let out = PixelView::from_samples(&samples, 1, 1, fmt.clone()).unwrap();
+        assert_eq!(check(src.clone(), out).is_ok(), valid);
+    }
+}

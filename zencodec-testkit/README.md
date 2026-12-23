@@ -121,6 +121,8 @@ Apache-2.0 OR MIT.
 Use `check_lossless_rgb_samples(native, actual)` to compare two decoded
 `PixelView`s of the same image. It checks every active RGB(A) or BGR(A)
 sample, including full opacity on added alpha and exact U8 to U16 widening.
+Full-range color and alpha multiply by 257. Narrow-range color shifts left
+eight bits, so black at 16 becomes 4096.
 It accepts native fallback. Assert the selected layout separately to test
 a specific conversion. Use `check_decode_preferences` with an independent
 expected view for exact format and pixel agreement across delivery paths.
