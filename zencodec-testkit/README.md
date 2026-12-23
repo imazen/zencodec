@@ -198,38 +198,54 @@ and explicit bounds.
 
 ### Limits, policies and publication
 
-Use the opt-in `honesty` module with small, known-good fixtures. Inspect every
-returned observation. For example, a decoder that advertises pixel limits
-should refuse a cap one pixel below a full decode.
+The `honesty` module is opt-in. Start with a small, trusted fixture from your
+codec. A test can return the usual `Conformance` result. For example, the
+reference decoder explicitly declines unsupported policies.
 
 ```rust
-use zencodec_testkit::{ReferenceDecoderConfig, ReferenceEncoderConfig, TestImage};
-use zencodec_testkit::honesty::{check_resource_limits_honesty, Status};
-use zencodec::encode::{EncoderConfig, EncodeJob, Encoder};
+use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+use zencodec_testkit::{Conformance, ReferenceDecoderConfig, ReferenceEncoderConfig, TestImage};
+use zencodec_testkit::honesty::{DecodeFixture, check_decode_policy_honesty, require_honesty};
 
-let image = TestImage::rgb8_gradient(8, 6);
-let bytes = ReferenceEncoderConfig::new().job().encoder().unwrap()
-    .encode(image.as_slice()).unwrap().into_vec();
-let rows = check_resource_limits_honesty(&ReferenceDecoderConfig, &bytes, None);
-let pixels = rows.iter().find(|r| r.path == "decode" && r.check == "pixels").unwrap();
-assert_eq!(pixels.advertised, Some(false));
-assert_eq!(pixels.status, Status::Ignored);
+#[test]
+fn still_policy() -> Conformance {
+    let image = TestImage::rgba8_gradient(8, 6);
+    let bytes = ReferenceEncoderConfig::new().job().encoder().unwrap()
+        .encode(image.as_slice()).unwrap().into_vec();
+    let decoder = ReferenceDecoderConfig;
+    let rows = check_decode_policy_honesty(&decoder, &bytes, DecodeFixture::Still);
+    require_honesty(&rows)
+}
 ```
 
-- Supply a three-frame, 100 ms per frame animation to check cumulative limits.
-  Use `check_encode_resource_limits` with an error classifier and output reader.
-  A typed limit failure must name the challenged axis and retain its cause.
-- Run `check_decode_policy_honesty` once per witness. A missing channel in the
-  unrestricted control cannot demonstrate suppression. Inspect the descriptor
-  separately from returned metadata.
-- Run `check_encode_policy_and_metadata_leakage` on a matching profile and
-  `check_transcode_metadata_leakage` on the actual decoded pixels. An encoder
-  may emit a profile attached to those pixels after sidecar filtering.
-  Supply distinctive byte markers and inspect compressed carriers independently.
+For a decoder with a known-good still, use
+`require_honesty(&check_resource_limits_honesty(&decoder, &bytes, None))?`.
+Supply a three-frame animation with the same canvas and 100 ms per frame
+as the third argument to exercise aggregate limits. For an encoder, call
+`check_encode_resource_limits` with a classifier and a reader that verifies
+geometry, frame count and timing. A limit error must preserve its category
+and typed cause.
 
-A positive control checks successful execution. A refusal at admission does
-not provide the requested feature. Decide which unverified or ignored cases
-must fail your suite, including unadvertised fields your application requires.
+- `require_honesty` reports every strict failure in the batch, including
+  silent limit escapes, invalid controls and unexpected errors. It rejects
+  an empty selection. Each line includes the path, check and observed facts,
+  for example `decode.memory Ignored advertised=true success valid=true`.
+- `row.is_failure()` uses the same rule. Discovery probes and the `tight`
+  memory comparison are diagnostic because those paths can use less memory
+  than a full raster. `row.contradicts_capability()` identifies the narrower
+  case of a successful restricted operation that contradicts a resource
+  or cancellation claim.
+- `FailClosed` means explicit refusal. `Unverified` means the fixture did
+  not establish the effect. To require support, find the exact path and
+  check with `.find(...).expect(...)` and require `Status::Enforced`.
+  Keep known gaps specific to the affected fixture, path and check.
+- Run `check_decode_policy_honesty` separately on each witness. Use
+  `check_encode_policy_and_metadata_leakage` with a matching profile, then
+  `check_transcode_metadata_leakage` on the actual decoded view. Check the
+  single transcode result with `require_honesty(&[row])`. A pixel descriptor
+  can carry a profile after the metadata field was cleared. Seed comments
+  and private chunks with distinct markers and inspect compressed carriers
+  independently.
 
 ### Required metadata readback
 

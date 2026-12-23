@@ -214,3 +214,75 @@ fn wrong_cause_and_claimed_silent_success_are_distinct() {
         ["pixels", "input", "memory", "stop"]
     );
 }
+
+#[test]
+fn discard_checks_descriptor_even_when_source_info_is_empty() {
+    use zenpixels::{ColorSpace, PixelBuf, PixelFormat, RenderingIntent};
+
+    let icc = crate::fixtures::sample_icc_with_class(b"RGB ");
+    let rgb = PixelFormat::RGB8_SRGB;
+    let color = ColorSpace::icc(
+        icc.clone().into(),
+        3,
+        rgb.alpha(),
+        RenderingIntent::Perceptual,
+    );
+    let fmt = PixelFormat::new(rgb.layout(), color).unwrap();
+    let pixels = PixelBuf::from_bytes(vec![1, 2, 3], 1, 1, fmt).unwrap();
+    let info = zencodec::ImageInfo::new(1, 1, zencodec::ImageFormat::Pnm);
+    let decoded = zencodec::decode::DecodeOutput::new(pixels, info);
+    assert!(decoded.metadata().icc_profile.is_none());
+    let row =
+        check_transcode_metadata_leakage(&ReferenceEncoderConfig::new(), &decoded, &[], |_| {
+            Some(zencodec::Metadata::none().with_icc(icc))
+        });
+    assert_eq!(row.status, Status::Ignored, "{row:?}");
+    assert!(row.detail.contains("same_icc=true"), "{row:?}");
+}
+
+#[test]
+fn strict_report_separates_discovery_from_limit_and_publication_failures() {
+    let diagnostics = [
+        observation("probe", "pixels", Status::Ignored, Some(true), "valid"),
+        observation("stream", "tight", Status::Ignored, Some(true), "valid"),
+        observation("policy", "exif", Status::Unverified, Some(true), "no EXIF"),
+        observation("strip", "icc", Status::FailClosed, None, "admission"),
+    ];
+    require_honesty(&diagnostics).unwrap();
+    assert!(require_honesty(&[]).is_err());
+
+    let failures = [
+        observation("decode", "memory", Status::Ignored, Some(true), "valid"),
+        observation("encode", "output", Status::Ignored, None, "valid"),
+        observation("frames", "total", Status::Error, None, "wrong cause"),
+        observation(
+            "descriptor",
+            "icc",
+            Status::Ignored,
+            None,
+            "source_icc_retained=true",
+        ),
+        observation(
+            "transcode",
+            "discard",
+            Status::Ignored,
+            None,
+            "same_icc=true",
+        ),
+    ];
+    assert!(failures[0].contradicts_capability());
+    assert!(!failures[1].contradicts_capability());
+    let failure = require_honesty(&failures).unwrap_err();
+    assert_eq!(failure.check, "honesty");
+    assert_eq!(failure.detail.lines().count(), failures.len());
+    assert!(
+        failure
+            .detail
+            .contains("decode.memory Ignored advertised=true valid")
+    );
+    assert!(
+        failure
+            .detail
+            .contains("transcode.discard Ignored same_icc=true")
+    );
+}

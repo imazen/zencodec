@@ -6,30 +6,59 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 182 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 213 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 14 lines (14 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                 4
-#   pub types (struct/enum/trait/alias)        34
+#   pub modules                                 5
+#   pub types (struct/enum/trait/alias)        37
 #   pub consts/statics                          8
-#   free functions                             46
-#   inherent methods                           13
-#   struct fields                              15
-#   enum variants                              27
-#   trait roster entries (type × trait)        78
-#   auto-trait-complete types                  16
+#   free functions                             52
+#   inherent methods                           15
+#   struct fields                              20
+#   enum variants                              38
+#   trait roster entries (type × trait)        90
+#   auto-trait-complete types                  19
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                           95
+#   (root)                           96
+#   honesty                          27
 #   http                             22
 #   pulse                             9
 #   reference                        21
 
-## items (142 lines)
+## items (170 lines)
 
 pub mod zencodec_testkit
+pub mod honesty
+#[non_exhaustive] pub enum honesty::DecodeFixture
+pub honesty::DecodeFixture::Animation
+pub honesty::DecodeFixture::Nonconformant
+pub honesty::DecodeFixture::Progressive
+pub honesty::DecodeFixture::Still
+pub honesty::DecodeFixture::Truncated
+#[non_exhaustive] pub enum honesty::Status
+pub honesty::Status::Control
+pub honesty::Status::Enforced
+pub honesty::Status::Error
+pub honesty::Status::FailClosed
+pub honesty::Status::Ignored
+pub honesty::Status::Unverified
+#[non_exhaustive] pub struct honesty::Observation
+pub honesty::Observation::advertised: core::option::Option<bool>
+pub honesty::Observation::check: &'static str
+pub honesty::Observation::detail: alloc::string::String
+pub honesty::Observation::path: &'static str
+pub honesty::Observation::status: honesty::Status
+pub fn honesty::Observation::contradicts_capability(&self) -> bool
+pub fn honesty::Observation::is_failure(&self) -> bool
+pub fn honesty::check_decode_policy_honesty<D: zencodec::traits::decoding::DecoderConfig>(&D, &[u8], honesty::DecodeFixture) -> alloc::vec::Vec<honesty::Observation> where <D as zencodec::traits::decoding::DecoderConfig>::Error: zencodec::error::CategorizedError
+pub fn honesty::check_encode_policy_and_metadata_leakage<E>(&E, zenpixels::pixel::view::PixelView<'_>, &[u8], &[&[u8]], impl core::ops::function::FnMut(&str, &[u8]) -> core::option::Option<zencodec::metadata::Metadata>) -> alloc::vec::Vec<honesty::Observation> where E: zencodec::traits::encoding::EncoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
+pub fn honesty::check_encode_resource_limits<E>(&E, zenpixels::pixel::view::PixelView<'_>, core::option::Option<[zenpixels::pixel::view::PixelView<'_>; 3]>, impl core::ops::function::Fn(&<E as zencodec::traits::encoding::EncoderConfig>::Error) -> core::option::Option<zencodec::error::ErrorCategory>, impl core::ops::function::FnMut(&[u8], bool) -> bool) -> alloc::vec::Vec<honesty::Observation> where E: zencodec::traits::encoding::EncoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
+pub fn honesty::check_resource_limits_honesty<D>(&D, &[u8], core::option::Option<&[u8]>) -> alloc::vec::Vec<honesty::Observation> where D: zencodec::traits::decoding::DecoderConfig, <D as zencodec::traits::decoding::DecoderConfig>::Error: zencodec::error::CategorizedError
+pub fn honesty::check_transcode_metadata_leakage<E>(&E, &zencodec::output::DecodeOutput, &[&[u8]], impl core::ops::function::FnOnce(&[u8]) -> core::option::Option<zencodec::metadata::Metadata>) -> honesty::Observation where E: zencodec::traits::encoding::EncoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
+pub fn honesty::require_honesty(&[honesty::Observation]) -> Conformance
 pub mod http
 #[non_exhaustive] pub enum http::Connection
 pub http::Connection::Cold
@@ -172,11 +201,14 @@ pub fn check_streaming_output_honesty<E, D>(E, D, &TestImage) -> Conformance whe
 pub fn expected_color_authority(zencodec::format::ImageFormat, ColorSignalPresence) -> core::option::Option<zencodec::info::ColorAuthority>
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (26 types)
+## trait impls (29 types)
 
 ColorSignalPresence: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExpectedError: Clone, Copy, Debug, Eq, PartialEq
 Failure: Clone, Debug, Display, Error
+honesty::DecodeFixture: Clone, Copy, Debug, Eq, PartialEq
+honesty::Observation: Debug, Display
+honesty::Status: Clone, Copy, Debug, Eq, PartialEq
 http::BodyDelivery: Clone, Copy, Debug
 http::Connection: Clone, Copy, Debug, Default, Eq, PartialEq
 http::HttpProfile: Clone, Copy, Debug
@@ -203,7 +235,7 @@ whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits
 
-16 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+19 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 DisplayFrameCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixOutcome<'a>: !RefUnwindSafe !UnwindSafe

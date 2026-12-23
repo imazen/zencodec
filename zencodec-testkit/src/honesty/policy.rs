@@ -36,6 +36,16 @@ fn refused(category: ErrorCategory, op: UnsupportedOperation) -> bool {
     category == ErrorCategory::Request(RequestError::Unsupported(op))
 }
 
+fn active_profile(output: &zencodec::decode::DecodeOutput) -> Option<&[u8]> {
+    match output.pixel_format().color() {
+        zenpixels::ColorSpace::Icc { profile, .. }
+        | zenpixels::ColorSpace::Cmyk {
+            icc: Some(profile), ..
+        } => Some(profile),
+        _ => None,
+    }
+}
+
 /// Test mutable and builder admission separately. Compare active samples,
 /// returned metadata and orientation to the unrestricted decode. Absence of
 /// an ICC blob cannot establish that a parser never saw it. Strict checks
@@ -183,10 +193,10 @@ where
                 };
                 // The descriptor can retain a profile that was cleared
                 // from ImageInfo. Report this separate disclosure channel.
-                if policy.allow_icc == Some(false)
-                    && let Some(source) = &a.icc_profile
-                {
-                    let retained = matches!(out.pixel_format().color(),zenpixels::ColorSpace::Icc {profile,..} | zenpixels::ColorSpace::Cmyk{icc:Some(profile),..} if profile==source);
+                let profiles = [a.icc_profile.as_deref(), active_profile(before)];
+                if policy.allow_icc == Some(false) && profiles.iter().any(Option::is_some) {
+                    let retained =
+                        active_profile(&out).is_some_and(|icc| profiles.contains(&Some(icc)));
                     rows.push(observation(
                         "descriptor",
                         name,
@@ -215,14 +225,8 @@ where
                         grab(before.pixels()).bytes == grab(out.pixels()).bytes,
                         a.orientation,
                         b.orientation,
-                        matches!(
-                            before.pixels().format().color(),
-                            zenpixels::ColorSpace::Icc { .. }
-                        ),
-                        matches!(
-                            out.pixels().format().color(),
-                            zenpixels::ColorSpace::Icc { .. }
-                        )
+                        active_profile(before).is_some(),
+                        active_profile(&out).is_some()
                     ),
                 )
             }
@@ -240,6 +244,72 @@ where
         rows.push(result);
     }
     rows
+}
+
+fn emission_status(
+    plan: &zencodec::color::ColorEmitPlan,
+    meta: &Metadata,
+    clean: Option<&Metadata>,
+    exact: bool,
+    strict: bool,
+) -> Status {
+    let icc_ok = match plan.icc {
+        IccDisposition::KeepSource => exact,
+        IccDisposition::Drop => {
+            meta.icc_profile.is_none() || clean.is_some_and(|c| c.icc_profile == meta.icc_profile)
+        }
+        _ => meta.icc_profile.is_some(),
+    };
+    // Native YUV matrix/range may differ from RGB.
+    // Missing secondary signaling cannot be inferred
+    // through a reader exposing only the primary.
+    let cicp_ok = match (plan.cicp, meta.cicp) {
+        (Some(a), Some(b)) => {
+            a.color_primaries == b.color_primaries
+                && a.transfer_characteristics == b.transfer_characteristics
+        }
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    if icc_ok && !cicp_ok && exact && meta.cicp.is_none() {
+        Status::Unverified
+    } else if !icc_ok || !cicp_ok {
+        Status::Ignored
+    } else if strict {
+        Status::Unverified
+    } else {
+        Status::Enforced
+    }
+}
+
+fn retention_readback(
+    path: &str,
+    channel: &str,
+    meta: &Metadata,
+    actual: &Metadata,
+    base: &Metadata,
+) -> Status {
+    let ok = if path == "strip" {
+        actual.exif == base.exif
+            && actual.xmp == base.xmp
+            && actual.icc_profile == base.icc_profile
+            && actual.cicp == base.cicp
+    } else {
+        let expected = zenmeta::metadata::filter(meta, &MetadataPolicy::PreserveExact);
+        match channel {
+            "icc" => actual.icc_profile == expected.icc_profile,
+            "exif" => actual.exif == expected.exif,
+            "xmp" => actual.xmp == expected.xmp,
+            _ => actual.cicp == expected.cicp,
+        }
+    };
+    if ok && path == "retain" && channel == "cicp" && base.cicp == actual.cicp {
+        Status::Unverified
+    } else if ok {
+        Status::Enforced
+    } else {
+        Status::Ignored
+    }
 }
 
 /// Supply a matching ICC profile, a reader and any additional
@@ -331,36 +401,7 @@ where
                         Err(_) if name == "strict" => Status::Ignored,
                         Err(_) => Status::Unverified,
                         Ok(plan) => {
-                            let icc_ok = match plan.icc {
-                                IccDisposition::KeepSource => exact,
-                                IccDisposition::Drop => {
-                                    meta.icc_profile.is_none()
-                                        || clean
-                                            .as_ref()
-                                            .is_some_and(|c| c.icc_profile == meta.icc_profile)
-                                }
-                                _ => meta.icc_profile.is_some(),
-                            };
-                            // Native YUV matrix/range may differ from RGB.
-                            // Missing secondary signaling cannot be inferred
-                            // through a reader exposing only the primary.
-                            let cicp_ok = match (plan.cicp, meta.cicp) {
-                                (Some(a), Some(b)) => {
-                                    a.color_primaries == b.color_primaries
-                                        && a.transfer_characteristics == b.transfer_characteristics
-                                }
-                                (Some(_), None) => false,
-                                (None, _) => true,
-                            };
-                            if icc_ok && !cicp_ok && exact && meta.cicp.is_none() {
-                                Status::Unverified
-                            } else if !icc_ok || !cicp_ok {
-                                Status::Ignored
-                            } else if name == "strict" {
-                                Status::Unverified
-                            } else {
-                                Status::Enforced
-                            }
+                            emission_status(plan, &meta, clean.as_ref(), exact, name == "strict")
                         }
                     };
                     record(
@@ -415,27 +456,7 @@ where
             let status = if path == "strip" && marker {
                 Status::Ignored
             } else if let (Some(actual), Some(base)) = (&read, &clean) {
-                let ok = if path == "strip" {
-                    actual.exif == base.exif
-                        && actual.xmp == base.xmp
-                        && actual.icc_profile == base.icc_profile
-                        && actual.cicp == base.cicp
-                } else {
-                    let expected = zenmeta::metadata::filter(&meta, &MetadataPolicy::PreserveExact);
-                    match channel {
-                        "icc" => actual.icc_profile == expected.icc_profile,
-                        "exif" => actual.exif == expected.exif,
-                        "xmp" => actual.xmp == expected.xmp,
-                        _ => actual.cicp == expected.cicp,
-                    }
-                };
-                if ok && path == "retain" && channel == "cicp" && base.cicp == actual.cicp {
-                    Status::Unverified
-                } else if ok {
-                    Status::Enforced
-                } else {
-                    Status::Ignored
-                }
+                retention_readback(path, channel, &meta, actual, base)
             } else {
                 Status::Error
             };
@@ -488,10 +509,11 @@ where
             );
         }
     };
+    let profiles = [source.icc_profile.as_deref(), active_profile(decoded)];
     let marker = markers
         .iter()
         .copied()
-        .chain(source.icc_profile.as_deref())
+        .chain(profiles.into_iter().flatten())
         .any(|m| !m.is_empty() && output.windows(m.len()).any(|s| s == m));
     let Some(m) = inspect(&output) else {
         return record(
@@ -503,11 +525,14 @@ where
             format!("marker={marker} unreadable"),
         );
     };
-    let profile = source.icc_profile.is_some() && source.icc_profile == m.icc_profile;
+    let profile = m
+        .icc_profile
+        .as_deref()
+        .is_some_and(|icc| profiles.contains(&Some(icc)));
     let (exif, xmp) = (m.exif.is_some(), m.xmp.is_some());
     let status = if marker || profile || exif || xmp {
         Status::Ignored
-    } else if source.icc_profile.is_none()
+    } else if profiles.iter().all(Option::is_none)
         && source.exif.is_none()
         && source.xmp.is_none()
         && markers.iter().all(|m| m.is_empty())

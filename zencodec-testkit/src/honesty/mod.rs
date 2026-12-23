@@ -2,10 +2,14 @@
 //! is independent so a failed path cannot mask a second discrepancy.
 //! A successful control establishes availability only. In particular it
 //! cannot prove a memory ceiling, thread count or parser isolation.
-//! Check the status AND the advertised bit when qualifying a codec.
+//! Use [`require_honesty`] for strict checks. Inspect individual rows when
+//! a test needs a specific capability, fixture or failure category.
+#![forbid(unsafe_code)]
+
 use crate::{CollectSink, grab};
 use enough::{Stop, StopReason};
 use std::borrow::Cow;
+use std::fmt::{self, Write};
 use zencodec::animation::FrameDuration;
 use zencodec::decode::{AnimationFrameDecoder, Decode, DecodeJob, DecoderConfig, StreamingDecode};
 use zencodec::encode::{AnimationFrameEncoder, EncodeJob, Encoder, EncoderConfig};
@@ -62,6 +66,18 @@ pub struct Observation {
 }
 
 impl Observation {
+    /// Fail unexpected errors and silent successes, including unadvertised
+    /// limit escapes and source data surviving a discard request.
+    ///
+    /// Discovery probes and the `tight` memory comparison are diagnostic.
+    /// Neither necessarily needs space for a full raster. A typed refusal
+    /// or an unverified observation does not establish feature support.
+    pub fn is_failure(&self) -> bool {
+        matches!(self.status, Status::Ignored | Status::Error)
+            && !matches!(self.path, "probe" | "full" | "anim_probe" | "anim_full")
+            && self.check != "tight"
+    }
+
     /// A positive flag contradicted by a successful restricted call.
     /// Probes are diagnostic. The tight encoder memory case may fit when
     /// the caller already owns the input. Check the one-byte case instead.
@@ -73,6 +89,49 @@ impl Observation {
                 "decode" | "push" | "stream" | "frames" | "encode" | "animate"
             )
             && matches!(self.check, "pixels" | "memory" | "input" | "stop")
+    }
+}
+
+impl fmt::Display for Observation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{} {:?}", self.path, self.check, self.status)?;
+        if let Some(flag) = self.advertised {
+            write!(f, " advertised={flag}")?;
+        }
+        write!(f, " {}", self.detail)
+    }
+}
+
+/// Report every [strict failure](Observation::is_failure) in one testkit
+/// result. An empty selection fails so a misspelled path cannot pass a test.
+/// To require a feature, also assert [`Status::Enforced`] on its specific row.
+///
+/// ```
+/// use zencodec_testkit::{ReferenceDecoderConfig, ReferenceEncoderConfig, TestImage};
+/// use zencodec_testkit::honesty::{DecodeFixture, check_decode_policy_honesty, require_honesty};
+/// use zencodec::encode::{EncodeJob, Encoder, EncoderConfig};
+///
+/// let image = TestImage::rgba8_gradient(8, 6);
+/// let bytes = ReferenceEncoderConfig::new().job().encoder().unwrap()
+///     .encode(image.as_slice()).unwrap().into_vec();
+/// let rows = check_decode_policy_honesty(
+///     &ReferenceDecoderConfig, &bytes, DecodeFixture::Still,
+/// );
+/// // An implementation may explicitly decline unsupported policies.
+/// require_honesty(&rows).unwrap();
+/// ```
+pub fn require_honesty(rows: &[Observation]) -> crate::Conformance {
+    if rows.is_empty() {
+        return Err(crate::fail("honesty", "no observations selected"));
+    }
+    let mut failures = String::new();
+    for row in rows.iter().filter(|row| row.is_failure()) {
+        writeln!(failures, "{row}").expect("writing to String");
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(crate::fail("honesty", failures))
     }
 }
 
@@ -380,8 +439,9 @@ where
 /// Exercise one-shot encode, and optionally three distinct 100 ms frames.
 /// Supply a reader that validates complete output including geometry and
 /// frame count. Classify with `|e| Some(e.category())` for categorized
-/// codecs, returning `None` for unmapped native errors. Tight memory is relative to the caller's packed input and
-/// need not be a lower bound on encoder-owned memory.
+/// codecs, returning `None` for unmapped native errors. Tight memory is
+/// relative to the caller's packed input and need not be a lower bound
+/// on encoder-owned memory.
 pub fn check_encode_resource_limits<E>(
     enc: &E,
     pixels: PixelView<'_>,
