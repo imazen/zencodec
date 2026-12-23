@@ -339,15 +339,22 @@ fn has_live_alpha(format: &PixelFormat) -> bool {
     )
 }
 
-fn is_hdr_source(format: &PixelFormat) -> bool {
+fn declared_transfer(format: &PixelFormat) -> Option<Transfer> {
     // ICC has no direct transfer. Check the declared coding here because
     // ordinary linear floats can also hold HDR values.
     match format.color() {
         ColorSpace::Icc { profile, .. } => zenpixels::Cicp::from_icc(profile)
-            .and_then(|c| Transfer::from_cicp(c.transfer_characteristics))
-            .is_some_and(Transfer::is_hdr),
-        _ => format.transfer().is_some_and(Transfer::is_hdr),
+            .and_then(|c| Transfer::from_cicp(c.transfer_characteristics)),
+        _ => format.transfer(),
     }
+}
+
+fn is_hdr_source(format: &PixelFormat) -> bool {
+    declared_transfer(format).is_some_and(Transfer::is_hdr)
+}
+
+fn is_linear_source(format: &PixelFormat) -> bool {
+    declared_transfer(format).is_some_and(Transfer::is_linear)
 }
 
 // A single depth is sufficient only for uniform channels. Compare packed
@@ -462,9 +469,12 @@ fn sane_requested_reduction(
     if !compatible_interpretation(source, candidate, claims) {
         return false;
     }
-    if is_hdr_source(source) {
+    let hdr = is_hdr_source(source);
+    if hdr || is_linear_source(source) {
         // An existing 8-bit lane must not hide a reduction on a deeper lane.
         // Match logical colors even when the requested storage swaps R and B.
+        // Quantizing >8-bit HDR or linear-light channels to <=8-bit integer
+        // crushes shadows or HDR range even when the caller asked for 8-bit.
         let colors = source
             .order()
             .color_channels()
@@ -474,7 +484,8 @@ fn sane_requested_reduction(
         {
             return false;
         }
-        if !candidate.layout().sample().is_float()
+        if hdr
+            && !candidate.layout().sample().is_float()
             && candidate.transfer().is_some_and(|t| !t.is_hdr())
         {
             return false;
@@ -599,10 +610,73 @@ pub fn negotiate_pixel_format_from_source_with<'a>(
     None
 }
 
+/// Like [`negotiate_decode_target`], but lets a post-decode adapter validate
+/// and build an executable conversion plan (such as a `RowPlan`) for each
+/// admissible target in pass and caller preference order.
+///
+/// If `accept` returns `None` (for example, because a target color space such as
+/// `ColorSpace::Untagged` or a non-fast-path ICC profile has no executable route
+/// without a CMS), negotiation continues to the next admissible candidate while
+/// preserving two-pass [`DecodeNegotiationPolicy::PreferLosslessThenRequested`]
+/// precedence and never invoking `accept` twice for the same lossless target.
+///
+/// Returns `None` when `preferred` is empty, already satisfied by `source`'s
+/// layout, or no admissible candidate is accepted — guaranteeing the decoder
+/// keeps its native buffer untouched.
+#[must_use]
+pub fn negotiate_decode_target_with<T>(
+    source: &PixelFormat,
+    preferred: &[PixelFormat],
+    available: &[PixelFormat],
+    claims: SampleClaims,
+    policy: DecodeNegotiationPolicy,
+    mut accept: impl FnMut(PixelFormat) -> Option<T>,
+) -> Option<T> {
+    for allow_reduction in [false, true] {
+        if allow_reduction && policy == DecodeNegotiationPolicy::LosslessOnly {
+            break;
+        }
+        for pref in preferred {
+            let layout = pref.layout();
+            if layout == source.layout() {
+                return None;
+            }
+            let admissible = |target: &PixelFormat| {
+                if allow_reduction {
+                    !can_represent_losslessly(source, target, claims)
+                        && sane_requested_reduction(source, target, claims)
+                } else {
+                    can_represent_losslessly(source, target, claims)
+                }
+            };
+            if !is_format_available(layout, available) {
+                continue;
+            }
+            // Color is a template, but an exact alpha request must be supported.
+            let exact_ok = available
+                .iter()
+                .any(|f| f.layout() == layout && f.alpha() == pref.alpha())
+                && admissible(pref);
+            if exact_ok && let Some(accepted) = accept(pref.clone()) {
+                return Some(accepted);
+            }
+            if let Some(target) = layout_target(source, layout, claims).filter(admissible)
+                && (!exact_ok || target != *pref)
+                && let Some(accepted) = accept(target)
+            {
+                return Some(accepted);
+            }
+        }
+    }
+    None
+}
+
 /// Post-decode adapters may treat advertised formats as layout templates when
 /// they can retain the source color. Use the returned format, including its
 /// color, for conversion. For fixed destinations use
-/// [`negotiate_pixel_format_from_source_with`].
+/// [`negotiate_pixel_format_from_source_with`]. When candidate usability depends
+/// on building an executable conversion plan, use
+/// [`negotiate_decode_target_with`].
 ///
 /// An advertised RGBA mode also applies when retaining other source primaries.
 /// For example, a straight sRGB template can satisfy a straight Display P3
@@ -623,39 +697,7 @@ pub fn negotiate_decode_target(
     claims: SampleClaims,
     policy: DecodeNegotiationPolicy,
 ) -> Option<PixelFormat> {
-    for allow_reduction in [false, true] {
-        if allow_reduction && policy == DecodeNegotiationPolicy::LosslessOnly {
-            break;
-        }
-        for pref in preferred {
-            let layout = pref.layout();
-            if layout == source.layout() {
-                return None;
-            }
-            let admissible = |target: &PixelFormat| {
-                if allow_reduction {
-                    sane_requested_reduction(source, target, claims)
-                } else {
-                    can_represent_losslessly(source, target, claims)
-                }
-            };
-            if !is_format_available(layout, available) {
-                continue;
-            }
-            // Color is a template, but an exact alpha request must be supported.
-            if available
-                .iter()
-                .any(|f| f.layout() == layout && f.alpha() == pref.alpha())
-                && admissible(pref)
-            {
-                return Some(pref.clone());
-            }
-            if let Some(target) = layout_target(source, layout, claims).filter(admissible) {
-                return Some(target);
-            }
-        }
-    }
-    None
+    negotiate_decode_target_with(source, preferred, available, claims, policy, Some)
 }
 
 /// How an encoder candidate matches a source [`PixelFormat`].

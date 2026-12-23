@@ -6,28 +6,28 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 182 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 187 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 13 lines (13 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 4
-#   pub types (struct/enum/trait/alias)        34
+#   pub types (struct/enum/trait/alias)        35
 #   pub consts/statics                          8
-#   free functions                             46
+#   free functions                             47
 #   inherent methods                           13
 #   struct fields                              15
-#   enum variants                              27
-#   trait roster entries (type × trait)        78
-#   auto-trait-complete types                  16
+#   enum variants                              29
+#   trait roster entries (type × trait)        84
+#   auto-trait-complete types                  17
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                           95
+#   (root)                           99
 #   http                             22
 #   pulse                             9
 #   reference                        21
 
-## items (142 lines)
+## items (146 lines)
 
 pub mod zencodec_testkit
 pub mod http
@@ -88,6 +88,9 @@ pub enum ExpectedError
 pub ExpectedError::Category(zencodec::error::ErrorCategory)
 pub ExpectedError::Unsupported(zencodec::capabilities::UnsupportedOperation)
 pub fn ExpectedError::matches(self, &(dyn core::error::Error + 'static)) -> bool
+#[non_exhaustive] pub enum PreferencePolicy
+pub PreferencePolicy::AllowSdrReduction
+pub PreferencePolicy::LosslessOnly
 pub enum PrefixOutcome<'a>
 pub PrefixOutcome::Accept(zenpixels::pixel::view::PixelView<'a>)
 pub PrefixOutcome::Reject(ExpectedError)
@@ -143,6 +146,7 @@ pub fn check_color_context_consistency<E, D>(E, D, &TestImage) -> Conformance wh
 pub fn check_cross_path_pixel_equivalence<E, D>(E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::RowEnc: zencodec::traits::encoder::RowEncoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>
 pub fn check_decode_error_envelope<D>(D, &[u8]) -> Conformance where D: zencodec::traits::decoding::DecoderConfig + 'static
 pub fn check_decode_policy_admission<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8], zencodec::policy::DecodePolicy, zencodec::policy::DecodePolicy, bool, &zencodec::metadata::Metadata) -> Conformance
+pub fn check_decode_preference_invariants<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8], PreferencePolicy) -> Conformance
 pub fn check_decode_preferences<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8], &[zenpixels::color::PixelFormat], zenpixels::pixel::view::PixelView<'_>) -> Conformance
 pub fn check_decode_prefix_cases<D: zencodec::traits::decoding::DecoderConfig + 'static>(D, &[u8], &[PrefixCase<'_>]) -> Conformance
 pub fn check_decode_truncation_series<D>(D, &[u8]) -> Conformance where D: zencodec::traits::decoding::DecoderConfig + 'static
@@ -172,11 +176,12 @@ pub fn check_streaming_output_honesty<E, D>(E, D, &TestImage) -> Conformance whe
 pub fn expected_color_authority(zencodec::format::ImageFormat, ColorSignalPresence) -> core::option::Option<zencodec::info::ColorAuthority>
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (26 types)
+## trait impls (27 types)
 
 ColorSignalPresence: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExpectedError: Clone, Copy, Debug, Eq, PartialEq
 Failure: Clone, Debug, Display, Error
+PreferencePolicy: Clone, Copy, Debug, Eq, Hash, PartialEq
 http::BodyDelivery: Clone, Copy, Debug
 http::Connection: Clone, Copy, Debug, Default, Eq, PartialEq
 http::HttpProfile: Clone, Copy, Debug
@@ -203,7 +208,7 @@ whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits
 
-16 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+17 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 DisplayFrameCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixOutcome<'a>: !RefUnwindSafe !UnwindSafe
