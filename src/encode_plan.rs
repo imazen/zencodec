@@ -2,7 +2,9 @@
 
 use alloc::sync::Arc;
 use core::fmt;
-use zenpixels::{ColorSpace, PixelFormat, PixelView};
+use zenpixels::{
+    ColorOrigin, ColorSpace, HdrMetadata, OriginKind, PixelFormat, PixelView, Transfer,
+};
 
 use crate::sample::{ExactDepth, ExactDepthError};
 use crate::{Cicp, encode::OutputTiming, output_patch::OutputAccess};
@@ -77,31 +79,93 @@ impl EncodeDeclaration {
         }
     }
 
-    /// Whether the strip omits or repeats each declared image-wide carrier.
-    /// Assumed origin carries no provenance. A legacy gamma/chromaticity marker
-    /// adds no payload when its values are already in the declared format.
-    /// Verify local sample claims separately.
+    /// Can these rows use the image's declared color origin and HDR metadata?
+    ///
+    /// A row encoder may write the header before it sees any rows. Check the
+    /// strip **before** attaching the image metadata, since attaching it could
+    /// overwrite evidence of a conflict.
+    ///
+    /// Returns `true` when both of these rules hold.
+    ///
+    /// - **HDR** — A strip may omit HDR and inherit the image's metadata. If
+    ///   it supplies HDR, the entire bundle must match. Adding a light level
+    ///   or repeating only part of a declared bundle fails this check.
+    /// - **Color origin** — A missing origin or `OriginKind::Assumed`
+    ///   inherits the declaration. An explicit origin must match the declared
+    ///   origin exactly, including any ICC bytes and cICP codes.
+    ///
+    /// There is one exception when the image declares no origin.
+    /// `OriginKind::GamaChrm` records the presence of PNG `gAMA` or `cHRM`
+    /// chunks without storing their values. It is allowed if the declared
+    /// pixel format already specifies a gamma exponent or custom primaries.
+    ///
+    /// A `false` result means the strip would add or change metadata. Reject
+    /// it unless a fully buffered encoder can still adopt metadata from the
+    /// first strip under [`RowEncoder::push_rows`](crate::encode::RowEncoder::push_rows).
+    ///
+    /// This method leaves the declaration unchanged. Check dimensions, pixel
+    /// format and sample claims separately.
+    ///
+    /// # Examples
+    ///
+    /// A strip can leave out the image's light levels or repeat them. Changing
+    /// the peak from 1,000 to 900 nits would contradict the header.
+    ///
+    /// ```
+    /// use zencodec::encode::EncodeDeclaration;
+    /// use zenpixels::{ContentLightLevel, HdrMetadata, PixelFormat, PixelView};
+    ///
+    /// let pixels = PixelView::from_bytes(&[128; 6], 1, 2, PixelFormat::RGB8_SRGB).unwrap();
+    /// let light = |peak| HdrMetadata::new(Some(ContentLightLevel::new(peak, 250)), None);
+    /// let image = pixels.reborrow().with_hdr(light(1000));
+    /// let declaration = EncodeDeclaration::from_view(&image);
+    ///
+    /// let strip = pixels.sub_rows(0, 1).unwrap();
+    /// assert!(declaration.accepts_provenance(&strip));
+    /// assert!(declaration.accepts_provenance(&strip.reborrow().with_hdr(light(1000))));
+    /// assert!(!declaration.accepts_provenance(&strip.with_hdr(light(900))));
+    /// ```
     pub fn accepts_provenance(&self, rows: &PixelView<'_>) -> bool {
-        let image = self.pixel_metadata.as_ref();
-        if let Some(hdr) = rows.hdr_ref()
-            && image.is_none_or(|m| &m.hdr != hdr)
-        {
-            return false;
-        }
-        let Some(origin) = rows
-            .origin()
-            .filter(|o| **o != zenpixels::ColorOrigin::assumed())
-        else {
+        self.accepts_hdr(rows.hdr_ref()) && self.accepts_color_origin(rows.origin())
+    }
+
+    fn accepts_hdr(&self, strip: Option<&HdrMetadata>) -> bool {
+        // An untagged strip inherits the entire image bundle.
+        let Some(strip_hdr) = strip else {
             return true;
         };
-        if let Some(declared) = image.and_then(|m| m.origin.as_ref()) {
+        let Some(image) = &self.pixel_metadata else {
+            return false;
+        };
+        strip_hdr == &image.hdr
+    }
+
+    fn accepts_color_origin(&self, strip: Option<&ColorOrigin>) -> bool {
+        // An assumed origin, like an absent one, makes no claim about the file.
+        let Some(origin) = strip else {
+            return true;
+        };
+        if origin.kind() == OriginKind::Assumed {
+            return true;
+        }
+
+        // Compare the original carriers, even if two profiles describe the same colors.
+        if let Some(declared) = self
+            .pixel_metadata
+            .as_ref()
+            .and_then(|image| image.origin.as_ref())
+        {
             return origin == declared;
         }
-        *origin == zenpixels::ColorOrigin::gama_chrm()
-            && (matches!(
-                self.pixel_format.transfer(),
-                Some(zenpixels::Transfer::Gamma(_))
-            ) || self.pixel_format.color().custom_primaries().is_some())
+
+        // With no declared origin, only a marker for values already present
+        // in the pixel format can arrive without changing the header.
+        if origin.kind() != OriginKind::GamaChrm {
+            return false;
+        }
+        let has_gamma = matches!(self.pixel_format.transfer(), Some(Transfer::Gamma(_)));
+        let has_chromaticities = self.pixel_format.color().custom_primaries().is_some();
+        has_gamma || has_chromaticities
     }
 
     /// Bind the current pixel interpretation before any output header is made.
@@ -520,6 +584,31 @@ impl core::error::Error for EncodePlanError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origin_and_hdr_can_be_omitted_independently_but_cannot_be_added_or_changed() {
+        use zenpixels::ContentLightLevel;
+        let pixels = PixelView::from_bytes(&[0; 3], 1, 1, PixelFormat::RGB8_SRGB).unwrap();
+        let bare = EncodeDeclaration::from_view(&pixels);
+        let origin = ColorOrigin::from_cicp(Cicp::SRGB);
+        let light = HdrMetadata::new(Some(ContentLightLevel::new(1000, 250)), None);
+        let color_only = pixels.reborrow().with_origin(&origin);
+        let hdr_only = pixels.reborrow().with_hdr(light.clone());
+        let image = color_only.reborrow().with_hdr(light);
+        let declared = EncodeDeclaration::from_view(&image);
+
+        assert!(declared.accepts_provenance(&color_only));
+        assert!(declared.accepts_provenance(&hdr_only));
+        assert!(!bare.accepts_provenance(&color_only));
+        assert!(!bare.accepts_provenance(&hdr_only));
+
+        let assumed = ColorOrigin::assumed();
+        assert!(declared.accepts_provenance(&pixels.reborrow().with_origin(&assumed)));
+        let changed = ColorOrigin::from_cicp(Cicp::new(9, 16, 0, true));
+        assert!(!declared.accepts_provenance(&hdr_only.with_origin(&changed)));
+        let changed = HdrMetadata::new(Some(ContentLightLevel::new(900, 250)), None);
+        assert!(!declared.accepts_provenance(&color_only.with_hdr(changed)));
+    }
 
     #[test]
     fn legacy_marker_needs_a_declared_legacy_format_or_origin() {
