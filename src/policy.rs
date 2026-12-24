@@ -29,7 +29,7 @@
 //!   trusted input).
 //!
 //! Individual flags can be overridden after constructing a named level
-//! — e.g. `DecodePolicy::untrusted_minimal().with_allow_icc(true)` for minimal-but-with-color.
+//! — e.g. `DecodePolicy::untrusted_minimal().with_icc_extraction(true)` to permit an input profile.
 
 /// Decode security policy.
 ///
@@ -48,25 +48,47 @@
 /// `None` — each codec's own default applies) for convenience on trusted
 /// pipelines, but this is **not** the safest choice for untrusted input.
 ///
-/// # Example
+/// # Read input metadata and choose output retention separately
+///
+/// Extraction controls what a probe or decoder may read. Set the flag to
+/// `false` to skip the payload, including parsing and decompression. Set it
+/// to `true` to permit extraction, even when you intend to drop the field
+/// later. An unset flag leaves the choice to the codec.
+///
+/// For example, read EXIF for orientation, skip XMP, and allow an input
+/// profile for color management. After applying orientation, omit the
+/// EXIF and XMP records from the encoded output.
 ///
 /// ```
 /// use zencodec::decode::DecodePolicy;
+/// use zencodec::advanced::MetadataFields;
+/// use zencodec::exif::{ExifPolicy, Retention};
+/// use zencodec::MetadataPolicy;
 ///
-/// // Start minimal, then allow ICC (needed for color management)
-/// let policy = DecodePolicy::untrusted_minimal().with_allow_icc(true);
-/// assert_eq!(policy.allow_icc, Some(true));
-/// assert_eq!(policy.allow_exif, Some(false));
+/// let input = DecodePolicy::untrusted_minimal()
+///     .with_icc_extraction(true)
+///     .with_exif_extraction(true)
+///     .with_xmp_extraction(false);
+/// let output = MetadataPolicy::Custom(
+///     MetadataFields::KEEP_ALL
+///         .with_exif(ExifPolicy::DISCARD_ALL)
+///         .with_xmp(Retention::Discard),
+/// );
+/// assert!(input.resolve_exif(false));
+/// assert_eq!(output.fields().exif, ExifPolicy::DISCARD_ALL);
 /// ```
+///
+/// Apply `input` with [`DecodeJob::try_with_policy`](crate::decode::DecodeJob::try_with_policy)
+/// and `output` with [`EncodeJob::try_with_metadata_policy`](crate::encode::EncodeJob::try_with_metadata_policy).
+/// Neither setting converts colors or rotates samples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DecodePolicy {
-    /// Extract ICC color profiles. When `Some(false)`, the decoder
-    /// skips ICC parsing and returns no profile in [`ImageInfo`](crate::ImageInfo).
+    /// Input profile extraction. See [`Self::with_icc_extraction`].
     pub allow_icc: Option<bool>,
-    /// Extract EXIF metadata.
+    /// Input EXIF extraction. See [`Self::with_exif_extraction`].
     pub allow_exif: Option<bool>,
-    /// Extract XMP metadata.
+    /// Input XMP extraction. See [`Self::with_xmp_extraction`].
     pub allow_xmp: Option<bool>,
     /// Allow progressive / interlaced images.
     /// When `Some(false)`, the decoder rejects progressive input.
@@ -131,22 +153,50 @@ impl DecodePolicy {
         }
     }
 
-    /// Override ICC profile extraction.
-    pub const fn with_allow_icc(mut self, v: bool) -> Self {
-        self.allow_icc = Some(v);
+    /// Permit extraction of the input ICC profile during probing and decoding.
+    ///
+    /// When disabled, skip ICC parsing and return no profile in [`crate::ImageInfo`].
+    /// Skipping an authoritative profile does not make the samples sRGB.
+    /// To use the profile for rendering and then omit it from the output,
+    /// enable extraction and request [`crate::IccRetention::Drop`] when encoding.
+    /// Preserve the color description or convert to a known output space first.
+    #[must_use]
+    pub const fn with_icc_extraction(mut self, enabled: bool) -> Self {
+        self.allow_icc = Some(enabled);
         self
     }
 
-    /// Override EXIF extraction.
-    pub const fn with_allow_exif(mut self, v: bool) -> Self {
-        self.allow_exif = Some(v);
+    /// Permit extraction of the input EXIF record during probing and decoding.
+    /// To read EXIF and omit the record on output, enable extraction and use
+    /// [`crate::exif::ExifPolicy::DISCARD_ALL`] when encoding.
+    #[must_use]
+    pub const fn with_exif_extraction(mut self, enabled: bool) -> Self {
+        self.allow_exif = Some(enabled);
         self
     }
 
-    /// Override XMP extraction.
-    pub const fn with_allow_xmp(mut self, v: bool) -> Self {
-        self.allow_xmp = Some(v);
+    /// Permit extraction of the input XMP packet during probing and decoding.
+    /// To read XMP and omit the packet on output, enable extraction and use
+    /// [`crate::exif::Retention::Discard`] for XMP when encoding.
+    #[must_use]
+    pub const fn with_xmp_extraction(mut self, enabled: bool) -> Self {
+        self.allow_xmp = Some(enabled);
         self
+    }
+
+    /// Compatibility alias for [`Self::with_icc_extraction`].
+    pub const fn with_allow_icc(self, v: bool) -> Self {
+        self.with_icc_extraction(v)
+    }
+
+    /// Compatibility alias for [`Self::with_exif_extraction`].
+    pub const fn with_allow_exif(self, v: bool) -> Self {
+        self.with_exif_extraction(v)
+    }
+
+    /// Compatibility alias for [`Self::with_xmp_extraction`].
+    pub const fn with_allow_xmp(self, v: bool) -> Self {
+        self.with_xmp_extraction(v)
     }
 
     /// Override progressive/interlaced support.
@@ -173,7 +223,7 @@ impl DecodePolicy {
         self
     }
 
-    /// Resolve a flag: return the explicit value, or fall back to `default`.
+    /// Resolve input ICC extraction, falling back to the codec default.
     pub const fn resolve_icc(&self, default: bool) -> bool {
         match self.allow_icc {
             Some(v) => v,
@@ -181,7 +231,7 @@ impl DecodePolicy {
         }
     }
 
-    /// Resolve EXIF flag.
+    /// Resolve input EXIF extraction, falling back to the codec default.
     pub const fn resolve_exif(&self, default: bool) -> bool {
         match self.allow_exif {
             Some(v) => v,
@@ -189,7 +239,7 @@ impl DecodePolicy {
         }
     }
 
-    /// Resolve XMP flag.
+    /// Resolve input XMP extraction, falling back to the codec default.
     pub const fn resolve_xmp(&self, default: bool) -> bool {
         match self.allow_xmp {
             Some(v) => v,
@@ -380,6 +430,23 @@ mod tests {
         let p = DecodePolicy::untrusted_minimal().with_allow_icc(true);
         assert_eq!(p.allow_icc, Some(true));
         assert_eq!(p.allow_exif, Some(false)); // still minimal
+    }
+
+    #[test]
+    fn extraction_builders_preserve_existing_flags_and_defaults() {
+        const INPUT: DecodePolicy = DecodePolicy::none()
+            .with_icc_extraction(true)
+            .with_exif_extraction(false)
+            .with_xmp_extraction(true);
+        assert_eq!(INPUT.allow_icc, Some(true));
+        assert_eq!(INPUT.allow_exif, Some(false));
+        assert_eq!(INPUT.allow_xmp, Some(true));
+        for value in [false, true] {
+            let p = DecodePolicy::none();
+            assert_eq!(p.with_icc_extraction(value), p.with_allow_icc(value));
+            assert_eq!(p.with_exif_extraction(value), p.with_allow_exif(value));
+            assert_eq!(p.with_xmp_extraction(value), p.with_allow_xmp(value));
+        }
     }
 
     #[test]
