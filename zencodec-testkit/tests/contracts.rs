@@ -288,14 +288,51 @@ fn encode_policy_color_and_strict_gates_admit_or_reject() {
 }
 
 #[test]
+fn input_xmp_can_be_read_then_omitted_from_output() {
+    use zencodec::advanced::MetadataFields;
+    use zencodec::exif::Retention;
+
+    let image = TestImage::rgb8_gradient(4, 3);
+    let marker = b"<xmp>input-only</xmp>";
+    let input = E::new()
+        .job()
+        .try_with_metadata_policy(
+            Metadata::none().with_xmp(marker.as_slice()),
+            MetadataPolicy::PreserveExact,
+        )
+        .unwrap()
+        .encode(image.as_slice())
+        .unwrap();
+    let decoded = D.decode(input.data()).unwrap();
+    assert_eq!(decoded.metadata().xmp.as_deref(), Some(marker.as_slice()));
+
+    let fields = MetadataFields::KEEP_ALL.with_xmp(Retention::Discard);
+    let output = E::new()
+        .job()
+        .try_with_metadata_policy(decoded.metadata(), MetadataPolicy::Custom(fields))
+        .unwrap()
+        .encode(decoded.pixels())
+        .unwrap();
+    assert!(
+        D.probe(output.data())
+            .unwrap()
+            .embedded_metadata
+            .xmp
+            .is_none()
+    );
+    assert!(!output.data().windows(marker.len()).any(|w| w == marker));
+    assert_eq!(decoded.metadata().xmp.as_deref(), Some(marker.as_slice()));
+}
+
+#[test]
 fn every_decode_policy_field_has_explicit_typed_admission() {
     let image = TestImage::rgb8_gradient(4, 3);
     let bytes = E::new().job().encode(image.as_slice()).unwrap();
     for value in [false, true] {
         for policy in [
-            DecodePolicy::none().with_allow_icc(value),
-            DecodePolicy::none().with_allow_exif(value),
-            DecodePolicy::none().with_allow_xmp(value),
+            DecodePolicy::none().with_icc_extraction(value),
+            DecodePolicy::none().with_exif_extraction(value),
+            DecodePolicy::none().with_xmp_extraction(value),
             DecodePolicy::none().with_allow_progressive(value),
             DecodePolicy::none().with_allow_animation(value),
             DecodePolicy::none().with_allow_truncated(value),
