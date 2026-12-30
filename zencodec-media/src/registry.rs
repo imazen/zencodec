@@ -27,7 +27,7 @@ use crate::audio::{
 };
 use crate::container::{DynDemuxer, DynMuxer, MuxHint, MuxOffer, SeekOffer, SeekTarget};
 use crate::frame::FrameInterpretation;
-use crate::limits::MediaLimitExceeded;
+use crate::limits::{MediaLimitExceeded, MediaLimits};
 use crate::session::{CodecConfig, SessionError, UnsupportedMedia, VideoDecoder, VideoEncoder};
 use crate::track::{CodecId, TrackInfo};
 
@@ -227,6 +227,17 @@ pub struct DemuxNeeds {
     pub seek: Option<SeekTarget>,
     /// Whether the route requires immutable byte replay (e.g., index build or rewind).
     pub immutable_replay_required: bool,
+    /// Optional structural media limits requested by the caller.
+    pub limits: Option<MediaLimits>,
+}
+
+impl DemuxNeeds {
+    /// Attach structural [`MediaLimits`] to enforce during demuxing.
+    #[must_use]
+    pub const fn with_limits(mut self, limits: MediaLimits) -> Self {
+        self.limits = Some(limits);
+        self
+    }
 }
 
 /// Immutable, bounded admission quote returned by [`DemuxFactory::quote`].
@@ -241,6 +252,8 @@ pub struct DemuxOffer {
     pub workspace: NativeBound<u64>,
     /// Optional seek admission details if `DemuxNeeds::seek` was requested.
     pub seek_offer: Option<SeekOffer>,
+    /// Structural media limits carried into [`DemuxFactory::open`].
+    pub limits: Option<MediaLimits>,
     /// Whether the opened session is safe to move across threads.
     pub is_send: bool,
 }
@@ -254,6 +267,7 @@ impl DemuxOffer {
             required_access,
             workspace: NativeBound::Unknown,
             seek_offer: None,
+            limits: None,
             is_send: true,
         }
     }
@@ -269,6 +283,13 @@ impl DemuxOffer {
     #[must_use]
     pub const fn with_seek_offer(mut self, offer: SeekOffer) -> Self {
         self.seek_offer = Some(offer);
+        self
+    }
+
+    /// Carry structural [`MediaLimits`] into [`DemuxFactory::open`].
+    #[must_use]
+    pub const fn with_limits(mut self, limits: MediaLimits) -> Self {
+        self.limits = Some(limits);
         self
     }
 }

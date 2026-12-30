@@ -12,7 +12,7 @@ use alloc::sync::Arc;
 use core::fmt;
 
 use zencodec::time::{FrameDuration, TimeBase};
-use zenpixels::Cicp;
+use zenpixels::{Cicp, Orientation};
 
 use crate::timeline::TrackTiming;
 
@@ -111,6 +111,8 @@ pub struct VideoTrackInfo {
     /// The container's colour claim (MP4 `colr`, WebM `Colour`). The
     /// bitstream's claim travels on each frame; the two are kept apart.
     pub color: Option<Cicp>,
+    /// Container display orientation (e.g., MP4 `tkhd` rotation matrix).
+    pub orientation: Option<Orientation>,
 }
 
 impl VideoTrackInfo {
@@ -121,6 +123,7 @@ impl VideoTrackInfo {
             coded_height,
             display: None,
             color: None,
+            orientation: None,
         }
     }
 
@@ -133,6 +136,12 @@ impl VideoTrackInfo {
     /// The container's colour claim.
     pub const fn with_color(mut self, color: Cicp) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// The declared container display orientation.
+    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.orientation = Some(orientation);
         self
     }
 }
