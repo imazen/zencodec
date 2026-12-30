@@ -6,38 +6,39 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-media.txt 732 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 54 lines (54 hidden + 0 excluded-feature)
+# files: zencodec-media.txt 894 lines (supported surface) | zencodec-media.features.txt 103 added (features: std) | zencodec-media.internal.txt 60 lines (60 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                12
-#   pub types (struct/enum/trait/alias)       102
-#   pub consts/statics                         54
-#   free functions                             11
-#   inherent methods                          181
-#   struct fields                             112
-#   enum variants                             125
+#   pub modules                                13
+#   pub types (struct/enum/trait/alias)       128
+#   pub consts/statics                         77
+#   free functions                             13
+#   inherent methods                          217
+#   struct fields                             136
+#   enum variants                             155
 #   re-exports                                 30
-#   trait roster entries (type × trait)       286
+#   trait roster entries (type × trait)       327
 #   conditional trait impls (verbatim)          3
-#   auto-trait-complete types                  58
-#   auto-trait exceptions                      21
+#   auto-trait-complete types                  70
+#   auto-trait exceptions                      25
 #
 # per-module pub lines:
-#   (root)                           62
+#   (root)                           86
 #   adapt                            27
+#   audio                            55
 #   container                       105
 #   frame                            16
 #   limits                           16
 #   packet                           55
 #   policy                            9
-#   registry                        106
+#   registry                        154
 #   resources                        18
-#   session                          93
+#   session                          96
 #   timeline                         58
-#   track                            62
+#   track                            74
 
-## items (627 lines)
+## items (769 lines)
 
 pub mod zencodec_media
 pub mod adapt
@@ -68,6 +69,81 @@ pub fn adapt::CaptureFrame::validate_input(&self, &zenpixels::color::PixelFormat
 pub trait adapt::RenderFrame
 pub fn adapt::RenderFrame::canvas_pixel_format(&self, &track::TrackInfo) -> core::result::Result<zenpixels::color::PixelFormat, zencodec::traits::BoxedError>
 pub fn adapt::RenderFrame::render(&mut self, &zencodec::frame_storage::Frame, &mut zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<(), zencodec::traits::BoxedError>
+pub mod audio
+#[non_exhaustive] pub enum audio::AudioFrameError
+pub audio::AudioFrameError::Budget(zencodec::storage::BudgetError)
+pub audio::AudioFrameError::FormatMismatch
+pub audio::AudioFrameError::LengthMismatch
+#[non_exhaustive] pub enum audio::AudioSampleFormat
+pub audio::AudioSampleFormat::F32
+pub audio::AudioSampleFormat::I16
+pub audio::AudioSampleFormat::I32
+pub audio::AudioSampleFormat::I32::valid_bits: u8
+pub const fn audio::AudioSampleFormat::is_valid(self) -> bool
+pub const fn audio::AudioSampleFormat::sample_bytes(self) -> usize
+#[non_exhaustive] pub enum audio::AudioSamples<'a>
+pub audio::AudioSamples::F32(&'a [f32])
+pub audio::AudioSamples::I16(&'a [i16])
+pub audio::AudioSamples::I32
+pub audio::AudioSamples::I32::samples: &'a [i32]
+pub audio::AudioSamples::I32::valid_bits: u8
+pub const fn audio::AudioSamples<'_>::is_empty(&self) -> bool
+pub const fn audio::AudioSamples<'_>::len(&self) -> usize
+pub struct audio::AudioDecoderShim<D>(pub D)
+pub struct audio::AudioEncoderShim<E>(pub E)
+pub struct audio::AudioFrame
+pub const fn audio::AudioFrame::config_epoch(&self) -> u32
+pub fn audio::AudioFrame::copy_from_f32(audio::AudioSpec, &[f32], &zencodec::storage::StorageBudget, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub fn audio::AudioFrame::copy_from_i16(audio::AudioSpec, &[i16], &zencodec::storage::StorageBudget, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub fn audio::AudioFrame::copy_from_i32(audio::AudioSpec, &[i32], &zencodec::storage::StorageBudget, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub fn audio::AudioFrame::from_owned_f32(audio::AudioSpec, zencodec::storage::OwnedStorage<f32>, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub fn audio::AudioFrame::from_owned_i16(audio::AudioSpec, zencodec::storage::OwnedStorage<i16>, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub fn audio::AudioFrame::from_owned_i32(audio::AudioSpec, zencodec::storage::OwnedStorage<i32>, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub const fn audio::AudioFrame::num_frames(&self) -> usize
+pub fn audio::AudioFrame::samples(&self) -> audio::AudioSamples<'_>
+pub fn audio::AudioFrame::slice(&self, usize, usize, zencodec::frame::FrameTiming) -> core::result::Result<Self, audio::AudioFrameError>
+pub const fn audio::AudioFrame::spec(&self) -> audio::AudioSpec
+pub fn audio::AudioFrame::timing(&self) -> &zencodec::frame::FrameTiming
+pub const fn audio::AudioFrame::with_config_epoch(self, u32) -> Self
+pub struct audio::AudioSpec
+pub const fn audio::AudioSpec::channel_count(self) -> u16
+pub const fn audio::AudioSpec::channels(self) -> track::ChannelOrder
+pub const fn audio::AudioSpec::format(self) -> audio::AudioSampleFormat
+pub const fn audio::AudioSpec::frame_bytes(self) -> usize
+pub const fn audio::AudioSpec::new(u32, track::ChannelOrder, audio::AudioSampleFormat) -> core::result::Result<Self, track::TrackError>
+pub const fn audio::AudioSpec::sample_rate(self) -> u32
+#[non_exhaustive] pub struct audio::AudioStreamInfo
+pub audio::AudioStreamInfo::encoder_delay_samples: u32
+pub audio::AudioStreamInfo::padding_samples: u32
+pub audio::AudioStreamInfo::spec: audio::AudioSpec
+pub const fn audio::AudioStreamInfo::new(audio::AudioSpec) -> Self
+pub const fn audio::AudioStreamInfo::with_encoder_delay_samples(self, u32) -> Self
+pub const fn audio::AudioStreamInfo::with_padding_samples(self, u32) -> Self
+pub struct audio::FusedAudioDecoder<D>
+pub fn audio::FusedAudioDecoder<D>::into_inner(self) -> D
+pub const fn audio::FusedAudioDecoder<D>::new(D) -> Self
+pub struct audio::FusedAudioEncoder<E>
+pub fn audio::FusedAudioEncoder<E>::into_inner(self) -> E
+pub const fn audio::FusedAudioEncoder<E>::new(E) -> Self
+pub trait audio::AudioDecoder
+pub type audio::AudioDecoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn audio::AudioDecoder::configure(&mut self, &session::CodecConfig, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn audio::AudioDecoder::end_input(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn audio::AudioDecoder::receive(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::Receive<audio::AudioFrame>, session::SessionError<Self::Error>>
+pub fn audio::AudioDecoder::reset(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn audio::AudioDecoder::send(&mut self, &mut packet::Packet, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::SendStatus, session::SessionError<Self::Error>>
+pub fn audio::AudioDecoder::stream_info(&self) -> core::option::Option<&audio::AudioStreamInfo>
+pub trait audio::AudioEncoder
+pub type audio::AudioEncoder::Error: core::error::Error + core::marker::Send + core::marker::Sync + 'static
+pub fn audio::AudioEncoder::end_input(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), session::SessionError<Self::Error>>
+pub fn audio::AudioEncoder::output_config(&self) -> core::option::Option<&session::CodecConfig>
+pub fn audio::AudioEncoder::output_fidelity(&self) -> core::option::Option<zencodec::fidelity::Fidelity>
+pub fn audio::AudioEncoder::receive(&mut self, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::Receive<packet::Packet>, session::SessionError<Self::Error>>
+pub fn audio::AudioEncoder::send(&mut self, &audio::AudioFrame, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<session::SendStatus, session::SessionError<Self::Error>>
+pub fn audio::erase_audio_decoder<D: audio::AudioDecoder + core::marker::Send + 'static>(D) -> alloc::boxed::Box<audio::DynAudioDecoder>
+pub fn audio::erase_audio_encoder<E: audio::AudioEncoder + core::marker::Send + 'static>(E) -> alloc::boxed::Box<audio::DynAudioEncoder>
+pub type audio::DynAudioDecoder = (dyn audio::AudioDecoder<Error = zencodec::traits::incremental::ErasedError> + core::marker::Send)
+pub type audio::DynAudioEncoder = (dyn audio::AudioEncoder<Error = zencodec::traits::incremental::ErasedError> + core::marker::Send)
 pub mod container
 pub use container::AccessPattern
 pub use container::ByteRange
@@ -300,10 +376,20 @@ pub fn policy::VideoPolicyDecoder<D, R>::new(D, R) -> Self
 pub fn policy::VideoPolicyDecoder<D, R>::report(&self) -> &zencodec::operation::policy::OperationReport
 pub fn policy::VideoPolicyDecoder<D, R>::try_new<E: core::error::Error + core::marker::Send + core::marker::Sync + 'static>(impl core::ops::function::FnOnce() -> core::result::Result<D, E>, R, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<Self, policy::Error>
 pub mod registry
+pub enum registry::AudioDecodeRole
+pub enum registry::AudioEncodeRole
 #[non_exhaustive] pub enum registry::ContainerId
+pub registry::ContainerId::Adts
 pub registry::ContainerId::Custom(registry::ContainerTag)
+pub registry::ContainerId::Flac
 pub registry::ContainerId::Ivf
+pub registry::ContainerId::Mp3
 pub registry::ContainerId::Mp4
+pub registry::ContainerId::MpegTs
+pub registry::ContainerId::Ogg
+pub registry::ContainerId::SubRip
+pub registry::ContainerId::Wav
+pub registry::ContainerId::WebVtt
 pub registry::ContainerId::Webm
 #[non_exhaustive] pub enum registry::ContainerProbe
 pub registry::ContainerProbe::Confirmed
@@ -327,6 +413,38 @@ pub registry::TimingPolicy::BestEffort
 pub registry::TimingPolicy::Exact
 pub enum registry::VideoDecodeRole
 pub enum registry::VideoEncodeRole
+#[non_exhaustive] pub struct registry::AudioDecodeNeeds
+pub registry::AudioDecodeNeeds::accepted_formats: alloc::rcs::arc::Arc<[audio::AudioSampleFormat]>
+pub registry::AudioDecodeNeeds::max_held_bytes: core::option::Option<usize>
+pub fn registry::AudioDecodeNeeds::new() -> Self
+pub fn registry::AudioDecodeNeeds::with_accepted_formats(self, impl core::convert::Into<alloc::rcs::arc::Arc<[audio::AudioSampleFormat]>>) -> Self
+pub const fn registry::AudioDecodeNeeds::with_max_held_bytes(self, usize) -> Self
+#[non_exhaustive] pub struct registry::AudioDecodePlan
+pub registry::AudioDecodePlan::config: session::CodecConfig
+pub registry::AudioDecodePlan::is_send: bool
+pub registry::AudioDecodePlan::output_spec: core::option::Option<audio::AudioSpec>
+pub registry::AudioDecodePlan::workspace: zencodec::source::NativeBound<u64>
+pub fn registry::AudioDecodePlan::new(session::CodecConfig, zencodec::source::NativeBound<u64>) -> Self
+pub const fn registry::AudioDecodePlan::with_output_spec(self, audio::AudioSpec) -> Self
+#[non_exhaustive] pub struct registry::AudioEncodeNeeds
+pub registry::AudioEncodeNeeds::codec: track::CodecId
+pub registry::AudioEncodeNeeds::fidelity: core::option::Option<zencodec::fidelity::Fidelity>
+pub registry::AudioEncodeNeeds::input_spec: audio::AudioSpec
+pub registry::AudioEncodeNeeds::target_bitrate_bps: core::option::Option<u32>
+pub fn registry::AudioEncodeNeeds::new(track::CodecId, audio::AudioSpec) -> Self
+pub fn registry::AudioEncodeNeeds::with_fidelity(self, zencodec::fidelity::Fidelity) -> Self
+pub const fn registry::AudioEncodeNeeds::with_target_bitrate_bps(self, u32) -> Self
+#[non_exhaustive] pub struct registry::AudioEncodePlan
+pub registry::AudioEncodePlan::codec: track::CodecId
+pub registry::AudioEncodePlan::delay_samples: u32
+pub registry::AudioEncodePlan::fidelity: core::option::Option<zencodec::fidelity::Fidelity>
+pub registry::AudioEncodePlan::input_spec: audio::AudioSpec
+pub registry::AudioEncodePlan::is_send: bool
+pub registry::AudioEncodePlan::target_bitrate_bps: core::option::Option<u32>
+pub registry::AudioEncodePlan::workspace: zencodec::source::NativeBound<u64>
+pub fn registry::AudioEncodePlan::new(track::CodecId, audio::AudioSpec, zencodec::source::NativeBound<u64>, u32) -> Self
+pub fn registry::AudioEncodePlan::with_fidelity(self, core::option::Option<zencodec::fidelity::Fidelity>) -> Self
+pub const fn registry::AudioEncodePlan::with_target_bitrate_bps(self, core::option::Option<u32>) -> Self
 pub struct registry::ContainerTag(_)
 pub fn registry::ContainerTag::as_str(&self) -> &str
 pub fn registry::ContainerTag::new(&str) -> Self
@@ -394,6 +512,14 @@ pub registry::VideoEncodePlan::lag_frames: u32
 pub registry::VideoEncodePlan::workspace: zencodec::source::NativeBound<u64>
 pub fn registry::VideoEncodePlan::new(track::CodecId, alloc::rcs::arc::Arc<zencodec::frame::FrameInterpretation>, zencodec::time::TimeBase, zencodec::source::NativeBound<u64>, u32) -> Self
 pub fn registry::VideoEncodePlan::with_fidelity(self, core::option::Option<zencodec::fidelity::Fidelity>) -> Self
+pub trait registry::AudioDecodeFactory: core::marker::Send + core::marker::Sync
+pub fn registry::AudioDecodeFactory::open(&self, &registry::AudioDecodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalAudioDecoder>, registry::MediaError>
+pub fn registry::AudioDecodeFactory::open_send(&self, &registry::AudioDecodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<audio::DynAudioDecoder>, registry::MediaError>
+pub fn registry::AudioDecodeFactory::quote(&self, &session::CodecConfig, &registry::AudioDecodeNeeds, &resources::JobResources) -> core::result::Result<registry::AudioDecodePlan, registry::MediaError>
+pub trait registry::AudioEncodeFactory: core::marker::Send + core::marker::Sync
+pub fn registry::AudioEncodeFactory::open(&self, &registry::AudioEncodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<registry::LocalAudioEncoder>, registry::MediaError>
+pub fn registry::AudioEncodeFactory::open_send(&self, &registry::AudioEncodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<audio::DynAudioEncoder>, registry::MediaError>
+pub fn registry::AudioEncodeFactory::quote(&self, &registry::AudioEncodeNeeds, &resources::JobResources) -> core::result::Result<registry::AudioEncodePlan, registry::MediaError>
 pub trait registry::DemuxFactory: core::marker::Send + core::marker::Sync
 pub fn registry::DemuxFactory::open(&self, &registry::DemuxOffer, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<(dyn container::DynDemuxer + core::marker::Send)>, registry::MediaError>
 pub fn registry::DemuxFactory::probe(&self, zencodec::traits::incremental::Input<'_>, &registry::ProbeLimits) -> core::result::Result<registry::ContainerProbe, registry::MediaError>
@@ -410,6 +536,8 @@ pub fn registry::VideoEncodeFactory::open(&self, &registry::VideoEncodePlan, &re
 pub fn registry::VideoEncodeFactory::open_send(&self, &registry::VideoEncodePlan, &resources::JobResources) -> core::result::Result<alloc::boxed::Box<session::DynVideoEncoder>, registry::MediaError>
 pub fn registry::VideoEncodeFactory::quote(&self, &registry::VideoEncodeNeeds, &resources::JobResources) -> core::result::Result<registry::VideoEncodePlan, registry::MediaError>
 pub fn registry::check_media_pulse(core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), registry::MediaError>
+pub type registry::LocalAudioDecoder = dyn audio::AudioDecoder<Error = zencodec::traits::incremental::ErasedError>
+pub type registry::LocalAudioEncoder = dyn audio::AudioEncoder<Error = zencodec::traits::incremental::ErasedError>
 pub type registry::LocalVideoDecoder = dyn session::VideoDecoder<Error = zencodec::traits::incremental::ErasedError>
 pub type registry::LocalVideoEncoder = dyn session::VideoEncoder<Error = zencodec::traits::incremental::ErasedError>
 pub mod resources
@@ -480,8 +608,10 @@ pub session::UnsupportedMedia::ForwardOnlyLayout
 pub session::UnsupportedMedia::PixelFormat
 pub session::UnsupportedMedia::PresentationTimeline
 pub session::UnsupportedMedia::ReadyFragmentRelease
+pub session::UnsupportedMedia::SampleFormat
 pub session::UnsupportedMedia::Seek
 #[non_exhaustive] pub struct session::CodecConfig
+pub session::CodecConfig::audio: core::option::Option<track::AudioTrackInfo>
 pub session::CodecConfig::codec: track::CodecId
 pub session::CodecConfig::epoch: u32
 pub session::CodecConfig::private: core::option::Option<alloc::rcs::arc::Arc<[u8]>>
@@ -490,6 +620,7 @@ pub session::CodecConfig::timing: alloc::rcs::arc::Arc<timeline::TrackTiming>
 pub session::CodecConfig::video: core::option::Option<track::VideoTrackInfo>
 pub fn session::CodecConfig::new(track::CodecId, zencodec::time::TimeBase) -> Self
 pub fn session::CodecConfig::timing(&self) -> &alloc::rcs::arc::Arc<timeline::TrackTiming>
+pub fn session::CodecConfig::with_audio(self, track::AudioTrackInfo) -> Self
 pub fn session::CodecConfig::with_epoch(self, u32) -> Self
 pub fn session::CodecConfig::with_private(self, alloc::rcs::arc::Arc<[u8]>) -> Self
 pub fn session::CodecConfig::with_timing(self, timeline::TrackTiming) -> Self
@@ -600,15 +731,27 @@ pub fn timeline::PresentationSink::presentation(&mut self, zencodec::frame_stora
 pub mod track
 #[non_exhaustive] pub enum track::CodecId
 pub track::CodecId::Aac
+pub track::CodecId::Ac3
+pub track::CodecId::Adpcm
+pub track::CodecId::Alac
+pub track::CodecId::Ass
 pub track::CodecId::Av1
+pub track::CodecId::Eac3
 pub track::CodecId::Flac
 pub track::CodecId::H264
 pub track::CodecId::Hevc
+pub track::CodecId::Mjpeg
+pub track::CodecId::Mp3
+pub track::CodecId::Mpeg2
+pub track::CodecId::Mpeg4
 pub track::CodecId::Opus
 pub track::CodecId::Other(track::CodecTag)
 pub track::CodecId::Pcm
+pub track::CodecId::SubRip
+pub track::CodecId::Vorbis
 pub track::CodecId::Vp8
 pub track::CodecId::Vp9
+pub track::CodecId::WebVtt
 #[non_exhaustive] pub enum track::TrackError
 pub track::TrackError::NoChannels
 pub track::TrackError::ZeroDimension
@@ -667,12 +810,22 @@ pub const fn track::VideoTrackInfo::new(u32, u32) -> Self
 pub const fn track::VideoTrackInfo::with_color(self, zenpixels::cicp::Cicp) -> Self
 pub const fn track::VideoTrackInfo::with_display(self, u32, u32) -> Self
 
-## trait impls (80 types)
+## trait impls (96 types)
 
 adapt::AdaptError<A, B>: Debug, Display
 adapt::Gray8: Clone, Debug, Default, adapt::CaptureFrame, adapt::RenderFrame
-alloc::boxed::Box<D>: session::VideoDecoder
-alloc::boxed::Box<E>: session::VideoEncoder
+alloc::boxed::Box<D>: audio::AudioDecoder, session::VideoDecoder
+alloc::boxed::Box<E>: audio::AudioEncoder, session::VideoEncoder
+audio::AudioDecoderShim<D>: audio::AudioDecoder
+audio::AudioEncoderShim<E>: audio::AudioEncoder
+audio::AudioFrame: Clone, Debug
+audio::AudioFrameError: Debug, Display, Error, From<zencodec::storage::BudgetError>
+audio::AudioSampleFormat: Clone, Copy, Debug, Eq, Hash, PartialEq
+audio::AudioSamples<'a>: Clone, Copy, Debug
+audio::AudioSpec: Clone, Copy, Debug, Eq, PartialEq
+audio::AudioStreamInfo: Clone, Debug, Eq, PartialEq
+audio::FusedAudioDecoder<D>: audio::AudioDecoder
+audio::FusedAudioEncoder<E>: audio::AudioEncoder
 container::BoundedMuxerShim<M>: container::DynMuxer
 container::DemuxEvent: Debug
 container::DemuxProgress: Debug
@@ -702,6 +855,12 @@ packet::RandomAccess: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 policy::Error: Debug, Display, Error
 policy::Stage: Clone, Copy, Debug, Eq, PartialEq
 policy::VideoPolicyDecoder<D, R>: session::VideoDecoder
+registry::AudioDecodeNeeds: Clone, Debug, Default
+registry::AudioDecodePlan: Clone, Debug
+registry::AudioDecodeRole: zencodec::set::role::FactoryRole
+registry::AudioEncodeNeeds: Clone, Debug
+registry::AudioEncodePlan: Clone, Debug
+registry::AudioEncodeRole: zencodec::set::role::FactoryRole
 registry::ContainerId: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
 registry::ContainerProbe: Clone, Debug, Eq, PartialEq
 registry::ContainerTag: Clone, Debug, Display, Eq, Hash, Ord, PartialEq, PartialOrd
@@ -755,10 +914,14 @@ impl<D, C, R> zencodec::traits::decoder::AnimationFrameDecoder for adapt::VideoA
 
 ## auto traits
 
-58 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+70 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 adapt::AdaptError<A, B>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 adapt::AnimationVideoEncoder<E, M, P>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 adapt::VideoAnimationDecoder<D, C, R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+audio::AudioDecoderShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+audio::AudioEncoderShim<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+audio::FusedAudioDecoder<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+audio::FusedAudioEncoder<E>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::BoundedMuxerShim<M>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::DemuxStage<'a, D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 container::DemuxerShim<D>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

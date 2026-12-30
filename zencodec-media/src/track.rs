@@ -70,6 +70,30 @@ pub enum CodecId {
     Flac,
     /// Uncompressed PCM.
     Pcm,
+    /// MPEG-1/2 Audio Layer III (MP3).
+    Mp3,
+    /// Xiph Vorbis.
+    Vorbis,
+    /// Apple Lossless Audio Codec (ALAC).
+    Alac,
+    /// ADPCM family.
+    Adpcm,
+    /// Dolby Digital (AC-3).
+    Ac3,
+    /// Enhanced AC-3 (E-AC-3).
+    Eac3,
+    /// Motion JPEG video.
+    Mjpeg,
+    /// MPEG-2 video.
+    Mpeg2,
+    /// MPEG-4 Part 2 video.
+    Mpeg4,
+    /// SubRip timed text (SRT).
+    SubRip,
+    /// WebVTT timed text.
+    WebVtt,
+    /// SubStation Alpha / Advanced SubStation Alpha (ASS/SSA).
+    Ass,
     /// A codec the container named but this crate does not.
     Other(CodecTag),
 }

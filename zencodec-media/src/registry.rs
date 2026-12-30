@@ -22,6 +22,9 @@ use zencodec::plane::PlanarLayout;
 use zencodec::source::{AccessPattern, NativeBound, SourceAccess};
 use zencodec::time::TimeBase;
 
+use crate::audio::{
+    AudioDecoder, AudioEncoder, AudioSampleFormat, AudioSpec, DynAudioDecoder, DynAudioEncoder,
+};
 use crate::container::{DynDemuxer, DynMuxer, MuxHint, MuxOffer, SeekOffer, SeekTarget};
 use crate::frame::FrameInterpretation;
 use crate::limits::MediaLimitExceeded;
@@ -64,6 +67,22 @@ pub enum ContainerId {
     Webm,
     /// Indeo Video Format raw elementary container (`.ivf`).
     Ivf,
+    /// Xiph Ogg container (`.ogg`, `.opus`, `.oga`).
+    Ogg,
+    /// RIFF WAVE / RF64 audio container (`.wav`).
+    Wav,
+    /// MPEG-2 Transport Stream (`.ts`).
+    MpegTs,
+    /// Native FLAC stream (`.flac`).
+    Flac,
+    /// Raw MPEG audio stream with optional ID3 framing (`.mp3`).
+    Mp3,
+    /// Raw ADTS AAC audio stream (`.aac`).
+    Adts,
+    /// SubRip subtitle file (`.srt`).
+    SubRip,
+    /// WebVTT subtitle file (`.vtt`).
+    WebVtt,
     /// Extension container identified by a caller-owned tag.
     Custom(ContainerTag),
 }
@@ -74,6 +93,14 @@ impl fmt::Display for ContainerId {
             Self::Mp4 => f.write_str("MP4"),
             Self::Webm => f.write_str("WebM"),
             Self::Ivf => f.write_str("IVF"),
+            Self::Ogg => f.write_str("Ogg"),
+            Self::Wav => f.write_str("WAV"),
+            Self::MpegTs => f.write_str("MPEG-TS"),
+            Self::Flac => f.write_str("FLAC"),
+            Self::Mp3 => f.write_str("MP3"),
+            Self::Adts => f.write_str("ADTS"),
+            Self::SubRip => f.write_str("SRT"),
+            Self::WebVtt => f.write_str("WebVTT"),
             Self::Custom(tag) => f.write_str(tag.as_str()),
         }
     }
@@ -107,10 +134,28 @@ impl FactoryRole for VideoEncodeRole {
     type Factory = dyn VideoEncodeFactory;
 }
 
+/// Typed [`CodecSet`](zencodec::CodecSet) role for audio decoders keyed by [`CodecId`].
+pub enum AudioDecodeRole {}
+impl FactoryRole for AudioDecodeRole {
+    type Key = CodecId;
+    type Factory = dyn AudioDecodeFactory;
+}
+
+/// Typed [`CodecSet`](zencodec::CodecSet) role for audio encoders keyed by [`CodecId`].
+pub enum AudioEncodeRole {}
+impl FactoryRole for AudioEncodeRole {
+    type Key = CodecId;
+    type Factory = dyn AudioEncodeFactory;
+}
+
 /// Thread-local (non-`Send` permitted) type-erased video decoder session.
 pub type LocalVideoDecoder = dyn VideoDecoder<Error = ErasedError>;
 /// Thread-local (non-`Send` permitted) type-erased video encoder session.
 pub type LocalVideoEncoder = dyn VideoEncoder<Error = ErasedError>;
+/// Thread-local (non-`Send` permitted) type-erased audio decoder session.
+pub type LocalAudioDecoder = dyn AudioDecoder<Error = ErasedError>;
+/// Thread-local (non-`Send` permitted) type-erased audio encoder session.
+pub type LocalAudioEncoder = dyn AudioEncoder<Error = ErasedError>;
 
 /// Bounds placed on safe container header probing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -650,6 +695,223 @@ pub trait VideoEncodeFactory: Send + Sync {
         plan: &VideoEncodePlan,
         run: &JobResources,
     ) -> Result<Box<crate::session::DynVideoEncoder>, MediaError> {
+        let _ = (plan, run);
+        Err(MediaError::Unsupported(UnsupportedMedia::Codec))
+    }
+}
+
+/// Caller requirements when quoting an [`AudioDecodeFactory`].
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct AudioDecodeNeeds {
+    /// Accepted output sample formats (empty accepts the decoder's native format).
+    pub accepted_formats: Arc<[AudioSampleFormat]>,
+    /// Maximum output bytes retained across simultaneously held decoded audio frames.
+    pub max_held_bytes: Option<usize>,
+}
+
+impl AudioDecodeNeeds {
+    /// Construct decode requirements accepting any native sample format.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Constrain accepted output sample formats.
+    #[must_use]
+    pub fn with_accepted_formats(mut self, formats: impl Into<Arc<[AudioSampleFormat]>>) -> Self {
+        self.accepted_formats = formats.into();
+        self
+    }
+
+    /// Declare maximum simultaneously held output bytes.
+    #[must_use]
+    pub const fn with_max_held_bytes(mut self, bytes: usize) -> Self {
+        self.max_held_bytes = Some(bytes);
+        self
+    }
+}
+
+/// Immutable, bounded admission plan returned by [`AudioDecodeFactory::quote`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct AudioDecodePlan {
+    /// Bound initial codec configuration.
+    pub config: CodecConfig,
+    /// Declared output audio specification when known upfront.
+    pub output_spec: Option<AudioSpec>,
+    /// Conservative native decoder workspace bound.
+    pub workspace: NativeBound<u64>,
+    /// Whether the opened decoder is safe to move across threads (`Send`).
+    pub is_send: bool,
+}
+
+impl AudioDecodePlan {
+    /// Construct an audio decode admission plan.
+    #[must_use]
+    pub fn new(config: CodecConfig, workspace: NativeBound<u64>) -> Self {
+        Self {
+            config,
+            output_spec: None,
+            workspace,
+            is_send: true,
+        }
+    }
+
+    /// Attach known output specification.
+    #[must_use]
+    pub const fn with_output_spec(mut self, spec: AudioSpec) -> Self {
+        self.output_spec = Some(spec);
+        self
+    }
+}
+
+/// Caller requirements when quoting an [`AudioEncodeFactory`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct AudioEncodeNeeds {
+    /// Target compressed audio codec.
+    pub codec: CodecId,
+    /// Exact input PCM specification expected on every `send`.
+    pub input_spec: AudioSpec,
+    /// Optional target bitrate in bits per second (lossy codecs).
+    pub target_bitrate_bps: Option<u32>,
+    /// Optional requested fidelity.
+    pub fidelity: Option<Fidelity>,
+}
+
+impl AudioEncodeNeeds {
+    /// Construct audio encode requirements.
+    #[must_use]
+    pub fn new(codec: CodecId, input_spec: AudioSpec) -> Self {
+        Self {
+            codec,
+            input_spec,
+            target_bitrate_bps: None,
+            fidelity: None,
+        }
+    }
+
+    /// Request a target bitrate in bits per second.
+    #[must_use]
+    pub const fn with_target_bitrate_bps(mut self, bps: u32) -> Self {
+        self.target_bitrate_bps = Some(bps);
+        self
+    }
+
+    /// Attach a requested [`Fidelity`].
+    #[must_use]
+    pub fn with_fidelity(mut self, fidelity: Fidelity) -> Self {
+        self.fidelity = Some(fidelity);
+        self
+    }
+}
+
+/// Immutable, bounded admission plan returned by [`AudioEncodeFactory::quote`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct AudioEncodePlan {
+    /// Target codec.
+    pub codec: CodecId,
+    /// Admitted input PCM specification expected on every `send`.
+    pub input_spec: AudioSpec,
+    /// Admitted target bitrate in bits per second, when applicable.
+    pub target_bitrate_bps: Option<u32>,
+    /// Admitted fidelity, if bound.
+    pub fidelity: Option<Fidelity>,
+    /// Conservative native encoder workspace bound.
+    pub workspace: NativeBound<u64>,
+    /// Encoder lookahead / priming delay in samples, when known upfront.
+    pub delay_samples: u32,
+    /// Whether the opened encoder is safe to move across threads (`Send`).
+    pub is_send: bool,
+}
+
+impl AudioEncodePlan {
+    /// Construct an audio encode admission plan.
+    #[must_use]
+    pub fn new(
+        codec: CodecId,
+        input_spec: AudioSpec,
+        workspace: NativeBound<u64>,
+        delay_samples: u32,
+    ) -> Self {
+        Self {
+            codec,
+            input_spec,
+            target_bitrate_bps: None,
+            fidelity: None,
+            workspace,
+            delay_samples,
+            is_send: true,
+        }
+    }
+
+    /// Record bound bitrate.
+    #[must_use]
+    pub const fn with_target_bitrate_bps(mut self, bps: Option<u32>) -> Self {
+        self.target_bitrate_bps = bps;
+        self
+    }
+
+    /// Record bound fidelity.
+    #[must_use]
+    pub fn with_fidelity(mut self, fidelity: Option<Fidelity>) -> Self {
+        self.fidelity = fidelity;
+        self
+    }
+}
+
+/// Shareable factory for quoting and opening audio decoder sessions.
+pub trait AudioDecodeFactory: Send + Sync {
+    /// Produce an immutable admission plan for `config` and `need` under `run`.
+    fn quote(
+        &self,
+        config: &CodecConfig,
+        need: &AudioDecodeNeeds,
+        run: &JobResources,
+    ) -> Result<AudioDecodePlan, MediaError>;
+
+    /// Instantiate a fresh audio decoder session bound to `plan` and `run`.
+    fn open(
+        &self,
+        plan: &AudioDecodePlan,
+        run: &JobResources,
+    ) -> Result<Box<LocalAudioDecoder>, MediaError>;
+
+    /// Optional `Send` session constructor when the backend supports moving sessions across threads.
+    fn open_send(
+        &self,
+        plan: &AudioDecodePlan,
+        run: &JobResources,
+    ) -> Result<Box<DynAudioDecoder>, MediaError> {
+        let _ = (plan, run);
+        Err(MediaError::Unsupported(UnsupportedMedia::Codec))
+    }
+}
+
+/// Shareable factory for quoting and opening audio encoder sessions.
+pub trait AudioEncodeFactory: Send + Sync {
+    /// Produce an immutable admission plan for `need` under `run`.
+    fn quote(
+        &self,
+        need: &AudioEncodeNeeds,
+        run: &JobResources,
+    ) -> Result<AudioEncodePlan, MediaError>;
+
+    /// Instantiate a fresh audio encoder session bound to `plan` and `run`.
+    fn open(
+        &self,
+        plan: &AudioEncodePlan,
+        run: &JobResources,
+    ) -> Result<Box<LocalAudioEncoder>, MediaError>;
+
+    /// Optional `Send` session constructor when the backend supports moving sessions across threads.
+    fn open_send(
+        &self,
+        plan: &AudioEncodePlan,
+        run: &JobResources,
+    ) -> Result<Box<DynAudioEncoder>, MediaError> {
         let _ = (plan, run);
         Err(MediaError::Unsupported(UnsupportedMedia::Codec))
     }
