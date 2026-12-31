@@ -9,20 +9,23 @@
 
 ## summary
 #
-#   inherent methods                            3
-#   trait roster entries (type × trait)         9
+#   inherent methods                            5
+#   trait roster entries (type × trait)        11
 #
 # per-module pub lines:
 #   (root)                            2
+#   leak                              2
 #   pulse                             1
 
-## items (3 lines)
+## items (5 lines)
 
 pub fn ColorSignalPresence::assert_fields_are_eq(&self)
 pub fn ExpectedError::assert_fields_are_eq(&self)
+pub fn leak::AllocSnapshot::assert_fields_are_eq(&self)
+pub fn leak::LeakDelta::assert_fields_are_eq(&self)
 pub fn pulse::Case::assert_fields_are_eq(&self)
 
-## trait impls (9 types)
+## trait impls (11 types)
 
 ColorSignalPresence: TrivialClone
 ExpectedError: TrivialClone
@@ -31,5 +34,7 @@ http::Connection: TrivialClone
 http::HttpProfile: TrivialClone
 http::HttpScheduleError: TrivialClone
 http::HttpVersion: TrivialClone
+leak::AllocSnapshot: TrivialClone
+leak::LeakDelta: TrivialClone
 pulse::Case: TrivialClone
 pulse::Limits: TrivialClone

@@ -1,5 +1,5 @@
 # zencodec-testkit public API — additions from non-default features
-# features: (none)
+# features: alloc-counter
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -7,4 +7,37 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 
-(no additional public surface)
+## summary
+#
+#   pub types (struct/enum/trait/alias)         1
+#   pub consts/statics                          1
+#   inherent methods                            4
+#   enum variants                               4
+#   trait roster entries (type × trait)         2
+#   auto-trait exceptions                       1
+#
+# per-module pub lines:
+#   (root)                            5
+#   leak                              5
+
+## items (10 lines)
+
+pub struct leak::CountingAlloc
+pub const fn leak::CountingAlloc::new() -> Self
+pub fn leak::CountingAlloc::snapshot(&self) -> leak::AllocSnapshot
+pub unsafe fn leak::CountingAlloc::alloc(&self, core::alloc::layout::Layout) -> *mut u8
+pub unsafe fn leak::CountingAlloc::alloc_zeroed(&self, core::alloc::layout::Layout) -> *mut u8
+pub unsafe fn leak::CountingAlloc::dealloc(&self, *mut u8, core::alloc::layout::Layout)
+pub unsafe fn leak::CountingAlloc::realloc(&self, *mut u8, core::alloc::layout::Layout, usize) -> *mut u8
+pub fn leak::LeakCheck::check(&self, &leak::CountingAlloc, &'static str, impl core::ops::function::FnMut()) -> core::result::Result<leak::LeakDelta, Failure>
+pub fn leak::LeakCheck::check_codec<E, D>(&self, &leak::CountingAlloc, E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
+pub fn leak::LeakCheck::check_unwind(&self, &leak::CountingAlloc, &'static str, impl core::ops::function::FnMut()) -> core::result::Result<leak::LeakDelta, Failure>
+
+## trait impls (1 types)
+
+leak::CountingAlloc: Default, GlobalAlloc
+
+## auto traits
+
+0 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+leak::CountingAlloc: !Freeze
