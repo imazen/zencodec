@@ -14,6 +14,17 @@ include = ["/src/**", "/README.md", "/LICENSE*"]
 [package.metadata.docs.rs]
 all-features = true
 
+[features]
+default = []
+# Opt-in global allocator counter (`leak::CountingAlloc`) for runtime
+# allocation-delta leak screening. Kept opt-in so default builds of
+# zencodec-testkit remain `#![forbid(unsafe_code)]`.
+alloc-counter = []
+
+[[test]]
+name = "leak_screening"
+required-features = ["alloc-counter"]
+
 [dependencies]
 # Path for in-workspace development; version so a future `cargo publish` resolves
 # against crates.io. Testkit versions independently from the codec contracts.

@@ -1,3 +1,5 @@
+#![cfg_attr(not(feature = "alloc-counter"), forbid(unsafe_code))]
+
 //! Conformance test harness for [`zencodec`] codec implementations.
 //!
 //! A codec crate adds this as a `dev-dependency` and runs the `check_*`
@@ -91,6 +93,7 @@
 whereat::define_at_crate_info!(path = "zencodec-testkit");
 
 pub mod http;
+pub mod leak;
 mod preparation;
 pub mod pulse;
 

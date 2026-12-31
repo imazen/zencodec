@@ -102,6 +102,14 @@ expensive to ship wrong:
   I/O error) without panicking. `check_decode_error_envelope` /
   `assert_uses_codec_error_envelope` verify a codec's `ErrorCategory` and codec
   name survive dyn-dispatch type erasure (both opt-in, not part of `check_all`).
+- **Runtime leak screening.** `leak::LeakCheck` warms up global caches once,
+  snapshots `(live_bytes, live_blocks, linux_thread_count)` via `/proc/self/status`,
+  runs `N` iterations across still encode/decode, animation multi-frame
+  flatness, corrupt/truncated error paths, cancellation, and `catch_unwind`
+  panic unwinding, and asserts zero net growth. Enable the opt-in
+  `alloc-counter` feature to install `leak::CountingAlloc` as
+  `#[global_allocator]` in a dedicated test binary (default builds stay Pure
+  safe-Rust).
 
 The crate ships `reference`, a faithful in-memory codec that round-trips pixels
 *and* metadata and declares its supported capabilities while declining unsupported

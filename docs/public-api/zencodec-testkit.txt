@@ -6,28 +6,29 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec-testkit.txt 182 lines (supported surface) | zencodec-testkit.features.txt 0 added (features: none) | zencodec-testkit.internal.txt 12 lines (12 hidden + 0 excluded-feature)
+# files: zencodec-testkit.txt 206 lines (supported surface) | zencodec-testkit.features.txt 13 added (features: alloc-counter) | zencodec-testkit.internal.txt 16 lines (16 hidden + 0 excluded-feature)
 
 ## summary
 #
-#   pub modules                                 4
-#   pub types (struct/enum/trait/alias)        34
-#   pub consts/statics                          8
+#   pub modules                                 5
+#   pub types (struct/enum/trait/alias)        37
+#   pub consts/statics                         21
 #   free functions                             46
-#   inherent methods                           13
+#   inherent methods                           17
 #   struct fields                              15
 #   enum variants                              27
-#   trait roster entries (type × trait)        78
-#   auto-trait-complete types                  16
+#   trait roster entries (type × trait)        92
+#   auto-trait-complete types                  19
 #   auto-trait exceptions                      13
 #
 # per-module pub lines:
-#   (root)                           95
+#   (root)                          109
 #   http                             22
+#   leak                              7
 #   pulse                             9
 #   reference                        21
 
-## items (142 lines)
+## items (163 lines)
 
 pub mod zencodec_testkit
 pub mod http
@@ -58,6 +59,27 @@ pub fn http::HttpProfile::with_packet_size(self, u16, u16) -> core::result::Resu
 pub struct http::HttpSchedule
 pub fn http::HttpSchedule::deliveries(&self) -> &[http::BodyDelivery]
 pub fn http::HttpSchedule::reader<'a>(&'a self, usize, &'a [u8], impl core::ops::function::FnMut(core::time::Duration) -> core::io::error::Result<()> + 'a) -> core::result::Result<impl alloc::io::read::Read + 'a, whereat::at::At<http::HttpScheduleError>>
+pub mod leak
+#[non_exhaustive] pub struct leak::AllocSnapshot
+pub const fn leak::AllocSnapshot::delta_since(&self, Self) -> leak::LeakDelta
+pub fn leak::AllocSnapshot::linux_thread_count() -> core::option::Option<usize>
+pub const fn leak::AllocSnapshot::live_blocks(&self) -> isize
+pub const fn leak::AllocSnapshot::live_bytes(&self) -> isize
+pub const fn leak::AllocSnapshot::new(isize, isize, core::option::Option<usize>) -> Self
+pub const fn leak::AllocSnapshot::threads(&self) -> core::option::Option<usize>
+#[non_exhaustive] pub struct leak::LeakCheck
+pub fn leak::LeakCheck::check_codec_with<E, D>(&self, impl core::ops::function::Fn() -> leak::AllocSnapshot, E, D, &TestImage) -> Conformance where E: zencodec::traits::encoding::EncoderConfig, D: zencodec::traits::decoding::DecoderConfig, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::Enc: zencodec::traits::encoder::Encoder<Error = <E as zencodec::traits::encoding::EncoderConfig>::Error>, <<E as zencodec::traits::encoding::EncoderConfig>::Job as zencodec::traits::encoding::EncodeJob>::AnimationFrameEnc: zencodec::traits::encoder::AnimationFrameEncoder
+pub fn leak::LeakCheck::check_unwind_with(&self, &'static str, impl core::ops::function::Fn() -> leak::AllocSnapshot, impl core::ops::function::FnMut()) -> core::result::Result<leak::LeakDelta, Failure>
+pub fn leak::LeakCheck::check_with(&self, &'static str, impl core::ops::function::Fn() -> leak::AllocSnapshot, impl core::ops::function::FnMut()) -> core::result::Result<leak::LeakDelta, Failure>
+pub const fn leak::LeakCheck::new() -> Self
+pub const fn leak::LeakCheck::with_check_threads(self, bool) -> Self
+pub const fn leak::LeakCheck::with_iterations(self, usize) -> Self
+pub const fn leak::LeakCheck::with_warmup(self, usize) -> Self
+#[non_exhaustive] pub struct leak::LeakDelta
+pub const fn leak::LeakDelta::is_clean(&self) -> bool
+pub const fn leak::LeakDelta::live_blocks(&self) -> isize
+pub const fn leak::LeakDelta::live_bytes(&self) -> isize
+pub const fn leak::LeakDelta::threads(&self) -> core::option::Option<isize>
 pub mod pulse
 #[non_exhaustive] pub enum pulse::Case
 pub pulse::Case::StopAt
@@ -172,7 +194,7 @@ pub fn check_streaming_output_honesty<E, D>(E, D, &TestImage) -> Conformance whe
 pub fn expected_color_authority(zencodec::format::ImageFormat, ColorSignalPresence) -> core::option::Option<zencodec::info::ColorAuthority>
 pub type Conformance = core::result::Result<(), Failure>
 
-## trait impls (26 types)
+## trait impls (29 types)
 
 ColorSignalPresence: Clone, Copy, Debug, Eq, Hash, PartialEq
 ExpectedError: Clone, Copy, Debug, Eq, PartialEq
@@ -183,6 +205,9 @@ http::HttpProfile: Clone, Copy, Debug
 http::HttpSchedule: Debug
 http::HttpScheduleError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 http::HttpVersion: Clone, Copy, Debug, Eq, PartialEq
+leak::AllocSnapshot: Clone, Copy, Debug, Eq, PartialEq
+leak::LeakCheck: Clone, Debug, Default
+leak::LeakDelta: Clone, Copy, Debug, Display, Eq, PartialEq
 pulse::Case: Clone, Copy, Debug, Eq, PartialEq
 pulse::Limits: Clone, Copy, Debug
 reference::RefAnimDec: zencodec::traits::decoder::AnimationFrameDecoder
@@ -203,7 +228,7 @@ whereat::at::At<zencodec::error::CodecError>: From<reference::RefError>
 
 ## auto traits
 
-16 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+19 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 DisplayFrameCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixCase<'a>: !RefUnwindSafe !UnwindSafe
 PrefixOutcome<'a>: !RefUnwindSafe !UnwindSafe
