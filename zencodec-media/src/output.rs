@@ -20,7 +20,7 @@
 //!
 //! To ask policy before any write, replace `Output::new` with
 //! [`PreparedOutput::new`](crate::output::PreparedOutput::new), retain the result while deciding, then call
-//! [`PreparedOutput::publish`](crate::output::PreparedOutput::publish). Use [`SeekBack::new`](crate::output::SeekBack::new) instead of [`Forward`](crate::output::Forward) for
+//! [`PreparedOutput::publish`](crate::output::PreparedOutput::publish). Use [`SeekBack::new`](crate::output::SeekBack::new) instead of [`Forward`] for
 //! a file whose current position is the start of this output.
 //!
 //! These drivers may block on `Write`. Byte availability does not establish safe
