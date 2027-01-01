@@ -25,7 +25,7 @@ impl AsyncSource for Bytes<'_> {
     }
 }
 fn complete<F: Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = core::pin::pin!(future);
     let mut cx = Context::from_waker(Waker::noop());
     for _ in 0..100_000 {
         if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
