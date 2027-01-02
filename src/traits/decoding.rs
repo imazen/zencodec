@@ -384,19 +384,32 @@ pub trait DecodeJob<'a>: Sized {
 
     // --- Probing (needs limits + stop context) ---
 
-    /// Probe image metadata cheaply (header parse only).
+    /// Read dimensions, format and basic metadata in O(header) work.
+    /// Frame counts and other facts that require a full scan may be absent.
     ///
-    /// O(header), not O(pixels). Parses container headers to extract
-    /// dimensions, format, and basic metadata. May not return frame
-    /// counts or data requiring a full parse.
+    /// Report valid dimensions even if decoding would exceed width, height,
+    /// pixel, frame, total pixel, duration or raster memory limits. Call
+    /// [`ResourceLimits::check_image_info`] on the result to screen known
+    /// dimensions and counts before decoding.
+    ///
+    /// Check the pulse at entry and during scans. Enforce `max_input_bytes`
+    /// on the entire input slice and `max_memory_bytes` on actual probe
+    /// allocations, including expanded metadata. Preserve the stop reason
+    /// and the typed [`crate::LimitExceeded`] cause for limit failures.
+    /// Reject wrong formats and malformed headers according to the accepted
+    /// strictness and truncation policy. Skip parsing and decompression of
+    /// disabled ICC, EXIF and XMP fields and omit them from [`ImageInfo`].
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error>;
 
-    /// Probe image metadata with a full parse.
+    /// Read complete metadata, including frame counts, with a full parse.
     ///
-    /// May be expensive (e.g., parsing all GIF frames to count them).
-    /// Returns complete metadata including frame counts.
+    /// Follow [`probe`](Self::probe) discovery rules and additionally enforce
+    /// `max_frames` as a scan budget. Return [`crate::LimitExceeded::Frames`]
+    /// if the count exceeds it. Poll for cancellation throughout chunk, box
+    /// and frame scans. Declared total pixels and duration remain decode limits.
     ///
-    /// Default: delegates to [`probe()`](DecodeJob::probe).
+    /// The default delegates to [`probe`](Self::probe). Override it when
+    /// additional parsing or frame admission is required.
     fn probe_full(&self, data: &[u8]) -> Result<ImageInfo, Self::Error> {
         self.probe(data)
     }

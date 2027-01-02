@@ -391,6 +391,10 @@ fn read_f32(data: &[u8], at: usize) -> Result<f32, RefError> {
 }
 
 pub(crate) fn parse_header(data: &[u8]) -> Result<Header, RefError> {
+    parse_header_for(data, None)
+}
+
+fn parse_header_for(data: &[u8], probe: Option<&RefDecodeJob>) -> Result<Header, RefError> {
     // Fixed header is 19 bytes: magic(4) + w(4) + h(4) + frames(4) + bpp(1) +
     // orient(1) + flags(1); data[18] (flags) is read below.
     if data.len() < 19 || &data[..4] != MAGIC {
@@ -411,25 +415,41 @@ pub(crate) fn parse_header(data: &[u8]) -> Result<Header, RefError> {
         .with_orientation(Orientation::from_exif(orient).unwrap_or(Orientation::Identity));
     let mut at = 19usize;
 
-    let read_blob = |at: &mut usize| -> Result<Vec<u8>, RefError> {
+    // The probe owns the returned metadata. Check cumulative payloads
+    // before copying and share them with ImageInfo.
+    let mut retained = 0u64;
+    let mut admit = |size: usize| -> Result<(), RefError> {
+        if let Some(job) = probe {
+            job.pulse.check()?;
+            retained = retained.saturating_add(size as u64);
+            job.limits.check_memory(retained)?;
+        }
+        Ok(())
+    };
+    let read_blob = |at: &mut usize| -> Result<&[u8], RefError> {
         let len = read_u32(data, *at)? as usize;
         *at += 4;
         let bytes = data
-            .get(*at..*at + len)
-            .ok_or_else(|| RefError::Invalid("truncated blob".into()))?
-            .to_vec();
+            .get(*at..at.saturating_add(len))
+            .ok_or_else(|| RefError::Invalid("truncated blob".into()))?;
         *at += len;
         Ok(bytes)
     };
 
     if flags & 1 != 0 {
-        meta = meta.with_icc(read_blob(&mut at)?);
+        let blob = read_blob(&mut at)?;
+        admit(blob.len())?;
+        meta = meta.with_icc(blob);
     }
     if flags & 2 != 0 {
-        meta = meta.with_exif(read_blob(&mut at)?);
+        let blob = read_blob(&mut at)?;
+        admit(blob.len())?;
+        meta = meta.with_exif(blob);
     }
     if flags & 4 != 0 {
-        meta = meta.with_xmp(read_blob(&mut at)?);
+        let blob = read_blob(&mut at)?;
+        admit(blob.len())?;
+        meta = meta.with_xmp(blob);
     }
     if flags & 8 != 0 {
         meta = meta.with_cicp(read_cicp(data, at)?);
@@ -476,16 +496,26 @@ pub(crate) fn parse_header(data: &[u8]) -> Result<Header, RefError> {
             None
         };
         let iso = read_blob(&mut at)?;
-        let params = parse_iso21496_metadata(&iso, Iso21496Format::JxlJhgm)
+        admit(size_of::<GainMapInfo>())?;
+        let params = parse_iso21496_metadata(iso, Iso21496Format::JxlJhgm)
             .map_err(|e| RefError::Invalid(format!("gain map metadata: {e}")))?;
         if !matches!(channels, 1 | 3) || gw == 0 || gh == 0 {
             return Err(RefError::Invalid("bad gain map geometry".into()));
         }
-        let len = gw as usize * gh as usize * channels as usize;
-        let pixels = data
-            .get(at..at + len)
-            .ok_or_else(|| RefError::Invalid("truncated gain map pixels".into()))?
-            .to_vec();
+        let len = (gw as usize)
+            .checked_mul(gh as usize)
+            .and_then(|n| n.checked_mul(channels as usize))
+            .ok_or_else(|| RefError::Invalid("gain map size overflow".into()))?;
+        let payload = data
+            .get(at..at.saturating_add(len))
+            .ok_or_else(|| RefError::Invalid("truncated gain map pixels".into()))?;
+        // Probes only expose GainMapInfo. Validate the range without
+        // materializing the auxiliary raster.
+        let pixels = if probe.is_some() {
+            Vec::new()
+        } else {
+            payload.to_vec()
+        };
         at += len;
         let mut info = GainMapInfo::new(params, gw, gh, channels);
         if let Some(c) = alternate_cicp {
@@ -696,13 +726,13 @@ pub(crate) fn build_info(h: &Header) -> ImageInfo {
     let mut info =
         ImageInfo::new(h.width, h.height, ImageFormat::Pnm).with_orientation(h.meta.orientation);
     if let Some(icc) = &h.meta.icc_profile {
-        info = info.with_icc_profile(icc.to_vec());
+        info = info.with_icc_profile(icc.clone());
     }
     if let Some(exif) = &h.meta.exif {
-        info = info.with_exif(exif.to_vec());
+        info = info.with_exif(exif.clone());
     }
     if let Some(xmp) = &h.meta.xmp {
-        info = info.with_xmp(xmp.to_vec());
+        info = info.with_xmp(xmp.clone());
     }
     if let Some(c) = h.meta.cicp {
         info = info.with_cicp(c);
@@ -1505,6 +1535,7 @@ impl DecoderConfig for ReferenceDecoderConfig {
     }
     fn job<'a>(self) -> Self::Job<'a> {
         RefDecodeJob {
+            pulse: SharedPulse::default(),
             limits: ResourceLimits::none(),
             render: GainMapRender::BaseOnly,
             orientation: zencodec::OrientationHint::Preserve,
@@ -1569,6 +1600,7 @@ impl DecoderConfig for ReferenceZcrDecoderConfig {
     }
     fn job<'a>(self) -> Self::Job<'a> {
         RefDecodeJob {
+            pulse: SharedPulse::default(),
             limits: ResourceLimits::none(),
             render: GainMapRender::BaseOnly,
             orientation: zencodec::OrientationHint::Preserve,
@@ -1579,11 +1611,20 @@ impl DecoderConfig for ReferenceZcrDecoderConfig {
 
 /// Reference decode job.
 pub struct RefDecodeJob {
+    pulse: SharedPulse,
     limits: ResourceLimits,
     render: GainMapRender,
     orientation: zencodec::OrientationHint,
     /// The format the job's config registered under; inventories report it.
     format: ImageFormat,
+}
+
+impl RefDecodeJob {
+    fn probe_header(&self, data: &[u8]) -> Result<Header, RefError> {
+        self.pulse.check()?;
+        self.limits.check_input_size(data.len() as u64)?;
+        parse_header_for(data, Some(self))
+    }
 }
 
 impl<'a> DecodeJob<'a> for RefDecodeJob {
@@ -1592,7 +1633,8 @@ impl<'a> DecodeJob<'a> for RefDecodeJob {
     type StreamDec = RefStreamDec<'a>;
     type AnimationFrameDec = RefAnimDec;
 
-    fn with_pulse(self, _stop: SharedPulse) -> Self {
+    fn with_pulse(mut self, pulse: SharedPulse) -> Self {
+        self.pulse = pulse;
         self
     }
     fn with_limits(mut self, limits: ResourceLimits) -> Self {
@@ -1619,7 +1661,13 @@ impl<'a> DecodeJob<'a> for RefDecodeJob {
     }
 
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, RefError> {
-        Ok(build_info(&parse_header(data)?))
+        Ok(build_info(&self.probe_header(data)?))
+    }
+
+    fn probe_full(&self, data: &[u8]) -> Result<ImageInfo, RefError> {
+        let header = self.probe_header(data)?;
+        self.limits.check_frames(header.frame_count)?;
+        Ok(build_info(&header))
     }
 
     fn inventory(&self, data: &[u8]) -> Result<zencodec::inventory::Inventory, At<CodecError>> {

@@ -90,6 +90,7 @@
 
 whereat::define_at_crate_info!(path = "zencodec-testkit");
 
+pub mod honesty;
 pub mod http;
 mod preparation;
 pub mod pulse;
@@ -3418,6 +3419,9 @@ fn run_animation_decode<D: DecoderConfig>(cfg: &D, bytes: &[u8]) -> Result<(), D
 ///
 /// All violations are collected and reported together, so one run names every
 /// dishonest flag.
+///
+/// For deterministic pre-cancellation and resource limits across paths, use
+/// [`honesty`] with known fixtures.
 ///
 /// Not covered: cooperative cancellation (`stop`) — whether a codec honors a
 /// triggered token is timing-dependent on small inputs and can't be asserted
