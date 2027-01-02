@@ -187,13 +187,14 @@ impl<'a> Raster<'a> {
 impl Source for Raster<'_> {
     type Error = zencodec::CodecError;
     fn description(&self) -> Description {
-        let mut metadata = RowMetadata::from_view(&self.0);
-        metadata.claims.depth = self.1;
-        let mut desc = Description::new(self.0.width(), self.0.height(), self.0.format().clone());
-        if metadata != RowMetadata::default() {
-            desc = desc.with_pixel_metadata(metadata);
+        let image = EncodeDeclaration::from_view(&self.0);
+        Description {
+            width: image.width,
+            height: image.height,
+            pixel_format: image.pixel_format,
+            exact_depth: self.1,
+            pixel_metadata: image.pixel_metadata,
         }
-        desc
     }
     fn mechanism(&self) -> OutputSource {
         OutputSource::BorrowedRaster

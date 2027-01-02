@@ -3056,27 +3056,34 @@ not prove a complete source metadata inventory: a publication owner must qualify
 the metadata required by its treatment and reject relevant late changes before
 releasing its output. See [controlled decoding](controlled-decoding.md).
 
-## Encode declaration and preflight (review API)
+## Encode declaration and preflight
+
+For a complete raster, derive one declaration before planning.
 
 ```rust
-EncodeDeclaration::new(width, height, descriptor)
-    .with_color(current_color_context)
-    .with_access(destination_access);
-
-// Typed and erased jobs preserve native errors in the existing boxed envelope.
-fn plan_encode(&self, declaration: &EncodeDeclaration<'_>)
-    -> Result<EncodePlan, BoxedError>;
-
-// Typed Encoder returns its own error; DynEncoder boxes it without stringifying.
-fn begin_declared(&mut self, declaration: &EncodeDeclaration<'_>)
-    -> Result<EncodePlan, Self::Error>;
+let declaration = EncodeDeclaration::from_view(&image).with_access(destination_access);
+let planned = job.plan_encode(&declaration)?;
+let mut rows = job.row_encoder(&declaration)?;
+planned.validate_started(rows.plan())?;
 ```
 
-Both hooks default to explicit `UnsupportedOperation::EncodePlanning`, without
-constructing or invoking a legacy encoder. Planning cannot start native image
-state or workers. A driver retains the exact job and declaration, admits the
-route, starts only that job, and validates startup against the admitted plan
-before reads or publication. The hooks themselves do not execute that driver.
+For a streaming source use `EncodeDeclaration::new` with the full geometry
+and pixel format. Supply known origin and HDR with `with_pixel_metadata`.
+Planning and startup must apply the same interpretation and metadata policy
+as a one-shot encode before choosing a lossy mode or emitting a header.
+Reject unsupported depth assertions before startup. Verify the active samples
+on each push before accepting the strip. Check the declared row count at finish.
+
+Strips inherit the declared origin and HDR. They may repeat these values.
+Conflicting or late values fail the encode. A fully buffered encoder with no
+declared pixel metadata may adopt the first nonempty strip's origin and HDR
+before either affects mode selection or output. A strip's sample claims
+describe only its own samples. Abort the transport on any push error.
+
+Planning can refuse with `UnsupportedOperation::EncodePlanning`. It must not
+start native image state or workers. The driver retains the exact job and
+declaration, admits the route, then validates startup against the admitted
+plan before reads or publication.
 
 `EncodePlan` separates `InputRequirement::{Rows, WholeRaster, Replay}` from
 `OutputTiming` and `OutputPhase::{AnyPass, FinalPass}`. Rows can still buffer the

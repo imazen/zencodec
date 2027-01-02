@@ -84,6 +84,8 @@ type WholeFrameConfig = StillEncoderConfig<WholeFrameStill>;
 enum Fault {
     None,
     IgnoreRowStride,
+    IgnoreRowDepth,
+    IgnoreRowHdr,
     AllowRowWidthMismatch,
     AllowRowFormatMismatch,
     AllowRowOverflow,
@@ -206,7 +208,11 @@ impl EncodeJob for BuggyJob {
         if self.fault != Fault::DropRowOrientation {
             inner_job = inner_job.with_unfiltered_metadata(self.metadata.clone());
         }
-        let inner = inner_job.row_encoder(declaration)?;
+        let mut forwarded = declaration.clone();
+        if self.fault == Fault::IgnoreRowDepth {
+            forwarded.exact_depth = None;
+        }
+        let inner = inner_job.row_encoder(&forwarded)?;
         Ok(BuggyRowEnc {
             fault: self.fault,
             inner: Some(inner),
@@ -264,6 +270,7 @@ impl RowEncoder for BuggyRowEnc {
 
     fn push_rows(&mut self, rows: PixelView<'_>) -> Result<(), Self::Error> {
         match self.fault {
+            Fault::IgnoreRowHdr if rows.hdr_ref().is_some() => return Ok(()),
             Fault::IgnoreRowStride => {
                 let bpp = self.decl.pixel_format.layout().bytes_per_pixel();
                 let active = self.decl.width as usize * bpp;
@@ -581,6 +588,8 @@ fn row_encoder_contract_catches_every_mutant_fault() {
     let img = TestImage::rgba8_gradient(16, 12);
     for fault in [
         Fault::IgnoreRowStride,
+        Fault::IgnoreRowDepth,
+        Fault::IgnoreRowHdr,
         Fault::AllowRowWidthMismatch,
         Fault::AllowRowFormatMismatch,
         Fault::AllowRowOverflow,
