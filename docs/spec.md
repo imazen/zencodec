@@ -1080,12 +1080,9 @@ trait EncodeJob: Sized {
 
     fn with_pulse(self, pulse: SharedPulse) -> Self;
     fn with_limits(self, limits: ResourceLimits) -> Self;
-    fn with_policy(self, policy: EncodePolicy) -> Self;         // default: self
-    // Blessed metadata path: filters via Metadata::filtered(&policy) before the
-    // codec sees the record, then routes through with_metadata. (default provided)
-    fn with_metadata_policy(self, meta: Metadata, policy: MetadataPolicy) -> Self;
-    #[deprecated] // embeds without a retention policy; use with_metadata_policy.
-    fn with_metadata(self, meta: Metadata) -> Self; // primitive — codecs impl this
+    fn try_with_policy(self, policy: EncodePolicy) -> Result<Self, UnsupportedOperation>;
+    fn try_with_metadata_policy(self, meta: Metadata, policy: MetadataPolicy) -> Result<Self, BoxedError>;
+    fn with_unfiltered_metadata(self, meta: Metadata) -> Self;
     fn with_canvas_size(self, width: u32, height: u32) -> Self; // default: self
     fn with_loop_count(self, count: Option<u32>) -> Self;       // default: self
 
@@ -1287,7 +1284,7 @@ trait DecodeJob<'a>: Sized {
 
     fn with_pulse(self, pulse: SharedPulse) -> Self;
     fn with_limits(self, limits: ResourceLimits) -> Self;
-    fn with_policy(self, policy: DecodePolicy) -> Self;  // default: self
+    fn try_with_policy(self, policy: DecodePolicy) -> Result<Self, UnsupportedOperation>;
 
     // Probing (needs limits + Pulse context)
     fn probe(&self, data: &[u8]) -> Result<ImageInfo, Self::Error>;      // header only
@@ -1784,38 +1781,22 @@ Non-color metadata blobs. Fields: `exif: Option<Vec<u8>>`, `xmp: Option<Vec<u8>>
 
 ### `Metadata`
 
-Owned metadata for encode/decode roundtrip. Fields: `icc_profile`, `exif`, `xmp`
-(`Option<Arc<[u8]>>`), `cicp`, `content_light_level`, `mastering_display` (Copy),
-and `orientation`. `#[non_exhaustive]`. Carries no retention state — a policy is
-chosen *transiently* at embed time (see below), not stored here.
+Construct a record with `Metadata::none()` and the `with_icc`, `with_exif`
+and `with_xmp` builders, or use `Metadata::from(&info)` to take the fields
+reported by a decoder. ICC, EXIF and XMP are shared as `Arc<[u8]>`. The
+record also carries CICP, HDR fields and orientation. It holds no policy.
 
-Methods: builder pattern (`with_icc()`, `with_exif()`, `with_xmp()`, etc.),
-`with_copyright(&str)` / `with_artist(&str)` (build-or-merge the rights tag into
-the EXIF blob, ASCII), `transfer_function()`, `color_primaries()`, `is_empty()`,
-`filtered(&MetadataPolicy) -> Metadata`. `From<&ImageInfo>` conversion.
-
-**Embed-time policy (explicit privacy decision, compile-time enforced).**
-Retention is decided when metadata is handed to the encoder, via
-`EncodeJob::with_metadata_policy(meta, policy)` (or
-`DynEncodeJob::set_metadata_policy`), which applies `meta.filtered(&policy)`
-*before* the record reaches the codec — so a codec only ever embeds what the
-policy kept. The plain `with_metadata` / `set_metadata` are `#[deprecated]`:
-they embed without a retention choice, so the compiler **warns at the call site**
-(a nudge, not a semver break — they still work, and codecs still *implement*
-`with_metadata` as the primitive `with_metadata_policy` routes through;
-deprecation warns callers, not implementors). The raw `exif`/`xmp`/`icc_profile`
-bytes stay untouched until that filter runs, so an inspect / bring-your-own
-EXIF-library round-trip still sees the originals. `MetadataPolicy` has **no
-`Default`** — name one explicitly; `Web` is the recommended privacy-safe choice,
-`PreserveExact` keeps fields in the filtered record (with the documented EXIF
-orientation reconciliation). These setters remain best-effort: the codec can
-omit unsupported carriers. They do not provide checked retention admission.
-See [the native retention witness](metadata-retention-admission.md).
+**Output retention.** Request checked retention with
+`EncodeJob::try_with_metadata_policy(meta, policy)` or
+`DynEncodeJob::try_set_metadata_policy(meta, policy)`. A codec may refuse
+the request. Check for errors both at admission and during encoding.
+`with_unfiltered_metadata` is a best-effort operation without retention checks.
 
 ### `MetadataPolicy` / `MetadataFields` / `IccRetention`
 
-Field-level retention policy for `Metadata::filtered()` — the shared metadata
-filter for re-encode / recompress pipelines.
+Use the same retention choices for a metadata-only rewrite through
+`metadata_rewrite::RewriteRequest::with_policy`. Filtering the record alone
+with `zenmeta::metadata::filter` cannot guarantee what a writer will publish.
 
 `MetadataPolicy` (`#[non_exhaustive]`, **no `Default`** — retention is a privacy
 decision the caller must make explicitly; `Web` is the recommended choice):
@@ -2368,21 +2349,19 @@ enum ThreadingPolicy {
 
 ### `DecodePolicy` / `EncodePolicy`
 
-Const-constructible structs controlling what metadata to extract/embed,
-what features to allow.
+`DecodePolicy` controls input processing. Set `with_icc_extraction`,
+`with_exif_extraction` or `with_xmp_extraction` before probing or decoding.
+Each accepts `true` to permit extraction or `false` to skip it. The original
+`with_allow_icc`, `with_allow_exif` and `with_allow_xmp` builders remain
+aliases for the same flags. The other flags are `allow_progressive`,
+`allow_animation`, `allow_truncated` and `strict`. Start with `none()`,
+`untrusted_minimal()` or `permissive()`.
 
-**`DecodePolicy` flags:** `allow_icc`, `allow_exif`, `allow_xmp`, `allow_progressive`,
-`allow_animation`, `allow_truncated`, `strict`.
-
-**`EncodePolicy` fields:** `color: Option<ColorEmitPolicy>` (ICC-vs-CICP carrier,
-read by the codec via `resolve_color`) plus the coarse, best-effort per-channel
-embed gates `embed_icc`, `embed_exif`, `embed_xmp`. The embed gates are *not* the
-reliable retention control — for field-level privacy use
-`EncodeJob::with_metadata_policy`.
-
-`DecodePolicy` constructors: `none()`, `strict()`, `permissive()`.
-`EncodePolicy` constructors: `none()`, `strip_all()`, `preserve_all()`;
-builder `with_color()`.
+To read metadata and discard it later, permit extraction and choose a
+`MetadataPolicy` for the output. `EncodePolicy::none()` provides
+`with_color` for color carrier selection and `with_strict` to refuse
+degradation. Neither controls input extraction. See the
+[round-trip example](CONSUMING.md#metadata-roundtrip).
 
 ---
 

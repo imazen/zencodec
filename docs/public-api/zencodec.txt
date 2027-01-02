@@ -6,13 +6,13 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4120 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
+# files: zencodec.txt 4123 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
 #   pub types (struct/enum/trait/alias)       497
-#   pub consts/statics                        517
+#   pub consts/statics                        520
 #   free functions                            129
 #   inherent methods                         1344
 #   struct fields                             610
@@ -24,7 +24,7 @@
 #   auto-trait exceptions                      75
 #
 # per-module pub lines:
-#   (root)                         1030
+#   (root)                         1033
 #   advanced                        286
 #   animation                        57
 #   collection                       96
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3706 lines)
+## items (3709 lines)
 
 pub mod zencodec
 pub use At
@@ -752,7 +752,10 @@ pub const fn decode::DecodePolicy::with_allow_icc(self, bool) -> Self
 pub const fn decode::DecodePolicy::with_allow_progressive(self, bool) -> Self
 pub const fn decode::DecodePolicy::with_allow_truncated(self, bool) -> Self
 pub const fn decode::DecodePolicy::with_allow_xmp(self, bool) -> Self
+pub const fn decode::DecodePolicy::with_exif_extraction(self, bool) -> Self
+pub const fn decode::DecodePolicy::with_icc_extraction(self, bool) -> Self
 pub const fn decode::DecodePolicy::with_strict(self, bool) -> Self
+pub const fn decode::DecodePolicy::with_xmp_extraction(self, bool) -> Self
 #[non_exhaustive] pub struct decode::DecodeSelection<'a>
 pub decode::DecodeSelection::kind: decode::FormatMatch
 pub decode::DecodeSelection::lossless: bool

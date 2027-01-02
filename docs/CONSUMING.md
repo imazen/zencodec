@@ -255,55 +255,57 @@ The codec checks the stop token periodically during encode/decode. How often dep
 
 ## Policies
 
-Policies control security-relevant behavior on a per-job basis:
+Choose which fields the decoder may read before probing or decoding. Choose
+which fields to write when encoding or rewriting. For example, an application
+may inspect XMP to route an upload and then leave it out of the published file.
 
-```rust
-use zencodec::encode::EncodePolicy;
-use zencodec::decode::DecodePolicy;
+| Field | Skip on input (`DecodePolicy`) | Drop on output (`MetadataFields`) |
+|---|---|---|
+| ICC | `.with_icc_extraction(false)` | `.with_icc(IccRetention::Drop)` |
+| EXIF | `.with_exif_extraction(false)` | `.with_exif(ExifPolicy::DISCARD_ALL)` |
+| XMP | `.with_xmp_extraction(false)` | `.with_xmp(Retention::Discard)` |
 
-// Strip all metadata
-let enc_policy = EncodePolicy::strip_all();
-let job = enc_config.job().with_policy(enc_policy);
-
-// Or fine-grained control:
-let enc_policy = EncodePolicy::none()
-    .with_embed_icc(true)     // keep ICC
-    .with_embed_exif(false)   // strip EXIF
-    .with_embed_xmp(false);   // strip XMP
-
-// Decode: restrict what the decoder processes
-let dec_policy = DecodePolicy::strict(); // minimal attack surface
-let dec_policy = DecodePolicy::none()
-    .with_allow_progressive(false)   // reject progressive JPEGs
-    .with_allow_truncated(false)     // reject truncated files
-    .with_strict(true);              // strict spec compliance
-```
-
-Policies use three-valued logic (`None` / `Some(true)` / `Some(false)`). `None` means "use codec default." The `resolve_*()` methods collapse to `bool` with codec-appropriate defaults.
+Setting extraction to `true` permits reading a field. It does not require
+the field to exist. Leaving a flag unset uses the codec default. A codec
+that cannot enforce a request must refuse it.
 
 ## Metadata Roundtrip
 
-Pass the metadata reported by decode to encode with an explicit filtering policy.
-This best-effort path does not guarantee complete discovery or output retention:
+This example reads XMP, then drops it while requesting retention of the
+other fields. Pick a narrower output policy if those fields are sensitive.
 
 ```rust
-// Decode
-let dec_output = decoder.decode()?;
-let metadata = dec_output.metadata(); // returns Metadata (Arc-backed, cheap clone)
+use std::borrow::Cow;
+use zencodec::MetadataPolicy;
+use zencodec::advanced::MetadataFields;
+use zencodec::decode::{Decode, DecodeJob, DecodePolicy, DecoderConfig};
+use zencodec::encode::{EncodeJob, EncoderConfig};
+use zencodec::exif::Retention;
 
-// Re-encode, choosing a retention policy explicitly.
-// PreserveExact keeps the supplied record; unsupported fields may be omitted.
-// MetadataPolicy::Web = strip camera/GPS,
-// keep orientation + rights (privacy-safe).
-let job = enc_config.job()
-    .with_metadata_policy(metadata, MetadataPolicy::PreserveExact);
-let encoder = job.encoder()?;
-let output = encoder.encode(dec_output.pixels())?;
+let input = DecodePolicy::none().with_xmp_extraction(true);
+let decoded = dec_config.job()
+    .try_with_policy(input)?
+    .decoder(Cow::Borrowed(&data), &[])?
+    .decode()?;
+let metadata = decoded.metadata();
+// Inspect metadata.xmp here.
+
+let fields = MetadataFields::KEEP_ALL.with_xmp(Retention::Discard);
+let encoded = enc_config.job()
+    .try_with_metadata_policy(metadata, MetadataPolicy::Custom(fields))?
+    .encode(decoded.pixels())?;
 ```
 
-`Metadata` carries ICC profile, EXIF, XMP, CICP, orientation, and HDR metadata (content light level, mastering display). Retention is an explicit choice at embed time: `with_metadata_policy(meta, policy)` filters the record before the codec sees it. The plain `with_metadata(meta)` still works but is `#[deprecated]` — the compiler warns when no policy is chosen, so metadata can't propagate silently. The encoder then embeds what its format supports. See [checked metadata admission](metadata-retention-admission.md) for measured omissions and the proposed replacement.
+For a metadata-only rewrite, pass the same retention policy to
+`metadata_rewrite::RewriteRequest::with_policy`. A later muxer that copies
+metadata separately also needs an explicit output decision. Decode flags
+do not follow the pixels into later jobs.
 
-Color management is not the codec's job. Decoders return native pixels with ICC/CICP metadata attached. Encoders accept pixels as-is and embed the provided metadata. If you need color space conversion, handle it between decode and encode using a CMS.
+**Keep color and orientation accurate.** If rendering needs the source ICC
+profile, allow extraction and use it before removing the profile. Convert
+samples to a known output space or preserve equivalent color signaling.
+Dropping a profile never converts pixels to sRGB. Similarly, apply any
+required rotation before removing the only orientation tag.
 
 ## Animation
 
