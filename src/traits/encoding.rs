@@ -315,6 +315,20 @@ pub trait EncoderConfig: Clone + Send + Sync {
     /// format without implicit format conversion. Must not be empty.
     fn supported_pixel_formats() -> &'static [PixelFormat];
 
+    /// Declarative specification of the pixel formats this configured encoder
+    /// natively accepts without conversion.
+    ///
+    /// Because this is queried on `&self`, mode-dependent encoders (such as
+    /// lossy vs. lossless PNG, YCbCr vs. Grayscale vs. CMYK JPEG, or 8-bit vs.
+    /// 10/12-bit AVIF) return the exact [`FormatSpec`](zenpixels::FormatSpec)
+    /// for their active configuration.
+    ///
+    /// Defaults to [`FormatSpec::exact`](zenpixels::FormatSpec::exact) over
+    /// [`Self::supported_pixel_formats`].
+    fn input_spec(&self) -> zenpixels::FormatSpec<'_> {
+        zenpixels::FormatSpec::exact(Self::supported_pixel_formats())
+    }
+
     /// Encoder capabilities (metadata support, cancellation, etc.).
     ///
     /// Returns a static reference describing what this encoder supports.
@@ -648,6 +662,9 @@ pub trait EncoderConfig: Clone + Send + Sync {
     ) -> Result<OperatingPoint, EncodeParamsError> {
         let configured = self.clone().try_with_params(params)?;
         let mut point = configured.try_resolve_operating_point(image)?;
+        if point.input_spec().is_none() {
+            point = point.with_input_spec(configured.input_spec().into_static());
+        }
 
         if let Some(req_fidelity) = params.fidelity()
             && point.requested_fidelity().is_none()
@@ -820,6 +837,7 @@ pub trait EncoderConfig: Clone + Send + Sync {
         if let Some(cost) = matched.and_then(DecodeComplexityOption::decode_cost) {
             point = point.with_decode_cost(cost);
         }
+        point = point.with_input_spec(self.input_spec().into_static());
         Ok(point)
     }
 

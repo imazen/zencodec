@@ -209,6 +209,15 @@ pub trait DecoderConfig: Clone + Send + Sync {
     /// without lossy conversion. Must not be empty.
     fn supported_pixel_formats() -> &'static [PixelFormat];
 
+    /// Declarative specification of the pixel formats this configured decoder
+    /// can produce natively without external conversion.
+    ///
+    /// Defaults to [`FormatSpec::exact`](zenpixels::FormatSpec::exact) over
+    /// [`Self::supported_pixel_formats`].
+    fn output_spec(&self) -> zenpixels::FormatSpec<'_> {
+        zenpixels::FormatSpec::exact(Self::supported_pixel_formats())
+    }
+
     /// Decoder capabilities (metadata support, cancellation, etc.).
     ///
     /// Returns a static reference describing what this decoder supports.

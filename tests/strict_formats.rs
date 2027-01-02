@@ -731,11 +731,28 @@ fn negotiate_decode_target_with_real_row_plan_edge_cases() {
         )
     };
 
-    // 1. ColorSpace::Untagged cannot build a non-identity RowPlan without CMS/policy;
-    // negotiate_decode_target_with falls through cleanly to None instead of failing.
+    // 1. ColorSpace::Untagged supports pure same-sample-type byte-layout swizzles
+    // (RGB8 -> BGRA8 preserves Untagged), while depth/float rescaling (RGB16 / RGBAF32)
+    // is rejected so negotiate_decode_target_with falls through cleanly to None.
     let untagged_rgb =
         PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
-    assert!(build_plan(&untagged_rgb, &[PixelFormat::BGRA8_SRGB]).is_none());
+    let untagged_plan = build_plan(&untagged_rgb, &[PixelFormat::BGRA8_SRGB])
+        .expect("same-sample-type Untagged byte-layout swizzle succeeds");
+    assert_eq!(
+        untagged_plan.destination_format().layout(),
+        SampleLayout::BGRA8
+    );
+    assert_eq!(
+        untagged_plan.destination_format().color(),
+        &ColorSpace::untagged(4, AlphaMode::Opaque)
+    );
+    assert!(
+        build_plan(
+            &untagged_rgb,
+            &[PixelFormat::RGB16_SRGB, PixelFormat::RGBAF32_LINEAR]
+        )
+        .is_none()
+    );
 
     // 2. ColorSpace::Icc: F32 fails RowPlan::build without CMS, so negotiation falls
     // through from rank-0 RGBAF32 to rank-1 BGRA8 (same-ICC byte fast path succeeds!).
@@ -1169,4 +1186,435 @@ fn output_request_and_central_resolver_preserve_per_image_native_fidelity() {
     assert_eq!(out_abs.color_state(), ColorState::Absent);
     let out_wh = out_abs.with_color_withheld(true);
     assert_eq!(out_wh.color_state(), ColorState::Withheld);
+}
+
+#[test]
+fn output_request_resolve_for_alpha_symmetry_and_coupled_linear_float() {
+    use zencodec::decode::OutputRequest;
+    use zenpixels::{
+        AlphaMask, AlphaMode, ColorRule, ColorSpace, FormatClause, FormatSpec, Primaries,
+        PrimariesMask, SampleLayout, Transfer, TransferMask,
+    };
+
+    // JPEG-like decoder spec: opaque-only U8 layouts (RGB8, BGRA8, BGRX8) + linear F32 RGB.
+    const JPEG_U8_LAYOUTS: &[SampleLayout] =
+        &[SampleLayout::RGB8, SampleLayout::BGRA8, SampleLayout::BGRX8];
+    const JPEG_F32_LAYOUTS: &[SampleLayout] = &[SampleLayout::RGBF32, SampleLayout::RGBAF32];
+    const JPEG_CLAUSES: &[FormatClause] = &[
+        FormatClause::new(
+            JPEG_U8_LAYOUTS,
+            ColorRule::rgb(PrimariesMask::CICP_RGB, TransferMask::SRGB).with_icc(),
+            AlphaMask::NO_LIVE_ALPHA,
+        ),
+        FormatClause::new(
+            JPEG_F32_LAYOUTS,
+            ColorRule::LINEAR_BT709,
+            AlphaMask::NO_LIVE_ALPHA,
+        ),
+    ];
+    let jpeg_spec = FormatSpec::from_static(JPEG_CLAUSES);
+
+    // PNG/WebP/GIF-like decoder spec: STANDARD_ALPHA (NONE | STRAIGHT | UNDEFINED, no OPAQUE).
+    const PNG_U8_LAYOUTS: &[SampleLayout] = &[
+        SampleLayout::RGB8,
+        SampleLayout::RGBA8,
+        SampleLayout::BGRA8,
+        SampleLayout::BGRX8,
+    ];
+    const PNG_CLAUSES: &[FormatClause] = &[FormatClause::new(
+        PNG_U8_LAYOUTS,
+        ColorRule::rgb(PrimariesMask::CICP_RGB, TransferMask::SRGB).with_icc(),
+        AlphaMask::STANDARD_ALPHA,
+    )];
+    let png_spec = FormatSpec::from_static(PNG_CLAUSES);
+
+    let bgra_opaque = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    let bgra_premul = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Premultiplied),
+    )
+    .unwrap();
+    let rgbf32_srgb = PixelFormat::new(SampleLayout::RGBF32, ColorSpace::SRGB).unwrap();
+    let p3_rgb8 = PixelFormat::new(
+        SampleLayout::RGB8,
+        ColorSpace::rgb_full(Primaries::DisplayP3, Transfer::Srgb),
+    )
+    .unwrap();
+
+    // 1. Native always returns source unchanged.
+    assert_eq!(
+        OutputRequest::Native
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::RGB8_SRGB
+    );
+
+    // 2. Opus Bug #3 direction A: Require(BGRA8_SRGB [Straight]) on JPEG (Opaque-only) -> Ok!
+    assert_eq!(
+        OutputRequest::require(PixelFormat::BGRA8_SRGB)
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::BGRA8_SRGB
+    );
+    // Also Premultiplied on opaque JPEG -> Ok via FillOpaqueThenRelabel!
+    assert_eq!(
+        OutputRequest::require(bgra_premul.clone())
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        bgra_premul
+    );
+
+    // 3. Opus Bug #3 direction B: Require(BGRA8_SRGB_OPAQUE) on PNG/WebP/GIF (Straight-only):
+    //    - With all_opaque on RGBA8_SRGB -> Ok!
+    assert_eq!(
+        OutputRequest::require(bgra_opaque.clone())
+            .resolve_for(
+                &PixelFormat::RGBA8_SRGB,
+                &png_spec,
+                SampleClaims::NONE.with_all_opaque(true),
+            )
+            .unwrap(),
+        bgra_opaque
+    );
+    //    - From opaque RGB8_SRGB -> Ok!
+    assert_eq!(
+        OutputRequest::require(bgra_opaque.clone())
+            .resolve_for(&PixelFormat::RGB8_SRGB, &png_spec, SampleClaims::NONE)
+            .unwrap(),
+        bgra_opaque
+    );
+    //    - On live-transparent RGBA8_SRGB WITHOUT all_opaque -> Err!
+    assert!(
+        OutputRequest::require(bgra_opaque.clone())
+            .resolve_for(&PixelFormat::RGBA8_SRGB, &png_spec, SampleClaims::NONE)
+            .is_err()
+    );
+
+    // 4. Coupled linear-float decode exit on JPEG:
+    //    - Require(RGBF32_LINEAR) on sRGB JPEG -> Ok!
+    assert_eq!(
+        OutputRequest::require(PixelFormat::RGBF32_LINEAR)
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::RGBF32_LINEAR
+    );
+    //    - Require(RGBF32_SRGB) on JPEG -> Err (JPEG only decodes linear F32)!
+    assert!(
+        OutputRequest::require(rgbf32_srgb)
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .is_err()
+    );
+    //    - Require(RGBF32_LINEAR [BT.709]) on Display P3 JPEG -> Err (no silent gamut loss)!
+    assert!(
+        OutputRequest::require(PixelFormat::RGBF32_LINEAR)
+            .resolve_for(&p3_rgb8, &jpeg_spec, SampleClaims::NONE)
+            .is_err()
+    );
+
+    // 5. Layouts resolution:
+    //    - Layouts([BGRA8]) on JPEG RGB8 -> BGRA8_SRGB_OPAQUE.
+    assert_eq!(
+        OutputRequest::layouts(&[SampleLayout::BGRA8])
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        bgra_opaque
+    );
+    //    - Layouts([BGRA8]) on PNG RGB8 (STANDARD_ALPHA) -> BGRA8_SRGB (Straight).
+    assert_eq!(
+        OutputRequest::layouts(&[SampleLayout::BGRA8])
+            .resolve_for(&PixelFormat::RGB8_SRGB, &png_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::BGRA8_SRGB
+    );
+    //    - Layouts([RGBF32]) on JPEG RGB8 -> RGBF32_LINEAR (coupled linear float).
+    assert_eq!(
+        OutputRequest::layouts(&[SampleLayout::RGBF32])
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::RGBF32_LINEAR
+    );
+    //    - Layouts([RGB8, BGRA8]) on JPEG RGB8 -> stops at native RGB8_SRGB.
+    assert_eq!(
+        OutputRequest::layouts(&[SampleLayout::RGB8, SampleLayout::BGRA8])
+            .resolve_for(&PixelFormat::RGB8_SRGB, &jpeg_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::RGB8_SRGB
+    );
+    //    - Layouts([RGB8]) on live-transparent PNG -> falls back to native RGBA8_SRGB.
+    assert_eq!(
+        OutputRequest::layouts(&[SampleLayout::RGB8])
+            .resolve_for(&PixelFormat::RGBA8_SRGB, &png_spec, SampleClaims::NONE)
+            .unwrap(),
+        PixelFormat::RGBA8_SRGB
+    );
+    //    - Layouts([RGB8]) on all_opaque PNG -> RGB8_SRGB.
+    assert_eq!(
+        OutputRequest::layouts(&[SampleLayout::RGB8])
+            .resolve_for(
+                &PixelFormat::RGBA8_SRGB,
+                &png_spec,
+                SampleClaims::NONE.with_all_opaque(true),
+            )
+            .unwrap(),
+        PixelFormat::RGB8_SRGB
+    );
+}
+
+#[test]
+fn format_spec_trait_defaults_and_operating_point_auto_population() {
+    use std::borrow::Cow;
+    use zencodec::decode::{
+        Decode, DecodeJob, DecodeOutput, DecoderConfig, DynDecoderConfig, OutputInfo,
+    };
+    use zencodec::encode::{
+        DecodeComplexity, DynEncoderConfig, EncodeDeclaration, EncodeJob, EncodeOutput,
+        EncodeParams, EncodeParamsError, Encoder, EncoderConfig, OperatingPoint, Unsupported,
+        enumerate_dyn_operating_points_with, enumerate_operating_points_with,
+        select_dyn_encode_params, select_encode_params,
+    };
+    use zencodec::estimate::{ComputeEnvironment, ImageCharacteristics};
+    use zencodec::{ImageFormat, ImageInfo, Metadata, ResourceLimits, UnsupportedOperation};
+    use zenpixels::{AlphaMask, ColorRule, FormatClause, FormatSpec, PixelView};
+
+    #[derive(Clone)]
+    struct DefaultEnc;
+    struct DefaultJob;
+    struct DefaultInnerEnc;
+
+    impl Encoder for DefaultInnerEnc {
+        type Error = UnsupportedOperation;
+        fn reject(op: UnsupportedOperation) -> Self::Error {
+            op
+        }
+        fn encode(self, _: PixelView<'_>) -> Result<EncodeOutput, Self::Error> {
+            Ok(EncodeOutput::new(Vec::new(), ImageFormat::Png))
+        }
+    }
+    impl EncodeJob for DefaultJob {
+        type Error = UnsupportedOperation;
+        type Enc = DefaultInnerEnc;
+        type RowEnc = Unsupported<Self::Error>;
+        type AnimationFrameEnc = Unsupported<Self::Error>;
+        fn with_pulse(self, _: zencodec::SharedPulse) -> Self {
+            self
+        }
+        fn with_limits(self, _: ResourceLimits) -> Self {
+            self
+        }
+        fn with_unfiltered_metadata(self, _: Metadata) -> Self {
+            self
+        }
+        fn encoder(self) -> Result<Self::Enc, Self::Error> {
+            Ok(DefaultInnerEnc)
+        }
+        fn row_encoder(self, _: &EncodeDeclaration) -> Result<Self::RowEnc, Self::Error> {
+            Err(UnsupportedOperation::RowLevelEncode)
+        }
+        fn animation_frame_encoder(self) -> Result<Self::AnimationFrameEnc, Self::Error> {
+            Err(UnsupportedOperation::AnimationEncode)
+        }
+    }
+    impl EncoderConfig for DefaultEnc {
+        type Error = UnsupportedOperation;
+        type Job = DefaultJob;
+        fn format() -> ImageFormat {
+            ImageFormat::Png
+        }
+        fn supported_pixel_formats() -> &'static [PixelFormat] {
+            static FMTS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA8_SRGB];
+            FMTS
+        }
+        fn job(self) -> Self::Job {
+            DefaultJob
+        }
+    }
+
+    // Custom codec that overrides `input_spec` and overrides `try_resolve_operating_point`
+    // WITHOUT manually attaching `input_spec` (testing central auto-population!).
+    const CUSTOM_LAYOUTS: &[SampleLayout] = &[SampleLayout::RGB8, SampleLayout::BGRA8];
+    const CUSTOM_CLAUSES: &[FormatClause] = &[FormatClause::new(
+        CUSTOM_LAYOUTS,
+        ColorRule::SRGB,
+        AlphaMask::NO_LIVE_ALPHA,
+    )];
+
+    #[derive(Clone)]
+    struct CustomSpecEnc;
+    impl EncoderConfig for CustomSpecEnc {
+        type Error = UnsupportedOperation;
+        type Job = DefaultJob;
+        fn format() -> ImageFormat {
+            ImageFormat::Jpeg
+        }
+        fn supported_pixel_formats() -> &'static [PixelFormat] {
+            static FMTS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB];
+            FMTS
+        }
+        fn input_spec(&self) -> FormatSpec<'_> {
+            FormatSpec::from_static(CUSTOM_CLAUSES)
+        }
+        fn try_resolve_operating_point(
+            &self,
+            _: &ImageCharacteristics,
+        ) -> Result<OperatingPoint, EncodeParamsError> {
+            // Deliberately omits `.with_input_spec(...)` — central helpers must populate it.
+            Ok(OperatingPoint::new(DecodeComplexity::Normal).with_resolved_fingerprint(42))
+        }
+        fn job(self) -> Self::Job {
+            DefaultJob
+        }
+    }
+
+    #[derive(Clone)]
+    struct DefaultDec;
+    struct DefaultDecJob;
+    struct DefaultDecInner;
+    impl Decode for DefaultDecInner {
+        type Error = UnsupportedOperation;
+        fn decode(self) -> Result<DecodeOutput, Self::Error> {
+            Err(UnsupportedOperation::RowLevelDecode)
+        }
+    }
+    impl<'a> DecodeJob<'a> for DefaultDecJob {
+        type Error = UnsupportedOperation;
+        type Dec = DefaultDecInner;
+        type StreamDec = Unsupported<Self::Error>;
+        type AnimationFrameDec = Unsupported<Self::Error>;
+        fn with_pulse(self, _: zencodec::SharedPulse) -> Self {
+            self
+        }
+        fn with_limits(self, _: ResourceLimits) -> Self {
+            self
+        }
+        fn probe(&self, _: &[u8]) -> Result<ImageInfo, Self::Error> {
+            Ok(ImageInfo::new(1, 1, ImageFormat::Png))
+        }
+        fn output_info(&self, _: &[u8]) -> Result<OutputInfo, Self::Error> {
+            Ok(OutputInfo::full_decode(1, 1, PixelFormat::RGB8_SRGB))
+        }
+        fn decoder(self, _: Cow<'a, [u8]>, _: &[PixelFormat]) -> Result<Self::Dec, Self::Error> {
+            Ok(DefaultDecInner)
+        }
+        fn wrap_sink_error(_: zencodec::decode::SinkError) -> Self::Error {
+            UnsupportedOperation::RowLevelDecode
+        }
+        fn streaming_decoder(
+            self,
+            _: Cow<'a, [u8]>,
+            _: &[PixelFormat],
+        ) -> Result<Self::StreamDec, Self::Error> {
+            Err(UnsupportedOperation::RowLevelDecode)
+        }
+        fn animation_frame_decoder(
+            self,
+            _: Cow<'a, [u8]>,
+            _: &[PixelFormat],
+        ) -> Result<Self::AnimationFrameDec, Self::Error> {
+            Err(UnsupportedOperation::AnimationDecode)
+        }
+    }
+    impl DecoderConfig for DefaultDec {
+        type Error = UnsupportedOperation;
+        type Job<'a> = DefaultDecJob;
+        fn formats() -> &'static [ImageFormat] {
+            &[ImageFormat::Png]
+        }
+        fn supported_pixel_formats() -> &'static [PixelFormat] {
+            static FMTS: &[PixelFormat] = &[PixelFormat::RGB8_SRGB];
+            FMTS
+        }
+        fn job<'a>(self) -> Self::Job<'a> {
+            DefaultDecJob
+        }
+    }
+
+    // 1. Default input_spec / dyn_input_spec / output_spec / dyn_output_spec match supported_pixel_formats.
+    let def_enc = DefaultEnc;
+    assert_eq!(
+        def_enc.input_spec(),
+        FormatSpec::exact(<DefaultEnc as EncoderConfig>::supported_pixel_formats())
+    );
+    let dyn_def_enc: &dyn DynEncoderConfig = &def_enc;
+    assert_eq!(dyn_def_enc.dyn_input_spec(), def_enc.input_spec());
+
+    let def_dec = DefaultDec;
+    assert_eq!(
+        def_dec.output_spec(),
+        FormatSpec::exact(<DefaultDec as DecoderConfig>::supported_pixel_formats())
+    );
+    let dyn_def_dec: &dyn DynDecoderConfig = &def_dec;
+    assert_eq!(dyn_def_dec.dyn_output_spec(), def_dec.output_spec());
+
+    // 2. OperatingPoint PartialEq includes input_spec.
+    let expected_spec = FormatSpec::from_static(CUSTOM_CLAUSES);
+    let p_none = OperatingPoint::new(DecodeComplexity::Normal);
+    let p_some =
+        OperatingPoint::new(DecodeComplexity::Normal).with_input_spec(expected_spec.clone());
+    assert_eq!(p_none.input_spec(), None);
+    assert_eq!(p_some.input_spec(), Some(&expected_spec));
+    assert_ne!(p_none, p_some);
+
+    // 3. Default try_resolve_operating_point attaches input_spec automatically.
+    let img = ImageCharacteristics::new(16, 16, PixelFormat::RGB8_SRGB);
+    let env = ComputeEnvironment::default();
+    let def_op = def_enc.try_resolve_operating_point(&img).unwrap();
+    assert_eq!(
+        def_op.input_spec(),
+        Some(&def_enc.input_spec().into_static())
+    );
+
+    // 4. Custom codec overriding try_resolve_operating_point WITHOUT setting input_spec
+    //    still gets input_spec centrally attached across all 4 entry points!
+    let custom = CustomSpecEnc;
+    let dyn_custom: &dyn DynEncoderConfig = &custom;
+    assert_eq!(dyn_custom.dyn_input_spec(), expected_spec);
+
+    let op_with = custom
+        .try_resolve_operating_point_with(&EncodeParams::new(), &img)
+        .unwrap();
+    assert_eq!(op_with.input_spec(), Some(&expected_spec));
+
+    let dyn_op_with = dyn_custom
+        .resolve_operating_point_with(&EncodeParams::new(), &img)
+        .unwrap();
+    assert_eq!(dyn_op_with.input_spec(), Some(&expected_spec));
+
+    let sel =
+        select_encode_params(&custom, &[EncodeParams::new()], &img, &env, None, None).unwrap();
+    assert_eq!(sel.operating_point().input_spec(), Some(&expected_spec));
+
+    let dyn_sel =
+        select_dyn_encode_params(dyn_custom, &[EncodeParams::new()], &img, &env, None, None)
+            .unwrap();
+    assert_eq!(dyn_sel.operating_point().input_spec(), Some(&expected_spec));
+
+    let enum_pts =
+        enumerate_operating_points_with(&custom, &EncodeParams::new(), &img, &env, None, None)
+            .unwrap();
+    assert!(!enum_pts.is_empty());
+    assert!(
+        enum_pts
+            .iter()
+            .all(|c| c.operating_point().input_spec() == Some(&expected_spec))
+    );
+
+    let dyn_enum_pts = enumerate_dyn_operating_points_with(
+        dyn_custom,
+        &EncodeParams::new(),
+        &img,
+        &env,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!dyn_enum_pts.is_empty());
+    assert!(
+        dyn_enum_pts
+            .iter()
+            .all(|c| c.operating_point().input_spec() == Some(&expected_spec))
+    );
 }

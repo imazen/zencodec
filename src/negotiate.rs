@@ -803,10 +803,238 @@ impl<'a> OutputRequest<'a> {
     pub const fn require(format: PixelFormat) -> Self {
         Self::Require(format)
     }
+
+    /// Resolve this output request against an image's native `source` format and a
+    /// decoder's declarative [`FormatSpec`](zenpixels::FormatSpec).
+    ///
+    /// - [`OutputRequest::Native`] always returns `Ok(source.clone())`.
+    /// - [`OutputRequest::Layouts`] returns the first layout in `layouts` accepted by
+    ///   `spec` that preserves `source`'s color, precision, and live alpha losslessly
+    ///   (stopping immediately if `source.layout()` appears earlier). When a requested
+    ///   alpha-slot layout differs only by `Opaque` vs. `Straight` alpha compatibility
+    ///   under `claims`, the spec-accepted compatible alpha mode is tried. When a
+    ///   requested layout uses [`SampleType::F32`] and the decoder offers a coupled
+    ///   linear-float decode exit (such as `zenjpeg` or `zenpng` decoding SDR integer
+    ///   samples directly to linear `F32` while preserving primaries, signal range,
+    ///   and diffuse white), that linear-float target is accepted when matched by `spec`.
+    ///   Falls back to `Ok(source.clone())` if no requested layout qualifies.
+    /// - [`OutputRequest::Require`] returns `Ok(requested)` when `source` satisfies
+    ///   `requested` under the asymmetric opaque-alpha rule (`Opaque` satisfies
+    ///   `Straight`/`Premultiplied` via opaque alpha fill; `Straight` satisfies `Opaque`
+    ///   only when `claims.all_opaque` holds), OR when `spec` accepts `requested` (or an
+    ///   alpha-compatible `Opaque`/`Straight` output that satisfies `requested` when
+    ///   `source` has no live alpha or `claims.all_opaque` holds) and `source` is
+    ///   losslessly representable (including coupled SDR-integer → linear-`F32` decode
+    ///   exits). Otherwise returns [`OutputRequestError`].
+    pub fn resolve_for(
+        &self,
+        source: &PixelFormat,
+        spec: &zenpixels::FormatSpec<'_>,
+        claims: SampleClaims,
+    ) -> Result<PixelFormat, OutputRequestError> {
+        match self {
+            Self::Native => Ok(source.clone()),
+            Self::Layouts(layouts) => {
+                for &layout in *layouts {
+                    if layout == source.layout() {
+                        return Ok(source.clone());
+                    }
+                    if !spec.accepts_layout(layout) {
+                        continue;
+                    }
+                    if let Some(target) = layout_target(source, layout, claims) {
+                        if spec.accepts(&target)
+                            && can_represent_losslessly(source, &target, claims)
+                        {
+                            return Ok(target);
+                        }
+                        if layout.order().has_alpha_slot() {
+                            let alt_alpha = match target.alpha() {
+                                AlphaMode::Straight => Some(AlphaMode::Opaque),
+                                AlphaMode::Opaque => Some(AlphaMode::Straight),
+                                _ => None,
+                            };
+                            if let Some(alpha) = alt_alpha
+                                && let Ok(alt) = target.clone().with_alpha(alpha)
+                                && spec.accepts(&alt)
+                                && can_represent_losslessly(source, &alt, claims)
+                            {
+                                return Ok(alt);
+                            }
+                        }
+                        if layout.sample() == SampleType::F32
+                            && let Some(lin_color) = linear_color_variant(target.color())
+                            && let Ok(lin) = PixelFormat::new(layout, lin_color)
+                        {
+                            if spec.accepts(&lin)
+                                && is_coupled_linear_float_lossless(source, &lin, claims)
+                            {
+                                return Ok(lin);
+                            }
+                            if layout.order().has_alpha_slot() {
+                                let alt_alpha = match lin.alpha() {
+                                    AlphaMode::Straight => Some(AlphaMode::Opaque),
+                                    AlphaMode::Opaque => Some(AlphaMode::Straight),
+                                    _ => None,
+                                };
+                                if let Some(alpha) = alt_alpha
+                                    && let Ok(alt_lin) = lin.clone().with_alpha(alpha)
+                                    && spec.accepts(&alt_lin)
+                                    && is_coupled_linear_float_lossless(source, &alt_lin, claims)
+                                {
+                                    return Ok(alt_lin);
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(source.clone())
+            }
+            Self::Require(requested) => {
+                if let Some(action) = crate::operation::admit_required_alpha(source, requested) {
+                    match action {
+                        crate::operation::RequiredAlphaAction::Exact
+                        | crate::operation::RequiredAlphaAction::FillOpaqueThenRelabel => {
+                            return Ok(requested.clone());
+                        }
+                        crate::operation::RequiredAlphaAction::RequireAllOpaqueClaim => {
+                            if claims.all_opaque {
+                                return Ok(requested.clone());
+                            }
+                        }
+                    }
+                }
+                if spec.accepts(requested)
+                    && can_represent_losslessly_for_decode(source, requested, claims)
+                {
+                    return Ok(requested.clone());
+                }
+                if requested.layout().order().has_alpha_slot()
+                    && (!has_live_alpha(source) || claims.all_opaque)
+                {
+                    match requested.alpha() {
+                        AlphaMode::Straight | AlphaMode::Premultiplied => {
+                            if let Ok(opaque_cand) = requested.clone().with_alpha(AlphaMode::Opaque)
+                                && crate::operation::admit_required_alpha(&opaque_cand, requested)
+                                    == Some(
+                                        crate::operation::RequiredAlphaAction::FillOpaqueThenRelabel,
+                                    )
+                                && spec.accepts(&opaque_cand)
+                                && can_represent_losslessly_for_decode(source, &opaque_cand, claims)
+                            {
+                                return Ok(requested.clone());
+                            }
+                        }
+                        AlphaMode::Opaque => {
+                            if let Ok(straight_cand) =
+                                requested.clone().with_alpha(AlphaMode::Straight)
+                                && crate::operation::admit_required_alpha(&straight_cand, requested)
+                                    == Some(
+                                        crate::operation::RequiredAlphaAction::RequireAllOpaqueClaim,
+                                    )
+                                && spec.accepts(&straight_cand)
+                                && can_represent_losslessly_for_decode(
+                                    source,
+                                    &straight_cand,
+                                    claims,
+                                )
+                            {
+                                return Ok(requested.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Err(OutputRequestError {
+                    requested: requested.clone(),
+                    native: source.clone(),
+                })
+            }
+        }
+    }
 }
 
-/// Returned by [`resolve_output_request`] when an [`OutputRequest::Require`] cannot be
-/// satisfied losslessly from the image's native format and the decoder's supported layouts.
+fn linear_color_variant(color: &ColorSpace) -> Option<ColorSpace> {
+    match color {
+        ColorSpace::Rgb {
+            primaries,
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+            ..
+        } if !transfer.is_hdr() && *transfer != Transfer::Unknown => Some(ColorSpace::rgb(
+            *primaries,
+            Transfer::Linear,
+            *range,
+            *alpha,
+            *diffuse_white,
+        )),
+        ColorSpace::RgbCustom {
+            primaries,
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+            ..
+        } if !transfer.is_hdr() && *transfer != Transfer::Unknown => Some(ColorSpace::rgb_custom(
+            **primaries,
+            Transfer::Linear,
+            *range,
+            *alpha,
+            *diffuse_white,
+        )),
+        ColorSpace::Gray {
+            transfer,
+            range,
+            alpha,
+            diffuse_white,
+            ..
+        } if !transfer.is_hdr() && *transfer != Transfer::Unknown => Some(ColorSpace::gray(
+            Transfer::Linear,
+            *range,
+            *alpha,
+            *diffuse_white,
+        )),
+        _ => None,
+    }
+}
+
+fn is_coupled_linear_float_lossless(
+    source: &PixelFormat,
+    candidate: &PixelFormat,
+    claims: SampleClaims,
+) -> bool {
+    if candidate.layout().sample() != SampleType::F32
+        || candidate.transfer() != Some(Transfer::Linear)
+    {
+        return false;
+    }
+    let src_sample = source.layout().sample();
+    if src_sample.is_float() || src_sample.is_signed() || effective_channel_bits(source) > 16 {
+        return false;
+    }
+    let Some(lin_color) = linear_color_variant(source.color()) else {
+        return false;
+    };
+    let Ok(lin_source) = PixelFormat::new(source.layout(), lin_color) else {
+        return false;
+    };
+    can_represent_losslessly(&lin_source, candidate, claims)
+}
+
+fn can_represent_losslessly_for_decode(
+    source: &PixelFormat,
+    candidate: &PixelFormat,
+    claims: SampleClaims,
+) -> bool {
+    can_represent_losslessly(source, candidate, claims)
+        || is_coupled_linear_float_lossless(source, candidate, claims)
+}
+
+/// Returned by [`resolve_output_request`] or [`OutputRequest::resolve_for`] when an
+/// [`OutputRequest::Require`] cannot be satisfied losslessly from the image's native
+/// format and the decoder's supported outputs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OutputRequestError {

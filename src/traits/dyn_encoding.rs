@@ -885,6 +885,16 @@ pub trait DynEncoderConfig: Send + Sync {
     /// Pixel formats this encoder accepts natively.
     fn supported_pixel_formats(&self) -> &'static [PixelFormat];
 
+    /// Declarative specification of the pixel formats this configured encoder
+    /// natively accepts without conversion (forwards to
+    /// [`EncoderConfig::input_spec`](crate::encode::EncoderConfig::input_spec)).
+    ///
+    /// Defaults to [`FormatSpec::exact`](zenpixels::FormatSpec::exact) over
+    /// [`Self::supported_pixel_formats`].
+    fn dyn_input_spec(&self) -> zenpixels::FormatSpec<'_> {
+        zenpixels::FormatSpec::exact(self.supported_pixel_formats())
+    }
+
     /// Encoder capabilities (metadata support, cancellation, etc.).
     fn capabilities(&self) -> &'static EncodeCapabilities;
 
@@ -1136,6 +1146,7 @@ pub trait DynEncoderConfig: Send + Sync {
                 .with_requested_fidelity(target)
                 .with_effective_fidelity(target);
         }
+        point = point.with_input_spec(self.dyn_input_spec().into_static());
         Ok(point)
     }
 
@@ -1238,6 +1249,10 @@ where
 
     fn supported_pixel_formats(&self) -> &'static [PixelFormat] {
         C::supported_pixel_formats()
+    }
+
+    fn dyn_input_spec(&self) -> zenpixels::FormatSpec<'_> {
+        EncoderConfig::input_spec(self)
     }
 
     fn capabilities(&self) -> &'static EncodeCapabilities {

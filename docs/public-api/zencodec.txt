@@ -6,15 +6,15 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4182 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 263 lines (263 hidden + 0 excluded-feature)
+# files: zencodec.txt 4195 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 263 lines (263 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
 #   pub types (struct/enum/trait/alias)       506
-#   pub consts/statics                        531
+#   pub consts/statics                        532
 #   free functions                            131
-#   inherent methods                         1354
+#   inherent methods                         1366
 #   struct fields                             620
 #   enum variants                             731
 #   re-exports                                 61
@@ -24,13 +24,13 @@
 #   auto-trait exceptions                      76
 #
 # per-module pub lines:
-#   (root)                         1064
+#   (root)                         1068
 #   advanced                        286
 #   animation                        57
 #   collection                       96
 #   color                            30
-#   decode                          376
-#   encode                          519
+#   decode                          378
+#   encode                          522
 #   errors                          122
 #   estimate                         61
 #   exif                             43
@@ -43,14 +43,14 @@
 #   operation                       332
 #   output_patch                     16
 #   plane                            27
-#   prelude                         288
+#   prelude                         292
 #   resources                        69
 #   sample                           10
 #   source                           56
 #   storage                          40
 #   time                             22
 
-## items (3762 lines)
+## items (3775 lines)
 
 pub mod zencodec
 pub use At
@@ -602,6 +602,7 @@ pub decode::OutputRequest::Require(zenpixels::color::PixelFormat)
 pub const fn OutputRequest<'a>::layouts(&'a [zenpixels::layout::SampleLayout]) -> Self [also: (root)]
 pub const fn OutputRequest<'a>::native() -> Self [also: (root)]
 pub const fn OutputRequest<'a>::require(zenpixels::color::PixelFormat) -> Self [also: (root)]
+pub fn OutputRequest<'a>::resolve_for(&self, &zenpixels::color::PixelFormat, &zenpixels::negotiation::FormatSpec<'_>, zenpixels::claims::SampleClaims) -> core::result::Result<zenpixels::color::PixelFormat, decode::OutputRequestError>
 #[non_exhaustive] pub enum decode::StepError<E> [also: advanced]
 pub decode::StepError::Cancelled(enough::reason::StopReason)
 pub decode::StepError::Codec(E)
@@ -960,6 +961,7 @@ pub fn decode::DecoderConfig::decode(self, &[u8]) -> core::result::Result<decode
 pub fn decode::DecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn decode::DecoderConfig::formats() -> &'static [ImageFormat]
 pub fn decode::DecoderConfig::job<'a>(self) -> Self::Job
+pub fn decode::DecoderConfig::output_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn decode::DecoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn decode::DecoderConfig::probe(&self, &[u8]) -> core::result::Result<ImageInfo, Self::Error> where Self: core::marker::Sized
 pub fn decode::DecoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
@@ -1004,6 +1006,7 @@ pub fn decode::DynDecoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn decode::DynDecoderConfig::capabilities(&self) -> &'static decode::DecodeCapabilities
 pub fn decode::DynDecoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
 pub fn decode::DynDecoderConfig::dyn_job_with(&self, &decode::DecodeParams) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
+pub fn decode::DynDecoderConfig::dyn_output_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn decode::DynDecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn decode::DynDecoderConfig::formats(&self) -> &'static [ImageFormat]
 pub fn decode::DynDecoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
@@ -1467,6 +1470,7 @@ pub const fn encode::OperatingPoint::effective_decode_level(&self) -> core::opti
 pub const fn encode::OperatingPoint::effective_effort(&self) -> core::option::Option<encode::Effort>
 pub const fn encode::OperatingPoint::effective_fidelity(&self) -> core::option::Option<encode::Fidelity>
 pub const fn encode::OperatingPoint::effective_native_effort(&self) -> core::option::Option<i32>
+pub const fn encode::OperatingPoint::input_spec(&self) -> core::option::Option<&zenpixels::negotiation::FormatSpec<'static>>
 pub fn encode::OperatingPoint::is_exact(&self) -> bool
 pub const fn encode::OperatingPoint::new(encode::DecodeComplexity) -> Self
 pub fn encode::OperatingPoint::relative_file_size(&self) -> core::option::Option<f32>
@@ -1484,6 +1488,7 @@ pub const fn encode::OperatingPoint::with_effective_decode_level(self, i32) -> S
 pub const fn encode::OperatingPoint::with_effective_effort(self, encode::Effort) -> Self
 pub const fn encode::OperatingPoint::with_effective_fidelity(self, encode::Fidelity) -> Self
 pub const fn encode::OperatingPoint::with_effective_native_effort(self, i32) -> Self
+pub fn encode::OperatingPoint::with_input_spec(self, zenpixels::negotiation::FormatSpec<'static>) -> Self
 pub const fn encode::OperatingPoint::with_relative_file_size(self, f32) -> Self
 pub const fn encode::OperatingPoint::with_requested_decode_complexity(self, encode::DecodeComplexity) -> Self
 pub const fn encode::OperatingPoint::with_requested_effort(self, encode::Effort) -> Self
@@ -1608,6 +1613,7 @@ pub trait encode::DynEncoderConfig: core::marker::Send + core::marker::Sync [als
 pub fn encode::DynEncoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn encode::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeCapabilities
 pub fn encode::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
+pub fn encode::DynEncoderConfig::dyn_input_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn encode::DynEncoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>
 pub fn encode::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::EncodeParamsError>
 pub fn encode::DynEncoderConfig::dyn_supported_decode_complexities(&self) -> alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>
@@ -1692,6 +1698,7 @@ pub fn encode::EncoderConfig::encode(self, zenpixels::pixel::view::PixelView<'_>
 pub fn encode::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn encode::EncoderConfig::format() -> ImageFormat
 pub fn encode::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
+pub fn encode::EncoderConfig::input_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn encode::EncoderConfig::job(self) -> Self::Job
 pub fn encode::EncoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn encode::EncoderConfig::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
@@ -2533,6 +2540,7 @@ pub operation::OperationError::Stopped(enough::reason::StopReason)
 pub operation::OutputRequest::Layouts(&'a [zenpixels::layout::SampleLayout])
 pub operation::OutputRequest::Native
 pub operation::OutputRequest::Require(zenpixels::color::PixelFormat)
+pub fn OutputRequest<'a>::resolve_for(&self, &zenpixels::color::PixelFormat, &zenpixels::negotiation::FormatSpec<'_>, zenpixels::claims::SampleClaims) -> core::result::Result<zenpixels::color::PixelFormat, decode::OutputRequestError>
 #[non_exhaustive] pub enum operation::OutputSchedule
 pub operation::OutputSchedule::FinishFirst
 pub operation::OutputSchedule::Live
@@ -2947,6 +2955,7 @@ pub fn prelude::DecoderConfig::decode(self, &[u8]) -> core::result::Result<decod
 pub fn prelude::DecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::DecoderConfig::formats() -> &'static [ImageFormat]
 pub fn prelude::DecoderConfig::job<'a>(self) -> Self::Job
+pub fn prelude::DecoderConfig::output_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn prelude::DecoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn prelude::DecoderConfig::probe(&self, &[u8]) -> core::result::Result<ImageInfo, Self::Error> where Self: core::marker::Sized
 pub fn prelude::DecoderConfig::supported_pixel_formats() -> &'static [zenpixels::color::PixelFormat]
@@ -2997,6 +3006,7 @@ pub fn prelude::DynDecoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn prelude::DynDecoderConfig::capabilities(&self) -> &'static decode::DecodeCapabilities
 pub fn prelude::DynDecoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
 pub fn prelude::DynDecoderConfig::dyn_job_with(&self, &decode::DecodeParams) -> alloc::boxed::Box<(dyn decode::DynDecodeJob<'_> + '_)>
+pub fn prelude::DynDecoderConfig::dyn_output_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn prelude::DynDecoderConfig::estimate_decode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::DynDecoderConfig::formats(&self) -> &'static [ImageFormat]
 pub fn prelude::DynDecoderConfig::supported_pixel_formats(&self) -> &'static [zenpixels::color::PixelFormat]
@@ -3027,6 +3037,7 @@ pub fn prelude::DynEncoder::encode_into(alloc::boxed::Box<Self>, zenpixels::pixe
 pub fn prelude::DynEncoderConfig::as_any(&self) -> &dyn core::any::Any
 pub fn prelude::DynEncoderConfig::capabilities(&self) -> &'static encode::EncodeCapabilities
 pub fn prelude::DynEncoderConfig::check_fidelity_target(&self, encode::Fidelity) -> core::result::Result<(), encode::FidelityTargetError>
+pub fn prelude::DynEncoderConfig::dyn_input_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn prelude::DynEncoderConfig::dyn_job(&self) -> alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>
 pub fn prelude::DynEncoderConfig::dyn_job_with(&self, &encode::EncodeParams) -> core::result::Result<alloc::boxed::Box<(dyn encode::DynEncodeJob + 'static)>, encode::EncodeParamsError>
 pub fn prelude::DynEncoderConfig::dyn_supported_decode_complexities(&self) -> alloc::borrow::Cow<'static, [encode::DecodeComplexityOption]>
@@ -3108,6 +3119,7 @@ pub fn prelude::EncoderConfig::encode(self, zenpixels::pixel::view::PixelView<'_
 pub fn prelude::EncoderConfig::estimate_encode_resources(&self, &estimate::ImageCharacteristics, &estimate::ComputeEnvironment) -> estimate::ResourceEstimate
 pub fn prelude::EncoderConfig::format() -> ImageFormat
 pub fn prelude::EncoderConfig::generic_effort(&self) -> core::option::Option<i32>
+pub fn prelude::EncoderConfig::input_spec(&self) -> zenpixels::negotiation::FormatSpec<'_>
 pub fn prelude::EncoderConfig::job(self) -> Self::Job
 pub fn prelude::EncoderConfig::prefers_streaming(&self) -> core::option::Option<bool>
 pub fn prelude::EncoderConfig::resolved_target_fidelity(&self) -> core::option::Option<encode::Fidelity>
@@ -3543,6 +3555,7 @@ pub const fn OrientationHint::bakes(self) -> bool
 pub OutputRequest::Layouts(&'a [zenpixels::layout::SampleLayout])
 pub OutputRequest::Native
 pub OutputRequest::Require(zenpixels::color::PixelFormat)
+pub fn OutputRequest<'a>::resolve_for(&self, &zenpixels::color::PixelFormat, &zenpixels::negotiation::FormatSpec<'_>, zenpixels::claims::SampleClaims) -> core::result::Result<zenpixels::color::PixelFormat, decode::OutputRequestError>
 #[non_exhaustive] pub enum ResolutionUnit
 pub ResolutionUnit::Centimeter
 pub ResolutionUnit::Inch

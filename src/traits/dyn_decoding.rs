@@ -591,6 +591,16 @@ pub trait DynDecoderConfig: Send + Sync {
     /// Pixel formats this decoder can produce natively.
     fn supported_pixel_formats(&self) -> &'static [PixelFormat];
 
+    /// Declarative specification of the pixel formats this configured decoder
+    /// can produce natively without external conversion (forwards to
+    /// [`DecoderConfig::output_spec`](crate::decode::DecoderConfig::output_spec)).
+    ///
+    /// Defaults to [`FormatSpec::exact`](zenpixels::FormatSpec::exact) over
+    /// [`Self::supported_pixel_formats`].
+    fn dyn_output_spec(&self) -> zenpixels::FormatSpec<'_> {
+        zenpixels::FormatSpec::exact(self.supported_pixel_formats())
+    }
+
     /// Decoder capabilities (metadata support, cancellation, etc.).
     fn capabilities(&self) -> &'static DecodeCapabilities;
 
@@ -643,6 +653,10 @@ where
 
     fn supported_pixel_formats(&self) -> &'static [PixelFormat] {
         C::supported_pixel_formats()
+    }
+
+    fn dyn_output_spec(&self) -> zenpixels::FormatSpec<'_> {
+        DecoderConfig::output_spec(self)
     }
 
     fn capabilities(&self) -> &'static DecodeCapabilities {
