@@ -305,9 +305,10 @@ pub mod decode {
     pub use crate::negotiate::{
         DecodeNegotiationPolicy, DecodeSelection, FormatMatch, FormatSelection,
         can_represent_losslessly, effective_channel_bits, is_format_available,
-        negotiate_decode_target, negotiate_pixel_format, negotiate_pixel_format_for_depth,
-        negotiate_pixel_format_from_source, negotiate_pixel_format_from_source_with,
-        negotiate_pixel_format_match, retarget_format_layout,
+        negotiate_decode_target, negotiate_decode_target_with, negotiate_pixel_format,
+        negotiate_pixel_format_for_depth, negotiate_pixel_format_from_source,
+        negotiate_pixel_format_from_source_with, negotiate_pixel_format_match,
+        retarget_format_layout,
     };
 
     // Source encoding detection

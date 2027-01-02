@@ -440,3 +440,415 @@ fn icc_hdr_transfer_blocks_requested_eight_bit_output_but_sdr_still_allows_it() 
         assert_eq!(target, (!hdr).then_some(rgb8));
     }
 }
+
+fn minimal_icc_profile(color_space: &[u8; 4], cicp_transfer: Option<u8>) -> Vec<u8> {
+    if let Some(transfer) = cicp_transfer {
+        let mut bytes = vec![0u8; 156];
+        bytes[..4].copy_from_slice(&156u32.to_be_bytes());
+        bytes[8] = 4;
+        bytes[12..16].copy_from_slice(b"mntr");
+        bytes[16..20].copy_from_slice(color_space);
+        bytes[20..24].copy_from_slice(b"XYZ ");
+        bytes[36..40].copy_from_slice(b"acsp");
+        bytes[131] = 1;
+        bytes[132..136].copy_from_slice(b"cicp");
+        bytes[139] = 144;
+        bytes[143] = 12;
+        bytes[144..148].copy_from_slice(b"cicp");
+        bytes[152..].copy_from_slice(&[1, transfer, 0, 1]);
+        bytes
+    } else {
+        let mut bytes = vec![0u8; 132];
+        bytes[..4].copy_from_slice(&132u32.to_be_bytes());
+        bytes[12..16].copy_from_slice(b"mntr");
+        bytes[16..20].copy_from_slice(color_space);
+        bytes[20..24].copy_from_slice(b"XYZ ");
+        bytes[36..40].copy_from_slice(b"acsp");
+        bytes
+    }
+}
+
+#[test]
+fn linear_light_deep_sources_refuse_eight_bit_reduction() {
+    use zencodec::decode::negotiate_decode_target;
+    use zenpixels::{FloatClaims, RenderingIntent, Transfer};
+
+    let policy = DecodeNegotiationPolicy::PreferLosslessThenRequested;
+    let rgb16_linear = PixelFormat::RGB16_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let rgb8_linear = PixelFormat::RGB8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let p3_16_linear = PixelFormat::RGB16_SRGB
+        .with_primaries(zenpixels::Primaries::DisplayP3)
+        .unwrap()
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let p3_8_linear = PixelFormat::RGB8_DISPLAY_P3
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let gray16_linear = PixelFormat::GRAY16_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let gray8_linear = PixelFormat::GRAY8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    let icc_linear_bytes = minimal_icc_profile(b"RGB ", Some(8));
+    let icc_linear16 = PixelFormat::RGB16_SRGB
+        .with_icc(
+            icc_linear_bytes.as_slice().into(),
+            RenderingIntent::RelativeColorimetric,
+        )
+        .unwrap();
+    let icc_linear8 = icc_linear16
+        .with_layout_adapting_alpha(SampleLayout::RGB8, AlphaMode::None)
+        .unwrap();
+
+    for (src, narrow, pref) in [
+        (&rgb16_linear, &rgb8_linear, PixelFormat::RGB8_SRGB),
+        (&rgb16_linear, &rgb8_linear, rgb8_linear.clone()),
+        (&p3_16_linear, &p3_8_linear, PixelFormat::RGB8_SRGB),
+        (&gray16_linear, &gray8_linear, PixelFormat::GRAY8_SRGB),
+        (&icc_linear16, &icc_linear8, PixelFormat::RGB8_SRGB),
+    ] {
+        let table = [narrow.clone(), src.clone()];
+        let sel = negotiate_pixel_format_from_source_with(
+            src,
+            core::slice::from_ref(&pref),
+            &table,
+            SampleClaims::NONE,
+            policy,
+        )
+        .unwrap();
+        assert_eq!(sel.spec, src, "{src:?} must not narrow to {narrow:?}");
+        assert!(!sel.matched_preference);
+        assert_eq!(
+            negotiate_decode_target(
+                src,
+                core::slice::from_ref(&pref),
+                &table,
+                SampleClaims::NONE,
+                policy,
+            ),
+            None,
+            "{src:?} template must not narrow to {narrow:?}"
+        );
+    }
+
+    // Gamma-encoded SDR 16-bit Display P3 still allows requested 8-bit narrowing
+    // while preserving Display P3 primaries.
+    let p3_16_srgb = PixelFormat::RGB16_SRGB
+        .with_primaries(zenpixels::Primaries::DisplayP3)
+        .unwrap();
+    assert_eq!(
+        negotiate_decode_target(
+            &p3_16_srgb,
+            &[PixelFormat::RGB8_SRGB],
+            &[PixelFormat::RGB8_SRGB],
+            SampleClaims::NONE,
+            policy,
+        ),
+        Some(PixelFormat::RGB8_DISPLAY_P3)
+    );
+
+    // 10-bit linear narrowing and 8-bit linear swizzles stay allowed.
+    let rgb10a2_linear = PixelFormat::new(
+        SampleLayout::RGB10A2,
+        rgb16_linear.color().clone().with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    assert_eq!(
+        negotiate_decode_target(
+            &rgb16_linear,
+            core::slice::from_ref(&rgb10a2_linear),
+            core::slice::from_ref(&rgb10a2_linear),
+            SampleClaims::NONE,
+            policy,
+        ),
+        Some(rgb10a2_linear)
+    );
+    let bgr8_linear = PixelFormat::BGR8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap();
+    assert_eq!(
+        negotiate_decode_target(
+            &rgb8_linear,
+            &[PixelFormat::BGR8_SRGB],
+            &[PixelFormat::BGR8_SRGB],
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::LosslessOnly,
+        ),
+        Some(bgr8_linear)
+    );
+
+    // Unit-interval linear F32 may narrow to U16 linear, never to U8 linear.
+    let unit = SampleClaims::NONE.with_float(FloatClaims::UNIT_INTERVAL);
+    let f32_avail = [PixelFormat::RGB8_SRGB, PixelFormat::RGB16_SRGB];
+    assert_eq!(
+        negotiate_decode_target(
+            &PixelFormat::RGBF32_LINEAR,
+            &[PixelFormat::RGB8_SRGB],
+            &f32_avail,
+            unit,
+            policy,
+        ),
+        None
+    );
+    assert_eq!(
+        negotiate_decode_target(
+            &PixelFormat::RGBF32_LINEAR,
+            &[PixelFormat::RGB8_SRGB, PixelFormat::RGB16_SRGB],
+            &f32_avail,
+            unit,
+            policy,
+        ),
+        Some(rgb16_linear)
+    );
+}
+
+#[test]
+fn negotiate_decode_target_with_falls_through_and_preserves_two_pass_order() {
+    use zencodec::decode::negotiate_decode_target_with;
+
+    let avail = [
+        PixelFormat::RGB8_SRGB,
+        PixelFormat::BGR8_SRGB,
+        PixelFormat::BGRA8_SRGB,
+        PixelFormat::RGB16_SRGB,
+        PixelFormat::RGBA16_SRGB,
+        PixelFormat::RGBAF32_LINEAR,
+    ];
+
+    // Two-pass order: Pass 1 tries lossless RGBA16 before Pass 2 reduction RGB8.
+    // When accept rejects RGBA16 in Pass 1, Pass 2 does NOT retry RGBA16 and
+    // falls through cleanly to RGB8.
+    let mut seen = Vec::new();
+    let picked = negotiate_decode_target_with(
+        &PixelFormat::RGB16_SRGB,
+        &[PixelFormat::RGB8_SRGB, PixelFormat::RGBA16_SRGB],
+        &avail,
+        SampleClaims::NONE,
+        DecodeNegotiationPolicy::PreferLosslessThenRequested,
+        |target| {
+            seen.push(target.clone());
+            (target.layout() == SampleLayout::RGB8).then_some(target)
+        },
+    );
+    assert_eq!(picked, Some(PixelFormat::RGB8_SRGB));
+    // Exact straight RGBA16_SRGB then layout_target opaque RGBA16_SRGB in Pass 1,
+    // then RGB8_SRGB in Pass 2 — RGBA16 is never retried in Pass 2.
+    assert_eq!(
+        seen,
+        vec![
+            PixelFormat::RGBA16_SRGB,
+            PixelFormat::RGBA16_SRGB
+                .with_alpha(AlphaMode::Opaque)
+                .unwrap(),
+            PixelFormat::RGB8_SRGB,
+        ]
+    );
+
+    let bgra8_p3 = PixelFormat::RGBA8_DISPLAY_P3
+        .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Straight)
+        .unwrap();
+
+    // If accept rejects an exact Straight target, layout_target's Opaque fallback
+    // is offered once; if the two formats are identical, accept is called only once.
+    let mut exact_seen = Vec::new();
+    let picked_opaque = negotiate_decode_target_with(
+        &PixelFormat::RGB8_DISPLAY_P3,
+        core::slice::from_ref(&bgra8_p3),
+        &avail,
+        SampleClaims::NONE,
+        DecodeNegotiationPolicy::LosslessOnly,
+        |target| {
+            exact_seen.push(target.clone());
+            (target.alpha() == AlphaMode::Opaque).then_some(target)
+        },
+    );
+    assert_eq!(
+        picked_opaque,
+        Some(bgra8_p3.clone().with_alpha(AlphaMode::Opaque).unwrap())
+    );
+    assert_eq!(exact_seen.len(), 2);
+
+    let mut same_seen = 0usize;
+    let none = negotiate_decode_target_with(
+        &PixelFormat::RGB8_SRGB,
+        &[PixelFormat::BGR8_SRGB],
+        &avail,
+        SampleClaims::NONE,
+        DecodeNegotiationPolicy::LosslessOnly,
+        |_| {
+            same_seen += 1;
+            None::<PixelFormat>
+        },
+    );
+    assert_eq!(none, None);
+    assert_eq!(same_seen, 1, "identical exact and layout target tried once");
+
+    // Native layout stops immediately without trying lower-ranked entries.
+    let mut called = false;
+    let native = negotiate_decode_target_with(
+        &PixelFormat::RGBA8_DISPLAY_P3,
+        &[PixelFormat::RGBA8_SRGB, bgra8_p3],
+        &avail,
+        SampleClaims::NONE,
+        DecodeNegotiationPolicy::LosslessOnly,
+        |target| {
+            called = true;
+            Some(target)
+        },
+    );
+    assert_eq!(native, None);
+    assert!(!called);
+}
+
+#[test]
+fn negotiate_decode_target_with_real_row_plan_edge_cases() {
+    use zencodec::decode::negotiate_decode_target_with;
+    use zenpixels::{DiffuseWhite, RenderingIntent, SignalRange, Transfer};
+    use zenpixels_convert::{ConvertPolicy, RowPlan};
+
+    let templates = [
+        PixelFormat::RGB8_SRGB,
+        PixelFormat::BGR8_SRGB,
+        PixelFormat::RGBA8_SRGB,
+        PixelFormat::BGRA8_SRGB,
+        PixelFormat::RGB16_SRGB,
+        PixelFormat::RGBA16_SRGB,
+        PixelFormat::RGBAF32_LINEAR,
+    ];
+    let build_plan = |source: &PixelFormat, preferred: &[PixelFormat]| {
+        negotiate_decode_target_with(
+            source,
+            preferred,
+            &templates,
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::LosslessOnly,
+            |target| RowPlan::build(source, target, &ConvertPolicy::codec_fit(), None).ok(),
+        )
+    };
+
+    // 1. ColorSpace::Untagged cannot build a non-identity RowPlan without CMS/policy;
+    // negotiate_decode_target_with falls through cleanly to None instead of failing.
+    let untagged_rgb =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    assert!(build_plan(&untagged_rgb, &[PixelFormat::BGRA8_SRGB]).is_none());
+
+    // 2. ColorSpace::Icc: F32 fails RowPlan::build without CMS, so negotiation falls
+    // through from rank-0 RGBAF32 to rank-1 BGRA8 (same-ICC byte fast path succeeds!).
+    let rgb_icc_bytes = minimal_icc_profile(b"RGB ", None);
+    let icc_rgb8 = PixelFormat::RGB8_SRGB
+        .with_icc(
+            rgb_icc_bytes.as_slice().into(),
+            RenderingIntent::RelativeColorimetric,
+        )
+        .unwrap();
+    let icc_plan = build_plan(
+        &icc_rgb8,
+        &[PixelFormat::RGBAF32_LINEAR, PixelFormat::BGRA8_SRGB],
+    )
+    .expect("same-ICC U8 byte fast path should succeed after F32 fallthrough");
+    assert_eq!(icc_plan.destination_format().layout(), SampleLayout::BGRA8);
+    assert_eq!(
+        icc_plan.destination_format().color(),
+        &icc_rgb8.color().clone().with_alpha(AlphaMode::Opaque)
+    );
+
+    // 3. Gray with ICC profile never blindly copies a 1-channel Gray ICC onto RGB.
+    let gray_icc_bytes = minimal_icc_profile(b"GRAY", None);
+    let icc_gray8 = PixelFormat::GRAY8_SRGB
+        .with_icc(
+            gray_icc_bytes.as_slice().into(),
+            RenderingIntent::RelativeColorimetric,
+        )
+        .unwrap();
+    assert!(build_plan(&icc_gray8, &[PixelFormat::RGB8_SRGB]).is_none());
+
+    // 4. Gray -> RGB preserves diffuse_white, transfer, and range through RowPlan.
+    let gray_dw = PixelFormat::GRAY8_SRGB
+        .with_transfer(Transfer::Linear)
+        .unwrap()
+        .with_range(SignalRange::Narrow)
+        .unwrap()
+        .with_diffuse_white(DiffuseWhite::BT2408);
+    let gray_plan =
+        build_plan(&gray_dw, &[PixelFormat::RGB8_SRGB]).expect("gray -> rgb preserves color");
+    assert_eq!(
+        gray_plan.destination_format().color().diffuse_white(),
+        Some(DiffuseWhite::BT2408)
+    );
+    assert_eq!(
+        gray_plan.destination_format().transfer(),
+        Some(Transfer::Linear)
+    );
+    assert_eq!(
+        gray_plan.destination_format().range(),
+        Some(SignalRange::Narrow)
+    );
+
+    // 5. Transfer::Unknown (codec_spec) executes as a same-transfer byte swizzle
+    // under raw negotiate_decode_target_with.
+    let unknown_rgb = zencodec::helpers::codec_spec(SampleLayout::RGB8);
+    let unknown_plan = build_plan(&unknown_rgb, &[PixelFormat::BGRA8_SRGB])
+        .expect("unknown transfer byte swizzle builds a RowPlan");
+    assert_eq!(
+        unknown_plan.destination_format().layout(),
+        SampleLayout::BGRA8
+    );
+    assert_eq!(
+        unknown_plan.destination_format().transfer(),
+        Some(Transfer::Unknown)
+    );
+    assert_eq!(unknown_plan.destination_format().alpha(), AlphaMode::Opaque);
+
+    // 6. Opaque-only advertised template constrains synthesized alpha on RGB sources
+    // while still permitting live-alpha swizzles on RGBA sources.
+    let bgra8_p3 = PixelFormat::RGBA8_DISPLAY_P3
+        .with_layout_adapting_alpha(SampleLayout::BGRA8, AlphaMode::Straight)
+        .unwrap();
+    let opaque_only = [
+        PixelFormat::RGB8_SRGB,
+        PixelFormat::BGRA8_SRGB
+            .with_alpha(AlphaMode::Opaque)
+            .unwrap(),
+    ];
+    assert_eq!(
+        zencodec::decode::negotiate_decode_target(
+            &PixelFormat::RGB8_DISPLAY_P3,
+            core::slice::from_ref(&bgra8_p3),
+            &opaque_only,
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::LosslessOnly,
+        ),
+        Some(bgra8_p3.clone().with_alpha(AlphaMode::Opaque).unwrap())
+    );
+    assert_eq!(
+        zencodec::decode::negotiate_decode_target(
+            &PixelFormat::RGBA8_DISPLAY_P3,
+            core::slice::from_ref(&bgra8_p3),
+            &opaque_only,
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::LosslessOnly,
+        ),
+        Some(bgra8_p3)
+    );
+
+    // 7. Native layout short-circuit preserves live alpha mode rather than
+    // jumping to a lower-ranked layout.
+    let premul_same = PixelFormat::RGBA8_SRGB
+        .with_alpha(AlphaMode::Premultiplied)
+        .unwrap();
+    assert_eq!(
+        zencodec::decode::negotiate_decode_target(
+            &PixelFormat::RGBA8_SRGB,
+            &[premul_same, PixelFormat::BGRA8_SRGB],
+            &templates,
+            SampleClaims::NONE,
+            DecodeNegotiationPolicy::LosslessOnly,
+        ),
+        None
+    );
+}
