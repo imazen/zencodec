@@ -103,12 +103,15 @@ mod traits;
 
 // Registry & format detection
 pub use format::{ImageFormat, ImageFormatRegistry};
-pub use set::{CodecSet, CodecSetError, CodecSetIncrementalDecoder, TranscodeBarrier};
+pub use negotiate::OutputRequest;
+pub use set::{
+    CodecSet, CodecSetError, CodecSetIncrementalDecoder, MergeConflict, TranscodeBarrier,
+};
 
 // Image descriptors, metadata & color intent
 pub use color::ColorEmitPolicy;
 pub use info::{
-    Cicp, ContentLightLevel, ImageInfo, ImageSequence, MasteringDisplay, Resolution,
+    Cicp, ColorState, ContentLightLevel, ImageInfo, ImageSequence, MasteringDisplay, Resolution,
     ResolutionUnit, SourceColor,
 };
 pub use zenpixels::PixelRect;
@@ -294,6 +297,7 @@ pub mod decode {
 
     // Types
     pub use crate::capabilities::DecodeCapabilities;
+    pub use crate::operation::DecodeIntoOutput;
     pub use crate::output::{AnimationFrame, DecodeDetails, DecodeOutput, OwnedAnimationFrame};
     pub use crate::output_info::{FrameCompletion, OutputInfo};
     pub use crate::policy::DecodePolicy;
@@ -303,19 +307,19 @@ pub mod decode {
     pub use crate::traits::ByteRange;
 
     pub use crate::negotiate::{
-        DecodeNegotiationPolicy, DecodeSelection, FormatMatch, FormatSelection,
-        can_represent_losslessly, effective_channel_bits, is_format_available,
+        DecodeNegotiationPolicy, DecodeSelection, FormatMatch, FormatSelection, OutputRequest,
+        OutputRequestError, can_represent_losslessly, effective_channel_bits, is_format_available,
         negotiate_decode_target, negotiate_decode_target_with, negotiate_pixel_format,
         negotiate_pixel_format_for_depth, negotiate_pixel_format_from_source,
         negotiate_pixel_format_from_source_with, negotiate_pixel_format_match,
-        retarget_format_layout,
+        resolve_output_request, retarget_format_layout,
     };
 
     // Source encoding detection
     pub use crate::detect::SourceEncodingDetails;
 
     // Shared types re-exported for convenience (commonly needed alongside decode)
-    pub use crate::info::{ColorAuthority, EmbeddedMetadata, SourceColor};
+    pub use crate::info::{ColorAuthority, ColorState, EmbeddedMetadata, SourceColor};
     pub use crate::traits::Unsupported;
 
     // Gain-map decode intent + decoded payloads (the math stays in `ultrahdr-core`).

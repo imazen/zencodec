@@ -204,6 +204,25 @@ pub(crate) enum AuthoritativeColor<'a> {
     Cicp(Cicp),
 }
 
+/// Disposition of the source file's authoritative color description.
+///
+/// Distinguishes a file that carries no color description ([`Absent`](Self::Absent),
+/// where the format's documented default applies) from one whose authoritative
+/// profile was blocked by decode policy ([`Withheld`](Self::Withheld), where decoded
+/// pixels are labelled `ColorSpace::Untagged` and profile bytes are omitted).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ColorState {
+    /// The file's authoritative color description was read and applied.
+    Described,
+    /// The file carried no color description; the format's documented default applies.
+    #[default]
+    Absent,
+    /// An authoritative color profile was present, but decode policy withheld it.
+    /// Decoded pixels are labelled `ColorSpace::Untagged` and profile bytes are absent.
+    Withheld,
+}
+
 // Adapted from imazen/zenpixels fde59b96632557592cffa9b7301acd8db96ed078.
 /// Precedence between color claims in the source file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -551,6 +570,12 @@ pub struct ImageInfo {
     /// pels-per-meter, etc. `None` if the file doesn't specify resolution.
     pub resolution: Option<Resolution>,
 
+    /// Whether the file's authoritative color description was withheld by policy.
+    ///
+    /// Kept private so [`color_state()`](Self::color_state) can never contradict
+    /// `source_color.icc_profile` / `source_color.cicp`. Set via
+    /// [`withhold_icc()`](Self::withhold_icc).
+    color_withheld: bool,
     /// Source color description (CICP, ICC, bit depth, HDR metadata).
     pub source_color: SourceColor,
     /// Embedded non-color metadata (EXIF, XMP).
@@ -594,6 +619,7 @@ impl ImageInfo {
             gain_map: GainMapPresence::default(),
             orientation: Orientation::Identity,
             resolution: None,
+            color_withheld: false,
             source_color: SourceColor::default(),
             embedded_metadata: EmbeddedMetadata::default(),
             source_encoding: None,
@@ -700,6 +726,36 @@ impl ImageInfo {
     pub fn with_icc_profile(mut self, icc: impl Into<Arc<[u8]>>) -> Self {
         self.source_color.icc_profile = Some(icc.into());
         self
+    }
+
+    /// Remove any attached ICC profile and record that color was withheld whenever
+    /// no authoritative CICP description remains.
+    ///
+    /// Codecs honoring `DecodePolicy::allow_icc == Some(false)` should call this
+    /// instead of clearing `info.source_color.icc_profile = None` directly so
+    /// [`color_state()`](Self::color_state) distinguishes a withheld profile from
+    /// a file that never carried one.
+    pub fn withhold_icc(&mut self) {
+        self.source_color.icc_profile = None;
+        let cicp_authoritative = self.source_color.color_authority == ColorAuthority::Cicp
+            && self.source_color.cicp.is_some();
+        if !cicp_authoritative {
+            self.color_withheld = true;
+        }
+    }
+
+    /// Disposition of the file's authoritative color description, derived from
+    /// `source_color` and whether a profile was withheld via [`withhold_icc`](Self::withhold_icc).
+    #[inline]
+    #[must_use]
+    pub const fn color_state(&self) -> ColorState {
+        if self.color_withheld {
+            ColorState::Withheld
+        } else if self.source_color.icc_profile.is_some() || self.source_color.cicp.is_some() {
+            ColorState::Described
+        } else {
+            ColorState::Absent
+        }
     }
 
     /// Set which color metadata is authoritative. Convenience for `source_color.color_authority`.
@@ -843,6 +899,7 @@ impl core::fmt::Debug for ImageInfo {
             .field("supplements", &self.supplements)
             .field("gain_map", &self.gain_map)
             .field("orientation", &self.orientation)
+            .field("color_state", &self.color_state())
             .field("source_color", &self.source_color)
             .field("embedded_metadata", &self.embedded_metadata);
         if self.source_encoding.is_some() {
@@ -867,6 +924,7 @@ impl PartialEq for ImageInfo {
             && self.supplements == other.supplements
             && self.gain_map == other.gain_map
             && self.orientation == other.orientation
+            && self.color_state() == other.color_state()
             && self.source_color == other.source_color
             && self.resolution == other.resolution
             && self.embedded_metadata == other.embedded_metadata

@@ -65,7 +65,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 
-use zenpixels::{PixelFormat, PixelView};
+use zenpixels::{PixelFormat, PixelView, PixelViewMut};
 
 use crate::estimate::{ComputeEnvironment, ImageCharacteristics, ResourceEstimate};
 use crate::fidelity::Fidelity;
@@ -187,7 +187,48 @@ pub enum CodecSetError {
     /// A transferable job was required, but this entry used local registration.
     /// Register it with `CodecSet::with_send_encoder` when its job is Send.
     EncoderJobNotSend(ImageFormat),
+    /// Combining two [`CodecSet`]s via [`CodecSet::try_with`] failed due to conflicting
+    /// configuration or duplicate named registration IDs.
+    MergeConflict(MergeConflict),
 }
+
+/// Reason why combining two [`CodecSet`]s failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MergeConflict {
+    /// Both sets registered a named provider with the same [`RegistrationId`] in a role.
+    DuplicateRegistration(RegistrationId),
+    /// Both sets specified different [`DecodePolicy`] defaults.
+    ConflictingDecodePolicy,
+    /// Both sets specified different [`EncodePolicy`] defaults.
+    ConflictingEncodePolicy,
+    /// Both sets specified a cancellation / pulse token.
+    ConflictingCancellation,
+}
+
+impl fmt::Display for MergeConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateRegistration(id) => {
+                write!(
+                    f,
+                    "duplicate named registration id `{id}` when combining CodecSets"
+                )
+            }
+            Self::ConflictingDecodePolicy => {
+                f.write_str("conflicting DecodePolicy defaults when combining CodecSets")
+            }
+            Self::ConflictingEncodePolicy => {
+                f.write_str("conflicting EncodePolicy defaults when combining CodecSets")
+            }
+            Self::ConflictingCancellation => {
+                f.write_str("both CodecSets specify cancellation/pulse tokens")
+            }
+        }
+    }
+}
+
+impl core::error::Error for MergeConflict {}
 
 /// Source property that the still-image transcode convenience cannot preserve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +259,7 @@ impl fmt::Display for CodecSetError {
                 f,
                 "encoder job for {format} was not registered with with_send_encoder"
             ),
+            Self::MergeConflict(conflict) => conflict.fmt(f),
         }
     }
 }
@@ -243,14 +285,21 @@ impl From<BoxedError> for CodecSetError {
 
 #[derive(Clone)]
 struct RegisteredDecoder {
+    id: Option<RegistrationId>,
     config: Arc<dyn DynDecoderConfig>,
     admitted_formats: Vec<ImageFormat>,
+}
+
+#[derive(Clone)]
+struct RegisteredEncoder {
+    id: Option<RegistrationId>,
+    factory: Arc<dyn ImageEncodeFactory>,
 }
 
 #[derive(Clone, Default)]
 struct Registrations {
     decoders: Vec<RegisteredDecoder>,
-    encoders: Vec<Arc<dyn ImageEncodeFactory>>,
+    encoders: Vec<RegisteredEncoder>,
     collections: Vec<Arc<dyn crate::collection::CollectionFactory>>,
     roles: role::RoleStore,
 }
@@ -301,6 +350,7 @@ impl CodecSet {
         Arc::make_mut(&mut self.registrations)
             .decoders
             .push(RegisteredDecoder {
+                id: None,
                 config: Arc::new(config),
                 admitted_formats,
             });
@@ -321,7 +371,10 @@ impl CodecSet {
     {
         Arc::make_mut(&mut self.registrations)
             .encoders
-            .push(Arc::new(LocalImageEncodeFactory(Arc::new(config))));
+            .push(RegisteredEncoder {
+                id: None,
+                factory: Arc::new(LocalImageEncodeFactory(Arc::new(config))),
+            });
         self
     }
 
@@ -339,7 +392,10 @@ impl CodecSet {
     {
         Arc::make_mut(&mut self.registrations)
             .encoders
-            .push(Arc::new(SendImageEncodeFactory(Arc::new(config))));
+            .push(RegisteredEncoder {
+                id: None,
+                factory: Arc::new(SendImageEncodeFactory(Arc::new(config))),
+            });
         self
     }
 
@@ -391,6 +447,7 @@ impl CodecSet {
                 admitted.push(fmt);
             }
             Some(RegisteredDecoder {
+                id: Some(dec.id.clone()),
                 config: Arc::clone(&dec.factory),
                 admitted_formats: admitted,
             })
@@ -409,7 +466,10 @@ impl CodecSet {
                     return Err(RegistrationError::UnsupportedKey);
                 }
             }
-            Some(Arc::clone(&enc.factory))
+            Some(RegisteredEncoder {
+                id: Some(enc.id.clone()),
+                factory: Arc::clone(&enc.factory),
+            })
         } else {
             None
         };
@@ -553,8 +613,8 @@ impl CodecSet {
         self.registrations
             .encoders
             .iter()
-            .filter(move |e| e.config().format() == format)
-            .map(|e| e.config())
+            .filter(move |e| e.factory.config().format() == format)
+            .map(|e| e.factory.config())
     }
 
     /// Returns `true` when any operation-level defaults (`limits`, `pulse`,
@@ -580,9 +640,144 @@ impl CodecSet {
         self
     }
 
+    /// Resource limits stamped onto jobs created by this set, if configured.
+    #[inline]
+    #[must_use]
+    pub const fn limits(&self) -> Option<ResourceLimits> {
+        self.limits
+    }
+
+    /// Combine two codec sets, appending `other`'s decoders, encoders, collections, and
+    /// named roles after `self`'s (so `self`'s registrations keep first-wins priority).
+    ///
+    /// - Resource limits are intersected via [`ResourceLimits::intersect`] (tightening only),
+    ///   so combining an unlimited set with a safe codec set inherits the safe caps.
+    /// - Identical named registrations (same [`RegistrationId`], revision, and keys) are
+    ///   deduplicated so bundles sharing a common codec merge cleanly; colliding IDs with
+    ///   different revisions or keys return [`MergeConflict::DuplicateRegistration`].
+    /// - Different policies — or a policy on one side when the other side registers codecs
+    ///   for that direction without a policy — return [`MergeConflict::ConflictingDecodePolicy`]
+    ///   / [`MergeConflict::ConflictingEncodePolicy`] so policies never silently propagate to
+    ///   codecs that reject them.
+    /// - Two cancellation/pulse tokens return [`MergeConflict::ConflictingCancellation`].
+    pub fn try_with(mut self, other: Self) -> Result<Self, CodecSetError> {
+        let self_has_decoders = !self.registrations.decoders.is_empty();
+        let other_has_decoders = !other.registrations.decoders.is_empty();
+        let decode_policy = match (self.decode_policy, other.decode_policy) {
+            (Some(a), Some(b)) if a != b => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingDecodePolicy,
+                ));
+            }
+            (Some(_), None) if other_has_decoders => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingDecodePolicy,
+                ));
+            }
+            (None, Some(_)) if self_has_decoders => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingDecodePolicy,
+                ));
+            }
+            (a, b) => a.or(b),
+        };
+        let self_has_encoders = !self.registrations.encoders.is_empty();
+        let other_has_encoders = !other.registrations.encoders.is_empty();
+        let encode_policy = match (self.encode_policy, other.encode_policy) {
+            (Some(a), Some(b)) if a != b => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingEncodePolicy,
+                ));
+            }
+            (Some(_), None) if other_has_encoders => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingEncodePolicy,
+                ));
+            }
+            (None, Some(_)) if self_has_encoders => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingEncodePolicy,
+                ));
+            }
+            (a, b) => a.or(b),
+        };
+        let pulse = match (self.pulse, other.pulse) {
+            (Some(_), Some(_)) => {
+                return Err(CodecSetError::MergeConflict(
+                    MergeConflict::ConflictingCancellation,
+                ));
+            }
+            (a, b) => a.or(b),
+        };
+        let limits = match (self.limits, other.limits) {
+            (Some(a), Some(b)) => Some(a.intersect(b)),
+            (a, b) => a.or(b),
+        };
+
+        let regs = Arc::make_mut(&mut self.registrations);
+        regs.roles
+            .extend_from(&other.registrations.roles)
+            .map_err(|err| match err {
+                RegistrationError::DuplicateId(id) => {
+                    CodecSetError::MergeConflict(MergeConflict::DuplicateRegistration(id))
+                }
+                other_err => CodecSetError::Codec(Box::new(other_err)),
+            })?;
+        for dec in &other.registrations.decoders {
+            if let Some(ref id) = dec.id
+                && regs
+                    .decoders
+                    .iter()
+                    .any(|existing| existing.id.as_ref() == Some(id))
+            {
+                continue;
+            }
+            regs.decoders.push(dec.clone());
+        }
+        for enc in &other.registrations.encoders {
+            if let Some(ref id) = enc.id
+                && regs
+                    .encoders
+                    .iter()
+                    .any(|existing| existing.id.as_ref() == Some(id))
+            {
+                continue;
+            }
+            regs.encoders.push(enc.clone());
+        }
+        for col in &other.registrations.collections {
+            if regs
+                .collections
+                .iter()
+                .any(|existing| Arc::ptr_eq(existing, col))
+            {
+                continue;
+            }
+            regs.collections.push(Arc::clone(col));
+        }
+
+        self.limits = limits;
+        self.pulse = pulse;
+        self.decode_policy = decode_policy;
+        self.encode_policy = encode_policy;
+        Ok(self)
+    }
+
     /// Progress and cancellation pulse stamped onto every job this set creates.
+    ///
+    /// Replaces any previously configured pulse or stop token.
     pub fn with_pulse(mut self, pulse: how_far::SharedPulse) -> Self {
         self.pulse = Some(pulse);
+        self
+    }
+
+    /// Cooperative cancellation token stamped onto every job this set creates.
+    ///
+    /// Convenience wrapper over [`with_pulse`](Self::with_pulse) for callers using an
+    /// [`enough::Stop`] token directly without progress reporting. Replaces any
+    /// previously configured pulse or stop token.
+    pub fn with_stop(mut self, stop: impl enough::Stop + 'static) -> Self {
+        self.pulse = Some(how_far::SharedPulse::new(how_far::StopOnly::new(stop)));
         self
     }
 
@@ -643,7 +838,7 @@ impl CodecSet {
         self.registrations
             .encoders
             .iter()
-            .map(|e| e.config().format())
+            .map(|e| e.factory.config().format())
     }
 
     /// Detect the input's format from magic bytes, consulting only formats
@@ -691,10 +886,55 @@ impl CodecSet {
         Ok(self.decode_job(format)?.probe(data)?)
     }
 
+    /// Predict decoded output dimensions and native pixel format after detecting
+    /// the format.
+    ///
+    /// Use this (rather than [`probe`](Self::probe)) to size caller-owned buffers
+    /// before calling [`decode_into`](Self::decode_into), since `output_info`
+    /// reflects any orientation or crop the decoder will apply.
+    pub fn output_info(&self, data: &[u8]) -> Result<OutputInfo, CodecSetError> {
+        self.check_input_limit(data.len())?;
+        let format = self.detect(data).ok_or(CodecSetError::UnrecognizedFormat)?;
+        Ok(self.decode_job(format)?.output_info(data)?)
+    }
+
     /// Detect the format and decode to owned pixels in the decoder's native
     /// pixel format.
     pub fn decode<'a>(&'a self, data: &'a [u8]) -> Result<DecodeOutput, CodecSetError> {
         self.decode_preferring_formats(data, &[])
+    }
+
+    /// Detect the format and decode honoring a unified [`OutputRequest`](crate::OutputRequest)
+    /// (`Native`, lossless `Layouts`, or exact `Require`).
+    #[track_caller]
+    pub fn decode_with_output(
+        &self,
+        data: &[u8],
+        request: crate::OutputRequest<'_>,
+    ) -> Result<DecodeOutput, crate::At<crate::operation::OperationError>> {
+        crate::operation::DecodeOptions::new()
+            .with_output(request)
+            .decode(self, data)
+    }
+
+    /// Detect the format and decode directly into a caller-owned [`PixelViewMut`]
+    /// in its exact [`PixelFormat`] (no color-space conversion; mismatched color
+    /// spaces such as Display P3 into sRGB fail with
+    /// [`OperationError::OutputPixelFormat`](crate::operation::OperationError::OutputPixelFormat)).
+    ///
+    /// Shorthand for `DecodeOptions::new().decode_into(self, data, dst)`.
+    /// Size `dst` with [`output_info`](Self::output_info) first. Pre-checks
+    /// dimensions before decoding starts, enforces the destination format before
+    /// writing rows, and leaves `dst` contents unspecified if decoding fails
+    /// mid-stream. See [`DecodeOptions::decode_into`](crate::operation::DecodeOptions::decode_into).
+    #[track_caller]
+    pub fn decode_into(
+        &self,
+        data: &[u8],
+        dst: PixelViewMut<'_>,
+    ) -> Result<crate::operation::DecodeIntoOutput, crate::At<crate::operation::OperationError>>
+    {
+        crate::operation::DecodeOptions::new().decode_into(self, data, dst)
     }
 
     /// Detect the format and pass ranked pixel format requests to the decoder.
@@ -1507,8 +1747,8 @@ impl CodecSet {
         self.registrations
             .encoders
             .iter()
-            .find(|e| e.config().format() == format)
-            .map(|b| &**b)
+            .find(|e| e.factory.config().format() == format)
+            .map(|b| &*b.factory)
     }
 }
 

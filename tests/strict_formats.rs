@@ -852,3 +852,321 @@ fn negotiate_decode_target_with_real_row_plan_edge_cases() {
         None
     );
 }
+
+#[test]
+fn output_request_and_central_resolver_preserve_per_image_native_fidelity() {
+    use zencodec::decode::{OutputRequest, resolve_output_request};
+    use zencodec::operation::DecodeOptions;
+    use zencodec::{Cicp, ColorState, ImageFormat, ImageInfo};
+    use zenpixels::{ChannelOrder, ColorSpace, Primaries, SampleType, Transfer};
+
+    let bgra16 = SampleLayout::new(SampleType::U16, ChannelOrder::Bgra);
+    let available = [
+        SampleLayout::RGB8,
+        SampleLayout::RGBA8,
+        SampleLayout::BGRA8,
+        SampleLayout::BGRX8,
+        SampleLayout::RGB16,
+        bgra16,
+    ];
+    let layouts = [SampleLayout::BGRA8, bgra16];
+
+    // 1. 8-bit sRGB RGB8 -> BGRA8_SRGB (Opaque).
+    let got_8 = resolve_output_request(
+        &PixelFormat::RGB8_SRGB,
+        &OutputRequest::layouts(&layouts),
+        &available,
+        SampleClaims::NONE,
+    )
+    .unwrap();
+    assert_eq!(got_8.layout(), SampleLayout::BGRA8);
+    assert_eq!(got_8.alpha(), AlphaMode::Opaque);
+    assert_eq!(got_8.primaries(), Some(Primaries::Bt709));
+
+    // 2. 16-bit Display P3 RGB16 -> BGRA16 (Display P3, Opaque); never narrows to BGRA8!
+    let p3_rgb16 = PixelFormat::new(
+        SampleLayout::RGB16,
+        ColorSpace::rgb_full(Primaries::DisplayP3, Transfer::Srgb),
+    )
+    .unwrap();
+    let got_16 = resolve_output_request(
+        &p3_rgb16,
+        &OutputRequest::layouts(&layouts),
+        &available,
+        SampleClaims::NONE,
+    )
+    .unwrap();
+    assert_eq!(got_16.layout(), bgra16);
+    assert_eq!(got_16.primaries(), Some(Primaries::DisplayP3));
+    assert_eq!(got_16.alpha(), AlphaMode::Opaque);
+
+    // 3. Float image -> falls back to native RGBAF32 when only 8/16-bit layouts offered.
+    let f32_src = PixelFormat::new(SampleLayout::RGBAF32, ColorSpace::SRGB_ALPHA).unwrap();
+    let got_f32 = resolve_output_request(
+        &f32_src,
+        &OutputRequest::layouts(&layouts),
+        &available,
+        SampleClaims::NONE,
+    )
+    .unwrap();
+    assert_eq!(got_f32, f32_src);
+
+    // 4. Native layout earlier in Layouts stops traversal (never displaced by later layout).
+    let stop_at_native = resolve_output_request(
+        &PixelFormat::RGB8_SRGB,
+        &OutputRequest::layouts(&[SampleLayout::RGB8, SampleLayout::BGRA8]),
+        &available,
+        SampleClaims::NONE,
+    )
+    .unwrap();
+    assert_eq!(stop_at_native, PixelFormat::RGB8_SRGB);
+
+    // 5. Live alpha is never dropped unless all_opaque is proven.
+    let straight = PixelFormat::RGBA8_SRGB;
+    assert_eq!(
+        resolve_output_request(
+            &straight,
+            &OutputRequest::layouts(&[SampleLayout::RGB8]),
+            &available,
+            SampleClaims::NONE,
+        )
+        .unwrap(),
+        straight
+    );
+    let dropped_when_opaque = resolve_output_request(
+        &straight,
+        &OutputRequest::layouts(&[SampleLayout::RGB8]),
+        &available,
+        SampleClaims::NONE.with_all_opaque(true),
+    )
+    .unwrap();
+    assert_eq!(dropped_when_opaque, PixelFormat::RGB8_SRGB);
+
+    // 6. Untagged (withheld color): pure same-sample-type byte-order swizzle works,
+    //    depth/float rescaling and relabelling as sRGB both fail!
+    let u_rgb =
+        PixelFormat::new(SampleLayout::RGB8, ColorSpace::untagged(3, AlphaMode::None)).unwrap();
+    let u_bgra = resolve_output_request(
+        &u_rgb,
+        &OutputRequest::layouts(&[SampleLayout::BGRA8]),
+        &available,
+        SampleClaims::NONE,
+    )
+    .unwrap();
+    assert_eq!(u_bgra.layout(), SampleLayout::BGRA8);
+    assert_eq!(u_bgra.color(), &ColorSpace::untagged(4, AlphaMode::Opaque));
+
+    // N1: Untagged depth or sample-type changes are never lossless.
+    let u_rgb16 = PixelFormat::new(
+        SampleLayout::RGB16,
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    let u_rgbf32 = PixelFormat::new(
+        SampleLayout::RGBF32,
+        ColorSpace::untagged(3, AlphaMode::None),
+    )
+    .unwrap();
+    assert!(!zencodec::decode::can_represent_losslessly(
+        &u_rgb,
+        &u_rgb16,
+        SampleClaims::NONE
+    ));
+    assert!(!zencodec::decode::can_represent_losslessly(
+        &u_rgb,
+        &u_rgbf32,
+        SampleClaims::NONE
+    ));
+    let avail_wide = [
+        SampleLayout::RGB8,
+        SampleLayout::BGRA8,
+        SampleLayout::RGB16,
+        SampleLayout::RGBF32,
+    ];
+    assert_eq!(
+        resolve_output_request(
+            &u_rgb,
+            &OutputRequest::layouts(&[SampleLayout::RGBF32, SampleLayout::RGB16]),
+            &avail_wide,
+            SampleClaims::NONE,
+        )
+        .unwrap(),
+        u_rgb
+    );
+    assert!(
+        resolve_output_request(
+            &u_rgb,
+            &OutputRequest::require(u_rgbf32),
+            &avail_wide,
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+
+    assert!(
+        resolve_output_request(
+            &u_rgb,
+            &OutputRequest::require(PixelFormat::BGRA8_SRGB),
+            &available,
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        resolve_output_request(
+            &u_rgb,
+            &OutputRequest::require(u_bgra.clone()),
+            &available,
+            SampleClaims::NONE,
+        )
+        .unwrap(),
+        u_bgra
+    );
+
+    // 7. Require: asymmetric opaque/straight alpha rule + exact/narrowing checks.
+    let bgra_opaque = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Opaque),
+    )
+    .unwrap();
+    let bgra_premul = PixelFormat::new(
+        SampleLayout::BGRA8,
+        ColorSpace::SRGB.with_alpha(AlphaMode::Premultiplied),
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_output_request(
+            &bgra_opaque,
+            &OutputRequest::require(PixelFormat::BGRA8_SRGB),
+            &[],
+            SampleClaims::NONE,
+        )
+        .unwrap(),
+        PixelFormat::BGRA8_SRGB
+    );
+    assert_eq!(
+        resolve_output_request(
+            &bgra_opaque,
+            &OutputRequest::require(bgra_premul.clone()),
+            &[],
+            SampleClaims::NONE,
+        )
+        .unwrap(),
+        bgra_premul
+    );
+    assert!(
+        resolve_output_request(
+            &PixelFormat::BGRA8_SRGB,
+            &OutputRequest::require(bgra_opaque.clone()),
+            &[],
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        resolve_output_request(
+            &PixelFormat::BGRA8_SRGB,
+            &OutputRequest::require(bgra_opaque.clone()),
+            &[],
+            SampleClaims::NONE.with_all_opaque(true),
+        )
+        .unwrap(),
+        bgra_opaque
+    );
+    assert!(
+        resolve_output_request(
+            &PixelFormat::BGRA8_SRGB,
+            &OutputRequest::require(bgra_premul.clone()),
+            &available,
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_output_request(
+            &bgra_premul,
+            &OutputRequest::require(PixelFormat::BGRA8_SRGB),
+            &available,
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+
+    assert_eq!(
+        resolve_output_request(
+            &PixelFormat::RGB8_SRGB,
+            &OutputRequest::require(got_8.clone()),
+            &available,
+            SampleClaims::NONE,
+        )
+        .unwrap(),
+        got_8
+    );
+    assert!(
+        resolve_output_request(
+            &p3_rgb16,
+            &OutputRequest::require(PixelFormat::RGBA8_SRGB),
+            &available,
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+    assert!(
+        resolve_output_request(
+            &PixelFormat::RGB8_SRGB,
+            &OutputRequest::require(PixelFormat::BGR8_SRGB),
+            &available,
+            SampleClaims::NONE,
+        )
+        .is_err()
+    );
+
+    // 8. DecodeOptions::with_output round-trips output_request().
+    let opts = DecodeOptions::new().with_output(OutputRequest::layouts(&layouts));
+    assert_eq!(
+        opts.output_request(),
+        Some(OutputRequest::Layouts(&layouts))
+    );
+    let req_opts = DecodeOptions::new().with_output(OutputRequest::require(PixelFormat::RGB8_SRGB));
+    assert_eq!(
+        req_opts.output_request(),
+        Some(OutputRequest::Require(PixelFormat::RGB8_SRGB))
+    );
+    let legacy = DecodeOptions::new().prefer_pixel_formats([PixelFormat::RGB8_SRGB]);
+    assert_eq!(legacy.output_request(), None);
+
+    // 9. ImageInfo & OutputInfo derived ColorState + withhold_icc().
+    let absent = ImageInfo::new(10, 10, ImageFormat::Png);
+    assert_eq!(absent.color_state(), ColorState::Absent);
+
+    // Direct field mutation never causes stale Described/Absent contradictions.
+    let mut direct = absent.clone().with_icc_profile(vec![1, 2, 3, 4]);
+    assert_eq!(direct.color_state(), ColorState::Described);
+    direct.source_color.icc_profile = None;
+    assert_eq!(direct.color_state(), ColorState::Absent);
+
+    // withhold_icc() clears ICC and records Withheld when ICC is authoritative.
+    let mut withheld = absent.clone().with_icc_profile(vec![1, 2, 3, 4]);
+    withheld.withhold_icc();
+    assert!(withheld.source_color.icc_profile.is_none());
+    assert_eq!(withheld.color_state(), ColorState::Withheld);
+    assert_ne!(absent, withheld);
+
+    // When CICP is authoritative, withholding ICC keeps ColorState::Described.
+    let mut cicp_auth = absent
+        .clone()
+        .with_cicp(Cicp::SRGB)
+        .with_icc_profile(vec![1, 2, 3, 4])
+        .with_color_authority(zencodec::decode::ColorAuthority::Cicp);
+    cicp_auth.withhold_icc();
+    assert!(cicp_auth.source_color.icc_profile.is_none());
+    assert_eq!(cicp_auth.color_state(), ColorState::Described);
+
+    // OutputInfo::color_state() + with_color_withheld().
+    let out_desc = zencodec::decode::OutputInfo::full_decode(10, 10, PixelFormat::RGB8_SRGB);
+    assert_eq!(out_desc.color_state(), ColorState::Described);
+    let out_abs = zencodec::decode::OutputInfo::full_decode(10, 10, u_rgb);
+    assert_eq!(out_abs.color_state(), ColorState::Absent);
+    let out_wh = out_abs.with_color_withheld(true);
+    assert_eq!(out_wh.color_state(), ColorState::Withheld);
+}

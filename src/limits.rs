@@ -502,6 +502,89 @@ impl ResourceLimits {
             )
     }
 
+    /// Combine two limit sets by tightening every field (never loosening).
+    ///
+    /// Numeric caps take the smaller of two `Some` values, or keep `Some` over `None`.
+    /// [`ThreadingPolicy::Sequential`] tightens [`ThreadingPolicy::Parallel`].
+    /// [`AllocPreference::Fallible`] tightens [`AllocPreference::CodecDefault`] and
+    /// [`AllocPreference::Infallible`].
+    #[must_use]
+    pub const fn intersect(self, other: Self) -> Self {
+        const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+            match (a, b) {
+                (Some(x), Some(y)) => Some(if x < y { x } else { y }),
+                (Some(x), None) | (None, Some(x)) => Some(x),
+                (None, None) => None,
+            }
+        }
+        const fn min_opt_u32(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+            match (a, b) {
+                (Some(x), Some(y)) => Some(if x < y { x } else { y }),
+                (Some(x), None) | (None, Some(x)) => Some(x),
+                (None, None) => None,
+            }
+        }
+        // Destructure every field so adding a new limit field without handling it fails to compile.
+        let Self {
+            max_pixels: a_pixels,
+            max_memory_bytes: a_mem,
+            max_output_bytes: a_out,
+            max_width: a_w,
+            max_height: a_h,
+            max_input_bytes: a_in,
+            max_frames: a_frames,
+            max_animation_ms: a_ms,
+            max_total_pixels: a_total,
+            threading: a_threading,
+            prefer_fallible_allocations: a_alloc,
+        } = self;
+        let Self {
+            max_pixels: b_pixels,
+            max_memory_bytes: b_mem,
+            max_output_bytes: b_out,
+            max_width: b_w,
+            max_height: b_h,
+            max_input_bytes: b_in,
+            max_frames: b_frames,
+            max_animation_ms: b_ms,
+            max_total_pixels: b_total,
+            threading: b_threading,
+            prefer_fallible_allocations: b_alloc,
+        } = other;
+
+        let threading = match (a_threading, b_threading) {
+            (ThreadingPolicy::Sequential, _) | (_, ThreadingPolicy::Sequential) => {
+                ThreadingPolicy::Sequential
+            }
+            (ThreadingPolicy::Parallel, ThreadingPolicy::Parallel) => ThreadingPolicy::Parallel,
+        };
+        let prefer_fallible_allocations = match (a_alloc, b_alloc) {
+            (AllocPreference::Fallible, _) | (_, AllocPreference::Fallible) => {
+                AllocPreference::Fallible
+            }
+            (AllocPreference::CodecDefault, _) | (_, AllocPreference::CodecDefault) => {
+                AllocPreference::CodecDefault
+            }
+            (AllocPreference::Infallible, AllocPreference::Infallible) => {
+                AllocPreference::Infallible
+            }
+        };
+
+        Self {
+            max_pixels: min_opt_u64(a_pixels, b_pixels),
+            max_memory_bytes: min_opt_u64(a_mem, b_mem),
+            max_output_bytes: min_opt_u64(a_out, b_out),
+            max_width: min_opt_u32(a_w, b_w),
+            max_height: min_opt_u32(a_h, b_h),
+            max_input_bytes: min_opt_u64(a_in, b_in),
+            max_frames: min_opt_u32(a_frames, b_frames),
+            max_animation_ms: min_opt_u64(a_ms, b_ms),
+            max_total_pixels: min_opt_u64(a_total, b_total),
+            threading,
+            prefer_fallible_allocations,
+        }
+    }
+
     // --- Validation methods ---
 
     /// Check image dimensions against `max_width`, `max_height`, and `max_pixels`.

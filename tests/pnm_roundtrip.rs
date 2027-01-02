@@ -1343,3 +1343,388 @@ fn sink_early_abort() {
     assert!(aborted, "sink should have aborted");
     assert_eq!(sink.strips_seen, 2); // first succeeds, second aborts
 }
+
+#[test]
+fn codec_set_with_intersect_stop_and_decode_into() {
+    use zencodec::advanced::RegistrationId;
+    use zencodec::decode::DecodePolicy;
+    use zencodec::operation::OperationError;
+    use zencodec::{CodecSet, CodecSetError, MergeConflict, OutputRequest, ThreadingPolicy};
+    use zenpixels::SampleLayout;
+
+    // 1. ResourceLimits::intersect tightens every field and never loosens.
+    let a = ResourceLimits::none()
+        .with_max_pixels(1_000_000)
+        .with_max_width(4096)
+        .with_max_memory(64 * 1024 * 1024)
+        .with_threading(ThreadingPolicy::Parallel);
+    let b = ResourceLimits::none()
+        .with_max_pixels(500_000)
+        .with_max_height(2048)
+        .with_max_memory(128 * 1024 * 1024)
+        .with_threading(ThreadingPolicy::Sequential);
+    let tightened = a.intersect(b);
+    assert_eq!(tightened.max_pixels, Some(500_000));
+    assert_eq!(tightened.max_width, Some(4096));
+    assert_eq!(tightened.max_height, Some(2048));
+    assert_eq!(tightened.max_memory_bytes, Some(64 * 1024 * 1024));
+    assert_eq!(tightened.threading, ThreadingPolicy::Sequential);
+    assert_eq!(tightened, b.intersect(a));
+
+    // 2. CodecSet::with merges decoders/encoders/roles and intersects limits.
+    let dec_set = CodecSet::new()
+        .with_named_decoder(
+            RegistrationId::new("org.imazen.pnm.dec").unwrap(),
+            "0.1.0",
+            PnmDecoderConfig::new(),
+        )
+        .unwrap()
+        .with_limits(ResourceLimits::for_untrusted_input());
+    let enc_set = CodecSet::new()
+        .with_named_encoder(
+            RegistrationId::new("org.imazen.pnm.enc").unwrap(),
+            "0.1.0",
+            PnmEncoderConfig::new(),
+        )
+        .unwrap()
+        .with_limits(ResourceLimits::none().with_max_width(512));
+
+    let codecs = CodecSet::new()
+        .try_with(dec_set.clone())
+        .unwrap()
+        .try_with(enc_set)
+        .unwrap();
+    assert!(codecs.can_decode(ImageFormat::Pnm));
+    assert!(codecs.can_encode(ImageFormat::Pnm));
+    assert_eq!(codecs.limits().unwrap().max_width, Some(512));
+    assert_eq!(
+        codecs.limits().unwrap().max_pixels,
+        ResourceLimits::for_untrusted_input().max_pixels
+    );
+
+    // 2b. AllocPreference lattice: Fallible > CodecDefault > Infallible (all 9 pairs).
+    use zencodec::resources::AllocPreference;
+    for (a, b, want) in [
+        (
+            AllocPreference::Fallible,
+            AllocPreference::Fallible,
+            AllocPreference::Fallible,
+        ),
+        (
+            AllocPreference::Fallible,
+            AllocPreference::CodecDefault,
+            AllocPreference::Fallible,
+        ),
+        (
+            AllocPreference::Fallible,
+            AllocPreference::Infallible,
+            AllocPreference::Fallible,
+        ),
+        (
+            AllocPreference::CodecDefault,
+            AllocPreference::Fallible,
+            AllocPreference::Fallible,
+        ),
+        (
+            AllocPreference::CodecDefault,
+            AllocPreference::CodecDefault,
+            AllocPreference::CodecDefault,
+        ),
+        (
+            AllocPreference::CodecDefault,
+            AllocPreference::Infallible,
+            AllocPreference::CodecDefault,
+        ),
+        (
+            AllocPreference::Infallible,
+            AllocPreference::Fallible,
+            AllocPreference::Fallible,
+        ),
+        (
+            AllocPreference::Infallible,
+            AllocPreference::CodecDefault,
+            AllocPreference::CodecDefault,
+        ),
+        (
+            AllocPreference::Infallible,
+            AllocPreference::Infallible,
+            AllocPreference::Infallible,
+        ),
+    ] {
+        let mut la = ResourceLimits::none();
+        la.prefer_fallible_allocations = a;
+        let mut lb = ResourceLimits::none();
+        lb.prefer_fallible_allocations = b;
+        assert_eq!(
+            la.intersect(lb).prefer_fallible_allocations,
+            want,
+            "{a:?} ∩ {b:?}"
+        );
+    }
+
+    // 3. Shared identical registrations deduplicate; mismatched revisions or one-sided policies conflict.
+    let deduped = codecs
+        .clone()
+        .try_with(dec_set)
+        .expect("identical bundle deduplicates");
+    assert_eq!(deduped.decoders_for(ImageFormat::Pnm).count(), 1);
+
+    let conflicting_rev = CodecSet::new()
+        .with_named_decoder(
+            RegistrationId::new("org.imazen.pnm.dec").unwrap(),
+            "0.2.0",
+            PnmDecoderConfig::new(),
+        )
+        .unwrap();
+    let dup = codecs.clone().try_with(conflicting_rev);
+    assert!(matches!(
+        dup,
+        Err(CodecSetError::MergeConflict(
+            MergeConflict::DuplicateRegistration(ref id)
+        )) if id.as_str() == "org.imazen.pnm.dec"
+    ));
+
+    // One-sided DecodePolicy conflicts when the other set registers decoders,
+    // but merges cleanly when the other side has no decoders.
+    let dec_with_pol = CodecSet::new()
+        .with_decoder(PnmDecoderConfig::new())
+        .with_decode_policy(DecodePolicy::untrusted_minimal());
+    let dec_no_pol = CodecSet::new().with_decoder(PnmDecoderConfig::new());
+    assert!(matches!(
+        dec_with_pol.clone().try_with(dec_no_pol),
+        Err(CodecSetError::MergeConflict(
+            MergeConflict::ConflictingDecodePolicy
+        ))
+    ));
+    let enc_only = CodecSet::new().with_encoder(PnmEncoderConfig::new());
+    assert!(dec_with_pol.try_with(enc_only).is_ok());
+
+    let pol_a = CodecSet::new().with_decode_policy(DecodePolicy::untrusted_minimal());
+    let pol_b = CodecSet::new().with_decode_policy(DecodePolicy::permissive());
+    assert!(matches!(
+        pol_a.try_with(pol_b),
+        Err(CodecSetError::MergeConflict(
+            MergeConflict::ConflictingDecodePolicy
+        ))
+    ));
+
+    let stop_a = CodecSet::new().with_stop(almost_enough::Stopper::new());
+    let stop_b = CodecSet::new().with_stop(almost_enough::Stopper::new());
+    assert!(matches!(
+        stop_a.try_with(stop_b),
+        Err(CodecSetError::MergeConflict(
+            MergeConflict::ConflictingCancellation
+        ))
+    ));
+
+    // 4. CodecSet::decode_with_output & decode_into roundtrip + mismatch errors.
+    let orig = test_rgb8_pixels();
+    let encoded = codecs
+        .encode(ImageFormat::Pnm, orig.as_view())
+        .expect("encode pnm");
+
+    let decoded_native = codecs
+        .decode_with_output(encoded.data(), OutputRequest::Native)
+        .expect("decode native");
+    assert_eq!(decoded_native.pixels().format(), &PixelFormat::RGB8_SRGB);
+
+    let decoded_layouts = codecs
+        .decode_with_output(
+            encoded.data(),
+            OutputRequest::layouts(&[SampleLayout::RGB8, SampleLayout::BGRA8]),
+        )
+        .expect("decode layouts");
+    assert_eq!(decoded_layouts.pixels().format(), &PixelFormat::RGB8_SRGB);
+
+    let predicted = codecs
+        .output_info(encoded.data())
+        .expect("CodecSet::output_info");
+    assert_eq!((predicted.width, predicted.height), (4, 2));
+    assert_eq!(predicted.native_format, PixelFormat::RGB8_SRGB);
+
+    let mut dst_buf =
+        PixelBuf::new(predicted.width, predicted.height, predicted.native_format).unwrap();
+    let into_out = codecs
+        .decode_into(encoded.data(), dst_buf.as_view_mut())
+        .expect("decode_into exact");
+    assert_eq!((into_out.info.width, into_out.info.height), (4, 2));
+    assert_eq!((into_out.output.width, into_out.output.height), (4, 2));
+    for y in 0..2 {
+        assert_eq!(dst_buf.row(y), orig.row(y));
+    }
+
+    // Conflicting OutputRequest on DecodeOptions::decode_into -> OutputRequestConflict.
+    use zencodec::operation::DecodeOptions;
+    let conflict_err = DecodeOptions::new()
+        .with_output(OutputRequest::layouts(&[SampleLayout::BGRA8]))
+        .decode_into(&codecs, encoded.data(), dst_buf.as_view_mut())
+        .unwrap_err();
+    assert!(matches!(
+        conflict_err.error(),
+        OperationError::OutputRequestConflict
+    ));
+
+    // Wrong dimensions -> OperationError::OutputDimensions.
+    let mut bad_dim = PixelBuf::new(3, 2, PixelFormat::RGB8_SRGB).unwrap();
+    let dim_err = codecs
+        .decode_into(encoded.data(), bad_dim.as_view_mut())
+        .unwrap_err();
+    assert!(matches!(
+        dim_err.error(),
+        OperationError::OutputDimensions {
+            expected: (3, 2),
+            actual: (4, 2),
+        }
+    ));
+
+    // Wrong required format -> OperationError::OutputPixelFormat.
+    let mut bad_fmt = PixelBuf::new(4, 2, PixelFormat::RGBA16_SRGB).unwrap();
+    let fmt_err = codecs
+        .decode_into(encoded.data(), bad_fmt.as_view_mut())
+        .unwrap_err();
+    assert!(matches!(
+        fmt_err.error(),
+        OperationError::OutputPixelFormat { .. }
+    ));
+
+    // 5. CodecSet::with_stop cancels immediately when triggered.
+    let stopper = almost_enough::Stopper::new();
+    stopper.cancel();
+    let cancelled = codecs.clone().with_stop(stopper);
+    let stop_err = cancelled
+        .decode_with_output(encoded.data(), OutputRequest::Native)
+        .unwrap_err();
+    assert!(matches!(stop_err.error(), OperationError::Stopped(_)));
+
+    // 6. Decision 1 end-to-end: decoder emitting Opaque (without all_opaque claim,
+    //    dirty byte 3) satisfies Require(BGRA8_SRGB Straight) and decode_into(BGRA8_SRGB)
+    //    by filling alpha = 255 in place and relabeling to Straight.
+    use pnm::PnmError;
+    use whereat::ErrorAtExt;
+    use zencodec::ImageInfo;
+    use zencodec::advanced::Unsupported;
+    use zencodec::decode::{DecodeOutput, DecodeRowSink, OutputInfo};
+
+    #[derive(Clone)]
+    struct OpaqueBgraDec;
+    struct OpaqueBgraJob;
+    struct OpaqueBgraRunner;
+
+    impl DecoderConfig for OpaqueBgraDec {
+        type Error = whereat::At<PnmError>;
+        type Job<'a> = OpaqueBgraJob;
+        fn formats() -> &'static [ImageFormat] {
+            &[ImageFormat::Pnm]
+        }
+        fn supported_pixel_formats() -> &'static [PixelFormat] {
+            static FMT: &[PixelFormat] = &[PixelFormat::BGRA8_SRGB];
+            FMT
+        }
+        fn job<'a>(self) -> Self::Job<'a> {
+            OpaqueBgraJob
+        }
+    }
+    impl<'a> DecodeJob<'a> for OpaqueBgraJob {
+        type Error = whereat::At<PnmError>;
+        type Dec = OpaqueBgraRunner;
+        type StreamDec = Unsupported<whereat::At<PnmError>>;
+        type AnimationFrameDec = Unsupported<whereat::At<PnmError>>;
+        fn with_pulse(self, _: zencodec::SharedPulse) -> Self {
+            self
+        }
+        fn with_limits(self, _: ResourceLimits) -> Self {
+            self
+        }
+        fn probe(&self, _: &[u8]) -> Result<ImageInfo, whereat::At<PnmError>> {
+            Ok(ImageInfo::new(2, 1, ImageFormat::Pnm).with_alpha(false))
+        }
+        fn output_info(&self, _: &[u8]) -> Result<OutputInfo, whereat::At<PnmError>> {
+            let opaque_bgra = PixelFormat::new(
+                SampleLayout::BGRA8,
+                zenpixels::ColorSpace::SRGB.with_alpha(zenpixels::AlphaMode::Opaque),
+            )
+            .unwrap();
+            Ok(OutputInfo::full_decode(2, 1, opaque_bgra))
+        }
+        fn wrap_sink_error(err: zencodec::decode::SinkError) -> whereat::At<PnmError> {
+            PnmError::InvalidData(err.to_string()).start_at()
+        }
+        fn decoder(
+            self,
+            _: Cow<'a, [u8]>,
+            _: &[PixelFormat],
+        ) -> Result<OpaqueBgraRunner, whereat::At<PnmError>> {
+            Ok(OpaqueBgraRunner)
+        }
+        fn push_decoder(
+            self,
+            _: Cow<'a, [u8]>,
+            sink: &mut dyn DecodeRowSink,
+            _: &[PixelFormat],
+        ) -> Result<OutputInfo, whereat::At<PnmError>> {
+            let opaque_bgra = PixelFormat::new(
+                SampleLayout::BGRA8,
+                zenpixels::ColorSpace::SRGB.with_alpha(zenpixels::AlphaMode::Opaque),
+            )
+            .unwrap();
+            sink.begin(2, 1, opaque_bgra.clone())
+                .map_err(|e| PnmError::InvalidData(e.to_string()).start_at())?;
+            let mut view = sink
+                .provide_next_buffer(zencodec::decode::RowStrip::new(0, 2, 1), &opaque_bgra)
+                .map_err(|e| PnmError::InvalidData(e.to_string()).start_at())?;
+            // Deliberately write dirty alpha bytes (42, 77) without all_opaque claim!
+            view.row_mut(0)
+                .copy_from_slice(&[30, 20, 10, 42, 60, 50, 40, 77]);
+            sink.finish()
+                .map_err(|e| PnmError::InvalidData(e.to_string()).start_at())?;
+            Ok(OutputInfo::full_decode(2, 1, opaque_bgra))
+        }
+        fn streaming_decoder(
+            self,
+            _: Cow<'a, [u8]>,
+            _: &[PixelFormat],
+        ) -> Result<Unsupported<whereat::At<PnmError>>, whereat::At<PnmError>> {
+            Err(PnmError::from(UnsupportedOperation::RowLevelDecode).start_at())
+        }
+        fn animation_frame_decoder(
+            self,
+            _: Cow<'a, [u8]>,
+            _: &[PixelFormat],
+        ) -> Result<Unsupported<whereat::At<PnmError>>, whereat::At<PnmError>> {
+            Err(PnmError::from(UnsupportedOperation::AnimationDecode).start_at())
+        }
+    }
+    impl Decode for OpaqueBgraRunner {
+        type Error = whereat::At<PnmError>;
+        fn decode(self) -> Result<DecodeOutput, whereat::At<PnmError>> {
+            let opaque_bgra = PixelFormat::new(
+                SampleLayout::BGRA8,
+                zenpixels::ColorSpace::SRGB.with_alpha(zenpixels::AlphaMode::Opaque),
+            )
+            .unwrap();
+            let buf = PixelBuf::from_bytes(vec![30, 20, 10, 42, 60, 50, 40, 77], 2, 1, opaque_bgra)
+                .unwrap();
+            Ok(DecodeOutput::new(
+                buf,
+                ImageInfo::new(2, 1, ImageFormat::Pnm),
+            ))
+        }
+    }
+
+    let opaque_set = CodecSet::new().with_decoder(OpaqueBgraDec);
+    let req_out = DecodeOptions::new()
+        .with_format(ImageFormat::Pnm)
+        .with_output(OutputRequest::require(PixelFormat::BGRA8_SRGB))
+        .decode(&opaque_set, b"P6\n")
+        .expect("Opaque satisfies Require(BGRA8_SRGB)");
+    assert_eq!(req_out.pixels().format(), &PixelFormat::BGRA8_SRGB);
+    assert_eq!(req_out.pixels().row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
+
+    let mut into_bgra = PixelBuf::new(2, 1, PixelFormat::BGRA8_SRGB).unwrap();
+    let into_meta = DecodeOptions::new()
+        .with_format(ImageFormat::Pnm)
+        .decode_into(&opaque_set, b"P6\n", into_bgra.as_view_mut())
+        .expect("Opaque satisfies decode_into(BGRA8_SRGB)");
+    assert!(into_meta.metadata.claims.all_opaque);
+    assert_eq!(into_bgra.row(0), &[30, 20, 10, 255, 60, 50, 40, 255]);
+}

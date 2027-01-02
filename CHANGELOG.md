@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### Unified output requests, color disposition, and `CodecSet` composition
+
+- Added `OutputRequest<'a>` (`Native`, `Layouts`, `Require`), `OutputRequestError`, `decode::resolve_output_request`, and `DecodeOptions::{with_output, output_request}` for lossless/exact decode format negotiation without implicit precision loss.
+- Standardized asymmetric opaque-alpha admission across `resolve_output_request`, `DecodeOptions::decode(Require)`, `CheckedDecoder`, and `decode_into`: `AlphaMode::Opaque` satisfies `Straight`/`Premultiplied` (filling max alpha in place when `all_opaque` is not claimed), `Straight` satisfies `Opaque` only with `all_opaque`, and `Straight` and `Premultiplied` never substitute.
+- Required matching `SampleType` and effective packing depth for `ColorSpace::Untagged` lossless negotiation (no depth/float rescaling on untagged data).
+- Added `ColorState` (`Described`, `Absent`, `Withheld`), derived `ImageInfo::color_state()`, `ImageInfo::withhold_icc()`, and `OutputInfo::{with_color_withheld, color_state}`.
+- Added `ResourceLimits::intersect` (tightening-only merge with `AllocPreference` ordered `Fallible > CodecDefault > Infallible`), `CodecSet::{output_info, try_with, with_stop, limits, decode_with_output, decode_into}`, `DecodeOptions::decode_into`, `DecodeIntoOutput`, `MergeConflict`, and `OperationError::{OutputDimensions, OutputRequestConflict}`. `decode_into` pre-checks dimensions via `output_info` and writes directly via a strict `DecodeRowSink` over `push_decode`.
+
 ### Pixel negotiation
 
 - Use `DecodeOptions::prefer_layouts` for lossless storage hints. Existing format requests can still opt into reduced precision.

@@ -1341,8 +1341,17 @@ source color and controlled streams use native output. Use
 | Require an exact interpretation | `require_pixel_format` | Return an error on mismatch |
 
 An RGBA8 layout can hold an RGB8 image with alpha 255. Both `Opaque` and
-`Straight` with all alpha bytes 255 satisfy this layout preference. Only
-`Straight` matches an exact request for `PixelFormat::RGBA8_SRGB`.
+`Straight` with all alpha bytes 255 satisfy this layout preference. For exact
+requests (`OutputRequest::Require`, `DecodeOptions::require_pixel_format`, and
+`decode_into`), alpha admission is asymmetric:
+- `AlphaMode::Opaque` satisfies `Straight` or `Premultiplied` requests on
+  full-packed alpha-last layouts (filling the alpha lane to maximum in place
+  when `SampleClaims::all_opaque` is not proven, then relabeling to the
+  requested format).
+- `AlphaMode::Straight` satisfies an `Opaque` request only when
+  `SampleClaims::all_opaque` is proven.
+- `Straight` and `Premultiplied` never substitute for each other.
+
 For an adapter using `negotiate_decode_target` or
 `negotiate_decode_target_with`, a straight RGBA template can also carry a
 straight Display P3 result from Display P3 RGB. An adapter that always reports
