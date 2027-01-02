@@ -76,3 +76,10 @@ moxcms = { version = ">=0.8.1, <0.10", features = ["options"] }
 [[bench]]
 name = "frame_policy"
 harness = false
+
+# TEMPORARY (Draft PR): pinned to imazen/zenpixels#240 while FormatSpec is in review.
+# Drop this patch block and raise `zenpixels` / `zenpixels-convert` to `>=0.6.1, <0.8.0`
+# once imazen/zenpixels#240 merges and publishes.
+[patch.crates-io]
+zenpixels = { git = "https://github.com/imazen/zenpixels.git", rev = "7cf351a93eca8869ff33a9fc2cd56d13be351b6a" }
+zenpixels-convert = { git = "https://github.com/imazen/zenpixels.git", rev = "7cf351a93eca8869ff33a9fc2cd56d13be351b6a" }
