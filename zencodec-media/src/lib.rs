@@ -33,6 +33,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod adapt;
+pub mod audio;
 pub mod container;
 pub mod frame;
 pub mod limits;

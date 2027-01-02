@@ -9,10 +9,11 @@
 
 ## summary
 #
-#   inherent methods                           21
-#   trait roster entries (type × trait)        33
+#   inherent methods                           24
+#   trait roster entries (type × trait)        36
 #
 # per-module pub lines:
+#   audio                             3
 #   container                         5
 #   limits                            2
 #   packet                            1
@@ -20,8 +21,11 @@
 #   timeline                          4
 #   track                             5
 
-## items (21 lines)
+## items (24 lines)
 
+pub fn audio::AudioSampleFormat::assert_fields_are_eq(&self)
+pub fn audio::AudioSpec::assert_fields_are_eq(&self)
+pub fn audio::AudioStreamInfo::assert_fields_are_eq(&self)
 pub fn container::MuxOffer::assert_fields_are_eq(&self)
 pub fn container::MuxTiming::assert_fields_are_eq(&self)
 pub fn container::SeekOffer::assert_fields_are_eq(&self)
@@ -44,8 +48,11 @@ pub fn track::CodecId::assert_fields_are_eq(&self)
 pub fn track::CodecTag::assert_fields_are_eq(&self)
 pub fn track::VideoTrackInfo::assert_fields_are_eq(&self)
 
-## trait impls (33 types)
+## trait impls (36 types)
 
+audio::AudioSampleFormat: TrivialClone
+audio::AudioSamples<'a>: TrivialClone
+audio::AudioSpec: TrivialClone
 container::MuxHint: TrivialClone
 container::MuxOffer: TrivialClone
 container::MuxTiming: TrivialClone

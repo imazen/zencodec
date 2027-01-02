@@ -38,7 +38,7 @@ use crate::frame::{Frame, FrameInterpretation};
 use crate::limits::MediaLimitExceeded;
 use crate::packet::Packet;
 use crate::timeline::TrackTiming;
-use crate::track::{CodecId, TrackInfo, VideoTrackInfo};
+use crate::track::{AudioTrackInfo, CodecId, TrackInfo, VideoTrackInfo};
 use zencodec::time::TimeBase;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +122,8 @@ pub enum UnsupportedMedia {
     Container,
     /// This sample layout or depth.
     PixelFormat,
+    /// This audio sample format, sample rate, or channel configuration.
+    SampleFormat,
     /// Exact preservation of packet timestamps and explicit durations.
     ExactTiming,
     /// Preservation or execution of declared track presentation timelines
@@ -210,6 +212,8 @@ pub struct CodecConfig {
     pub time_base: TimeBase,
     /// Declared video shape, when known.
     pub video: Option<VideoTrackInfo>,
+    /// Declared audio shape, when known.
+    pub audio: Option<AudioTrackInfo>,
     /// Full track timing program (delay, seek pre-roll, edit segments) carried from the track.
     pub timing: Arc<TrackTiming>,
 }
@@ -223,12 +227,19 @@ impl CodecConfig {
             epoch: 0,
             time_base,
             video: None,
+            audio: None,
             timing: Arc::new(TrackTiming::empty()),
         }
     }
     /// The declared video shape.
     pub fn with_video(mut self, video: VideoTrackInfo) -> Self {
         self.video = Some(video);
+        self
+    }
+
+    /// The declared audio shape.
+    pub fn with_audio(mut self, audio: AudioTrackInfo) -> Self {
+        self.audio = Some(audio);
         self
     }
 
@@ -264,6 +275,7 @@ impl From<&TrackInfo> for CodecConfig {
             epoch: t.config_epoch(),
             time_base: t.time_base(),
             video: t.video_info().cloned(),
+            audio: t.audio_info().cloned(),
             timing: Arc::clone(t.timing()),
         }
     }

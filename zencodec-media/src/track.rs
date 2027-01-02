@@ -12,7 +12,7 @@ use alloc::sync::Arc;
 use core::fmt;
 
 use zencodec::time::{FrameDuration, TimeBase};
-use zenpixels::Cicp;
+use zenpixels::{Cicp, Orientation};
 
 use crate::timeline::TrackTiming;
 
@@ -70,6 +70,30 @@ pub enum CodecId {
     Flac,
     /// Uncompressed PCM.
     Pcm,
+    /// MPEG-1/2 Audio Layer III (MP3).
+    Mp3,
+    /// Xiph Vorbis.
+    Vorbis,
+    /// Apple Lossless Audio Codec (ALAC).
+    Alac,
+    /// ADPCM family.
+    Adpcm,
+    /// Dolby Digital (AC-3).
+    Ac3,
+    /// Enhanced AC-3 (E-AC-3).
+    Eac3,
+    /// Motion JPEG video.
+    Mjpeg,
+    /// MPEG-2 video.
+    Mpeg2,
+    /// MPEG-4 Part 2 video.
+    Mpeg4,
+    /// SubRip timed text (SRT).
+    SubRip,
+    /// WebVTT timed text.
+    WebVtt,
+    /// SubStation Alpha / Advanced SubStation Alpha (ASS/SSA).
+    Ass,
     /// A codec the container named but this crate does not.
     Other(CodecTag),
 }
@@ -87,6 +111,8 @@ pub struct VideoTrackInfo {
     /// The container's colour claim (MP4 `colr`, WebM `Colour`). The
     /// bitstream's claim travels on each frame; the two are kept apart.
     pub color: Option<Cicp>,
+    /// Container display orientation (e.g., MP4 `tkhd` rotation matrix).
+    pub orientation: Option<Orientation>,
 }
 
 impl VideoTrackInfo {
@@ -97,6 +123,7 @@ impl VideoTrackInfo {
             coded_height,
             display: None,
             color: None,
+            orientation: None,
         }
     }
 
@@ -109,6 +136,12 @@ impl VideoTrackInfo {
     /// The container's colour claim.
     pub const fn with_color(mut self, color: Cicp) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// The declared container display orientation.
+    pub const fn with_orientation(mut self, orientation: Orientation) -> Self {
+        self.orientation = Some(orientation);
         self
     }
 }
