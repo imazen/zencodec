@@ -512,6 +512,7 @@ pub struct OperatingPoint {
     relative_file_size: Option<f32>,
     resolved_custom: Option<Arc<dyn CustomCodecParams>>,
     adjustments: Vec<ResolutionAdjustment>,
+    input_spec: Option<zenpixels::FormatSpec<'static>>,
 }
 
 impl PartialEq for OperatingPoint {
@@ -534,6 +535,7 @@ impl PartialEq for OperatingPoint {
             && self.relative_file_size == other.relative_file_size
             && custom_eq
             && self.adjustments == other.adjustments
+            && self.input_spec == other.input_spec
     }
 }
 
@@ -556,6 +558,7 @@ impl OperatingPoint {
             relative_file_size: None,
             resolved_custom: None,
             adjustments: Vec::new(),
+            input_spec: None,
         }
     }
 
@@ -675,6 +678,21 @@ impl OperatingPoint {
     pub fn with_adjustments(mut self, adjustments: Vec<ResolutionAdjustment>) -> Self {
         self.adjustments = adjustments;
         self
+    }
+
+    /// Attach the resolved encoder [`FormatSpec`](zenpixels::FormatSpec) describing
+    /// the pixel formats this operating point natively accepts without conversion.
+    #[must_use]
+    pub fn with_input_spec(mut self, spec: zenpixels::FormatSpec<'static>) -> Self {
+        self.input_spec = Some(spec);
+        self
+    }
+
+    /// Resolved encoder [`FormatSpec`](zenpixels::FormatSpec) for this operating point,
+    /// if populated.
+    #[must_use]
+    pub const fn input_spec(&self) -> Option<&zenpixels::FormatSpec<'static>> {
+        self.input_spec.as_ref()
     }
 
     /// Row-safe byte-identity resolved-state fingerprint, or `None` when the
@@ -1307,9 +1325,12 @@ pub fn enumerate_operating_points_with<C: EncoderConfig>(
             let Ok(cfg_ed) = config.clone().try_with_params(&params) else {
                 continue;
             };
-            let Ok(point) = config.try_resolve_operating_point_with(&params, image) else {
+            let Ok(mut point) = config.try_resolve_operating_point_with(&params, image) else {
                 continue;
             };
+            if point.input_spec().is_none() {
+                point = point.with_input_spec(cfg_ed.input_spec().into_static());
+            }
 
             let (estimate, limit_check, memory_limit_verified) = match &image_limit_res {
                 Err(img_err) => (
@@ -1436,10 +1457,18 @@ pub fn enumerate_dyn_operating_points_with(
         for tier in dcx_seeds {
             let params = effort_params.clone().with_decode_complexity(tier);
 
-            let Ok(point) = config.resolve_operating_point_with(&params, image) else {
+            let Ok(mut point) = config.resolve_operating_point_with(&params, image) else {
                 continue;
             };
             let configured_dyn = config.dyn_with_params(&params).ok();
+            if point.input_spec().is_none() {
+                let spec = configured_dyn
+                    .as_deref()
+                    .unwrap_or(config)
+                    .dyn_input_spec()
+                    .into_static();
+                point = point.with_input_spec(spec);
+            }
 
             let (estimate, limit_check, memory_limit_verified) = match &image_limit_res {
                 Err(img_err) => (
@@ -1573,7 +1602,7 @@ pub fn select_encode_params<C: EncoderConfig>(
                 continue;
             }
         };
-        let point = match config.try_resolve_operating_point_with(params, image) {
+        let mut point = match config.try_resolve_operating_point_with(params, image) {
             Ok(p) => p,
             Err(err) => {
                 rejections.push(ParamsRejection {
@@ -1584,6 +1613,9 @@ pub fn select_encode_params<C: EncoderConfig>(
                 continue;
             }
         };
+        if point.input_spec().is_none() {
+            point = point.with_input_spec(configured.input_spec().into_static());
+        }
         if let Err(limit_err) = &image_limit_res {
             rejections.push(ParamsRejection {
                 index,
@@ -1689,7 +1721,7 @@ pub fn select_dyn_encode_params(
                 continue;
             }
         };
-        let point = match config.resolve_operating_point_with(params, image) {
+        let mut point = match config.resolve_operating_point_with(params, image) {
             Ok(p) => p,
             Err(err) => {
                 rejections.push(ParamsRejection {
@@ -1700,6 +1732,14 @@ pub fn select_dyn_encode_params(
                 continue;
             }
         };
+        if point.input_spec().is_none() {
+            let spec = configured_dyn
+                .as_deref()
+                .unwrap_or(config)
+                .dyn_input_spec()
+                .into_static();
+            point = point.with_input_spec(spec);
+        }
         if let Err(limit_err) = &image_limit_res {
             rejections.push(ParamsRejection {
                 index,

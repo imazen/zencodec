@@ -360,9 +360,9 @@ dependencies = [
 
 [[package]]
 name = "garb"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ce29d5e0ef3d0073d8925ac410f010313e7a402436b0cbbf7e42eec95f751c1"
+checksum = "ce1b898391adcd1a5ac52368c02b22d7a4cb32cea6e140566c46ee093675593f"
 dependencies = [
  "archmage",
 ]
@@ -1540,9 +1540,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f655a3e7017a7ea205a3cf821c94273d81b5297b41c7ebfb7541e29aa800f6e"
+version = "0.6.1"
+source = "git+https://github.com/imazen/zenpixels.git?rev=7cf351a93eca8869ff33a9fc2cd56d13be351b6a#7cf351a93eca8869ff33a9fc2cd56d13be351b6a"
 dependencies = [
  "bytemuck",
  "whereat",
@@ -1551,9 +1550,8 @@ dependencies = [
 
 [[package]]
 name = "zenpixels-convert"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9826ecf998abea685c9a6a7d75eb25d23704bbc54ea6ca7745c7239569ece06f"
+version = "0.6.3"
+source = "git+https://github.com/imazen/zenpixels.git?rev=7cf351a93eca8869ff33a9fc2cd56d13be351b6a#7cf351a93eca8869ff33a9fc2cd56d13be351b6a"
 dependencies = [
  "archmage",
  "bytemuck",
