@@ -2,8 +2,8 @@
 //!
 //! [`OutputInfo`] describes what a decode will produce given current hints.
 
-use crate::Orientation;
-use zenpixels::PixelFormat;
+use crate::{ColorState, Orientation};
+use zenpixels::{ColorSpace, PixelFormat, Primaries, Transfer};
 
 /// Exact timing of a successfully delivered animation frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +67,8 @@ pub struct OutputInfo {
     pub crop_applied: Option<[u32; 4]>,
     /// Timing of an animation frame delivered to a sink.
     pub frame: Option<FrameCompletion>,
+    /// Whether the source's authoritative color description was withheld by policy.
+    color_withheld: bool,
 }
 
 impl OutputInfo {
@@ -80,6 +82,7 @@ impl OutputInfo {
             orientation_applied: Orientation::Identity,
             crop_applied: None,
             frame: None,
+            color_withheld: false,
         }
     }
 
@@ -105,6 +108,29 @@ impl OutputInfo {
     pub fn with_frame(mut self, frame: FrameCompletion) -> Self {
         self.frame = Some(frame);
         self
+    }
+
+    /// Record whether the file's authoritative color description was withheld by policy.
+    pub const fn with_color_withheld(mut self, withheld: bool) -> Self {
+        self.color_withheld = withheld;
+        self
+    }
+
+    /// Disposition of the decoded output's color description, derived from
+    /// [`with_color_withheld`](Self::with_color_withheld) and `native_format`.
+    #[inline]
+    #[must_use]
+    pub fn color_state(&self) -> ColorState {
+        if self.color_withheld {
+            ColorState::Withheld
+        } else if matches!(self.native_format.color(), ColorSpace::Untagged { .. })
+            || self.native_format.primaries() == Some(Primaries::Unknown)
+            || self.native_format.transfer() == Some(Transfer::Unknown)
+        {
+            ColorState::Absent
+        } else {
+            ColorState::Described
+        }
     }
 
     /// Minimum buffer size in bytes for the native format (no padding).

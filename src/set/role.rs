@@ -248,9 +248,56 @@ impl<R: FactoryRole> Default for RoleTable<R> {
     }
 }
 
+type MergeTableFn = fn(&dyn Any, &dyn Any) -> Result<Arc<dyn Any + Send + Sync>, RegistrationError>;
+
+fn merge_role_table<R: FactoryRole>(
+    left: &dyn Any,
+    right: &dyn Any,
+) -> Result<Arc<dyn Any + Send + Sync>, RegistrationError> {
+    let a = left
+        .downcast_ref::<RoleTable<R>>()
+        .expect("RoleStore TypeId invariant");
+    let b = right
+        .downcast_ref::<RoleTable<R>>()
+        .expect("RoleStore TypeId invariant");
+    let mut merged = a.clone();
+    for id in &b.ids {
+        let b_entries: Vec<&(R::Key, NamedFactory<R>)> = b
+            .entries
+            .iter()
+            .filter(|(_, entry)| &entry.id == id)
+            .collect();
+        if a.ids.contains(id) {
+            let a_entries: Vec<&(R::Key, NamedFactory<R>)> = a
+                .entries
+                .iter()
+                .filter(|(_, entry)| &entry.id == id)
+                .collect();
+            let same_revision = a_entries
+                .first()
+                .zip(b_entries.first())
+                .is_some_and(|((_, ea), (_, eb))| ea.revision == eb.revision);
+            let same_keys = a_entries.len() == b_entries.len()
+                && a_entries
+                    .iter()
+                    .all(|(ka, _)| b_entries.iter().any(|(kb, _)| ka == kb));
+            if same_revision && same_keys {
+                // Identical provider registered in both bundles: keep the left copy.
+                continue;
+            }
+            return Err(RegistrationError::DuplicateId(id.clone()));
+        }
+        merged.ids.push(id.clone());
+        for (key, entry) in b_entries {
+            merged.entries.push((key.clone(), entry.clone()));
+        }
+    }
+    Ok(Arc::new(merged))
+}
+
 #[derive(Clone, Default)]
 pub(super) struct RoleStore {
-    tables: Vec<(TypeId, Arc<dyn Any + Send + Sync>)>,
+    tables: Vec<(TypeId, Arc<dyn Any + Send + Sync>, MergeTableFn)>,
 }
 
 impl RoleStore {
@@ -269,7 +316,7 @@ impl RoleStore {
             return Err(RegistrationError::EmptyKeys);
         }
         let tid = TypeId::of::<R>();
-        if let Some((_, slot)) = self.tables.iter_mut().find(|(t, _)| *t == tid) {
+        if let Some((_, slot, _)) = self.tables.iter_mut().find(|(t, _, _)| *t == tid) {
             let existing = slot
                 .downcast_ref::<RoleTable<R>>()
                 .expect("RoleStore TypeId invariant");
@@ -288,8 +335,33 @@ impl RoleStore {
             for key in collected {
                 table.entries.push((key, entry.clone()));
             }
-            self.tables.push((tid, Arc::new(table)));
+            self.tables
+                .push((tid, Arc::new(table), merge_role_table::<R>));
         }
+        Ok(())
+    }
+
+    pub(super) fn extend_from(&mut self, other: &Self) -> Result<(), RegistrationError> {
+        // Validate every overlapping table before mutating so failure is atomic.
+        let mut merged_updates: Vec<(usize, Arc<dyn Any + Send + Sync>)> = Vec::new();
+        let mut new_tables: Vec<(TypeId, Arc<dyn Any + Send + Sync>, MergeTableFn)> = Vec::new();
+        for (tid, other_slot, merge_fn) in &other.tables {
+            if let Some((idx, (_, self_slot, _))) = self
+                .tables
+                .iter()
+                .enumerate()
+                .find(|(_, (t, _, _))| t == tid)
+            {
+                let merged = merge_fn(&**self_slot, &**other_slot)?;
+                merged_updates.push((idx, merged));
+            } else {
+                new_tables.push((*tid, Arc::clone(other_slot), *merge_fn));
+            }
+        }
+        for (idx, merged) in merged_updates {
+            self.tables[idx].1 = merged;
+        }
+        self.tables.extend(new_tables);
         Ok(())
     }
 
@@ -297,7 +369,7 @@ impl RoleStore {
         let tid = TypeId::of::<R>();
         self.tables
             .iter()
-            .find(|(t, _)| *t == tid)
-            .and_then(|(_, slot)| slot.downcast_ref::<RoleTable<R>>())
+            .find(|(t, _, _)| *t == tid)
+            .and_then(|(_, slot, _)| slot.downcast_ref::<RoleTable<R>>())
     }
 }

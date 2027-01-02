@@ -273,7 +273,35 @@ pub fn retarget_format_layout(
     target: SampleLayout,
     added_alpha: AlphaMode,
 ) -> Option<PixelFormat> {
-    source.with_layout_adapting_alpha(target, added_alpha).ok()
+    if let Ok(fmt) = source.with_layout_adapting_alpha(target, added_alpha) {
+        return Some(fmt);
+    }
+    if matches!(source.color(), ColorSpace::Untagged { .. }) {
+        let src_order = source.order();
+        let dst_order = target.order();
+        let compatible = (src_order.is_rgb_family() && dst_order.is_rgb_family())
+            || (src_order.is_gray_family()
+                && (dst_order.is_gray_family() || dst_order.is_rgb_family()))
+            || src_order == dst_order;
+        if compatible {
+            let alpha = if dst_order.has_padding_slot() {
+                AlphaMode::Undefined
+            } else if dst_order.has_alpha_slot() {
+                match source.alpha() {
+                    AlphaMode::None | AlphaMode::Undefined => added_alpha,
+                    existing => existing,
+                }
+            } else {
+                AlphaMode::None
+            };
+            return PixelFormat::new(
+                target,
+                ColorSpace::untagged(dst_order.channels() as u8, alpha),
+            )
+            .ok();
+        }
+    }
+    None
 }
 
 // A neutral conversion changes the color model as well as the channel order.
@@ -305,6 +333,9 @@ fn neutral_color(
             ..
         } if dst.is_gray_family() && claims.all_grayscale => {
             Some(ColorSpace::gray(transfer, range, alpha, diffuse_white))
+        }
+        ColorSpace::Untagged { .. } if source.order().is_gray_family() && dst.is_rgb_family() => {
+            Some(ColorSpace::untagged(dst.channels() as u8, alpha))
         }
         _ => None,
     }
@@ -402,6 +433,22 @@ fn compatible_interpretation(
     if crate::sample::changes_integer_signedness(from, to) {
         return false;
     }
+    if matches!(
+        (source.color(), candidate.color()),
+        (ColorSpace::Untagged { .. }, ColorSpace::Untagged { .. })
+    ) {
+        // Pure byte-layout ops on Untagged never rescale sample depth or sample type.
+        let same_packing_depth = (source.layout().packing().is_full()
+            && candidate.layout().packing().is_full())
+            || (src.channels() == dst.channels()
+                && (0..src.channels()).all(|c| {
+                    source.layout().packing().max_code(from, c)
+                        == candidate.layout().packing().max_code(to, c)
+                }));
+        if from != to || !same_packing_depth {
+            return false;
+        }
+    }
     use ChannelOrder::{Cmyk, CmykInverted, Cmyka, CmykaInverted, Perceptual3, Perceptual4};
     if src == dst
         || (src.is_rgb_family() && dst.is_rgb_family())
@@ -414,6 +461,12 @@ fn compatible_interpretation(
             | (CmykInverted | CmykaInverted, CmykInverted | CmykaInverted)
             | (Perceptual3 | Perceptual4, Perceptual3 | Perceptual4))
     {
+        if matches!(
+            (source.color(), candidate.color()),
+            (ColorSpace::Untagged { .. }, ColorSpace::Untagged { .. })
+        ) {
+            return true;
+        }
         return &source.color().clone().with_alpha(candidate.color().alpha()) == candidate.color();
     }
 
@@ -698,6 +751,150 @@ pub fn negotiate_decode_target(
     policy: DecodeNegotiationPolicy,
 ) -> Option<PixelFormat> {
     negotiate_decode_target_with(source, preferred, available, claims, policy, Some)
+}
+
+/// Unified decode output format request.
+///
+/// Replaces ad-hoc `preferred: &[PixelFormat]` lists with three explicit modes that
+/// never imply precision or color loss:
+/// - [`Native`](Self::Native): decode to this image's natural pixel format.
+/// - [`Layouts`](Self::Layouts): pick the first layout from the slice that preserves
+///   this image's color, precision, and live alpha losslessly, otherwise keep native.
+/// - [`Require`](Self::Require): require this exact [`PixelFormat`] or fail with a typed
+///   error.
+///
+/// For lossy color, depth, gamut, or HDR conversions, decode with `Native` or `Layouts`
+/// and convert explicitly with `zenpixels-convert`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OutputRequest<'a> {
+    /// Decode to whatever [`PixelFormat`] this image naturally produces.
+    #[default]
+    Native,
+    /// Prefer the first lossless storage layout preserving this image's color and
+    /// precision; fall back to native if none can be represented losslessly.
+    Layouts(&'a [SampleLayout]),
+    /// Require this exact [`PixelFormat`] or fail (never narrows or converts silently).
+    Require(PixelFormat),
+}
+
+impl<'a> OutputRequest<'a> {
+    /// Request the decoder's native output for this image.
+    #[inline]
+    #[must_use]
+    pub const fn native() -> Self {
+        Self::Native
+    }
+
+    /// Prefer the first lossless storage layout preserving this image's color and precision.
+    #[inline]
+    #[must_use]
+    pub const fn layouts(layouts: &'a [SampleLayout]) -> Self {
+        if layouts.is_empty() {
+            Self::Native
+        } else {
+            Self::Layouts(layouts)
+        }
+    }
+
+    /// Require an exact [`PixelFormat`] or fail with a typed error.
+    #[inline]
+    #[must_use]
+    pub const fn require(format: PixelFormat) -> Self {
+        Self::Require(format)
+    }
+}
+
+/// Returned by [`resolve_output_request`] when an [`OutputRequest::Require`] cannot be
+/// satisfied losslessly from the image's native format and the decoder's supported layouts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OutputRequestError {
+    /// Exact format required by the caller.
+    pub requested: PixelFormat,
+    /// Native format of this image.
+    pub native: PixelFormat,
+}
+
+impl core::fmt::Display for OutputRequestError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "decoder cannot produce required format {:?} from native format {:?} without conversion",
+            crate::helpers::redacted_spec(&self.requested),
+            crate::helpers::redacted_spec(&self.native),
+        )
+    }
+}
+
+impl core::error::Error for OutputRequestError {}
+
+/// Single central lossless/exact resolver for [`OutputRequest`].
+///
+/// Given this image's native `source` format, the caller's `request`, the storage layouts
+/// the decoder can produce while preserving `source`'s color, and any verified `claims`:
+///
+/// - [`OutputRequest::Native`] always returns `Ok(source.clone())`.
+/// - [`OutputRequest::Layouts`] returns the first layout in `layouts` that is in
+///   `available_layouts` and satisfies [`can_represent_losslessly`], stopping if
+///   `source.layout()` appears earlier in `layouts`; falls back to `Ok(source.clone())`.
+/// - [`OutputRequest::Require`] returns `Ok(requested)` only when `source` satisfies
+///   `requested` (including the asymmetric opaque-alpha rule: `Opaque` satisfies
+///   `Straight`/`Premultiplied` when alpha is filled to maximum, `Straight` satisfies
+///   `Opaque` only with `claims.all_opaque`, and `Straight` and `Premultiplied` never
+///   substitute for each other) or when `requested.layout()` is in `available_layouts`
+///   and [`can_represent_losslessly`] holds; otherwise returns [`OutputRequestError`].
+///
+/// Precision, live-alpha, and color loss are never implied here.
+pub fn resolve_output_request(
+    source: &PixelFormat,
+    request: &OutputRequest<'_>,
+    available_layouts: &[SampleLayout],
+    claims: SampleClaims,
+) -> Result<PixelFormat, OutputRequestError> {
+    match request {
+        OutputRequest::Native => Ok(source.clone()),
+        OutputRequest::Layouts(layouts) => {
+            for &layout in *layouts {
+                if layout == source.layout() {
+                    return Ok(source.clone());
+                }
+                if !available_layouts.contains(&layout) {
+                    continue;
+                }
+                if let Some(target) = layout_target(source, layout, claims)
+                    && can_represent_losslessly(source, &target, claims)
+                {
+                    return Ok(target);
+                }
+            }
+            Ok(source.clone())
+        }
+        OutputRequest::Require(requested) => {
+            if let Some(action) = crate::operation::admit_required_alpha(source, requested) {
+                match action {
+                    crate::operation::RequiredAlphaAction::Exact
+                    | crate::operation::RequiredAlphaAction::FillOpaqueThenRelabel => {
+                        return Ok(requested.clone());
+                    }
+                    crate::operation::RequiredAlphaAction::RequireAllOpaqueClaim => {
+                        if claims.all_opaque {
+                            return Ok(requested.clone());
+                        }
+                    }
+                }
+            }
+            if available_layouts.contains(&requested.layout())
+                && can_represent_losslessly(source, requested, claims)
+            {
+                return Ok(requested.clone());
+            }
+            Err(OutputRequestError {
+                requested: requested.clone(),
+                native: source.clone(),
+            })
+        }
+    }
 }
 
 /// How an encoder candidate matches a source [`PixelFormat`].

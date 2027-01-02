@@ -9,16 +9,16 @@
 
 ## summary
 #
-#   inherent methods                           99
-#   trait roster entries (type × trait)       160
+#   inherent methods                          102
+#   trait roster entries (type × trait)       161
 #
 # per-module pub lines:
-#   (root)                            7
+#   (root)                            9
 #   advanced                         21
 #   animation                         1
 #   collection                        5
 #   color                             3
-#   decode                            9
+#   decode                           10
 #   encode                            8
 #   errors                            5
 #   estimate                          1
@@ -34,14 +34,16 @@
 #   source                            5
 #   time                              2
 
-## items (99 lines)
+## items (102 lines)
 
 pub fn ErrorCategory::assert_fields_are_eq(&self)
 pub fn ImageFormat::assert_fields_are_eq(&self)
 pub fn ImageSequence::assert_fields_are_eq(&self)
 pub fn LimitExceeded::assert_fields_are_eq(&self)
+pub fn MergeConflict::assert_fields_are_eq(&self)
 pub fn MetadataPolicy::assert_fields_are_eq(&self)
 pub fn OrientationHint::assert_fields_are_eq(&self)
+pub fn OutputRequest<'a>::assert_fields_are_eq(&self)
 pub fn ResourceLimits::assert_fields_are_eq(&self)
 pub fn advanced::BoundaryId::assert_fields_are_eq(&self)
 pub fn advanced::ColorCarriers::assert_fields_are_eq(&self)
@@ -82,6 +84,7 @@ pub fn decode::Event::assert_fields_are_eq(&self)
 pub fn decode::FormatSelection<'a>::assert_fields_are_eq(&self)
 pub fn decode::FrameCompletion::assert_fields_are_eq(&self)
 pub fn decode::OutputInfo::assert_fields_are_eq(&self)
+pub fn decode::OutputRequestError::assert_fields_are_eq(&self)
 pub fn encode::AnimationOutputTiming::assert_fields_are_eq(&self)
 pub fn encode::CustomParamsError::assert_fields_are_eq(&self)
 pub fn encode::DecodeComplexitySet::assert_fields_are_eq(&self)
@@ -136,8 +139,9 @@ pub fn source::SourceError::assert_fields_are_eq(&self)
 pub fn time::TimeBase::assert_fields_are_eq(&self)
 pub fn time::Timestamp::assert_fields_are_eq(&self)
 
-## trait impls (160 types)
+## trait impls (161 types)
 
+ColorState: TrivialClone
 ErrorCategory: TrivialClone
 IccRetention: TrivialClone
 ImageFormat: TrivialClone

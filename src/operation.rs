@@ -25,6 +25,7 @@ mod policy;
 mod scheduling;
 mod transcode;
 mod transition;
+pub use crate::negotiate::OutputRequest;
 pub use binding::{BoundPolicy, OperationPolicy};
 pub use collection::{CheckedCollection, CollectionOperationError, CollectionStage};
 pub use encoding_route::{
@@ -138,6 +139,16 @@ pub enum OperationError {
         /// The decoder's actual output interpretation and layout.
         actual: Box<PixelFormat>,
     },
+    /// The decoded image dimensions did not match the caller's destination buffer.
+    OutputDimensions {
+        /// Expected destination `(width, height)`.
+        expected: (u32, u32),
+        /// Decoded image `(width, height)`.
+        actual: (u32, u32),
+    },
+    /// [`DecodeOptions::decode_into`] takes its output format from the destination
+    /// buffer, so the options may not also carry a conflicting output request.
+    OutputRequestConflict,
 }
 
 impl fmt::Debug for OperationError {
@@ -174,6 +185,14 @@ impl fmt::Display for OperationError {
                 crate::helpers::redacted_spec(requested),
                 crate::helpers::redacted_spec(actual)
             ),
+            Self::OutputDimensions { expected, actual } => write!(
+                f,
+                "destination dimensions {}x{}; decoded image is {}x{}",
+                expected.0, expected.1, actual.0, actual.1
+            ),
+            Self::OutputRequestConflict => f.write_str(
+                "decode_into takes its format from the destination; remove the conflicting output request",
+            ),
         }
     }
 }
@@ -199,6 +218,28 @@ enum Output {
     Prefer(Vec<PixelFormat>),
     Layouts(Vec<SampleLayout>),
     Require(PixelFormat),
+}
+
+mod into;
+pub(crate) use into::{RequiredAlphaAction, admit_required_alpha};
+
+/// Metadata and output facts returned by [`DecodeOptions::decode_into`] and
+/// [`CodecSet::decode_into`].
+///
+/// Carries the probed [`crate::ImageInfo`], the decoder's
+/// [`OutputInfo`](crate::decode::OutputInfo) (orientation and crop applied), and
+/// merged [`RowMetadata`](crate::decode::RowMetadata) (sample claims, color origin,
+/// HDR metadata). Callers needing gain-map pixels, codec extensions, source
+/// encoding details, or decode warnings should use [`DecodeOptions::decode`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct DecodeIntoOutput {
+    /// Probed header metadata (ICC, CICP, EXIF, XMP, orientation, gain-map presence).
+    pub info: crate::ImageInfo,
+    /// Decoder output facts (applied orientation and crop).
+    pub output: crate::decode::OutputInfo,
+    /// Merged sample claims, color origin, and HDR metadata delivered across rows.
+    pub metadata: crate::decode::RowMetadata,
 }
 
 /// Reusable requirements and preferences for decoding one image into owned pixels.
@@ -234,6 +275,35 @@ impl DecodeOptions {
     pub const fn require_policy(mut self, policy: DecodePolicy) -> Self {
         self.policy = Some(policy);
         self
+    }
+
+    /// Set the unified decode output request ([`OutputRequest::Native`],
+    /// [`OutputRequest::Layouts`], or [`OutputRequest::Require`]).
+    ///
+    /// Note: through [`DecodeOptions::decode`], [`OutputRequest::Layouts`] currently
+    /// returns native output on images whose pre-decode `output_info` reports
+    /// `ColorSpace::Untagged` or unresolved (`Unknown`) primaries/transfer.
+    pub fn with_output(self, request: OutputRequest<'_>) -> Self {
+        match request {
+            OutputRequest::Native => Self {
+                output: Output::Native,
+                ..self
+            },
+            OutputRequest::Layouts(layouts) => self.prefer_layouts(layouts.to_vec()),
+            OutputRequest::Require(format) => self.require_pixel_format(format),
+        }
+    }
+
+    /// Inspect the configured [`OutputRequest`], or `None` when the legacy
+    /// [`prefer_pixel_formats`](Self::prefer_pixel_formats) list is set.
+    #[must_use]
+    pub fn output_request(&self) -> Option<OutputRequest<'_>> {
+        match &self.output {
+            Output::Native => Some(OutputRequest::Native),
+            Output::Layouts(layouts) => Some(OutputRequest::Layouts(layouts)),
+            Output::Require(format) => Some(OutputRequest::Require(format.clone())),
+            Output::Prefer(_) => None,
+        }
     }
 
     /// Require this output pixel format. An unsupported result is an error;
@@ -297,6 +367,85 @@ impl DecodeOptions {
         let session = decoding::CheckedDecoder::new(self.clone(), codecs.clone(), storage)
             .map_err(|e| At::wrap(e).at_named("start controlled decode"))?;
         Ok(crate::decode::erase_controlled(session))
+    }
+
+    /// Decode one image directly into caller-owned pixels via the codec's push sink,
+    /// requiring the destination's exact [`PixelFormat`] with **no color-space conversion**
+    /// (for example, decoding Display P3 into `BGRA8_SRGB` fails with
+    /// [`OperationError::OutputPixelFormat`]).
+    ///
+    /// **Partial-write warning:** if decoding fails after row delivery has begun
+    /// (for example on truncated or corrupt input), `dst` may contain partially
+    /// written rows and its contents are unspecified. Callers that need all-or-nothing
+    /// failure semantics should decode into a fresh buffer via [`Self::decode`].
+    ///
+    /// - Validates dimensions against `job.output_info(input)` before decoding starts
+    ///   and validates both dimensions and format again in `DecodeRowSink::begin`
+    ///   before any row is written.
+    /// - Applies the asymmetric opaque-alpha rule (`Opaque` satisfies `Straight` or
+    ///   `Premultiplied`, filling maximum alpha in place when `all_opaque` is not
+    ///   claimed; `Straight` satisfies `Opaque` only with `all_opaque`).
+    /// - Calls `probe_full` (falling back to `probe`) for [`DecodeIntoOutput::info`],
+    ///   which may scan all frames on formats such as GIF.
+    /// - Memory savings depend on the codec's `push_decoder` implementation; codecs
+    ///   without a direct-write path may still buffer internally.
+    /// - Options may leave the output request at [`OutputRequest::Native`] or set an
+    ///   equal [`OutputRequest::Require`]; any other output request returns
+    ///   [`OperationError::OutputRequestConflict`].
+    #[track_caller]
+    pub fn decode_into(
+        &self,
+        codecs: &CodecSet,
+        input: &[u8],
+        dst: zenpixels::PixelViewMut<'_>,
+    ) -> Result<DecodeIntoOutput, At<OperationError>> {
+        let run = || -> Result<DecodeIntoOutput, OperationError> {
+            match &self.output {
+                Output::Native => {}
+                Output::Require(f) if f == dst.format() => {}
+                _ => return Err(OperationError::OutputRequestConflict),
+            }
+            let pulse = codecs.operation_pulse();
+            pulse.check().map_err(OperationError::Stopped)?;
+            codecs
+                .check_input_limit(input.len())
+                .map_err(OperationError::Codec)?;
+            let format = self
+                .format
+                .or_else(|| codecs.detect(input))
+                .ok_or(OperationError::Codec(CodecSetError::UnrecognizedFormat))?;
+            let job = codecs
+                .checked_decode_job(format, self.policy)
+                .map_err(OperationError::Codec)?;
+            let native = |e: crate::traits::BoxedError| OperationError::Codec(e.into());
+            let early = job.output_info(input).map_err(native)?;
+            let expected = (dst.width(), dst.height());
+            if (early.width, early.height) != expected {
+                return Err(OperationError::OutputDimensions {
+                    expected,
+                    actual: (early.width, early.height),
+                });
+            }
+            let info = job
+                .probe_full(input)
+                .or_else(|_| job.probe(input))
+                .map_err(native)?;
+            pulse.check().map_err(OperationError::Stopped)?;
+            let preferred = [dst.format().clone()];
+            let mut sink = into::ViewSink::new(dst, pulse);
+            let result = job.push_decode(Cow::Borrowed(input), &mut sink, &preferred);
+            if let Some(err) = sink.take_error() {
+                return Err(err);
+            }
+            let output = result.map_err(native)?;
+            pulse.check().map_err(OperationError::Stopped)?;
+            Ok(DecodeIntoOutput {
+                info,
+                output,
+                metadata: sink.into_metadata()?,
+            })
+        };
+        run().map_err(|e| At::wrap(e).at_named("decode into pixel view"))
     }
 
     /// Validate configuration and decode. No capability-query choreography is

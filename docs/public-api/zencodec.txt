@@ -6,30 +6,30 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zencodec.txt 4121 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 259 lines (259 hidden + 0 excluded-feature)
+# files: zencodec.txt 4182 lines (supported surface) | zencodec.features.txt 3 added (features: std) | zencodec.internal.txt 263 lines (263 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                26
-#   pub types (struct/enum/trait/alias)       497
-#   pub consts/statics                        517
-#   free functions                            130
-#   inherent methods                         1344
-#   struct fields                             610
-#   enum variants                             709
+#   pub types (struct/enum/trait/alias)       506
+#   pub consts/statics                        531
+#   free functions                            131
+#   inherent methods                         1354
+#   struct fields                             620
+#   enum variants                             731
 #   re-exports                                 61
-#   trait roster entries (type × trait)      1382
+#   trait roster entries (type × trait)      1408
 #   conditional trait impls (verbatim)         14
-#   auto-trait-complete types                 234
-#   auto-trait exceptions                      75
+#   auto-trait-complete types                 238
+#   auto-trait exceptions                      76
 #
 # per-module pub lines:
-#   (root)                         1030
+#   (root)                         1064
 #   advanced                        286
 #   animation                        57
 #   collection                       96
 #   color                            30
-#   decode                          359
+#   decode                          376
 #   encode                          519
 #   errors                          122
 #   estimate                         61
@@ -40,7 +40,7 @@
 #   image                           118
 #   inventory                       121
 #   metadata_rewrite                 58
-#   operation                       317
+#   operation                       332
 #   output_patch                     16
 #   plane                            27
 #   prelude                         288
@@ -50,7 +50,7 @@
 #   storage                          40
 #   time                             22
 
-## items (3707 lines)
+## items (3762 lines)
 
 pub mod zencodec
 pub use At
@@ -534,6 +534,9 @@ pub decode::BoundaryAction::ContinueReading
 pub decode::ColorAuthority::Cicp
 pub decode::ColorAuthority::Icc
 pub fn color::ColorAuthority::select<T>(self, core::option::Option<T>, core::option::Option<T>) -> core::option::Option<T>
+pub decode::ColorState::Absent
+pub decode::ColorState::Described
+pub decode::ColorState::Withheld
 #[non_exhaustive] pub enum decode::ControlError [also: advanced]
 pub decode::ControlError::FinalInterpretationChanged
 pub decode::ControlError::IdentityExhausted
@@ -593,6 +596,12 @@ pub decode::MetadataUpdate::ColorReady
 pub decode::MetadataUpdate::HeaderReady
 pub decode::MetadataUpdate::Updated
 pub const fn decode::MetadataUpdate::is_header_ready(&self) -> bool
+pub decode::OutputRequest::Layouts(&'a [zenpixels::layout::SampleLayout])
+pub decode::OutputRequest::Native
+pub decode::OutputRequest::Require(zenpixels::color::PixelFormat)
+pub const fn OutputRequest<'a>::layouts(&'a [zenpixels::layout::SampleLayout]) -> Self [also: (root)]
+pub const fn OutputRequest<'a>::native() -> Self [also: (root)]
+pub const fn OutputRequest<'a>::require(zenpixels::color::PixelFormat) -> Self [also: (root)]
 #[non_exhaustive] pub enum decode::StepError<E> [also: advanced]
 pub decode::StepError::Cancelled(enough::reason::StopReason)
 pub decode::StepError::Codec(E)
@@ -690,6 +699,10 @@ pub decode::DecodeDetails::extensions: advanced::Extensions
 pub decode::DecodeDetails::info: ImageInfo
 pub decode::DecodeDetails::source_encoding: core::option::Option<alloc::boxed::Box<dyn decode::SourceEncodingDetails>>
 pub fn decode::DecodeDetails::new(ImageInfo) -> Self
+#[non_exhaustive] pub struct decode::DecodeIntoOutput [also: operation]
+pub decode::DecodeIntoOutput::info: ImageInfo
+pub decode::DecodeIntoOutput::metadata: decode::RowMetadata
+pub decode::DecodeIntoOutput::output: decode::OutputInfo
 #[non_exhaustive] pub struct decode::DecodeOutput
 pub fn decode::DecodeOutput::buffer(&self) -> &zenpixels::pixel::buf::PixelBuf
 pub fn decode::DecodeOutput::extensions(&self) -> &advanced::Extensions
@@ -813,12 +826,17 @@ pub decode::OutputInfo::native_format: zenpixels::color::PixelFormat
 pub decode::OutputInfo::orientation_applied: zenpixels::orientation::Orientation
 pub decode::OutputInfo::width: u32
 pub fn decode::OutputInfo::buffer_size(&self) -> u64
+pub fn decode::OutputInfo::color_state(&self) -> ColorState
 pub fn decode::OutputInfo::full_decode(u32, u32, zenpixels::color::PixelFormat) -> Self
 pub fn decode::OutputInfo::pixel_count(&self) -> u64
 pub fn decode::OutputInfo::with_alpha(self, bool) -> Self
+pub const fn decode::OutputInfo::with_color_withheld(self, bool) -> Self
 pub fn decode::OutputInfo::with_crop_applied(self, [u32; 4]) -> Self
 pub fn decode::OutputInfo::with_frame(self, decode::FrameCompletion) -> Self
 pub fn decode::OutputInfo::with_orientation_applied(self, zenpixels::orientation::Orientation) -> Self
+#[non_exhaustive] pub struct decode::OutputRequestError
+pub decode::OutputRequestError::native: zenpixels::color::PixelFormat
+pub decode::OutputRequestError::requested: zenpixels::color::PixelFormat
 #[non_exhaustive] pub struct decode::OwnedAnimationFrame [also: animation]
 pub fn animation::OwnedAnimationFrame::as_animation_frame(&self) -> animation::AnimationFrame<'_>
 pub fn animation::OwnedAnimationFrame::duration(&self) -> animation::FrameDuration
@@ -1022,6 +1040,7 @@ pub fn decode::negotiate_pixel_format_for_depth(&[zenpixels::color::PixelFormat]
 pub fn decode::negotiate_pixel_format_from_source<'a>(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat]) -> core::option::Option<decode::DecodeSelection<'a>>
 pub fn decode::negotiate_pixel_format_from_source_with<'a>(&zenpixels::color::PixelFormat, &[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat], zenpixels::claims::SampleClaims, decode::DecodeNegotiationPolicy) -> core::option::Option<decode::DecodeSelection<'a>>
 pub fn decode::negotiate_pixel_format_match<'a>(&[zenpixels::color::PixelFormat], &'a [zenpixels::color::PixelFormat]) -> core::option::Option<decode::FormatSelection<'a>>
+pub fn decode::resolve_output_request(&zenpixels::color::PixelFormat, &OutputRequest<'_>, &[zenpixels::layout::SampleLayout], zenpixels::claims::SampleClaims) -> core::result::Result<zenpixels::color::PixelFormat, decode::OutputRequestError>
 pub fn decode::retarget_format_layout(&zenpixels::color::PixelFormat, zenpixels::layout::SampleLayout, zenpixels::color::AlphaMode) -> core::option::Option<zenpixels::color::PixelFormat> [also: encode]
 pub type decode::BoxedError = alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)> [also: encode]
 pub type decode::DynControlledDecoder = (dyn advanced::ControlledIncrementalDecode<Error = decode::ErasedError> + core::marker::Send) [also: advanced]
@@ -2502,11 +2521,18 @@ pub operation::OperationError::InvalidFidelity
 pub operation::OperationError::InvalidFidelity::cause: encode::FidelityTargetError
 pub operation::OperationError::InvalidFidelity::preference_index: usize
 pub operation::OperationError::NoEncodeRoute(alloc::vec::Vec<operation::RouteRejection>)
+pub operation::OperationError::OutputDimensions
+pub operation::OperationError::OutputDimensions::actual: (u32, u32)
+pub operation::OperationError::OutputDimensions::expected: (u32, u32)
 pub operation::OperationError::OutputPixelFormat
 pub operation::OperationError::OutputPixelFormat::actual: alloc::boxed::Box<zenpixels::color::PixelFormat>
 pub operation::OperationError::OutputPixelFormat::requested: alloc::boxed::Box<zenpixels::color::PixelFormat>
+pub operation::OperationError::OutputRequestConflict
 pub operation::OperationError::Policy(operation::PolicyFailure)
 pub operation::OperationError::Stopped(enough::reason::StopReason)
+pub operation::OutputRequest::Layouts(&'a [zenpixels::layout::SampleLayout])
+pub operation::OutputRequest::Native
+pub operation::OutputRequest::Require(zenpixels::color::PixelFormat)
 #[non_exhaustive] pub enum operation::OutputSchedule
 pub operation::OutputSchedule::FinishFirst
 pub operation::OutputSchedule::Live
@@ -2622,15 +2648,21 @@ pub operation::DecisionRecord::question: u64
 pub operation::DecisionRecord::selected: core::option::Option<operation::Selection>
 pub operation::DecisionRecord::unmet_requirements: operation::UnmetRequirements
 pub operation::DecisionRecord::used_preset: bool
+pub operation::DecodeIntoOutput::info: ImageInfo
+pub operation::DecodeIntoOutput::metadata: decode::RowMetadata
+pub operation::DecodeIntoOutput::output: decode::OutputInfo
 pub struct operation::DecodeOptions
 pub fn operation::DecodeOptions::decode(&self, &CodecSet, &[u8]) -> core::result::Result<decode::DecodeOutput, whereat::at::At<operation::OperationError>>
+pub fn operation::DecodeOptions::decode_into(&self, &CodecSet, &[u8], zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<operation::DecodeIntoOutput, whereat::at::At<operation::OperationError>>
 pub const fn operation::DecodeOptions::new() -> Self
+pub fn operation::DecodeOptions::output_request(&self) -> core::option::Option<OutputRequest<'_>>
 pub fn operation::DecodeOptions::prefer_layouts(self, impl core::convert::Into<alloc::vec::Vec<zenpixels::layout::SampleLayout>>) -> Self
 pub fn operation::DecodeOptions::prefer_pixel_formats(self, impl core::convert::Into<alloc::vec::Vec<zenpixels::color::PixelFormat>>) -> Self
 pub fn operation::DecodeOptions::require_pixel_format(self, zenpixels::color::PixelFormat) -> Self
 pub const fn operation::DecodeOptions::require_policy(self, decode::DecodePolicy) -> Self
 pub fn operation::DecodeOptions::start_controlled(&self, &CodecSet, storage::StorageBudget) -> core::result::Result<alloc::boxed::Box<advanced::DynControlledDecoder>, whereat::at::At<operation::OperationError>>
 pub const fn operation::DecodeOptions::with_format(self, ImageFormat) -> Self
+pub fn operation::DecodeOptions::with_output(self, OutputRequest<'_>) -> Self
 #[non_exhaustive] pub struct operation::DestinationFacts
 pub operation::DestinationFacts::exact_presentation: bool
 pub operation::DestinationFacts::exact_timing: bool
@@ -3202,6 +3234,7 @@ pub fn ResourceLimits::check_output_size(&self, u64) -> core::result::Result<(),
 pub fn ResourceLimits::check_total_pixels(&self, u64) -> core::result::Result<(), LimitExceeded>
 pub fn ResourceLimits::for_untrusted_input() -> Self
 pub fn ResourceLimits::has_any(&self) -> bool
+pub const fn ResourceLimits::intersect(self, Self) -> Self [also: (root)]
 pub fn ResourceLimits::none() -> Self
 pub fn ResourceLimits::safe_default() -> Self
 pub fn ResourceLimits::threading(&self) -> ThreadingPolicy
@@ -3382,6 +3415,7 @@ pub fn time::ticks_to_duration(u64, time::TimeBase) -> core::result::Result<anim
 pub CodecSetError::Cancelled
 pub CodecSetError::Codec(encode::BoxedError)
 pub CodecSetError::EncoderJobNotSend(ImageFormat)
+pub CodecSetError::MergeConflict(MergeConflict)
 pub CodecSetError::NoDecoder(ImageFormat)
 pub CodecSetError::NoEncoder(ImageFormat)
 pub CodecSetError::TranscodeRequiresExplicitHandling(TranscodeBarrier)
@@ -3392,6 +3426,10 @@ pub ColorEmitPolicy::Compact
 pub ColorEmitPolicy::Compatibility
 pub ColorEmitPolicy::Custom(color::ColorEmitFields)
 pub ColorEmitPolicy::Verbatim
+#[non_exhaustive] pub enum ColorState [also: decode]
+pub ColorState::Absent
+pub ColorState::Described
+pub ColorState::Withheld
 #[non_exhaustive] pub enum ErrorCategory [also: errors]
 pub ErrorCategory::Image(errors::ImageError)
 pub ErrorCategory::Internal(errors::InternalKind)
@@ -3483,6 +3521,11 @@ pub LimitExceeded::Width
 pub LimitExceeded::Width::actual: u32
 pub LimitExceeded::Width::max: u32
 pub fn LimitExceeded::kind(&self) -> resources::LimitKind
+#[non_exhaustive] pub enum MergeConflict
+pub MergeConflict::ConflictingCancellation
+pub MergeConflict::ConflictingDecodePolicy
+pub MergeConflict::ConflictingEncodePolicy
+pub MergeConflict::DuplicateRegistration(advanced::RegistrationId)
 #[non_exhaustive] pub enum MetadataPolicy
 pub MetadataPolicy::ColorAndRotation
 pub MetadataPolicy::Custom(advanced::MetadataFields)
@@ -3496,6 +3539,10 @@ pub OrientationHint::CorrectAndTransform(zenpixels::orientation::Orientation)
 pub OrientationHint::ExactTransform(zenpixels::orientation::Orientation)
 pub OrientationHint::Preserve
 pub const fn OrientationHint::bakes(self) -> bool
+#[non_exhaustive] pub enum OutputRequest<'a> [also: decode, operation]
+pub OutputRequest::Layouts(&'a [zenpixels::layout::SampleLayout])
+pub OutputRequest::Native
+pub OutputRequest::Require(zenpixels::color::PixelFormat)
 #[non_exhaustive] pub enum ResolutionUnit
 pub ResolutionUnit::Centimeter
 pub ResolutionUnit::Inch
@@ -3547,10 +3594,12 @@ pub fn CodecSet::can_decode(&self, ImageFormat) -> bool
 pub fn CodecSet::can_encode(&self, ImageFormat) -> bool
 pub fn CodecSet::decodable_formats(&self) -> impl core::iter::traits::iterator::Iterator<Item = ImageFormat> + '_
 pub fn CodecSet::decode<'a>(&'a self, &'a [u8]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
+pub fn CodecSet::decode_into(&self, &[u8], zenpixels::pixel::view::PixelViewMut<'_>) -> core::result::Result<operation::DecodeIntoOutput, whereat::at::At<operation::OperationError>>
 pub fn CodecSet::decode_job<'a>(&'a self, ImageFormat) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynDecodeJob<'a> + 'a)>, CodecSetError>
 pub fn CodecSet::decode_job_with<'a>(&'a self, ImageFormat, &decode::DecodeParams) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynDecodeJob<'a> + 'a)>, CodecSetError>
 pub fn CodecSet::decode_preferring_formats<'a>(&'a self, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
 pub fn CodecSet::decode_with_format<'a>(&'a self, ImageFormat, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::DecodeOutput, CodecSetError>
+pub fn CodecSet::decode_with_output(&self, &[u8], OutputRequest<'_>) -> core::result::Result<decode::DecodeOutput, whereat::at::At<operation::OperationError>>
 pub fn CodecSet::decoder_for(&self, ImageFormat) -> core::option::Option<&dyn decode::DynDecoderConfig>
 pub fn CodecSet::decoders_for(&self, ImageFormat) -> impl core::iter::traits::iterator::Iterator<Item = &dyn decode::DynDecoderConfig> + '_
 pub fn CodecSet::detect(&self, &[u8]) -> core::option::Option<ImageFormat>
@@ -3577,7 +3626,9 @@ pub fn CodecSet::factories<R: advanced::FactoryRole>(&self, &<R as advanced::Fac
 pub fn CodecSet::has_operation_defaults(&self) -> bool
 pub fn CodecSet::incremental_decoder(&self, &[zenpixels::color::PixelFormat]) -> alloc::boxed::Box<decode::DynIncrementalDecoder>
 pub fn CodecSet::incremental_decoder_with(&self, &[zenpixels::color::PixelFormat], decode::DecodeParams) -> alloc::boxed::Box<decode::DynIncrementalDecoder>
+pub const fn CodecSet::limits(&self) -> core::option::Option<ResourceLimits>
 pub fn CodecSet::new() -> Self
+pub fn CodecSet::output_info(&self, &[u8]) -> core::result::Result<decode::OutputInfo, CodecSetError>
 pub fn CodecSet::probe<'a>(&'a self, &'a [u8]) -> core::result::Result<ImageInfo, CodecSetError>
 pub fn CodecSet::pulse(&self) -> &dyn how_far::pulse::Pulse
 pub fn CodecSet::push_decode<'a>(&'a self, &'a [u8], &mut dyn decode::DecodeRowSink, &[zenpixels::color::PixelFormat]) -> core::result::Result<decode::OutputInfo, CodecSetError>
@@ -3590,6 +3641,7 @@ pub fn CodecSet::row_start_or_buffered(&self, ImageFormat) -> encode::CodecSetRo
 pub fn CodecSet::streaming_decoder<'a>(&'a self, &'a [u8], &[zenpixels::color::PixelFormat]) -> core::result::Result<alloc::boxed::Box<(dyn decode::DynStreamingDecoder + 'a)>, CodecSetError>
 pub fn CodecSet::transcode(&self, &[u8], ImageFormat, encode::Fidelity, MetadataPolicy, color::ColorEmitPolicy) -> core::result::Result<encode::EncodeOutput, CodecSetError>
 pub fn CodecSet::transcode_with_params(&self, &[u8], ImageFormat, &encode::EncodeParams, MetadataPolicy, color::ColorEmitPolicy) -> core::result::Result<encode::EncodeOutput, CodecSetError>
+pub fn CodecSet::try_with(self, Self) -> core::result::Result<Self, CodecSetError>
 pub fn CodecSet::with_decode_policy(self, decode::DecodePolicy) -> Self
 pub fn CodecSet::with_decoder(self, impl decode::DecoderConfig + 'static) -> Self
 pub fn CodecSet::with_encode_policy(self, encode::EncodePolicy) -> Self
@@ -3601,6 +3653,7 @@ pub fn CodecSet::with_named_send_encoder<C>(self, advanced::RegistrationId, &'st
 pub fn CodecSet::with_pulse(self, how_far::pulse::SharedPulse) -> Self
 pub fn CodecSet::with_role<R: advanced::FactoryRole>(self, impl core::iter::traits::collect::IntoIterator<Item = <R as advanced::FactoryRole>::Key>, advanced::NamedFactory<R>) -> core::result::Result<Self, advanced::RegistrationError>
 pub fn CodecSet::with_send_encoder<C>(self, C) -> Self where C: encode::EncoderConfig + 'static, <C as encode::EncoderConfig>::Job: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::Enc: core::marker::Send, <<C as encode::EncoderConfig>::Job as encode::EncodeJob>::RowEnc: core::marker::Send
+pub fn CodecSet::with_stop(self, impl enough::Stop + 'static) -> Self
 pub fn CodecSet::open_collection<'a, R: operation::OperationPolicy>(&self, ImageFormat, &'a mut dyn source::DynReadAt, collection::OpenRequest, R, how_far::pulse::SharedPulse) -> core::result::Result<operation::CheckedCollection<collection::Discovery<collection::ErasedCollection<'a>>, R>, whereat::at::At<operation::CollectionOperationError>>
 pub fn CodecSet::with_collection(self, impl collection::CollectionFactory + 'static) -> Self
 pub struct CodecSetIncrementalDecoder
@@ -3630,6 +3683,7 @@ pub ImageInfo::supplements: advanced::Supplements
 pub ImageInfo::warnings: alloc::vec::Vec<alloc::string::String>
 pub ImageInfo::width: u32
 pub fn ImageInfo::color_primaries(&self) -> zenpixels::color::Primaries
+pub const fn ImageInfo::color_state(&self) -> ColorState
 pub fn ImageInfo::display_height(&self) -> u32
 pub fn ImageInfo::display_width(&self) -> u32
 pub fn ImageInfo::frame_count(&self) -> core::option::Option<u32>
@@ -3663,6 +3717,7 @@ pub fn ImageInfo::with_supplements(self, advanced::Supplements) -> Self
 pub fn ImageInfo::with_warning(self, alloc::string::String) -> Self
 pub fn ImageInfo::with_warnings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ImageInfo::with_xmp(self, impl core::convert::Into<alloc::rcs::arc::Arc<[u8]>>) -> Self
+pub fn ImageInfo::withhold_icc(&mut self)
 #[non_exhaustive] pub struct Metadata
 pub Metadata::cicp: core::option::Option<zenpixels::cicp::Cicp>
 pub Metadata::content_light_level: core::option::Option<zenpixels::hdr::ContentLightLevel>
@@ -3760,7 +3815,7 @@ pub fn CodecErrorExt::limit_exceeded(&self) -> core::option::Option<&LimitExceed
 pub fn CodecErrorExt::unsupported_operation(&self) -> core::option::Option<&UnsupportedOperation>
 pub fn find_cause<'a, T: core::error::Error + 'static>(&'a (dyn core::error::Error + 'static)) -> core::option::Option<&'a T> [also: errors]
 
-## trait impls (324 types)
+## trait impls (329 types)
 
 &mut D: advanced::ControlledIncrementalDecode, advanced::IncrementalDecode
 &mut S: source::DynReadAt
@@ -3773,6 +3828,7 @@ CodecError: Debug, Display, Error, errors::CategorizedError
 CodecSet: Clone, Debug, Default
 CodecSetError: Debug, Display, Error, From<alloc::boxed::Box<(dyn core::error::Error + core::marker::Sync + core::marker::Send)>>
 CodecSetIncrementalDecoder: advanced::IncrementalDecode
+ColorState: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 E: CodecErrorExt
 ErrorCategory: Clone, Copy, Debug, Display, Eq, From<enough::reason::StopReason>, From<errors::ImageError>, From<errors::InternalKind>, From<errors::InvalidKind>, From<errors::PolicyKind>, From<errors::RequestError>, From<errors::ResourceError>, From<errors::UnsupportedImageKind>, From<resources::LimitKind>, Hash, PartialEq
 IccRetention: Clone, Copy, Debug, Eq, PartialEq
@@ -3782,9 +3838,11 @@ ImageInfo: Clone, Debug, PartialEq
 ImageSequence: Clone, Debug, Default, Eq, PartialEq
 J: encode::RowEncodeStart
 LimitExceeded: Clone, Debug, Display, Eq, Error, PartialEq, errors::CategorizedError
+MergeConflict: Clone, Debug, Display, Eq, Error, PartialEq
 Metadata: Clone, Debug, Default, From<&ImageInfo>, PartialEq
 MetadataPolicy: Clone, Copy, Debug, Eq, PartialEq
 OrientationHint: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
+OutputRequest<'a>: Clone, Debug, Default, Eq, PartialEq
 Resolution: Clone, Copy, Debug, PartialEq
 ResolutionUnit: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 ResourceLimits: Clone, Copy, Debug, Default, Eq, PartialEq
@@ -3888,6 +3946,7 @@ decode::FormatSelection<'a>: Clone, Copy, Debug, Eq, PartialEq
 decode::FrameCompletion: Clone, Copy, Debug, Eq, PartialEq
 decode::MetadataUpdate: Clone, Copy, Debug, Eq, Hash, PartialEq
 decode::OutputInfo: Clone, Debug, Eq, PartialEq
+decode::OutputRequestError: Clone, Debug, Display, Eq, Error, PartialEq
 decode::RowMetadata: Clone, Debug, Default, PartialEq
 encode::AnimationOutputTiming: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 encode::BufferedEncode<E>: Debug, encode::RowEncodeStart
@@ -4018,6 +4077,7 @@ operation::DecisionCode: Clone, Copy, Debug, Eq, PartialEq
 operation::DecisionContext: Clone, Debug
 operation::DecisionRecord: Clone, Debug
 operation::Decline: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+operation::DecodeIntoOutput: Clone, Debug
 operation::DecodeOptions: Clone, Debug, Default
 operation::DestinationFacts: Clone, Copy, Debug, Eq, PartialEq
 operation::EncodeEvidence: Clone, Copy, Debug
@@ -4103,7 +4163,7 @@ impl<F, R, E> encode::RowEncodeStart for encode::RowEncodeFn<F> where F: core::o
 
 ## auto traits
 
-234 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+238 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 CodecError: !RefUnwindSafe !UnwindSafe
 CodecSet: !RefUnwindSafe !UnwindSafe
 CodecSetError: !RefUnwindSafe !UnwindSafe
@@ -4166,6 +4226,7 @@ operation::Choice<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 operation::Choices<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 operation::CollectionOperationError: !RefUnwindSafe !UnwindSafe
 operation::Decision: !RefUnwindSafe !UnwindSafe
+operation::DecodeIntoOutput: !RefUnwindSafe !UnwindSafe
 operation::OperationError: !RefUnwindSafe !UnwindSafe
 operation::Outcome<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 operation::PolicyFailure: !RefUnwindSafe !UnwindSafe

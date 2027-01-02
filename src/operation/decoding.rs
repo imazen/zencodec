@@ -140,7 +140,7 @@ impl ControlledIncrementalDecode for CheckedDecoder {
             && boundary.facts().state == InterpretationState::Final
             && let Output::Require(requested) = &self.request.output
             && let Some(actual) = &boundary.facts().pixel_format
-            && actual != requested
+            && super::admit_required_alpha(actual, requested).is_none()
         {
             return Err(StepError::Codec(OperationError::OutputPixelFormat {
                 requested: Box::new(requested.clone()),
@@ -185,7 +185,7 @@ pub(super) fn decode_owned(
     };
     pulse.check().map_err(OperationError::Stopped)?;
     if let (Some(requested), Some(actual)) = (required.as_ref(), prepared)
-        && &actual != requested
+        && super::admit_required_alpha(&actual, requested).is_none()
     {
         return Err(OperationError::OutputPixelFormat {
             requested: Box::new(requested.clone()),
@@ -198,11 +198,40 @@ pub(super) fn decode_owned(
     pulse.check().map_err(OperationError::Stopped)?;
     if let Some(requested) = required {
         let actual = output.pixels().format().clone();
-        if actual != requested {
-            return Err(OperationError::OutputPixelFormat {
-                requested: Box::new(requested),
-                actual: Box::new(actual),
-            });
+        match super::admit_required_alpha(&actual, &requested) {
+            Some(super::RequiredAlphaAction::Exact) => return Ok(output),
+            Some(super::RequiredAlphaAction::FillOpaqueThenRelabel) => {
+                let proven_opaque = output.pixels().attached_claims().all_opaque;
+                let (mut buf, details) = output.into_parts();
+                if !proven_opaque {
+                    buf = buf
+                        .into_opaque_filled()
+                        .map_err(|e| OperationError::Codec(CodecSetError::Codec(Box::new(e))))?;
+                }
+                let buf = buf
+                    .with_format(requested)
+                    .map_err(|e| OperationError::Codec(CodecSetError::Codec(Box::new(e))))?;
+                return Ok(crate::DecodeOutput::from_parts(buf, details));
+            }
+            Some(super::RequiredAlphaAction::RequireAllOpaqueClaim) => {
+                if output.pixels().attached_claims().all_opaque {
+                    let (buf, details) = output.into_parts();
+                    let buf = buf
+                        .with_format(requested)
+                        .map_err(|e| OperationError::Codec(CodecSetError::Codec(Box::new(e))))?;
+                    return Ok(crate::DecodeOutput::from_parts(buf, details));
+                }
+                return Err(OperationError::OutputPixelFormat {
+                    requested: Box::new(requested),
+                    actual: Box::new(actual),
+                });
+            }
+            None => {
+                return Err(OperationError::OutputPixelFormat {
+                    requested: Box::new(requested),
+                    actual: Box::new(actual),
+                });
+            }
         }
     }
     Ok(output)
